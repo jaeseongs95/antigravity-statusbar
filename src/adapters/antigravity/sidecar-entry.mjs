@@ -607,7 +607,10 @@ export async function startSidecar(env = process.env, deps = {}) {
     csrfToken: env.ANTIGRAVITY_CSRF_TOKEN || env.ANTIGRAVITY_LS_CSRF_TOKEN || '',
   });
 
-  const telemetryPort = createAntigravityTelemetryAdapter(lsTransport);
+  const telemetryPort = createAntigravityTelemetryAdapter(lsTransport, {
+    trajectoriesCacheTtlMs: 1_200,
+    idleTelemetryCacheTtlMs: 5_000,
+  });
   const compactionPort = createAntigravityCompactionAdapter({
     lsTransport,
     agentApiExePath: env.ANTIGRAVITY_AGENTAPI_EXE || null,
@@ -742,6 +745,9 @@ export async function startSidecar(env = process.env, deps = {}) {
       }
     }
     await compactionPort.dispose();
+    if (typeof lsTransport.dispose === 'function') {
+      lsTransport.dispose();
+    }
     if (typeof sidecar.server.closeAllConnections === 'function') {
       sidecar.server.closeAllConnections();
     }

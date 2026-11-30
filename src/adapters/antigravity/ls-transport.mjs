@@ -101,6 +101,12 @@ export function encodeConnectFrame(payload) {
 export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Date.now() }) {
   const endpoint = parseLoopbackLsAddress(lsAddress);
   const transportModule = endpoint.protocol === 'https:' ? https : http;
+  const unaryAgent = new transportModule.Agent({
+    keepAlive: true,
+    keepAliveMsecs: 10_000,
+    maxSockets: 8,
+    maxFreeSockets: 4,
+  });
 
   let quotaCache = null;
   let quotaCacheExpiresAt = 0;
@@ -120,7 +126,7 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
     return headers;
   }
 
-  function buildRpcRequestOptions(method, contentType, bodyLength) {
+  function buildRpcRequestOptions(method, contentType, bodyLength, { useKeepAlive = false } = {}) {
     const reqOptions = {
       protocol: endpoint.protocol,
       hostname: endpoint.hostname,
@@ -129,6 +135,9 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
       path: `/exa.language_server_pb.LanguageServerService/${method}`,
       headers: buildHeaders(contentType, bodyLength),
     };
+    if (useKeepAlive) {
+      reqOptions.agent = unaryAgent;
+    }
     if (endpoint.protocol === 'https:') {
       reqOptions.rejectUnauthorized = true;
     }
@@ -156,7 +165,9 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
         else resolve(value);
       };
 
-      const reqOptions = buildRpcRequestOptions(method, 'application/json', bodyBuf.length);
+      const reqOptions = buildRpcRequestOptions(method, 'application/json', bodyBuf.length, {
+        useKeepAlive: true,
+      });
 
       const req = transportModule.request(reqOptions, (res) => {
         const status = res.statusCode ?? 0;
@@ -321,17 +332,21 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
           return;
         }
 
-        let buf = Buffer.alloc(0);
+        const chunks = [];
+        let bufferedBytes = 0;
         let expectedFrameLen = null;
         let frameFlags = 0;
 
         res.on('data', (chunk) => {
           if (settled) return;
-          buf = buf.length === 0 ? chunk : Buffer.concat([buf, chunk]);
+          chunks.push(chunk);
+          bufferedBytes += chunk.length;
 
-          if (expectedFrameLen === null && buf.length >= 5) {
-            frameFlags = buf[0];
-            expectedFrameLen = buf.readUInt32BE(1);
+          if (expectedFrameLen === null && bufferedBytes >= 5) {
+            const headerBuf =
+              chunks[0].length >= 5 ? chunks[0] : Buffer.concat(chunks, bufferedBytes);
+            frameFlags = headerBuf[0];
+            expectedFrameLen = headerBuf.readUInt32BE(1);
 
             // F3: Verify frame length <= 4MB before buffering full payload
             if (expectedFrameLen > MAX_RESPONSE_BYTES) {
@@ -348,8 +363,9 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
             }
           }
 
-          if (expectedFrameLen !== null && buf.length >= 5 + expectedFrameLen) {
-            const framePayload = buf.subarray(5, 5 + expectedFrameLen);
+          if (expectedFrameLen !== null && bufferedBytes >= 5 + expectedFrameLen) {
+            const fullBuf = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, bufferedBytes);
+            const framePayload = fullBuf.subarray(5, 5 + expectedFrameLen);
             // F3: Permanent error listeners are already attached on both req and res
             res.destroy();
             req.destroy();
@@ -726,6 +742,10 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
     }
   }
 
+  function dispose() {
+    unaryAgent.destroy();
+  }
+
   return {
     endpoint,
     callUnaryRpc,
@@ -733,5 +753,6 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
     getTailGeneratorMetadata,
     getTailTrajectorySteps,
     getQuotaSummaryRaw,
+    dispose,
   };
 }

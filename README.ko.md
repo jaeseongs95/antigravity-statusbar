@@ -1,12 +1,12 @@
-# Antigravity Statusbar (v3.4.7)
+# Antigravity Statusbar (v3.5.0)
 
 공식 **Antigravity 네이티브 플러그인 (`AddonManifest.v3` API-First 신뢰 승인 상태바 + `host.statusbar` 제공자 + Native Host `v3.1.1` 중앙 원격 브리지 + 헤드리스 네이티브 Sidecar)** 입니다. 데스크톱 채팅 입력창 아래 및 원격 웹(`antigravity-remote-web`)에서 실시간 컨텍스트 사용량, 서브에이전트 모델 배지, 프롬프트 캐시 적중률, 로컬 시각 기반 5시간·주간 계정 한도, 4단계 컨텍스트 한도(`현재 세션 > 모델별 전역 > 일괄 전역 > 호스트 기본값`), 작업 중단 없는 가드된 자동 압축·자동 재개, 토큰 상세 내역, 원클릭 `/compact`를 제공합니다.
 
 [English README (README.md)](./README.md)
 
-## v3.4.7 아키텍처 (`AddonManifest.v3` API-First + Extenra `v3.3.2+` 연동, 무응답 `/compact`, 서브에이전트 보호 및 헤드리스 Sidecar 보안 강화)
+## v3.5.0 아키텍처 (`AddonManifest.v3` API-First + 전 구간 성능 최적화, 서브에이전트 보호 및 무응답 `/compact`)
 
-**v3.4.7**은 [Extenra](https://github.com/jaeseongs95/extenra) **`>= 3.3.2`** (`AddonManifest.v3` + `AddonContextV3`, 2-OS CI에서 Extenra `v3.3.9` 패리티 검증 완료) 표준에서 최소 권한 `trustLevel: "trusted"`로 동작하며, Extenra 호스트 공용 설정 헤더 `[ 한국어 | EN ]` 토글(`showLocaleSwitch: true`, `getTitle()`, `OverlayHandle.setTitle()`), 설정 화면의 `autoCompactWhileRunning`(`즉시 압축 후 자동 재개` / `턴 완료 후 압축`) 선택 UI, 순수 무응답 `/compact`(후속 텍스트 제거로 요약 직후 미캐시 응답 턴 차단), 실행 중 서브에이전트 보호(중첩 메타데이터 기반 서브에이전트 자동 압축 제외 및 자식 서브에이전트 실행 중 부모 세션 자동 압축 지연), 헤드리스 Sidecar 정적 서빙 비활성화 및 정확한 `boundPort` 루프백 `Host` 헤더 검증을 적용했습니다.
+**v3.5.0**은 [Extenra](https://github.com/jaeseongs95/extenra) **`>= 3.3.2`** (`AddonManifest.v3` + `AddonContextV3`, 2-OS CI에서 Extenra `v3.3.9` 패리티 검증 완료) 표준에서 최소 권한 `trustLevel: "trusted"`로 동작하며, Extenra 호스트 공용 설정 헤더 `[ 한국어 | EN ]` 토글(`showLocaleSwitch: true`, `getTitle()`, `OverlayHandle.setTitle()`), `autoCompactWhileRunning` 선택 UI, 순수 무응답 `/compact`, 실행 중 서브에이전트 보호에 더해 백엔드·프론트엔드·번들 전 구간 성능 최적화(Keep-Alive RPC 풀링, $O(N)$ 스트림 프레이밍·서브에이전트 인덱싱, `GetAllCascadeTrajectories` 병합·IDLE 텔레메트리 캐시, `stat` 기반 설정 캐시, 스마트 `MutationObserver`·가시성 기반 폴링, DOM/오버레이 메모이제이션, 결정론적 번들 경량화)를 적용했습니다.
 
 - **3-Tier API-First UI (수동 오버레이 DOM·좌표 계산 제거)**:
   - **Tier 1**: 통합 설정 페이지(`ctx.ui.registerSettingsPage` — Desktop Settings 인라인 본문 및 Remote Web 공용), 명령(`ctx.ui.registerCommand`), 토스트 알림(`ctx.ui.showToast`).
