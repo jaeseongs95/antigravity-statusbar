@@ -224,7 +224,7 @@ test('COV-STORAGE: json-settings-store invalid root, corrupt fields, full patch 
     });
     assert.equal(updated.autoCompact, false);
     assert.equal(updated.autoCompactWhileRunning, 'defer');
-    assert.equal(updated.compactPrompt, 'Focus on edits');
+    assert.equal(updated.compactPrompt, '');
     assert.equal(updated.customButtons.length, 2);
     assert.deepEqual(updated.disabledRuntimeAddonIds, ['rt1']);
 

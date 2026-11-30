@@ -1,4 +1,4 @@
-# Antigravity Statusbar (v3.4.3)
+# Antigravity Statusbar (v3.4.4)
 
 Official **Antigravity Native Plugin (`AddonManifest.v3` API-First Trusted Statusbar + `host.statusbar` Provider + Native Host `v3.1.1` Remote Bridge + Headless Native Sidecar)** for monitoring real-time session context usage, prompt cache hit rate, localized 5h & weekly account quota, subagent model display, 4-tier soft context limits (`session > model > default > host`), guarded auto-compaction with auto-resume, token breakdown, and one-click `/compact`.
 
@@ -27,7 +27,7 @@ Official **Antigravity Native Plugin (`AddonManifest.v3` API-First Trusted Statu
 6. **Guarded Auto-Compaction & Auto-Resume (`autoCompactWhileRunning`)**:
    - `'resume'` (default): Compacts immediately when a `RUNNING` session reaches its custom limit and dispatches a single-shot guarded continuation prompt once settled into `IDLE` (protected by a 3-run circuit breaker).
    - `'defer'`: Defers compaction until the active `RUNNING` turn finishes into `IDLE`.
-7. **One-Click `[ compact ]`, Custom Prompt & `StatusbarAddon.v1`**: Per-session mutex, editable `/compact <prompt>`, custom command buttons via `scripts/statusbar-addon.mjs`, and `EN` / `KO` locale switching.
+7. **One-Click Silent `[ compact ]` & `StatusbarAddon.v1`**: Per-session mutex, pure `/compact` (zero trailing text so the agent never fires an extra uncached chat reply turn after compaction), custom command buttons via `scripts/statusbar-addon.mjs`, and `EN` / `KO` locale switching.
 
 ## Installation
 

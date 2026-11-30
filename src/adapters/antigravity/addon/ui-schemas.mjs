@@ -502,13 +502,11 @@ export function createDeclarativeUiSchemas({ i18n, presets }) {
     globalSummaryText = '',
     autoCompact = true,
     autoCompactWhileRunning = 'resume',
-    compactPrompt = '',
     addonsList = [],
     feedback = '',
     feedbackIsErr = false,
   } = {}) {
     const tr = i18n.t();
-    const promptLen = String(compactPrompt || '').length;
     const sections = [];
 
     // Remote Web ONLY: read-only Native Host Remote Bridge status & guidance (zero plugin-owned URL/token inputs)
@@ -597,37 +595,10 @@ export function createDeclarativeUiSchemas({ i18n, presets }) {
           ],
         },
         {
-          type: 'textarea',
-          id: 'set-compact-prompt',
-          label: tr.compactPromptTitle,
-          field: 'compactPrompt',
-          rows: 4,
-          placeholder: tr.compactPromptPlaceholder,
-        },
-        {
           type: 'text',
-          id: 'set-prompt-count',
-          text: `${promptLen.toLocaleString()} / 1,000`,
+          id: 'set-compact-silent-note',
+          text: tr.compactSilentNote,
           tone: 'muted',
-        },
-        {
-          type: 'row',
-          id: 'set-prompt-actions',
-          children: [
-            {
-              type: 'button',
-              id: 'set-prompt-save-btn',
-              label: tr.save,
-              variant: 'primary',
-              actionId: 'save-compact-prompt',
-            },
-            {
-              type: 'button',
-              id: 'set-prompt-reset-btn',
-              label: tr.reset,
-              actionId: 'reset-compact-prompt',
-            },
-          ],
         },
       ],
     });
@@ -712,7 +683,6 @@ export function createDeclarativeUiSchemas({ i18n, presets }) {
       isRemoteWeb: Boolean(isRemoteWeb),
       autoCompact: Boolean(autoCompact),
       autoCompactWhileRunning: autoCompactWhileRunning === 'defer' ? 'defer' : 'resume',
-      compactPrompt: String(compactPrompt || ''),
       hasFeedback: Boolean(feedback),
     };
 

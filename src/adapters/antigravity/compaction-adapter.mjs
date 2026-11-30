@@ -177,8 +177,11 @@ export function createAntigravityCompactionAdapter({
   }
 
   return {
-    async compactSession(sessionId, options = {}) {
-      const prompt = typeof options?.prompt === 'string' ? options.prompt.trim() : '';
+    async compactSession(sessionId) {
+      // Always send pure `/compact` slashCommand with zero trailing text item:
+      // Antigravity LS treats any trailing `{ text }` after `slashCommand: compact` as a
+      // post-compaction user turn, firing an uncached PLANNER_RESPONSE that outputs to chat
+      // and wastes input/output tokens right after CHECKPOINT (I-0042).
       const items = [
         {
           item: {
@@ -192,9 +195,6 @@ export function createAntigravityCompactionAdapter({
           },
         },
       ];
-      if (prompt) {
-        items.push({ text: ` ${prompt}` });
-      }
 
       // 1. Primary path: async SendUserCascadeMessage RPC with structured slashCommand ContextScopeItem (F1)
       try {
@@ -219,7 +219,7 @@ export function createAntigravityCompactionAdapter({
           };
         }
 
-        // 2. Fallback path: non-acceptance-only spawn
+        // 2. Fallback path: non-acceptance-only spawn (always pure `/compact`)
         const realExe = resolveSafeAgentApiExe(agentApiExePath);
         if (!realExe) {
           return {
@@ -229,8 +229,7 @@ export function createAntigravityCompactionAdapter({
           };
         }
 
-        const fallbackMsg = prompt ? `/compact ${prompt}` : '/compact';
-        const fallbackResult = await runFallbackSpawn(realExe, sessionId, fallbackMsg);
+        const fallbackResult = await runFallbackSpawn(realExe, sessionId, '/compact');
         if (fallbackResult.accepted) {
           return fallbackResult;
         }
@@ -245,11 +244,8 @@ export function createAntigravityCompactionAdapter({
 
     async sendCommand(sessionId, commandText) {
       const trimmed = String(commandText || '').trim();
-      if (trimmed === '/compact') {
+      if (trimmed === '/compact' || trimmed.startsWith('/compact ')) {
         return this.compactSession(sessionId);
-      }
-      if (trimmed.startsWith('/compact ')) {
-        return this.compactSession(sessionId, { prompt: trimmed.slice(9).trim() });
       }
       // v3.1.1: Prefer official `agentapi send-message` first (shell: false, UTF-16 safe via CreateProcessW
       // on Windows, automatically attaches active cascadeConfig); fall back to SendUserCascadeMessage RPC.

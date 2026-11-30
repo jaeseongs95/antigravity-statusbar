@@ -1,3 +1,57 @@
+# Release Notes — `v3.4.4` (2026-11-30)
+
+> **Document Policy / 문서 작성 기준**
+> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
+> - Maintain a formal, objective technical tone throughout both editions.
+
+---
+
+## [English] `v3.4.4` Release Notes
+
+### 1. Summary
+`antigravity-statusbar` `v3.4.4` fixes a critical post-compaction token-waste defect (`I-0042`) by enforcing pure silent `/compact` execution with zero trailing text (preventing Antigravity from firing an uncached `PLANNER_RESPONSE` chat reply turn right after `CHECKPOINT`), and removes every exclusion/inclusion filter from `sonar-project.properties` (`I-0041`) while expanding unit test coverage across `scripts/**` (`Quality Gate: PASSED`, **95.6% Coverage** with **0 files ignored**, **0.0% Duplicated Lines**, **0 Open Issues**, **A/A/A/A**).
+
+### 2. Key Changes
+- **Pure Silent `/compact` Enforcement (`I-0042`, Critical)**:
+  - **Root cause verified empirically across 416 compactions**: Pure `/compact` (`items: [{ item: { slashCommand: compact } }]`) stopped cleanly after `CHECKPOINT` in **113/113 (100%)** runs with **0** follow-up `PLANNER_RESPONSE` turns, whereas appending trailing `{ text }` (`/compact <prompt>`) triggered an immediate uncached `PLANNER_RESPONSE` turn in **285/303 (94.1%)** runs (`cache_read_tokens = 0`, `input_tokens ≈ 18K–28K`, `output_tokens` up to `4,932`) that emitted redundant summaries into chat.
+  - `src/adapters/antigravity/compaction-adapter.mjs`: `compactSession()` and `sendCommand('/compact ...')` now strictly send only the structured `slashCommand: compact` item (and strictly `'/compact'` in `agentapi` fallback) with zero trailing text.
+  - `src/core/app/statusbar-service.mjs`, `src/adapters/antigravity/sidecar-entry.mjs`, `src/adapters/storage/json-settings-store.mjs`: Never forward trailing prompt text to `/compact`, and safely normalize any legacy persisted `compactPrompt` field in existing `settings.json` files to `''` for backward compatibility.
+  - `src/adapters/antigravity/addon/` (`ui-schemas.mjs`, `bar-controller.mjs`, `bar-view.mjs`, `bootstrap.mjs`, `i18n.mjs`): Removed the `set-compact-prompt` editor from Settings, replaced it with a clear silent-compaction note (`set-compact-silent-note`), and pinned the compact button tooltip to `'/compact'`.
+- **Zero-Exclusion SonarQube Configuration & `scripts/**` Coverage (`I-0041`)**:
+  - `sonar-project.properties`: Removed `sonar.exclusions`, `sonar.coverage.exclusions`, and `sonar.test.inclusions` completely (zero ignore/exclusion/inclusion directives across the entire repository).
+  - `test/unit/coverage-scripts.test.mjs` (`COV-SCRIPTS-01`–`03`): Added cross-platform unit & CLI tests covering `scripts/build-renderer.mjs` (`97.50%` line), `scripts/install-plugin.mjs` (`97.85%` line), and `scripts/statusbar-addon.mjs` (`98.17%` line).
+
+### 3. Verification
+- `REQUIRE_ADDONS_SDK=1 npm test`: **127 / 127 PASS** (`0` fail, `0` skip) across `test/static`, `test/unit`, `test/integration`, `test/security`, and `test/ui`.
+- Local SonarQube scan (`https://sonar.jaeseong.dev/dashboard?id=antigravity-statusbar`): **QUALITY GATE PASSED** — `0 files ignored`, **95.6% Coverage** (Line **97.8%**, Branch **87.7%**, `scripts/**` fully included), **0.0% Duplication**, **0 Open Issues**, **A/A/A/A**.
+- `node scripts/build-renderer.mjs --check`: **PASS** (deterministic static renderer bundle, `149,571` bytes, SHA-256 `42b25e98798c9da2016b11ce0495fa022f8256e39a333cf341d66be397fe0491`).
+- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.4"`, `minHostVersion: "3.3.2"`).
+
+---
+
+## [한국어] `v3.4.4` 릴리즈 노트
+
+### 1. 요약
+`antigravity-statusbar` `v3.4.4`는 컴팩션(`/compact`) 시 후속 텍스트 첨부로 인해 에이전트가 채팅창에 요약 완료 문구를 출력하며 미캐시 입력·출력 토큰을 추가 소모하던 치명 결함(`I-0042`)을 순수 `/compact` 전용 전송으로 근본 해결하고, `sonar-project.properties`의 모든 제외/필터 지시어를 전면 제거(`I-0041`)하면서 `scripts/**` 포함 전체 커버리지를 **95.6%**까지 끌어올린 패치 릴리즈입니다(**Quality Gate PASSED**, **제외 파일 0건**, **코드 중복 0.0%**, **오픈 이슈 0건**, **A/A/A/A**).
+
+### 2. 주요 변경 사항
+- **순수 무응답 `/compact` 전송 강제 (`I-0042`, 치명)**:
+  - **로컬 트랜스크립트 416건 실측 검증**: 후속 텍스트 없는 순수 `/compact`는 **113/113건(100%)** 모두 `CHECKPOINT` 직후 추가 `PLANNER_RESPONSE` 턴 **0건**으로 종료된 반면, 후속 텍스트를 첨부한 `/compact <문구>`는 **285/303건(94.1%)**에서 `CHECKPOINT` 직후 미캐시 `PLANNER_RESPONSE` 턴(`cache_read_tokens = 0`, `input_tokens ≈ 18K~28K`, `output_tokens` 최대 `4,932`)이 즉시 실행되어 채팅창에 중복 요약문을 출력하며 토큰을 소모했습니다.
+  - `src/adapters/antigravity/compaction-adapter.mjs`: `compactSession()` 및 `sendCommand('/compact ...')`가 항상 순수 `slashCommand: compact` 단일 항목(폴백 `agentapi`도 순수 `'/compact'`)만 전송하도록 강제했습니다.
+  - `src/core/app/statusbar-service.mjs`, `src/adapters/antigravity/sidecar-entry.mjs`, `src/adapters/storage/json-settings-store.mjs`: `/compact` 호출 시 후속 텍스트를 절대 전달하지 않으며, 기존 `settings.json`에 남아 있는 레거시 `compactPrompt` 값은 하위 호환을 유지하면서 안전하게 빈 문자열(`''`)로 정규화합니다.
+  - `src/adapters/antigravity/addon/` (`ui-schemas.mjs`, `bar-controller.mjs`, `bar-view.mjs`, `bootstrap.mjs`, `i18n.mjs`): 설정 화면에서 컴팩션 요약 문구 입력 UI(`set-compact-prompt`)를 제거하고 순수 `/compact` 안내 문구(`set-compact-silent-note`)로 교체했으며, 버튼 툴팁을 `'/compact'`로 고정했습니다.
+- **SonarQube 제외/필터 지시어 전면 제거 및 `scripts/**` 테스트 커버리지 확충 (`I-0041`)**:
+  - `sonar-project.properties`: `sonar.exclusions`, `sonar.coverage.exclusions`, `sonar.test.inclusions` 3건을 모두 삭제하여 저장소 전체 ignore/제외 지시어 **0건**을 달성했습니다.
+  - `test/unit/coverage-scripts.test.mjs` (`COV-SCRIPTS-01`–`03`): `scripts/build-renderer.mjs` (`97.50%`), `scripts/install-plugin.mjs` (`97.85%`), `scripts/statusbar-addon.mjs` (`98.17%`)를 검증하는 크로스플랫폼 단위·CLI 테스트를 추가했습니다.
+
+### 3. 검증 결과
+- `REQUIRE_ADDONS_SDK=1 npm test`: **127 / 127 PASS** (`0` fail, `0` skip) — `test/static`, `test/unit`, `test/integration`, `test/security`, `test/ui` 전 스위트 통과.
+- 로컬 SonarQube 스캔 (`https://sonar.jaeseong.dev/dashboard?id=antigravity-statusbar`): **QUALITY GATE PASSED** — 제외 파일 **0건**, 전체 커버리지 **95.6%** (`scripts/**` 포함, Line **97.8%**, Branch **87.7%**), 코드 중복 **0.0%**, 오픈 이슈 **0건**, **A/A/A/A**.
+- `node scripts/build-renderer.mjs --check`: **PASS** (결정론적 정적 렌더러 번들 `149,571` bytes, SHA-256 `42b25e98798c9da2016b11ce0495fa022f8256e39a333cf341d66be397fe0491`).
+- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.4"`, `minHostVersion: "3.3.2"`).
+
+---
+
 # Release Notes — `v3.4.3` (2026-11-30)
 
 > **Document Policy / 문서 작성 기준**

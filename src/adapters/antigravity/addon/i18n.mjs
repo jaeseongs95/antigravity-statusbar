@@ -58,9 +58,7 @@ autoCompactLabel|Auto /compact on limit|한도 도달 시 자동 /compact
 autoCompactRunningModeLabel|When reaching limit while running|작업 중 한도 도달 시 동작
 autoCompactModeResume|Compact & auto-resume|즉시 압축 후 자동 재개
 autoCompactModeDefer|Wait until idle|턴 완료 후 압축
-compactPromptTitle|Compaction Prompt (/compact …)|컴팩션 요약 문구 (/compact …)
-compactPromptPlaceholder|e.g. Focus on modified files and remaining tasks (blank = default)|예: 수정 중인 파일과 남은 작업 위주로 요약해줘 (비우면 기본)
-compactPromptHint|Ctrl+Enter to save · blank = default /compact|Ctrl+Enter로 저장 · 비우면 기본 /compact
+compactSilentNote|Always sends pure /compact with no trailing text so the agent never wastes extra tokens replying in chat.|요약 후 에이전트가 채팅에 응답하며 토큰을 추가 소모하지 않도록 항상 순수 /compact만 전송합니다.
 save|Save|저장
 reset|Reset|초기화
 limitPlaceholder|Custom tokens (32,000 - 980,000)|직접 입력 (32,000 ~ 980,000)

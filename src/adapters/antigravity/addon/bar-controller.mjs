@@ -74,9 +74,6 @@ export function createBarController({
       feedbackIsErr: false,
     },
     settingsDraft: {
-      compactPrompt: '',
-      promptDirty: false,
-      syncedPromptVal: null,
       feedback: '',
       feedbackIsErr: false,
     },
@@ -336,14 +333,6 @@ export function createBarController({
     state.modalDraft.defaultDirty = false;
   }
 
-  function syncSettingsDraft(force = false) {
-    if (force || (!state.settingsDraft.promptDirty && state.settingsDraft.syncedPromptVal !== sharedState.compactPrompt)) {
-      state.settingsDraft.syncedPromptVal = sharedState.compactPrompt;
-      state.settingsDraft.compactPrompt = sharedState.compactPrompt;
-      state.settingsDraft.promptDirty = false;
-    }
-  }
-
   function buildRemoteBridgeSummary() {
     const tr = i18n.t();
     const bridgeState = readRemoteBridgeState();
@@ -485,7 +474,6 @@ export function createBarController({
       autoCompact: sharedState.autoCompactEnabled,
       autoCompactWhileRunning:
         sharedState.autoCompactWhileRunning === 'defer' ? 'defer' : 'resume',
-      compactPrompt: state.settingsDraft.compactPrompt,
       addonsList: getCombinedAddonsForSettings(),
       feedback: state.settingsDraft.feedback,
       feedbackIsErr: state.settingsDraft.feedbackIsErr,
@@ -723,7 +711,6 @@ export function createBarController({
 
   function registerUnifiedSettingsPage() {
     if (!hostPort || typeof hostPort.registerSettingsPage !== 'function') return null;
-    syncSettingsDraft(true);
     const initial = buildCurrentSettingsPageSpec();
     const reg = hostPort.registerSettingsPage({
       id: 'settings',
@@ -739,11 +726,9 @@ export function createBarController({
       getSchema() {
         state.settingsPageOpen = true;
         state.settingsSubView = 'main';
-        syncSettingsDraft(false);
         return buildCurrentSettingsPageSpec().tree;
       },
       getState() {
-        syncSettingsDraft(false);
         return buildCurrentSettingsPageSpec().state;
       },
       onChange(ev) {
@@ -756,11 +741,6 @@ export function createBarController({
           void handleToggleAutoCompact(Boolean(value));
         } else if (field === 'autoCompactWhileRunning') {
           void handleSetAutoCompactWhileRunning(value);
-        } else if (field === 'compactPrompt') {
-          state.settingsDraft.promptDirty = true;
-          state.settingsDraft.compactPrompt = String(value ?? '');
-          state.settingsDraft.feedback = '';
-          updateSettingsPageInPlace();
         }
       },
       onAction(ev) {
@@ -777,7 +757,6 @@ export function createBarController({
           state.settingsSubView = 'main';
           state.settingsDraft.feedback = '';
           state.settingsDraft.feedbackIsErr = false;
-          syncSettingsDraft(false);
           updateSettingsPageInPlace();
           return;
         }
@@ -785,12 +764,7 @@ export function createBarController({
           handleGlobalLimitAction(ev);
           return;
         }
-        if (actionId === 'save-compact-prompt') {
-          void saveCompactPromptValue(state.settingsDraft.compactPrompt);
-        } else if (actionId === 'reset-compact-prompt') {
-          state.settingsDraft.compactPrompt = '';
-          void saveCompactPromptValue('');
-        } else if (actionId === 'toggle-addon' && payload) {
+        if (actionId === 'toggle-addon' && payload) {
           void handleToggleAddon(payload.id, payload.enabled, Boolean(payload.runtime));
         } else if (actionId === 'remove-addon' && payload) {
           void handleRemoveAddon(payload.id, Boolean(payload.runtime));
@@ -816,7 +790,6 @@ export function createBarController({
     state.settingsSubView = 'main';
     state.settingsDraft.feedback = '';
     state.settingsDraft.feedbackIsErr = false;
-    syncSettingsDraft(true);
     if (state.settingsPageHandle && typeof state.settingsPageHandle.open === 'function') {
       state.settingsPageOpen = true;
       barView.setExpandedState({ open: true, activeTab: 'settings' });
@@ -921,10 +894,6 @@ export function createBarController({
   function render() {
     if (state.disposed) return;
     const snap = state.snapshot;
-    if (snap && typeof snap.compactPrompt === 'string' && !state.settingsDraft.promptDirty) {
-      sharedState.compactPrompt = snap.compactPrompt;
-    }
-    syncSettingsDraft(false);
     renderAddons();
 
     const configured = isApiConfigured();
@@ -938,7 +907,6 @@ export function createBarController({
       remoteBridgeConnected,
       compacting: state.compacting,
       hasSession: Boolean(getSessionId()),
-      compactPrompt: sharedState.compactPrompt,
       isSubagent: isSubagentView,
     });
     if (
@@ -1272,23 +1240,6 @@ export function createBarController({
     } catch (err) {
       sharedState.autoCompactWhileRunning = prev;
       render();
-      setSettingsFeedback(err?.message || 'Error', true);
-    }
-  }
-
-  async function saveCompactPromptValue(rawValue) {
-    const nextPrompt = String(rawValue || '').trim();
-    try {
-      const updated = await api.post('/api/settings/update', { compactPrompt: nextPrompt });
-      if (typeof onSettingsChanged === 'function') onSettingsChanged(updated);
-      sharedState.compactPrompt =
-        typeof updated?.compactPrompt === 'string' ? updated.compactPrompt : nextPrompt;
-      state.settingsDraft.promptDirty = false;
-      state.settingsDraft.syncedPromptVal = sharedState.compactPrompt;
-      state.settingsDraft.compactPrompt = sharedState.compactPrompt;
-      render();
-      setSettingsFeedback(i18n.t().applied, false);
-    } catch (err) {
       setSettingsFeedback(err?.message || 'Error', true);
     }
   }
