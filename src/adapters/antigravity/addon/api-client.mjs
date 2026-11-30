@@ -30,7 +30,7 @@ export function createSidecarApiClient({
       if (!Number.isInteger(port) || port < 1 || port > 65535) {
         throw new Error('ERR_INVALID_LOOPBACK_BASE_URL');
       }
-      return trimmed.replace(/\/+$/, '');
+      return trimmed.endsWith('/') ? trimmed.slice(0, -1) : trimmed;
     }
     throw new Error('ERR_INVALID_LOOPBACK_BASE_URL');
   }

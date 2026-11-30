@@ -17,7 +17,8 @@ export function createBarView({ doc, i18n }) {
   }
 
   function clearChildren(el) {
-    while (el && el.firstChild) {
+    if (!el) return;
+    while (el.firstChild) {
       el.removeChild(el.firstChild);
     }
   }

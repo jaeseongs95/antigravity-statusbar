@@ -45,6 +45,36 @@ export function createDeclarativeUiSchemas({ i18n, presets }) {
     return opts;
   }
 
+  function buildLimitInputControls({
+    selectId,
+    selectField,
+    inputId,
+    inputField,
+    submitActionId,
+    maxTokens,
+    includeHostDefault,
+    tr,
+  }) {
+    return [
+      {
+        type: 'select',
+        id: selectId,
+        label: tr.selectPreset,
+        field: selectField,
+        options: buildPresetOptions(maxTokens, includeHostDefault),
+      },
+      {
+        type: 'input',
+        id: inputId,
+        label: tr.limitPlaceholder,
+        field: inputField,
+        inputType: 'text',
+        placeholder: tr.limitPlaceholder,
+        submitActionId,
+      },
+    ];
+  }
+
   function buildLimitStatusText(snap) {
     if (!snap) return '';
     const tr = i18n.t();
@@ -149,22 +179,16 @@ export function createDeclarativeUiSchemas({ i18n, presets }) {
                 { value: 'default', label: tr.scopeDefault },
               ],
             },
-            {
-              type: 'select',
-              id: 'ctx-preset-select',
-              label: tr.selectPreset,
-              field: 'preset',
-              options: buildPresetOptions(maxTokens, true),
-            },
-            {
-              type: 'input',
-              id: 'ctx-custom-input',
-              label: tr.limitPlaceholder,
-              field: 'customLimit',
-              inputType: 'text',
-              placeholder: tr.limitPlaceholder,
+            ...buildLimitInputControls({
+              selectId: 'ctx-preset-select',
+              selectField: 'preset',
+              inputId: 'ctx-custom-input',
+              inputField: 'customLimit',
               submitActionId: 'apply-limit',
-            },
+              maxTokens,
+              includeHostDefault: true,
+              tr,
+            }),
             {
               type: 'row',
               id: 'ctx-limit-actions',
@@ -351,22 +375,16 @@ export function createDeclarativeUiSchemas({ i18n, presets }) {
           children: [
             { type: 'text', id: 'gm-default-hint', text: tr.globalDefaultCardHint, tone: 'muted' },
             { type: 'text', id: 'gm-default-status', text: defaultStatusText, tone: 'muted' },
-            {
-              type: 'select',
-              id: 'gm-default-preset',
-              label: tr.selectPreset,
-              field: 'defaultPreset',
-              options: buildPresetOptions(0, true),
-            },
-            {
-              type: 'input',
-              id: 'gm-default-input',
-              label: tr.limitPlaceholder,
-              field: 'defaultLimitInput',
-              inputType: 'text',
-              placeholder: tr.limitPlaceholder,
+            ...buildLimitInputControls({
+              selectId: 'gm-default-preset',
+              selectField: 'defaultPreset',
+              inputId: 'gm-default-input',
+              inputField: 'defaultLimitInput',
               submitActionId: 'save-default-limit',
-            },
+              maxTokens: 0,
+              includeHostDefault: true,
+              tr,
+            }),
             {
               type: 'row',
               id: 'gm-default-actions',
@@ -415,22 +433,16 @@ export function createDeclarativeUiSchemas({ i18n, presets }) {
               inputType: 'text',
               placeholder: tr.modelNamePlaceholder,
             },
-            {
-              type: 'select',
-              id: 'gm-model-preset',
-              label: tr.selectPreset,
-              field: 'modelPreset',
-              options: buildPresetOptions(0, false),
-            },
-            {
-              type: 'input',
-              id: 'gm-model-limit-input',
-              label: tr.limitPlaceholder,
-              field: 'modelLimitInput',
-              inputType: 'text',
-              placeholder: tr.limitPlaceholder,
+            ...buildLimitInputControls({
+              selectId: 'gm-model-preset',
+              selectField: 'modelPreset',
+              inputId: 'gm-model-limit-input',
+              inputField: 'modelLimitInput',
               submitActionId: 'save-model-limit',
-            },
+              maxTokens: 0,
+              includeHostDefault: false,
+              tr,
+            }),
             {
               type: 'row',
               id: 'gm-model-actions',

@@ -598,7 +598,7 @@ export function createBarController({
           state.popupDraft.dirty = true;
           state.popupDraft.customLimit = String(value ?? '');
           const raw = state.popupDraft.customLimit.replace(/[\s,]/g, '').trim();
-          const parsed = raw ? Number(raw) : NaN;
+          const parsed = raw ? Number(raw) : Number.NaN;
           state.popupDraft.preset = PRESETS.includes(parsed) ? String(parsed) : '';
           state.popupDraft.feedback = '';
           updateContextPopupInPlace();
@@ -606,7 +606,7 @@ export function createBarController({
       },
       onAction({ actionId }) {
         if (actionId === 'apply-limit') {
-          handleApplyLimit();
+          void handleApplyLimit();
         } else if (actionId === 'open-global-limits') {
           openGlobalLimits();
         } else if (actionId === 'open-settings') {
@@ -640,7 +640,7 @@ export function createBarController({
       state.modalDraft.defaultDirty = true;
       state.modalDraft.defaultLimitInput = String(value ?? '');
       const raw = state.modalDraft.defaultLimitInput.replace(/[\s,]/g, '').trim();
-      const parsed = raw ? Number(raw) : NaN;
+      const parsed = raw ? Number(raw) : Number.NaN;
       state.modalDraft.defaultPreset = PRESETS.includes(parsed) ? String(parsed) : '';
       state.modalDraft.feedback = '';
       updateGlobalModalInPlace();
@@ -661,7 +661,7 @@ export function createBarController({
     if (field === 'modelLimitInput') {
       state.modalDraft.modelLimitInput = String(value ?? '');
       const raw = state.modalDraft.modelLimitInput.replace(/[\s,]/g, '').trim();
-      const parsed = raw ? Number(raw) : NaN;
+      const parsed = raw ? Number(raw) : Number.NaN;
       state.modalDraft.modelPreset = PRESETS.includes(parsed) ? String(parsed) : '';
       state.modalDraft.feedback = '';
       updateGlobalModalInPlace();
@@ -670,13 +670,13 @@ export function createBarController({
 
   function handleGlobalLimitAction({ actionId, payload }) {
     if (actionId === 'clear-session-limit') {
-      handleClearCurrentSessionLimit();
+      void handleClearCurrentSessionLimit();
     } else if (actionId === 'save-default-limit') {
-      handleSaveGlobalDefault(state.modalDraft.defaultLimitInput);
+      void handleSaveGlobalDefault(state.modalDraft.defaultLimitInput);
     } else if (actionId === 'reset-default-limit') {
       state.modalDraft.defaultLimitInput = '';
       state.modalDraft.defaultPreset = '';
-      handleSaveGlobalDefault('');
+      void handleSaveGlobalDefault('');
     } else if (actionId === 'use-current-model') {
       const curModel = state.snapshot?.modelName || '';
       if (curModel) {
@@ -684,14 +684,14 @@ export function createBarController({
         updateGlobalModalInPlace();
       }
     } else if (actionId === 'save-model-limit') {
-      handleSaveModelLimit(state.modalDraft.modelNameInput, state.modalDraft.modelLimitInput);
+      void handleSaveModelLimit(state.modalDraft.modelNameInput, state.modalDraft.modelLimitInput);
     } else if (actionId === 'edit-model-limit' && payload) {
       state.modalDraft.modelNameInput = String(payload.model || '');
       state.modalDraft.modelLimitInput = String(payload.limit || '');
       state.modalDraft.modelPreset = PRESETS.includes(payload.limit) ? String(payload.limit) : '';
       updateGlobalModalInPlace();
     } else if (actionId === 'remove-model-limit' && payload) {
-      handleSaveModelLimit(payload.model, null);
+      void handleSaveModelLimit(payload.model, null);
     }
   }
 
@@ -753,9 +753,9 @@ export function createBarController({
         }
         const { field, value } = ev;
         if (field === 'autoCompact') {
-          handleToggleAutoCompact(Boolean(value));
+          void handleToggleAutoCompact(Boolean(value));
         } else if (field === 'autoCompactWhileRunning') {
-          handleSetAutoCompactWhileRunning(value);
+          void handleSetAutoCompactWhileRunning(value);
         } else if (field === 'compactPrompt') {
           state.settingsDraft.promptDirty = true;
           state.settingsDraft.compactPrompt = String(value ?? '');
@@ -786,14 +786,14 @@ export function createBarController({
           return;
         }
         if (actionId === 'save-compact-prompt') {
-          saveCompactPromptValue(state.settingsDraft.compactPrompt);
+          void saveCompactPromptValue(state.settingsDraft.compactPrompt);
         } else if (actionId === 'reset-compact-prompt') {
           state.settingsDraft.compactPrompt = '';
-          saveCompactPromptValue('');
+          void saveCompactPromptValue('');
         } else if (actionId === 'toggle-addon' && payload) {
-          handleToggleAddon(payload.id, payload.enabled, Boolean(payload.runtime));
+          void handleToggleAddon(payload.id, payload.enabled, Boolean(payload.runtime));
         } else if (actionId === 'remove-addon' && payload) {
-          handleRemoveAddon(payload.id, Boolean(payload.runtime));
+          void handleRemoveAddon(payload.id, Boolean(payload.runtime));
         }
       },
       onClose() {
@@ -1065,7 +1065,7 @@ export function createBarController({
           state.inFlightPromise = null;
           if (state.pendingRefresh && !state.disposed) {
             state.pendingRefresh = false;
-            refreshSnapshot();
+            void refreshSnapshot();
           }
         }
       }
@@ -1084,7 +1084,7 @@ export function createBarController({
       await api.post('/api/compact', { sessionId: sid });
       showNote(i18n.t().compactSent, 4000, 'success');
       if (typeof onBurstRequested === 'function') onBurstRequested();
-      refreshSnapshot();
+      void refreshSnapshot();
     } catch (err) {
       showNote(
         err?.code === 'COMPACTION_IN_PROGRESS' ? i18n.t().compactInProgress : i18n.t().compactFail,
@@ -1313,7 +1313,7 @@ export function createBarController({
     state.viewEl = nextView;
     const nextSid = getSessionId();
     if (prevView === nextView && nextSid === state.lastSessionId) return;
-    refreshSnapshot();
+    void refreshSnapshot();
   }
 
   function resetConnectionState() {
