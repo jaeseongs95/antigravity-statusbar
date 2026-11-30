@@ -1,3 +1,63 @@
+# Release Notes — `v3.5.0` (2026-11-30)
+
+> **Document Policy / 문서 작성 기준**
+> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
+> - Maintain a formal, objective technical tone throughout both editions.
+
+---
+
+## [English] `v3.5.0` Release Notes
+
+### 1. Summary
+`antigravity-statusbar` `v3.5.0` is a comprehensive full-stack performance optimization release covering Backend RPC & Transport (P0), Storage (P0), Frontend DOM/Observer/Polling/Memoization (P1), and deterministic static renderer bundle compaction (P2).
+
+### 2. Key Changes
+- **P0 — Backend RPC, Transport & Storage Optimization**:
+  - `src/adapters/antigravity/telemetry-mapper.mjs` & `sidecar-entry.mjs`: Replaced $O(N^2)$ per-session active-subagent scanning with a single-pass $O(N)$ `buildActiveSubagentParentSet()` (`1,000` sessions mapped in **`1.21 ms`**); added in-flight promise coalescing + `1,200ms` TTL cache for `GetAllCascadeTrajectories` and a `5,000ms` bounded 64-LRU IDLE telemetry cache keyed by `(status, stepCount, lastModifiedTime, hasActiveSubagents)` (immediately bypassed on `RUNNING`, `notFullyIdle`, metadata changes, or `includeTailSteps: true`).
+  - `src/adapters/antigravity/ls-transport.mjs`: Replaced $O(N^2)$ per-chunk `Buffer.concat` in `readFirstStreamFrame()` with $O(N)$ chunk-array accumulation; enabled HTTP `keepAlive: true` socket pooling for unary LS RPCs with clean `lsTransport.dispose()` teardown in `startSidecar()`.
+  - `src/adapters/storage/json-settings-store.mjs`: Added `fs.stat` (`mtimeMs`/`ctimeMs`/`size`/`ino`) read caching with full clone isolation and automatic invalidation on external atomic replacements (`0.034 ms` cached read).
+- **P1 — Frontend DOM, MutationObserver, Polling & Memoization**:
+  - `src/adapters/antigravity/addon/bootstrap.mjs`: Throttled redundant `/api/sessions` polls to `15s` fallback cadence whenever DOM `data-cascade-id` is already present (eliminating `58–270 KB/s` redundant HTTP transfers on Desktop); avoided synchronous `mountToActiveBox()` layout reflows and permanent 400ms burst locks on non-structural chat text mutations; paused scheduled UI snapshot polls while `document.hidden === true` (resuming immediately on `visibilitychange`).
+  - `src/adapters/antigravity/addon/addon-bridge.mjs`, `bar-view.mjs`, `bar-controller.mjs`: Added O(1) integer `addons.getVersion()` revisioning (removing per-render `JSON.stringify` allocations), snapshot & quota render-key memoization in `bar-view.mjs` (zero DOM writes on unchanged polls), and open-overlay patch memoization in `bar-controller.mjs`.
+- **P2 — Deterministic Static Renderer Bundle Compaction**:
+  - `src/adapters/antigravity/addon/bundle-builder.mjs`: Added lexer-aware deterministic `compactJsSource()` (preserving strings, trailing backslashes, indented multiline template literals, and regex literals verbatim) + CSS compaction, shrinking `runtime/statusbar-renderer.js` from `149,841 B` to **`130,032 B`** (**`-19,809 B` / `-13.2%`**).
+- **Regression & Performance Tests**:
+  - Added `test/unit/performance-optimizations.test.mjs` (`TC-PERF-01`–`06`).
+
+### 3. Verification
+- `REQUIRE_ADDONS_SDK=1 npm test`: **136 / 136 PASS** (`0` fail, `0` skip) across all 20 test files.
+- Local SonarQube scan (`https://sonar.jaeseong.dev/dashboard?id=antigravity-statusbar`): **QUALITY GATE PASSED** (`0` files ignored, `0.0%` duplication, `0` open issues, **A/A/A/A**).
+- `node scripts/build-renderer.mjs --check`: **PASS** (`130,032` bytes, SHA-256 `e2912c677172c530a517816d718a5aef185e8894890ab39ae0bb858ab034f8c9`).
+- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.5.0"`, `minHostVersion: "3.3.2"`).
+
+---
+
+## [한국어] `v3.5.0` 릴리즈 노트
+
+### 1. 요약
+`antigravity-statusbar` `v3.5.0`은 백엔드 LS RPC·트랜스포트·스토리지(P0), 프론트엔드 DOM·`MutationObserver`·폴링·메모이제이션(P1), 정적 렌더러 번들 경량화(P2) 전 구간을 전면 최적화한 릴리즈입니다.
+
+### 2. 주요 변경 사항
+- **P0 — 백엔드 RPC·트랜스포트·스토리지 최적화**:
+  - `src/adapters/antigravity/telemetry-mapper.mjs`, `sidecar-entry.mjs`: 세션당 $O(N^2)$ 서브에이전트 탐색을 단일 패스 $O(N)$ `buildActiveSubagentParentSet()`으로 교체(1,000세션 평균 **`1.21 ms`**)하고, `GetAllCascadeTrajectories` in-flight 병합 및 `1,200ms` TTL 캐시와 `(status, stepCount, lastModifiedTime, hasActiveSubagents)` 키 기반 64-LRU `5,000ms` IDLE 텔레메트리 캐시를 적용했습니다(`RUNNING`·`notFullyIdle`·변경·`includeTailSteps: true` 시 즉시 우회).
+  - `src/adapters/antigravity/ls-transport.mjs`: `readFirstStreamFrame()`의 청크당 $O(N^2)$ `Buffer.concat`을 $O(N)$ 청크 배열 누적으로 개선하고, Unary LS RPC에 HTTP `keepAlive: true` 소켓 풀링 및 종료 시 `lsTransport.dispose()` 정리를 도입했습니다.
+  - `src/adapters/storage/json-settings-store.mjs`: `fs.stat`(`mtimeMs`/`ctimeMs`/`size`/`ino`) 기반 설정 읽기 캐시와 복제 격리(외부 프로세스 원자적 교체 즉시 무효화)를 추가했습니다(캐시 히트 평균 **`0.034 ms`**).
+- **P1 — 프론트엔드 DOM·`MutationObserver`·폴링·메모이제이션**:
+  - `src/adapters/antigravity/addon/bootstrap.mjs`: DOM에 명시적 `data-cascade-id`가 있을 때 `/api/sessions` 호출을 초기 1회 + `15s` 폴백 주기로 절감(데스크톱 초당 58~270 KB 중복 전송 제거)하고, 비구조적 채팅 텍스트 변경 시 동기 `mountToActiveBox()` 리플로우 및 400ms 버스트 고정을 방지했으며, `document.hidden === true` 시 UI 스냅샷 폴링을 일시 중지(가시 복귀 시 즉시 재개)하도록 개선했습니다.
+  - `src/adapters/antigravity/addon/addon-bridge.mjs`, `bar-view.mjs`, `bar-controller.mjs`: 애드온 레지스트리 O(1) 정수 리비전(`getVersion()`), `bar-view.mjs` 스냅샷·할당량 렌더 키 메모이제이션(무변화 폴링 시 DOM 쓰기 0회), 열린 오버레이(Popup/Modal/Settings) 패치 메모이제이션을 적용했습니다.
+- **P2 — 결정론적 정적 렌더러 번들 경량화**:
+  - `src/adapters/antigravity/addon/bundle-builder.mjs`: 문자열·이스케이프 백슬래시·멀티라인 템플릿 리터럴·정규식을 손상 없이 보존하는 어휘 분석 기반 `compactJsSource()` 및 CSS 컴팩션을 적용해 `runtime/statusbar-renderer.js` 크기를 `149,841 B`에서 **`130,032 B`**(**`-19,809 B` / `-13.2%`**)로 절감했습니다.
+- **성능·회귀 테스트 추가**:
+  - `test/unit/performance-optimizations.test.mjs` (`TC-PERF-01`~`06`) 신규 추가.
+
+### 3. 검증 결과
+- `REQUIRE_ADDONS_SDK=1 npm test`: **136 / 136 PASS** (`0` fail, `0` skip, 20개 전체 테스트 파일).
+- 로컬 SonarQube 스캔 (`https://sonar.jaeseong.dev/dashboard?id=antigravity-statusbar`): **QUALITY GATE PASSED** (제외 파일 **0건**, 중복 **0.0%**, 오픈 이슈 **0건**, **A/A/A/A**).
+- `node scripts/build-renderer.mjs --check`: **PASS** (`130,032` bytes, SHA-256 `e2912c677172c530a517816d718a5aef185e8894890ab39ae0bb858ab034f8c9`).
+- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.5.0"`, `minHostVersion: "3.3.2"`).
+
+---
+
 # Release Notes — `v3.4.7` (2026-11-30)
 
 > **Document Policy / 문서 작성 기준**

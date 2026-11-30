@@ -35,6 +35,8 @@ export function startAddonStatusbar({
   const QUOTA_POLL_MS = pollConfig.quotaPollMs || 15000;
   const QUOTA_EXPIRED_RETRY_MS = pollConfig.quotaExpiredRetryMs || 5000;
   const QUOTA_FOCUS_THROTTLE_MS = pollConfig.quotaFocusThrottleMs || 3000;
+  const SESSIONS_FALLBACK_POLL_MS = pollConfig.sessionsFallbackPollMs || 15000;
+  const HIDDEN_POLL_MS = pollConfig.hiddenPollMs || Math.max(NORMAL_POLL_MS * 5, 5000);
   const MAX_BURST_MS = pollConfig.maxBurstMs || 20000;
   const DOM_DEBOUNCE_MS = pollConfig.domDebounceMs || 150;
 
@@ -46,6 +48,7 @@ export function startAddonStatusbar({
   let quotaInFlight = false;
   let lastQuotaRefreshAt = 0;
   let lastExpiredQuotaRetryAt = 0;
+  let lastSessionsPollAt = 0;
   let observer = null;
   let unsubscribeSettings = null;
   let unsubscribeTheme = null;
@@ -213,9 +216,16 @@ export function startAddonStatusbar({
   function scheduleSnapshotPoll() {
     if (snapshotPollTimer) clearTimeout(snapshotPollTimer);
     if (disposed) return;
-    const delay = Date.now() < burstUntil ? BURST_POLL_MS : NORMAL_POLL_MS;
+    const isHidden = Boolean(doc && doc.hidden === true);
+    const delay = isHidden
+      ? HIDDEN_POLL_MS
+      : Date.now() < burstUntil
+        ? BURST_POLL_MS
+        : NORMAL_POLL_MS;
     snapshotPollTimer = setTimeout(async () => {
-      await pollSessionsAndSnapshots();
+      if (!disposed && !(doc && doc.hidden === true)) {
+        await pollSessionsAndSnapshots();
+      }
       scheduleSnapshotPoll();
     }, delay);
   }
@@ -507,14 +517,28 @@ export function startAddonStatusbar({
     return true;
   }
 
-  function triggerImmediateActivityRefresh() {
+  function isCurrentMountHealthy() {
+    return Boolean(
+      activeBoxEl &&
+        currentSlotEl &&
+        isNodeInDocument(activeBoxEl) &&
+        isNodeInDocument(currentSlotEl) &&
+        controller.rootEl.parentNode === currentSlotEl,
+    );
+  }
+
+  function triggerImmediateActivityRefresh({ structural = false } = {}) {
     if (disposed) return;
-    burstUntil = Math.max(burstUntil, Date.now() + 8000);
+    if (structural) {
+      burstUntil = Math.max(burstUntil, Date.now() + 8000);
+    }
     if (domActivityTimer) return;
     domActivityTimer = setTimeout(() => {
       domActivityTimer = null;
       if (disposed) return;
-      mountToActiveBox();
+      if (structural || !isCurrentMountHealthy()) {
+        mountToActiveBox();
+      }
       if (canPollSidecar()) {
         controller.refreshSnapshot();
       }
@@ -566,26 +590,36 @@ export function startAddonStatusbar({
       void refreshQuotaNow({ forceRefresh: true });
     }
     const snapshotPromise = controller.refreshSnapshot();
-    const sessionsPromise = api
-      .post('/api/sessions', {}, hostPort.lifecycleSignal || undefined)
-      .then((sessRes) => {
-        if (Array.isArray(sessRes?.sessions) && sessRes.sessions.length > 0) {
-          const preferredSession =
-            sessRes.sessions.find((s) => s && s.sessionId && !s.isSubagent) ||
-            sessRes.sessions[0];
-          const topSid = preferredSession?.sessionId || '';
-          if (topSid && topSid !== sharedState.fallbackSessionId) {
-            sharedState.fallbackSessionId = topSid;
-            if (
-              typeof controller.hasExplicitSessionId !== 'function' ||
-              !controller.hasExplicitSessionId()
-            ) {
-              controller.refreshSnapshot();
+    const hasExplicitSid =
+      typeof controller.hasExplicitSessionId === 'function' &&
+      controller.hasExplicitSessionId();
+    const shouldPollSessions =
+      !hasExplicitSid ||
+      !sharedState.fallbackSessionId ||
+      now - lastSessionsPollAt >= SESSIONS_FALLBACK_POLL_MS;
+    const sessionsPromise = shouldPollSessions
+      ? ((lastSessionsPollAt = now),
+        api
+          .post('/api/sessions', {}, hostPort.lifecycleSignal || undefined)
+          .then((sessRes) => {
+            if (Array.isArray(sessRes?.sessions) && sessRes.sessions.length > 0) {
+              const preferredSession =
+                sessRes.sessions.find((s) => s && s.sessionId && !s.isSubagent) ||
+                sessRes.sessions[0];
+              const topSid = preferredSession?.sessionId || '';
+              if (topSid && topSid !== sharedState.fallbackSessionId) {
+                sharedState.fallbackSessionId = topSid;
+                if (
+                  typeof controller.hasExplicitSessionId !== 'function' ||
+                  !controller.hasExplicitSessionId()
+                ) {
+                  controller.refreshSnapshot();
+                }
+              }
             }
-          }
-        }
-      })
-      .catch(() => {});
+          })
+          .catch(() => {}))
+      : Promise.resolve();
     await Promise.all([snapshotPromise, sessionsPromise]);
   }
 
@@ -662,6 +696,7 @@ export function startAddonStatusbar({
   const onQuotaFocusOrVisible = () => {
     if (disposed || !canPollSidecar()) return;
     if (doc && doc.hidden === true) return;
+    scheduleSnapshotPoll();
     const now = Date.now();
     if (now - lastQuotaRefreshAt < QUOTA_FOCUS_THROTTLE_MS) return;
     void refreshQuotaNow({ forceRefresh: true });
@@ -693,6 +728,30 @@ export function startAddonStatusbar({
   if (barView.quota5hEl) bindManaged(barView.quota5hEl, 'click', onQuotaClick);
   if (barView.quotaEl) bindManaged(barView.quotaEl, 'click', onQuotaClick);
 
+  function isStructuralNode(node) {
+    if (!node || node.nodeType !== 1) return false;
+    if (readCascadeId(node) || isConversationViewEl(node)) return true;
+    if (typeof node.getAttribute === 'function' && node.getAttribute('data-testid') === 'agent-input-box') {
+      return true;
+    }
+    if (typeof node.querySelector === 'function') {
+      return Boolean(node.querySelector('[data-testid="agent-input-box"], [data-cascade-id]'));
+    }
+    return false;
+  }
+
+  function hasStructuralNodes(mutation) {
+    if (mutation.type !== 'childList') return false;
+    const lists = [mutation.addedNodes, mutation.removedNodes];
+    for (const list of lists) {
+      if (!list) continue;
+      for (let i = 0; i < list.length; i += 1) {
+        if (isStructuralNode(list[i])) return true;
+      }
+    }
+    return false;
+  }
+
   const MutationObserverCtor =
     win && typeof win.MutationObserver === 'function'
       ? win.MutationObserver
@@ -704,19 +763,26 @@ export function startAddonStatusbar({
       if (disposed) return;
       let sawCascadeAttr = false;
       let sawExternalChange = false;
+      let sawStructuralChange = false;
       for (const m of mutations) {
         if (isOwnMutation(m)) continue;
         sawExternalChange = true;
         if (m.type === 'attributes' && m.attributeName === 'data-cascade-id') {
           sawCascadeAttr = true;
+        } else if (!sawStructuralChange && hasStructuralNodes(m)) {
+          sawStructuralChange = true;
         }
       }
       if (sawCascadeAttr) {
+        burstUntil = Math.max(burstUntil, Date.now() + 8000);
         mountToActiveBox();
         if (canPollSidecar()) controller.refreshSnapshot();
       } else if (sawExternalChange) {
-        mountToActiveBox();
-        triggerImmediateActivityRefresh();
+        const needsRemount = sawStructuralChange || !isCurrentMountHealthy();
+        if (needsRemount) {
+          mountToActiveBox();
+        }
+        triggerImmediateActivityRefresh({ structural: needsRemount });
       }
     });
     observer.observe(doc.body, {

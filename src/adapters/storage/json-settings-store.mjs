@@ -179,6 +179,32 @@ export function createJsonSettingsStore({
 
   let inProcessChain = Promise.resolve();
   let lastMonotonicTs = 0;
+  let readCache = null; // { mtimeMs, ctimeMs, size, ino, state }
+
+  function clonePublicSettings(state) {
+    return {
+      locale: state.locale,
+      defaultCustomLimit: state.defaultCustomLimit,
+      autoCompact: state.autoCompact,
+      autoCompactWhileRunning: state.autoCompactWhileRunning,
+      compactPrompt: state.compactPrompt,
+      customButtons: state.customButtons.map((b) => ({ ...b })),
+      disabledRuntimeAddonIds: [...state.disabledRuntimeAddonIds],
+      modelLimits: new Map(state.modelLimits),
+      sessions: new Map(state.sessions),
+    };
+  }
+
+  function statMatchesCache(st, cached) {
+    return Boolean(
+      cached &&
+        st &&
+        st.mtimeMs === cached.mtimeMs &&
+        st.ctimeMs === cached.ctimeMs &&
+        st.size === cached.size &&
+        st.ino === cached.ino,
+    );
+  }
 
   function nextTimestamp(minPrev = 0) {
     const now = Math.floor(clock());
@@ -285,18 +311,32 @@ export function createJsonSettingsStore({
     lockPath,
 
     async read() {
+      let st;
+      try {
+        st = await fs.stat(settingsPath);
+      } catch (err) {
+        if (err?.code === 'ENOENT') {
+          readCache = null;
+          return clonePublicSettings(createDefaultState());
+        }
+        throw new DomainError(
+          ERROR_CODES.STORAGE_IO_ERROR,
+          500,
+          `Failed to read settings: ${err?.message || String(err)}`,
+        );
+      }
+      if (statMatchesCache(st, readCache)) {
+        return clonePublicSettings(readCache.state);
+      }
       const state = await readStateUnlocked({ backupCorrupt: false });
-      return {
-        locale: state.locale,
-        defaultCustomLimit: state.defaultCustomLimit,
-        autoCompact: state.autoCompact,
-        autoCompactWhileRunning: state.autoCompactWhileRunning,
-        compactPrompt: state.compactPrompt,
-        customButtons: state.customButtons.map((b) => ({ ...b })),
-        disabledRuntimeAddonIds: [...state.disabledRuntimeAddonIds],
-        modelLimits: new Map(state.modelLimits),
-        sessions: new Map(state.sessions),
+      readCache = {
+        mtimeMs: st.mtimeMs,
+        ctimeMs: st.ctimeMs,
+        size: st.size,
+        ino: st.ino,
+        state,
       };
+      return clonePublicSettings(state);
     },
 
     async update(patch) {
@@ -423,18 +463,20 @@ export function createJsonSettingsStore({
         }
 
         await writeStateUnlocked(current);
+        try {
+          const st = await fs.stat(settingsPath);
+          readCache = {
+            mtimeMs: st.mtimeMs,
+            ctimeMs: st.ctimeMs,
+            size: st.size,
+            ino: st.ino,
+            state: current,
+          };
+        } catch {
+          readCache = null;
+        }
 
-        return {
-          locale: current.locale,
-          defaultCustomLimit: current.defaultCustomLimit,
-          autoCompact: current.autoCompact,
-          autoCompactWhileRunning: current.autoCompactWhileRunning,
-          compactPrompt: current.compactPrompt,
-          customButtons: current.customButtons.map((b) => ({ ...b })),
-          disabledRuntimeAddonIds: [...current.disabledRuntimeAddonIds],
-          modelLimits: new Map(current.modelLimits),
-          sessions: new Map(current.sessions),
-        };
+        return clonePublicSettings(current);
       });
     },
   };

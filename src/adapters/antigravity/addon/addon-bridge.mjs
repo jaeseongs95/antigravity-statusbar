@@ -12,8 +12,14 @@ export function createAddonRegistry({ api, onChange }) {
   const delegatedItems = new Map(); // `${pluginId}:${id}` -> item
   let customButtons = [];
   let disabledRuntimeAddonIds = new Set();
+  let version = 0;
+
+  function bumpVersion() {
+    version += 1;
+  }
 
   function notify() {
+    bumpVersion();
     if (typeof onChange === 'function') {
       onChange();
     }
@@ -148,11 +154,17 @@ export function createAddonRegistry({ api, onChange }) {
 
   function applyPersistedSettings(settings) {
     if (!settings || typeof settings !== 'object') return;
+    let changed = false;
     if (Array.isArray(settings.customButtons)) {
       customButtons = settings.customButtons;
+      changed = true;
     }
     if (Array.isArray(settings.disabledRuntimeAddonIds)) {
       disabledRuntimeAddonIds = new Set(settings.disabledRuntimeAddonIds);
+      changed = true;
+    }
+    if (changed) {
+      bumpVersion();
     }
   }
 
@@ -195,6 +207,11 @@ export function createAddonRegistry({ api, onChange }) {
     delegatedItems.clear();
     customButtons = [];
     disabledRuntimeAddonIds.clear();
+    bumpVersion();
+  }
+
+  function getVersion() {
+    return version;
   }
 
   const statusbarService = Object.freeze({
@@ -224,6 +241,7 @@ export function createAddonRegistry({ api, onChange }) {
     isRuntimeDisabled,
     statusbarService,
     clear,
+    getVersion,
     publicApi,
   });
 }

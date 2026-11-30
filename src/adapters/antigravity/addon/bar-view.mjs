@@ -129,6 +129,45 @@ export function createBarView({ doc, i18n }) {
   barEl.appendChild(leftEl);
   barEl.appendChild(rightEl);
 
+  let lastSnapshotRenderKey = '';
+  let lastQuotaRenderKey = '';
+
+  function buildSnapshotRenderKey(params) {
+    const snap = params.snap;
+    const loc = typeof i18n.getLocale === 'function' ? i18n.getLocale() : '';
+    if (!snap) {
+      return `null|${loc}|${params.connected ? 1 : 0}|${params.configured ? 1 : 0}|${params.isRemoteWeb ? 1 : 0}|${params.remoteBridgeConnected ? 1 : 0}|${params.compacting ? 1 : 0}|${params.hasSession ? 1 : 0}|${params.isSubagent ? 1 : 0}`;
+    }
+    const cachePct =
+      typeof snap.cacheHitPercent === 'number'
+        ? snap.cacheHitPercent
+        : snap.cache && typeof snap.cache.hitRatePercent === 'number'
+          ? snap.cache.hitRatePercent
+          : '';
+    return [
+      loc,
+      params.connected ? 1 : 0,
+      params.configured ? 1 : 0,
+      params.isRemoteWeb ? 1 : 0,
+      params.remoteBridgeConnected ? 1 : 0,
+      params.compacting ? 1 : 0,
+      params.hasSession ? 1 : 0,
+      params.isSubagent || snap.isSubagent ? 1 : 0,
+      snap.modelName || '',
+      snap.usedTokens ?? '',
+      snap.effectiveLimit ?? '',
+      snap.usagePercent ?? '',
+      snap.exceededSoftLimit || snap.softLimitExceeded ? 1 : 0,
+      snap.autoResumeTriggered ? 1 : 0,
+      snap.autoResumePending ? 1 : 0,
+      snap.autoCompactTriggered ? 1 : 0,
+      snap.autoCompactDeferred ? 1 : 0,
+      snap.compaction?.inProgress ? 1 : 0,
+      snap.compaction?.trigger || '',
+      cachePct,
+    ].join('|');
+  }
+
   function renderSnapshot({
     snap,
     connected,
@@ -139,6 +178,19 @@ export function createBarView({ doc, i18n }) {
     hasSession,
     isSubagent = false,
   }) {
+    const nextKey = buildSnapshotRenderKey({
+      snap,
+      connected,
+      configured,
+      isRemoteWeb,
+      remoteBridgeConnected,
+      compacting,
+      hasSession,
+      isSubagent,
+    });
+    if (nextKey === lastSnapshotRenderKey) return;
+    lastSnapshotRenderKey = nextKey;
+
     const tr = i18n.t();
     const isBackendCompacting = Boolean(snap?.compaction?.inProgress);
     const hasCompactionBadge = Boolean(
@@ -275,7 +327,27 @@ export function createBarView({ doc, i18n }) {
     return groups;
   }
 
+  function buildQuotaRenderKey(quotaState, modelName) {
+    const loc = typeof i18n.getLocale === 'function' ? i18n.getLocale() : '';
+    if (!quotaState || !quotaState.available || !Array.isArray(quotaState.groups) || quotaState.groups.length === 0) {
+      return `empty|${loc}|${modelName || ''}`;
+    }
+    const parts = [loc, modelName || '', quotaState.stale ? '1' : '0'];
+    for (const g of quotaState.groups) {
+      parts.push(g?.label || '');
+      const buckets = Array.isArray(g?.buckets) ? g.buckets : [];
+      for (const b of buckets) {
+        parts.push(`${b?.window || ''}:${b?.remainingPercent ?? ''}:${b?.resetTime || ''}`);
+      }
+    }
+    return parts.join('|');
+  }
+
   function renderQuota(quotaState, modelName = '') {
+    const nextKey = buildQuotaRenderKey(quotaState, modelName);
+    if (nextKey === lastQuotaRenderKey) return;
+    lastQuotaRenderKey = nextKey;
+
     const tr = i18n.t();
     if (quotaState && quotaState.available && Array.isArray(quotaState.groups) && quotaState.groups.length > 0) {
       const allBuckets = [];
@@ -467,6 +539,7 @@ export function createBarView({ doc, i18n }) {
   }
 
   function setReconnecting() {
+    lastSnapshotRenderKey = '';
     setText(ctxTextEl, i18n.t().reconnecting);
   }
 

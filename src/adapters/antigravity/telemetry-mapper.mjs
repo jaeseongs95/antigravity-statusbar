@@ -187,6 +187,32 @@ function isChildTrajectoryActive(info) {
 }
 
 /**
+ * Builds an O(N) lookup set of parent/root conversation IDs that currently have at least one
+ * active child/descendant subagent trajectory.
+ *
+ * @param {Record<string, any> | null | undefined} summariesObj
+ * @returns {Set<string>}
+ */
+export function buildActiveSubagentParentSet(summariesObj) {
+  const activeParents = new Set();
+  if (!summariesObj || typeof summariesObj !== 'object') {
+    return activeParents;
+  }
+  for (const [childId, info] of Object.entries(summariesObj)) {
+    if (!childId || !isChildTrajectoryActive(info)) continue;
+    const parentId = extractParentSessionId(info, childId);
+    if (parentId && parentId !== childId) {
+      activeParents.add(parentId);
+    }
+    const rootId = extractRootSessionId(info);
+    if (rootId && rootId !== childId) {
+      activeParents.add(rootId);
+    }
+  }
+  return activeParents;
+}
+
+/**
  * Returns true when any child/descendant subagent trajectory belonging to `sessionId`
  * is actively running or waiting on in-flight background work (`notFullyIdle`).
  *
@@ -198,19 +224,11 @@ export function hasActiveSubagentsForSession(summariesObj, sessionId) {
   if (!summariesObj || typeof summariesObj !== 'object' || typeof sessionId !== 'string' || !sessionId) {
     return false;
   }
-  for (const [childId, info] of Object.entries(summariesObj)) {
-    if (!childId || childId === sessionId || !isChildTrajectoryActive(info)) continue;
-    const parentId = extractParentSessionId(info, childId);
-    const rootId = extractRootSessionId(info);
-    if (parentId === sessionId || rootId === sessionId) {
-      return true;
-    }
-  }
-  return false;
+  return buildActiveSubagentParentSet(summariesObj).has(sessionId);
 }
 
 /**
- * Maps GetAllCascadeTrajectories response to sorted SessionSummary[].
+ * Maps GetAllCascadeTrajectories response to sorted SessionSummary[] in O(N log N).
  *
  * @param {unknown} resp
  */
@@ -219,6 +237,7 @@ export function mapTrajectorySummaries(resp) {
     resp && typeof resp === 'object' && resp.trajectorySummaries && typeof resp.trajectorySummaries === 'object'
       ? resp.trajectorySummaries
       : {};
+  const activeParents = buildActiveSubagentParentSet(summariesObj);
 
   const items = [];
   for (const [sessionId, info] of Object.entries(summariesObj)) {
@@ -226,14 +245,13 @@ export function mapTrajectorySummaries(resp) {
     const lastModifiedTime = normalizeResetTime(info.lastModifiedTime) || '';
     const lastModifiedMs = lastModifiedTime ? Date.parse(lastModifiedTime) : 0;
     const isSubagent = isSubagentSummary(info, sessionId);
-    const hasActiveSubagents = hasActiveSubagentsForSession(summariesObj, sessionId);
     items.push({
       sessionId,
       title: typeof info.summary === 'string' ? info.summary : '',
       stepCount: toNonNegativeIntOrNull(info.stepCount),
       status: typeof info.status === 'string' ? info.status : 'unknown',
       isSubagent,
-      hasActiveSubagents,
+      hasActiveSubagents: activeParents.has(sessionId),
       lastModifiedTime,
       lastModifiedMs: Number.isFinite(lastModifiedMs) ? lastModifiedMs : 0,
     });
@@ -791,29 +809,166 @@ export function mapQuotaSummary(rawResult) {
   };
 }
 
+function pruneBoundedMap(map, maxSize) {
+  while (map.size > maxSize) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+function buildIdleSignature(trajectorySummary, hasActiveSubagents) {
+  if (!trajectorySummary || typeof trajectorySummary !== 'object') return null;
+  if (isChildTrajectoryActive(trajectorySummary)) return null;
+  const lastMod = normalizeResetTime(trajectorySummary.lastModifiedTime) || '';
+  if (!lastMod) return null;
+  const stepCount = toNonNegativeIntOrNull(trajectorySummary.stepCount);
+  const status = typeof trajectorySummary.status === 'string' ? trajectorySummary.status.trim() : '';
+  return `${status}|${stepCount ?? ''}|${lastMod}|${hasActiveSubagents ? '1' : '0'}`;
+}
+
 /**
  * Creates the Antigravity TelemetryPort implementation backed by lsTransport.
  *
  * @param {ReturnType<import('./ls-transport.mjs').createLsTransport>} lsTransport
+ * @param {{
+ *   clock?: () => number,
+ *   trajectoriesCacheTtlMs?: number,
+ *   idleTelemetryCacheTtlMs?: number,
+ * }} [adapterOpts]
  */
-export function createAntigravityTelemetryAdapter(lsTransport) {
+export function createAntigravityTelemetryAdapter(
+  lsTransport,
+  {
+    clock = () => Date.now(),
+    trajectoriesCacheTtlMs = 0,
+    idleTelemetryCacheTtlMs = 0,
+  } = {},
+) {
   const OVERSIZED_STREAM_SKIP_MS = 30_000;
   const MAX_TRACKED_SESSIONS = 64;
   const oversizedStreamUntil = new Map();
   /** @type {Map<string, { lastCompletedStep: number, summaryChars: number }>} */
   const knownCheckpoints = new Map();
+  /** @type {Map<string, { signature: string, cachedAt: number, telemetry: any }>} */
+  const idleTelemetryCache = new Map();
+
+  let trajectoriesCache = null; // { resp, activeParents, expiresAt }
+  let trajectoriesInFlight = null;
+
+  async function fetchTrajectories({ forceFresh = false } = {}) {
+    const now = clock();
+    if (
+      !forceFresh &&
+      trajectoriesCacheTtlMs > 0 &&
+      trajectoriesCache &&
+      now < trajectoriesCache.expiresAt
+    ) {
+      return trajectoriesCache;
+    }
+    if (!forceFresh && trajectoriesInFlight) {
+      return trajectoriesInFlight;
+    }
+    const reqPromise = lsTransport
+      .callUnaryRpc('GetAllCascadeTrajectories', {})
+      .then((resp) => {
+        const summariesObj =
+          resp && typeof resp === 'object' && resp.trajectorySummaries && typeof resp.trajectorySummaries === 'object'
+            ? resp.trajectorySummaries
+            : {};
+        const entry = {
+          resp,
+          activeParents: buildActiveSubagentParentSet(summariesObj),
+          expiresAt: clock() + trajectoriesCacheTtlMs,
+        };
+        if (trajectoriesCacheTtlMs > 0) {
+          trajectoriesCache = entry;
+        }
+        return entry;
+      })
+      .finally(() => {
+        if (trajectoriesInFlight === reqPromise) {
+          trajectoriesInFlight = null;
+        }
+      });
+    if (!forceFresh) {
+      trajectoriesInFlight = reqPromise;
+    }
+    return reqPromise;
+  }
+
+  function readCachedIdleTelemetry(sessionId, trajectoriesEntry, now) {
+    const summary = trajectoriesEntry?.resp?.trajectorySummaries?.[sessionId] ?? null;
+    const activeSubs = Boolean(trajectoriesEntry?.activeParents?.has(sessionId));
+    const sig = buildIdleSignature(summary, activeSubs);
+    const cached = sig ? idleTelemetryCache.get(sessionId) : null;
+    if (cached && cached.signature === sig && now - cached.cachedAt < idleTelemetryCacheTtlMs) {
+      idleTelemetryCache.delete(sessionId);
+      idleTelemetryCache.set(sessionId, cached);
+      return { ...cached.telemetry };
+    }
+    return null;
+  }
+
+  function recordKnownCheckpoint(sessionId, mapped, liveTailCheckpoint) {
+    if (typeof mapped.lastCompactedStep !== 'number' || mapped.lastCompactedStep < 0) return;
+    const prevCp = knownCheckpoints.get(sessionId);
+    const nextStep = mapped.lastCompactedStep;
+    let nextSummaryChars = 0;
+    if (liveTailCheckpoint.lastCompletedStep === nextStep && liveTailCheckpoint.summaryChars > 0) {
+      nextSummaryChars = liveTailCheckpoint.summaryChars;
+    } else if (prevCp && prevCp.lastCompletedStep === nextStep) {
+      nextSummaryChars = prevCp.summaryChars;
+    }
+    const shouldReplace =
+      !prevCp ||
+      nextStep > prevCp.lastCompletedStep ||
+      (nextStep === prevCp.lastCompletedStep && nextSummaryChars > prevCp.summaryChars);
+    if (!shouldReplace) return;
+    knownCheckpoints.delete(sessionId);
+    knownCheckpoints.set(sessionId, {
+      lastCompletedStep: nextStep,
+      summaryChars: nextSummaryChars,
+    });
+    pruneBoundedMap(knownCheckpoints, MAX_TRACKED_SESSIONS);
+  }
+
+  function updateIdleTelemetryCache(sessionId, trajectorySummary, hasActiveSubagents, mapped) {
+    if (idleTelemetryCacheTtlMs <= 0) return;
+    const idleSig = buildIdleSignature(trajectorySummary, hasActiveSubagents);
+    if (idleSig && !mapped.hostCompactionInProgress) {
+      idleTelemetryCache.delete(sessionId);
+      idleTelemetryCache.set(sessionId, {
+        signature: idleSig,
+        cachedAt: clock(),
+        telemetry: { ...mapped },
+      });
+      pruneBoundedMap(idleTelemetryCache, MAX_TRACKED_SESSIONS);
+      return;
+    }
+    idleTelemetryCache.delete(sessionId);
+  }
 
   return {
     async listSessions() {
-      const resp = await lsTransport.callUnaryRpc('GetAllCascadeTrajectories', {});
-      return mapTrajectorySummaries(resp);
+      const entry = await fetchTrajectories({ forceFresh: false });
+      return mapTrajectorySummaries(entry.resp);
     },
 
     async getSessionTelemetry(sessionId, opts = {}) {
-      const now = Date.now();
+      const now = clock();
+      const forceFresh = opts?.includeTailSteps === true;
+      let trajectoriesEntry = null;
+
+      if (idleTelemetryCacheTtlMs > 0 && !forceFresh) {
+        trajectoriesEntry = await fetchTrajectories({ forceFresh: false }).catch(() => null);
+        const cachedTelemetry = readCachedIdleTelemetry(sessionId, trajectoriesEntry, now);
+        if (cachedTelemetry) return cachedTelemetry;
+      }
+
       const skipStream = (oversizedStreamUntil.get(sessionId) || 0) > now;
 
-      const [streamOutcome, trajectoriesResp] = await Promise.all([
+      const [streamOutcome, fetchedTrajectories] = await Promise.all([
         skipStream
           ? Promise.resolve({ ok: false, error: new Error('Skipped oversized stream') })
           : lsTransport
@@ -824,17 +979,16 @@ export function createAntigravityTelemetryAdapter(lsTransport) {
               .catch((error) => {
                 if (typeof error?.message === 'string' && error.message.includes('exceeds 4MB cap')) {
                   oversizedStreamUntil.set(sessionId, now + OVERSIZED_STREAM_SKIP_MS);
-                  while (oversizedStreamUntil.size > MAX_TRACKED_SESSIONS) {
-                    const oldest = oversizedStreamUntil.keys().next().value;
-                    if (oldest === undefined) break;
-                    oversizedStreamUntil.delete(oldest);
-                  }
+                  pruneBoundedMap(oversizedStreamUntil, MAX_TRACKED_SESSIONS);
                 }
                 return { ok: false, error };
               }),
-        lsTransport.callUnaryRpc('GetAllCascadeTrajectories', {}).catch(() => null),
+        trajectoriesEntry
+          ? Promise.resolve(trajectoriesEntry)
+          : fetchTrajectories({ forceFresh }).catch(() => null),
       ]);
 
+      const trajectoriesResp = fetchedTrajectories?.resp ?? null;
       const trajectorySummary = trajectoriesResp?.trajectorySummaries?.[sessionId] ?? null;
 
       let streamFrame;
@@ -862,7 +1016,7 @@ export function createAntigravityTelemetryAdapter(lsTransport) {
       );
 
       const needTailSteps =
-        (!streamOutcome.ok || opts?.includeTailSteps === true) &&
+        (!streamOutcome.ok || forceFresh) &&
         typeof lsTransport.getTailTrajectorySteps === 'function' &&
         toNonNegativeIntOrNull(trajectorySummary?.stepCount) !== null;
 
@@ -880,10 +1034,7 @@ export function createAntigravityTelemetryAdapter(lsTransport) {
         tailStepsResult.stepOffset,
       );
       const knownCheckpoint = knownCheckpoints.get(sessionId) ?? null;
-      const hasActiveSubagents = hasActiveSubagentsForSession(
-        trajectoriesResp?.trajectorySummaries,
-        sessionId,
-      );
+      const hasActiveSubagents = Boolean(fetchedTrajectories?.activeParents?.has(sessionId));
 
       const mapped = mapSessionTelemetry({
         requestedSessionId: sessionId,
@@ -896,34 +1047,8 @@ export function createAntigravityTelemetryAdapter(lsTransport) {
         hasActiveSubagents,
       });
 
-      // Monotonically retain the highest observed checkpoint per session so oversized >4MB sessions
-      // never lose lastCompactedStep or revert to pre-compaction tokens when CHECKPOINT leaves tailSteps.
-      if (typeof mapped.lastCompactedStep === 'number' && mapped.lastCompactedStep >= 0) {
-        const prevCp = knownCheckpoints.get(sessionId);
-        const nextStep = mapped.lastCompactedStep;
-        const nextSummaryChars =
-          liveTailCheckpoint.lastCompletedStep === nextStep && liveTailCheckpoint.summaryChars > 0
-            ? liveTailCheckpoint.summaryChars
-            : prevCp && prevCp.lastCompletedStep === nextStep
-              ? prevCp.summaryChars
-              : 0;
-        if (
-          !prevCp ||
-          nextStep > prevCp.lastCompletedStep ||
-          (nextStep === prevCp.lastCompletedStep && nextSummaryChars > prevCp.summaryChars)
-        ) {
-          knownCheckpoints.delete(sessionId);
-          knownCheckpoints.set(sessionId, {
-            lastCompletedStep: nextStep,
-            summaryChars: nextSummaryChars,
-          });
-          while (knownCheckpoints.size > MAX_TRACKED_SESSIONS) {
-            const oldest = knownCheckpoints.keys().next().value;
-            if (oldest === undefined) break;
-            knownCheckpoints.delete(oldest);
-          }
-        }
-      }
+      recordKnownCheckpoint(sessionId, mapped, liveTailCheckpoint);
+      updateIdleTelemetryCache(sessionId, trajectorySummary, hasActiveSubagents, mapped);
 
       return mapped;
     },

@@ -50,6 +50,211 @@ function serializeSafeJson(val) {
     .replace(/\u2029/g, '\\u2029');
 }
 
+const REGEX_PRECEDING_KEYWORDS = new Set([
+  'return',
+  'throw',
+  'case',
+  'in',
+  'of',
+  'typeof',
+  'void',
+  'delete',
+  'new',
+  'yield',
+  'await',
+  'else',
+  'do',
+]);
+
+function canStartRegex(prevToken) {
+  if (!prevToken) return true;
+  if (REGEX_PRECEDING_KEYWORDS.has(prevToken)) return true;
+  return /^[([{,=;:!&|?+\-*~^%<>]$/.test(prevToken);
+}
+
+function readPrevSignificantToken(out) {
+  let k = out.length - 1;
+  while (k >= 0 && (out[k] === ' ' || out[k] === '\t' || out[k] === '\n' || out[k] === '\r')) {
+    k -= 1;
+  }
+  if (k < 0) return '';
+  const ch = out[k];
+  if (!/[A-Za-z0-9_$]/.test(ch)) return ch;
+  let start = k;
+  while (start > 0 && /[A-Za-z0-9_$]/.test(out[start - 1])) {
+    start -= 1;
+  }
+  return out.slice(start, k + 1);
+}
+
+function scanQuotedLiteral(src, start, quote) {
+  let i = start + 1;
+  while (i < src.length) {
+    if (src[i] === '\\') {
+      i += 2;
+      continue;
+    }
+    if (src[i] === quote) {
+      return i + 1;
+    }
+    i += 1;
+  }
+  return src.length;
+}
+
+function scanRegexLiteral(src, start) {
+  let i = start + 1;
+  let inClass = false;
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+    if (ch === '[') {
+      inClass = true;
+    } else if (ch === ']') {
+      inClass = false;
+    } else if (ch === '/' && !inClass) {
+      i += 1;
+      while (i < src.length && /[a-z]/i.test(src[i])) i += 1;
+      return i;
+    }
+    i += 1;
+  }
+  return src.length;
+}
+
+function compactCssText(css) {
+  return String(css || '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\s*\n\s*/g, '')
+    .replace(/\s*([{}:;,])\s*/g, '$1')
+    .replace(/;}/g, '}')
+    .trim();
+}
+
+function consumeTemplateTextChar(src, state) {
+  const ch = src[state.i];
+  const next = src[state.i + 1];
+  if (ch === '\\') {
+    state.out += src.slice(state.i, state.i + 2);
+    state.i += 2;
+    return;
+  }
+  if (ch === '`') {
+    state.out += ch;
+    state.templateBraceDepths.pop();
+    state.atLineStart = false;
+    state.i += 1;
+    return;
+  }
+  if (ch === '$' && next === '{') {
+    state.out += '${';
+    state.templateBraceDepths[state.templateBraceDepths.length - 1] = 1;
+    state.atLineStart = false;
+    state.i += 2;
+    return;
+  }
+  state.out += ch;
+  state.i += 1;
+}
+
+function tryConsumeSlashToken(src, state) {
+  const next = src[state.i + 1];
+  if (next === '/') {
+    state.i += 2;
+    while (state.i < src.length && src[state.i] !== '\n') state.i += 1;
+    return true;
+  }
+  if (next === '*') {
+    const endIdx = src.indexOf('*/', state.i + 2);
+    state.i = endIdx >= 0 ? endIdx + 2 : src.length;
+    if (!state.atLineStart) state.out += ' ';
+    return true;
+  }
+  if (canStartRegex(readPrevSignificantToken(state.out))) {
+    const end = scanRegexLiteral(src, state.i);
+    state.out += src.slice(state.i, end);
+    state.atLineStart = false;
+    state.i = end;
+    return true;
+  }
+  return false;
+}
+
+function trackTemplateExprBrace(ch, templateBraceDepths) {
+  if (templateBraceDepths.length === 0) return;
+  const top = templateBraceDepths.length - 1;
+  if (ch === '{') {
+    templateBraceDepths[top] += 1;
+  } else if (ch === '}') {
+    templateBraceDepths[top] -= 1;
+  }
+}
+
+function consumeCodeChar(src, state) {
+  const ch = src[state.i];
+  if (state.atLineStart && (ch === ' ' || ch === '\t')) {
+    state.i += 1;
+    return;
+  }
+  if (ch === '\n') {
+    if (!state.atLineStart) {
+      state.out = state.out.replace(/[ \t]+$/, '') + '\n';
+      state.atLineStart = true;
+    }
+    state.i += 1;
+    return;
+  }
+  if (ch === "'" || ch === '"') {
+    const end = scanQuotedLiteral(src, state.i, ch);
+    state.out += src.slice(state.i, end);
+    state.atLineStart = false;
+    state.i = end;
+    return;
+  }
+  if (ch === '`') {
+    state.out += ch;
+    state.templateBraceDepths.push(0);
+    state.atLineStart = false;
+    state.i += 1;
+    return;
+  }
+  if (ch === '/' && tryConsumeSlashToken(src, state)) {
+    return;
+  }
+  trackTemplateExprBrace(ch, state.templateBraceDepths);
+  state.out += ch;
+  state.atLineStart = false;
+  state.i += 1;
+}
+
+/**
+ * Lexer-aware deterministic JS comment & indentation compactor for serialized function bodies.
+ * Preserves strings (including trailing escaped backslashes), template literals with nested
+ * `${...}` expressions, and regex literals verbatim while stripping comments & blank lines.
+ *
+ * @param {string} source
+ * @returns {string}
+ */
+export function compactJsSource(source) {
+  const src = String(source || '').replace(/\r\n/g, '\n');
+  const state = { out: '', i: 0, atLineStart: true, templateBraceDepths: [] };
+
+  while (state.i < src.length) {
+    const depths = state.templateBraceDepths;
+    const inTemplateText = depths.length > 0 && depths[depths.length - 1] === 0;
+    if (inTemplateText) {
+      consumeTemplateTextChar(src, state);
+    } else {
+      consumeCodeChar(src, state);
+    }
+  }
+
+  return state.out.replace(/[ \t]+\n/g, '\n').trim();
+}
+
 /**
  * Direct ESM `AddonContextV3` setup function for SDK `createTestHost` parity testing and modular consumers.
  *
@@ -144,7 +349,7 @@ export function renderAddonRendererBundle(opts = {}) {
     ...(initialConnection ? { baseUrl: initialConnection.baseUrl, token: initialConnection.token } : {}),
     slotIds: ADDON_SLOT_IDS,
     styleId: STATUSBAR_STYLE_ID,
-    styles: STATUSBAR_STYLES,
+    styles: compactCssText(STATUSBAR_STYLES),
     limits: {
       min: MIN_CUSTOM_LIMIT,
       max: MAX_CUSTOM_LIMIT,
@@ -152,54 +357,60 @@ export function renderAddonRendererBundle(opts = {}) {
     },
   });
 
+  const body = compactJsSource(
+    [
+      '(function(hostHandle, cfg) {',
+      "  if (typeof window === 'undefined' || typeof document === 'undefined') return;",
+      `  ${assertRendererHostPort.toString()}`,
+      `  ${assertStatusbarApiPort.toString()}`,
+      `  ${assertAddonRegistryPort.toString()}`,
+      `  ${createAddonHostAdapter.toString()}`,
+      `  ${createInlineI18n.toString()}`,
+      `  ${createSidecarApiClient.toString()}`,
+      `  ${createAddonRegistry.toString()}`,
+      `  ${createBarView.toString()}`,
+      `  ${createDeclarativeUiSchemas.toString()}`,
+      `  ${createBarController.toString()}`,
+      `  ${startAddonStatusbar.toString()}`,
+      '  const hostPort = assertRendererHostPort(createAddonHostAdapter(hostHandle, cfg.slotIds));',
+      "  const isRemoteWeb = hostPort.surface === 'remote-web';",
+      '  const hasStaticInitialConnection = Boolean(!isRemoteWeb && cfg.baseUrl && cfg.token);',
+      "  const netFetchImpl = typeof hostPort.netFetch === 'function' ? hostPort.netFetch : null;",
+      '  const api = assertStatusbarApiPort(createSidecarApiClient({',
+      '    baseUrl: hasStaticInitialConnection ? cfg.baseUrl : null,',
+      '    token: hasStaticInitialConnection ? cfg.token : null,',
+      '    netFetchImpl,',
+      '  }));',
+      "  const i18n = createInlineI18n('ko');",
+      '  let runtimeRef = null;',
+      '  const addons = assertAddonRegistryPort(createAddonRegistry({',
+      '    api,',
+      '    onChange() {',
+      '      if (runtimeRef && typeof runtimeRef.render === "function") runtimeRef.render();',
+      '    },',
+      '  }));',
+      '  runtimeRef = startAddonStatusbar({',
+      '    hostPort,',
+      '    api,',
+      '    i18n,',
+      '    addons,',
+      '    createBarViewFn: createBarView,',
+      '    createDeclarativeUiSchemasFn: createDeclarativeUiSchemas,',
+      '    createBarControllerFn: createBarController,',
+      '    doc: document,',
+      '    win: window,',
+      '    cssText: cfg.styles,',
+      '    styleId: cfg.styleId,',
+      '    hasStaticInitialConnection,',
+      '  });',
+      `})(typeof addonHost !== 'undefined' ? addonHost : null, ${serializedCfg});`,
+    ].join('\n'),
+  );
+
   return [
     '// Auto-generated by antigravity-statusbar (AddonManifest.v3 API-First static trusted renderer bundle)',
     "'use strict';",
-    '(function(hostHandle, cfg) {',
-    "  if (typeof window === 'undefined' || typeof document === 'undefined') return;",
-    `  ${assertRendererHostPort.toString()}`,
-    `  ${assertStatusbarApiPort.toString()}`,
-    `  ${assertAddonRegistryPort.toString()}`,
-    `  ${createAddonHostAdapter.toString()}`,
-    `  ${createInlineI18n.toString()}`,
-    `  ${createSidecarApiClient.toString()}`,
-    `  ${createAddonRegistry.toString()}`,
-    `  ${createBarView.toString()}`,
-    `  ${createDeclarativeUiSchemas.toString()}`,
-    `  ${createBarController.toString()}`,
-    `  ${startAddonStatusbar.toString()}`,
-    '  const hostPort = assertRendererHostPort(createAddonHostAdapter(hostHandle, cfg.slotIds));',
-    "  const isRemoteWeb = hostPort.surface === 'remote-web';",
-    '  const hasStaticInitialConnection = Boolean(!isRemoteWeb && cfg.baseUrl && cfg.token);',
-    "  const netFetchImpl = typeof hostPort.netFetch === 'function' ? hostPort.netFetch : null;",
-    '  const api = assertStatusbarApiPort(createSidecarApiClient({',
-    '    baseUrl: hasStaticInitialConnection ? cfg.baseUrl : null,',
-    '    token: hasStaticInitialConnection ? cfg.token : null,',
-    '    netFetchImpl,',
-    '  }));',
-    "  const i18n = createInlineI18n('ko');",
-    '  let runtimeRef = null;',
-    '  const addons = assertAddonRegistryPort(createAddonRegistry({',
-    '    api,',
-    '    onChange() {',
-    '      if (runtimeRef && typeof runtimeRef.render === "function") runtimeRef.render();',
-    '    },',
-    '  }));',
-    '  runtimeRef = startAddonStatusbar({',
-    '    hostPort,',
-    '    api,',
-    '    i18n,',
-    '    addons,',
-    '    createBarViewFn: createBarView,',
-    '    createDeclarativeUiSchemasFn: createDeclarativeUiSchemas,',
-    '    createBarControllerFn: createBarController,',
-    '    doc: document,',
-    '    win: window,',
-    '    cssText: cfg.styles,',
-    '    styleId: cfg.styleId,',
-    '    hasStaticInitialConnection,',
-    '  });',
-    `})(typeof addonHost !== 'undefined' ? addonHost : null, ${serializedCfg});`,
+    body,
     '',
   ].join('\n');
 }

@@ -1,4 +1,4 @@
-# Architecture v3.4.7 — Official Antigravity Native Plugin (`AddonManifest.v3` API-First Trusted Inline Statusbar + `host.statusbar` Provider + Headless Native Sidecar)
+# Architecture v3.5.0 — Official Antigravity Native Plugin (`AddonManifest.v3` API-First Trusted Inline Statusbar + `host.statusbar` Provider + Headless Native Sidecar)
 
 ## 1. Design Principles
 
@@ -19,8 +19,8 @@
 2. **Strict Vendor Neutrality (Ports & Adapters)**:
    - `src/core/`: Pure ESM domain models, 4-tier context limit policy (`session > model > default > host`), guarded auto-compaction & auto-resume state machine (`resume`/`defer`, subagent auto-compact exclusion & active-subagent parent deferral, tail-synced auto-resume baseline, 90s cooldown, 20K growth guard, 3-run circuit breaker, completion latch, monotonic `observedProgress` & `snapshotSeq` guards), error codes, port contracts, and application service. Zero Node I/O, zero `process.env`, zero vendor strings.
    - `src/ui/`: Vendor-neutral browser UI modules retained for `AUX_PANE` contract testing (`has_web_ui: false` in `sidecars/statusbar/sidecar.json`; static asset serving disabled by default in headless `startSidecar()`). Zero `innerHTML`, zero inline scripts/styles, zero `../core` imports, zero vendor strings.
-   - `src/adapters/storage/`: File-backed `json-settings-store.mjs` with injected `dataDir`, cross-process `proper-lockfile` lock, atomic in-lock delta patches (`sessionLimit`, `modelLimit`, `addonUpsert`, `addonToggle`, `addonRemove`), monotonic timestamps, `.corrupt.<ts>` recovery, and `write-file-atomic` (`0o600`, `fsync: true`).
-   - `src/adapters/antigravity/`: Antigravity Language Server Connect RPC transport (`ls-transport.mjs`), telemetry & checkpoint mapping (`telemetry-mapper.mjs`), compaction/command adapter (`compaction-adapter.mjs`), `AddonManifest.v3` inline renderer modules (`addon/*.mjs`), UI bridge (`/bridge.js`), and hardened headless Sidecar HTTP server (`sidecar-entry.mjs`).
+   - `src/adapters/storage/`: File-backed `json-settings-store.mjs` with injected `dataDir`, cross-process `proper-lockfile` lock, `stat` (`mtimeMs`/`ctimeMs`/`size`/`ino`) read cache with clone isolation, atomic in-lock delta patches (`sessionLimit`, `modelLimit`, `addonUpsert`, `addonToggle`, `addonRemove`), monotonic timestamps, `.corrupt.<ts>` recovery, and `write-file-atomic` (`0o600`, `fsync: true`).
+   - `src/adapters/antigravity/`: Antigravity Language Server Connect RPC transport (`ls-transport.mjs` with Keep-Alive unary socket pooling & $O(N)$ chunked stream framing), telemetry & checkpoint mapping (`telemetry-mapper.mjs` with $O(N)$ subagent parent indexing, coalesced `GetAllCascadeTrajectories` TTL cache, and IDLE telemetry caching), compaction/command adapter (`compaction-adapter.mjs`), `AddonManifest.v3` inline renderer modules (`addon/*.mjs` with O(1) addon revisioning, view/overlay memoization, smart `MutationObserver`, visibility-aware polling, and lexer-safe deterministic bundle compaction), UI bridge (`/bridge.js`), and hardened headless Sidecar HTTP server (`sidecar-entry.mjs`).
 
 ## 2. Data Flow
 

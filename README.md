@@ -1,12 +1,12 @@
-# Antigravity Statusbar (v3.4.7)
+# Antigravity Statusbar (v3.5.0)
 
 Official **Antigravity Native Plugin (`AddonManifest.v3` API-First Trusted Statusbar + `host.statusbar` Provider + Native Host `v3.1.1` Remote Bridge + Headless Native Sidecar)** for monitoring real-time session context usage, prompt cache hit rate, localized 5h & weekly account quota, subagent model display, 4-tier soft context limits (`session > model > default > host`), guarded auto-compaction with auto-resume, token breakdown, and one-click `/compact`.
 
 [한국어 문서 (README.ko.md)](./README.ko.md)
 
-## Why v3.4.7 (`AddonManifest.v3` API-First + Extenra `v3.3.2+` Header Locale Switch, Silent `/compact`, Subagent Protection & Hardened Headless Sidecar)
+## Why v3.5.0 (`AddonManifest.v3` API-First + Full-Stack Performance Optimization, Subagent Protection & Silent `/compact`)
 
-**v3.4.7** targets [Extenra](https://github.com/jaeseongs95/extenra) **`>= 3.3.2`** (`AddonManifest.v3` + `AddonContextV3`, verified against Extenra `v3.3.9` in 2-OS CI) with least-privilege `trustLevel: "trusted"`, delegating language switching to Extenra's host-owned Settings header `[ 한국어 | EN ]` toggle (`showLocaleSwitch: true`, `getTitle()`, `OverlayHandle.setTitle()`), exposing `autoCompactWhileRunning` (`Compact & auto-resume` / `Wait until idle`) in Settings, enforcing pure silent `/compact` (zero trailing prompt text so compaction never triggers an uncached post-summary chat reply turn), protecting running subagents (excluding nested-metadata subagents from auto-compaction and deferring parent auto-compaction while child subagents are active), disabling static UI serving by default in headless Sidecar mode, and enforcing strict exact-port loopback `Host` header validation:
+**v3.5.0** targets [Extenra](https://github.com/jaeseongs95/extenra) **`>= 3.3.2`** (`AddonManifest.v3` + `AddonContextV3`, verified against Extenra `v3.3.9` in 2-OS CI) with least-privilege `trustLevel: "trusted"`, delegating language switching to Extenra's host-owned Settings header `[ 한국어 | EN ]` toggle (`showLocaleSwitch: true`, `getTitle()`, `OverlayHandle.setTitle()`), exposing `autoCompactWhileRunning` (`Compact & auto-resume` / `Wait until idle`) in Settings, enforcing pure silent `/compact`, protecting running subagents, and applying full-stack P0/P1/P2 performance optimizations (Keep-Alive RPC pooling, $O(N)$ stream framing & subagent indexing, coalesced `GetAllCascadeTrajectories` & IDLE telemetry caching, `stat`-cached settings reads, smart `MutationObserver` & visibility-aware polling, DOM/overlay memoization, and lexer-safe deterministic bundle compaction):
 
 - **3-Tier API-First UI (Zero Manual Overlay DOM)**:
   - **Tier 1**: Unified Settings page (`ctx.ui.registerSettingsPage` — rendered inline inside Desktop Settings and in Remote Web), commands (`ctx.ui.registerCommand`), and notifications (`ctx.ui.showToast`).

@@ -50,6 +50,9 @@ export function createBarController({
     pendingRefresh: false,
     compacting: false,
     lastAddonsKey: '',
+    lastPopupPatchKey: '',
+    lastModalPatchKey: '',
+    lastSettingsPatchKey: '',
     lastAutoErrAt: 0,
     consecutiveSnapshotFailures: 0,
     lastConnectionError: null,
@@ -484,9 +487,13 @@ export function createBarController({
     if (!state.contextPopupHandle || state.disposed) return;
     try {
       const { tree, state: nextState } = buildCurrentContextPopupSpec();
+      const title = `${i18n.t().settingsTitle} · ${i18n.t().tabContext}`;
+      const patchKey = JSON.stringify({ title, tree, state: nextState });
+      if (patchKey === state.lastPopupPatchKey) return;
+      state.lastPopupPatchKey = patchKey;
       state.contextPopupHandle.update(tree, nextState);
       if (typeof state.contextPopupHandle.setTitle === 'function') {
-        state.contextPopupHandle.setTitle(`${i18n.t().settingsTitle} · ${i18n.t().tabContext}`);
+        state.contextPopupHandle.setTitle(title);
       }
     } catch {}
   }
@@ -496,9 +503,14 @@ export function createBarController({
     if (state.globalModalHandle) {
       try {
         const { tree, state: nextState } = buildCurrentGlobalModalSpec({ showBackToSettings: false });
-        state.globalModalHandle.update(tree, nextState);
-        if (typeof state.globalModalHandle.setTitle === 'function') {
-          state.globalModalHandle.setTitle(i18n.t().globalModalTitle);
+        const title = i18n.t().globalModalTitle;
+        const patchKey = JSON.stringify({ title, tree, state: nextState });
+        if (patchKey !== state.lastModalPatchKey) {
+          state.lastModalPatchKey = patchKey;
+          state.globalModalHandle.update(tree, nextState);
+          if (typeof state.globalModalHandle.setTitle === 'function') {
+            state.globalModalHandle.setTitle(title);
+          }
         }
       } catch {}
     }
@@ -511,6 +523,9 @@ export function createBarController({
     if (!state.settingsPageHandle || state.disposed) return;
     try {
       const { tree, state: nextState } = buildCurrentSettingsPageSpec();
+      const patchKey = JSON.stringify({ tree, state: nextState });
+      if (patchKey === state.lastSettingsPatchKey) return;
+      state.lastSettingsPatchKey = patchKey;
       state.settingsPageHandle.update(tree, nextState);
     } catch {}
   }
@@ -519,6 +534,7 @@ export function createBarController({
     if (!state.contextPopupHandle) return;
     const handle = state.contextPopupHandle;
     state.contextPopupHandle = null;
+    state.lastPopupPatchKey = '';
     try {
       handle.close();
     } catch {}
@@ -529,6 +545,7 @@ export function createBarController({
     if (!state.globalModalHandle) return;
     const handle = state.globalModalHandle;
     state.globalModalHandle = null;
+    state.lastModalPatchKey = '';
     try {
       handle.close();
     } catch {}
@@ -542,6 +559,7 @@ export function createBarController({
     }
     state.popupDraft.feedback = '';
     state.popupDraft.feedbackIsErr = false;
+    state.lastPopupPatchKey = '';
     syncPopupLimitDraft(true);
     const { tree, state: initState } = buildCurrentContextPopupSpec();
     const handle = hostPort.openPopup({
@@ -604,6 +622,7 @@ export function createBarController({
       },
       onClose() {
         state.contextPopupHandle = null;
+        state.lastPopupPatchKey = '';
         barView.setExpandedState({
           open: state.settingsPageOpen,
           activeTab: state.settingsPageOpen ? 'settings' : 'context',
@@ -692,6 +711,7 @@ export function createBarController({
     }
     state.modalDraft.feedback = '';
     state.modalDraft.feedbackIsErr = false;
+    state.lastModalPatchKey = '';
     syncModalDefaultDraft(true);
     const { tree, state: initState } = buildCurrentGlobalModalSpec({ showBackToSettings: false });
     const handle = hostPort.openModal({
@@ -703,6 +723,7 @@ export function createBarController({
       onAction: handleGlobalLimitAction,
       onClose() {
         state.globalModalHandle = null;
+        state.lastModalPatchKey = '';
       },
     });
     state.globalModalHandle = handle;
@@ -726,6 +747,7 @@ export function createBarController({
       getSchema() {
         state.settingsPageOpen = true;
         state.settingsSubView = 'main';
+        state.lastSettingsPatchKey = '';
         return buildCurrentSettingsPageSpec().tree;
       },
       getState() {
@@ -773,6 +795,7 @@ export function createBarController({
       onClose() {
         state.settingsPageOpen = false;
         state.settingsSubView = 'main';
+        state.lastSettingsPatchKey = '';
         barView.setExpandedState({
           open: Boolean(state.contextPopupHandle),
           activeTab: state.contextPopupHandle ? 'context' : 'settings',
@@ -790,6 +813,7 @@ export function createBarController({
     state.settingsSubView = 'main';
     state.settingsDraft.feedback = '';
     state.settingsDraft.feedbackIsErr = false;
+    state.lastSettingsPatchKey = '';
     if (state.settingsPageHandle && typeof state.settingsPageHandle.open === 'function') {
       state.settingsPageOpen = true;
       barView.setExpandedState({ open: true, activeTab: 'settings' });
@@ -841,35 +865,42 @@ export function createBarController({
   }
 
   function renderAddons() {
+    if (typeof addons.getVersion === 'function') {
+      const fastKey = `${i18n.getLocale()}:${addons.getVersion()}`;
+      if (state.lastAddonsKey === fastKey) return;
+      state.lastAddonsKey = fastKey;
+    }
     const persistedSorted = addons.getSortedPersisted();
     const runtimeSorted = addons.getSortedRuntime();
     const delegated =
       typeof addons.getSortedDelegatedItems === 'function'
         ? addons.getSortedDelegatedItems()
         : { left: [], right: [] };
-    const nextAddonsKey = JSON.stringify({
-      locale: i18n.getLocale(),
-      p: persistedSorted.map((b) => [
-        b.id,
-        b.label,
-        b.command,
-        b.description,
-        b.enabled !== false,
-        b.source,
-      ]),
-      r: runtimeSorted.map((r) => [
-        r.id,
-        r.label,
-        r.title,
-        r.description,
-        !addons.isRuntimeDisabled(r.id),
-        r.source,
-      ]),
-      dl: delegated.left.map((d) => [d.key, d.label, d.icon, d.badge, d.tooltip, d.priority]),
-      dr: delegated.right.map((d) => [d.key, d.label, d.icon, d.badge, d.tooltip, d.priority]),
-    });
-    if (state.lastAddonsKey === nextAddonsKey) return;
-    state.lastAddonsKey = nextAddonsKey;
+    if (typeof addons.getVersion !== 'function') {
+      const nextAddonsKey = JSON.stringify({
+        locale: i18n.getLocale(),
+        p: persistedSorted.map((b) => [
+          b.id,
+          b.label,
+          b.command,
+          b.description,
+          b.enabled !== false,
+          b.source,
+        ]),
+        r: runtimeSorted.map((r) => [
+          r.id,
+          r.label,
+          r.title,
+          r.description,
+          !addons.isRuntimeDisabled(r.id),
+          r.source,
+        ]),
+        dl: delegated.left.map((d) => [d.key, d.label, d.icon, d.badge, d.tooltip, d.priority]),
+        dr: delegated.right.map((d) => [d.key, d.label, d.icon, d.badge, d.tooltip, d.priority]),
+      });
+      if (state.lastAddonsKey === nextAddonsKey) return;
+      state.lastAddonsKey = nextAddonsKey;
+    }
 
     if (typeof barView.renderDelegatedItems === 'function') {
       barView.renderDelegatedItems({
