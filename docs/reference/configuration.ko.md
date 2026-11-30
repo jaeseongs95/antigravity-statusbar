@@ -1,0 +1,61 @@
+# 설정 레퍼런스
+
+[English](configuration.md) · [문서 목차](../guide.ko.md)
+
+이 문서는 `antigravity-statusbar`의 환경변수, `settings.json` 스키마, 한도 제약 및 `addon-manifest.v3.json` 선언의 단일 정본(Single Source of Truth)입니다.
+
+## 환경변수
+
+| 변수명 | 기본값 | 제약 조건 | 설명 |
+| --- | --- | --- | --- |
+| `ANTIGRAVITY_PLUGIN_DATA_DIR` | `~/.gemini/config/plugins/antigravity-statusbar/data` | 널 바이트가 없는 경로 | `settings.json`과 잠금 파일이 저장되는 디렉터리. |
+| `ANTIGRAVITY_ADDON_HOST_DATA_DIR` | `~/.gemini/antigravity` | 심볼릭링크가 아닌 디렉터리 | `settingsBridge`가 `antigravity-statusbar-runtime.json`을 기록하는 호스트 데이터 디렉터리. |
+| `ANTIGRAVITY_PLUGINS_DIR` | `~/.gemini/config/plugins` | 심볼릭링크가 아닌 디렉터리 | `--target` 생략 시 `scripts/install-plugin.mjs`가 사용하는 기본 플러그인 루트. |
+| `ANTIGRAVITY_SIDECAR_UI_TOKEN` | 64자 랜덤 16진수 (프로세스별 생성) | 지정 시 최소 `16`자 | Sidecar API 인증 토큰; 미지정 시 256비트 임시 토큰을 자동 생성합니다. |
+| `STATUSBAR_SIDECAR_PORT` | `0` (OS 자동 할당 임시 포트) | 정수 `1024`–`65535` | `127.0.0.1` 선호 바인딩 포트(`EADDRINUSE` 시 `0`으로 폴백). 하위 별칭으로 `ANTIGRAVITY_SIDECAR_WEB_PORT`, `ANTIGRAVITY_SIDECAR_PORT`를 인식합니다. |
+| `ANTIGRAVITY_LS_ADDRESS` | 자동 탐색 | 루프백 주소 전용 | Antigravity Language Server 명시 주소. |
+| `ANTIGRAVITY_CSRF_TOKEN` | 자동 탐색 | 비어 있지 않은 문자열 | Language Server Connect RPC 호출용 CSRF 토큰(별칭: `ANTIGRAVITY_LS_CSRF_TOKEN`). |
+| `ANTIGRAVITY_AGENTAPI_EXE` | 자동 탐색 | UNC가 아닌 로컬 실행 파일 경로 | 폴백 전송에 사용할 `agentapi` 바이너리 명시 경로. |
+| `STATUSBAR_ENABLE_STATIC_UI` | `0` (비활성) | `'1'` 지정 시 활성 | Sidecar 정적 웹 UI 서빙 활성화 여부(프로덕션 헤드리스 모드에서는 기본 비활성). |
+| `STATUSBAR_FRAME_ANCESTORS` | `'none'` | CSP `frame-ancestors` 지시어 | 정적 UI 활성화 시 `frame-ancestors` CSP 정책 재정의. |
+| `STATUSBAR_DISABLE_ADDON_PUBLISH` | `0` (활성) | `'1'` 지정 시 비활성 | `settingsBridge` 런타임 메타데이터 게시를 비활성화합니다. |
+
+## `settings.json` 스키마
+
+`<ANTIGRAVITY_PLUGIN_DATA_DIR>/settings.json`에 원자적(`0o600`, `fsync: true`)으로 저장됩니다.
+
+| 키 | 자료형 | 기본값 | 제약 조건 | 설명 |
+| --- | --- | --- | --- | --- |
+| `locale` | `'en' \| 'ko'` | `'en'` | 지원 로케일만 허용 | 저장된 UI 언어 설정(데스크톱에서는 Extenra 호스트 언어가 우선 적용). |
+| `autoCompact` | `boolean` | `false` | — | 세션이 유효 소프트 컨텍스트 한도에 도달할 때 자동 `/compact` 활성화 여부. |
+| `autoCompactWhileRunning` | `'resume' \| 'defer'` | `'resume'` | `'resume'` 또는 `'defer'` | `RUNNING` 턴 진행 중 자동 압축 동작 방식. |
+| `compactPrompt` | `string` | `""` | 항상 `""`로 정규화 | 하위 호환을 위해 유지되는 레거시 필드; 순수 `/compact`에는 후속 문구를 붙이지 않습니다. |
+| `defaultCustomLimit` | `number \| null` | `null` | 정수 `32000`–`980000` 또는 `null` | 모든 모델에 공통 적용되는 일괄 전역 소프트 한도(토큰). |
+| `modelLimits` | `Array<{ model, limit }>` | `[]` | 최대 `64`개; `model` 1–128자; `limit` `32000`–`980000` | 모델별 전역 소프트 컨텍스트 한도. |
+| `sessions` | `Array<{ sessionId, limit }>` | `[]` | 최대 `200`개 LRU; `limit` `32000`–`980000` | 세션별 소프트 컨텍스트 한도 재정의. |
+| `customButtons` | `Array<AddonDescriptor>` | `[]` | 최대 `20`개 | `scripts/statusbar-addon.mjs` 또는 설정에서 관리되는 영속 커스텀 버튼. |
+| `disabledRuntimeAddonIds` | `string[]` | `[]` | 유효한 애드온 ID | 비활성화된 런타임 애드온 ID 목록. |
+
+## 정책 상수 및 프리셋 한도
+
+| 상수 | 값 | 설명 |
+| --- | --- | --- |
+| `MIN_CUSTOM_LIMIT` | `32,000` | 허용되는 최소 소프트 컨텍스트 한도(토큰). |
+| `MAX_CUSTOM_LIMIT` | `980,000` | 허용되는 최대 소프트 컨텍스트 한도(토큰). |
+| `PRESET_LIMITS` | `32K, 64K, 128K, 200K, 256K, 384K, 512K, 980K` | 컨텍스트 상세·전역 한도 UI에 제공되는 빠른 선택 프리셋. |
+| `MAX_SESSION_OVERRIDES` | `200` | 저장 가능한 세션별 한도 LRU 상한. |
+| `MAX_MODEL_LIMITS` | `64` | 저장 가능한 모델별 전역 한도 상한. |
+| `MAX_CUSTOM_BUTTONS` | `20` | 저장 가능한 영속 커스텀 버튼 상한. |
+
+## `addon-manifest.v3.json` 주요 선언
+
+| 필드 | 값 | 역할 |
+| --- | --- | --- |
+| `schemaVersion` / `apiVersion` | `3` / `3` | Extenra `AddonManifest.v3` API-First 규격. |
+| `trustLevel` | `"trusted"` | `runtime/statusbar-renderer.js`에 대한 사용자 SHA-256 신뢰 승인 필요. |
+| `compatibility.surfaces` | `["desktop", "remote-web"]` | Antigravity 데스크톱과 원격 웹 모두 지원. |
+| `compatibility.minHostVersion` | `"3.3.2"` | 최소 요구 Extenra 버전. |
+| `permissions.services.provide` | `[{ "name": "host.statusbar", "allowedCallers": [] }]` | Extenra 내부 상태 항목 레지스트리 전용으로 `host.statusbar` 서비스 제공. |
+| `permissions.net.localLoopback` | `["antigravity-sidecar"]` | 호스트 중계 `ctx.net.fetch` 루프백 통신 권한 부여. |
+| `settingsBridge` | `{ "fileName": "antigravity-statusbar-runtime.json", "maxBytes": 16384 }` | 데스크톱 활성 루프백 URL·토큰을 전달하는 호스트 관리 파일 브리지. |
+| `uiSlots[0]` | `slot: "status-bar", exclusive: true, shadow: true` | 격리된 Shadow DOM 인라인 상태바 슬롯. |

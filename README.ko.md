@@ -1,37 +1,36 @@
-# Antigravity Statusbar (v3.5.2)
+# Antigravity Statusbar
 
-공식 **Antigravity 네이티브 플러그인 (`AddonManifest.v3` API-First 신뢰 승인 상태바 + `host.statusbar` 제공자 + Native Host `v3.1.1` 중앙 원격 브리지 + 헤드리스 네이티브 Sidecar)** 입니다. 데스크톱 채팅 입력창 아래 및 원격 웹(`antigravity-remote-web`)에서 실시간 컨텍스트 사용량, 서브에이전트 모델 배지, 프롬프트 캐시 적중률, 로컬 시각 기반 5시간·주간 계정 한도, 4단계 컨텍스트 한도(`현재 세션 > 모델별 전역 > 일괄 전역 > 호스트 기본값`), 작업 중단 없는 가드된 자동 압축·자동 재개, 토큰 상세 내역, 원클릭 `/compact`를 제공합니다.
+[English](README.md) | **한국어**
 
-[English README (README.md)](./README.md)
+> Antigravity 데스크톱과 원격 웹에서 실시간 컨텍스트 사용량, 프롬프트 캐시 적중률, 로컬 시각 기반 5시간·주간 한도, 서브에이전트 보호, 4단계 소프트 컨텍스트 한도, 무응답 원클릭 `/compact`를 제공하는 공식 네이티브 플러그인입니다.
 
-## v3.5.2 아키텍처 (`AddonManifest.v3` API-First + 보안 하드닝, 전 구간 성능 최적화, 서브에이전트 보호 및 무응답 `/compact`)
+[![CI](https://img.shields.io/github/actions/workflow/status/jaeseongs95/antigravity-statusbar/ci.yml?branch=main&style=flat-square)](https://github.com/jaeseongs95/antigravity-statusbar/actions)
+[![Release](https://img.shields.io/github/v/release/jaeseongs95/antigravity-statusbar?style=flat-square)](https://github.com/jaeseongs95/antigravity-statusbar/releases)
+[![License](https://img.shields.io/github/license/jaeseongs95/antigravity-statusbar?style=flat-square)](LICENSE)
 
-**v3.5.2**는 [Extenra](https://github.com/jaeseongs95/extenra) **`>= 3.3.2`** (`AddonManifest.v3` + `AddonContextV3`, 2-OS CI 검증 완료) 표준에서 최소 권한 `trustLevel: "trusted"`로 동작하며, Extenra 호스트 공용 설정 헤더 `[ 한국어 | EN ]` 토글(`showLocaleSwitch: true`, `getTitle()`, `OverlayHandle.setTitle()`), `autoCompactWhileRunning` 선택 UI, 순수 무응답 `/compact`, 실행 중 서브에이전트 보호, 전 구간 성능 최적화 및 렌더러 격리·호스트 중계 네트워크·접근 통제 보안 강화를 적용했습니다.
-
-- **3-Tier API-First UI (수동 오버레이 DOM·좌표 계산 제거)**:
-  - **Tier 1**: 통합 설정 페이지(`ctx.ui.registerSettingsPage` — Desktop Settings 인라인 본문 및 Remote Web 공용), 명령(`ctx.ui.registerCommand`), 토스트 알림(`ctx.ui.showToast`).
-  - **Tier 2**: 컨텍스트 상세 팝업(`ctx.ui.openPopup`)과 전역 컨텍스트 한도 모달(`ctx.ui.openModal`)을 선언형 스키마(`handle.update(nextTree, nextState)` ID 인플레이스 패치)로 전환해 자동 뷰포트 플립/시프트 및 모바일(`<=640px`) 바텀시트 전환을 지원합니다.
-  - **Tier 3**: `--ag-*` 다크/라이트 테마 토큰을 따르는 인라인 상태바 캔버스(`ctx.ui.mountCanvas`).
-- **Well-Known `host.statusbar` 서비스 제공 (호스트 내부 전용 최소 권한)**: `permissions.services.provide: [{ name: "host.statusbar", allowedCallers: [] }]`로 선언해 피어 플러그인의 직접 서비스 호출을 차단하고 Extenra 내부 레지스트리(`ctx.ui.registerStatusItem(...)`) 경유 항목만 내부 DOM 노출 없이 안전하게 표시합니다.
-- **Native Host `v3.1.1` 중앙 관리형 원격 브리지**: 상태바 설정 화면의 독자 원격 Sidecar URL/토큰 입력 UI, 브라우저 자격 증명 저장소, 독자 원격 HTTPS 직결 경로를 모두 제거했습니다. 데스크톱과 원격 웹 모두 동일한 `ctx.net.fetch`(`permissions.net.localLoopback: ["antigravity-sidecar"]`) + `ctx.settingsBridge` 경로를 사용하며, 원격 웹에서는 호스트 드로어의 **Addons → Host Bridge** 탭에서 한 번만 페어링하면 투명하게 연동됩니다. 미연결(`ERR_REMOTE_HOST_NOT_CONNECTED`) 상태에서는 `host:remote-bridge-changed` 이벤트를 구독해 읽기 전용 상태 배지와 연결 안내만 표시합니다.
-- **신뢰 승인 불변 정적 렌더러**: `scripts/install-plugin.mjs`가 자격 증명이 없는 결정론적 `runtime/statusbar-renderer.js`를 생성해 SHA-256 신뢰 핀을 유지합니다. Sidecar는 기동 시 `HOST_DATA_DIR/antigravity-statusbar-runtime.json`(`settingsBridge`)에만 루프백 URL·256-bit 토큰을 원자적(`0o600`)으로 기록하고 종료 시 `mode: "standby"`로 회수합니다.
-- **벤더 중립 아키텍처 및 Sidecar 보안**: `src/core/`와 `src/ui/`는 100% 벤더 중립이며 `app.asar` 패치·렌더러 내부 후킹 없이 동작합니다. Fail-Closed 토큰 검증, `/api/*` `POST` 전용, `Host`·`Origin` 엄격 검증, SHA-256 `timingSafeEqual`, 종료 시 동기 `teardownSync()` 토큰 회수를 유지합니다.
+```mermaid
+flowchart LR
+  UI["인라인 상태바\n(데스크톱 · 원격 웹)"] -->|"ctx.net.fetch +\nctx.settingsBridge"| Host["Extenra 호스트 브로커"]
+  Host -->|"루프백 POST /api/*\nX-Statusbar-Token"| Sidecar["헤드리스 로컬 Sidecar"]
+  Sidecar --> LS["Antigravity\nLanguage Server"]
+  Sidecar --> Store["원자적 JSON\n설정 저장소"]
+```
 
 ## 주요 기능
 
-1. **실시간 컨텍스트 사용량**: 현재 토큰 / 유효 한도 / %(한도 미도달 99.5~99.9% 구간 `99%` 표시), 압축 직후 즉시 갱신 및 세션 간 엄격 격리.
-2. **서브에이전트 모델 배지 및 포커스 고정**: 서브에이전트 뷰(`[data-testid="subagent-tab-conversation"]`)에 현재 모델 배지를 표시하고 클릭·포커스 전환 시 대상 세션을 안정적으로 고정합니다.
-3. **프롬프트 캐시 적중률**: 프로바이더별 토큰 계산식 반영(`cacheReadTokens` / `inputTokens`).
-4. **로컬 시각 기반 5시간·주간 계정 한도**: 5시간 한도 옆에 로컬 `HH:mm` 초기화 시각을 표시하고(툴팁에 전체 로컬 일시 표시), 초기화 시각 경과·창 포커스 복귀·클릭 시 자동 강제 갱신합니다.
-5. **4단계 컨텍스트 한도 (`32K`–`980K`) 및 전역 한도 모달**: `현재 세션 > 모델별 전역 > 일괄 전역 > 호스트 기본값` 우선순위를 적용하며 전역 엔진 플래그(`SetMendelFlagOverrides`)는 건드리지 않습니다.
-6. **작업 중단 없는 가드된 자동 압축·자동 재개 (`autoCompactWhileRunning`)**:
-   - `'resume'`(기본값): 에이전트가 작업 중(`RUNNING`) 한도에 도달하면 즉시 `/compact`를 실행하고 `IDLE` 안착 즉시 1회성 이어하기 프롬프트를 전송합니다(연속 3회 서킷 브레이커 보호).
-   - `'defer'`: 진행 중인 턴이 `IDLE`로 끝날 때까지 압축을 지연(`압축 대기` 배지)한 뒤 압축합니다.
-7. **원클릭 무응답 `[ compact ]` 및 `StatusbarAddon.v1`**: 세션별 뮤텍스, 순수 `/compact` 전용 전송(요약 후 에이전트가 채팅에 응답하며 미캐시 토큰을 추가 소모하지 않음), `scripts/statusbar-addon.mjs` 커스텀 버튼 관리 및 `EN` / `KO` 언어 전환.
+- **실시간 컨텍스트 및 캐시 지표**: 세션별 토큰 사용량, 유효 한도, 사용률, 프롬프트 캐시 적중률을 세션 간 엄격 격리로 표시합니다.
+- **로컬 시각 기반 5시간·주간 한도**: 5시간 잔여 한도와 로컬 `HH:mm` 초기화 시각, 주간 한도 툴팁을 표시하며 초기화 경과·포커스·클릭 시 자동 갱신합니다.
+- **4단계 소프트 컨텍스트 한도 (`32K`–`980K`)**: 전역 호스트 엔진 플래그를 변경하지 않고 `현재 세션 > 모델별 전역 > 일괄 전역 > 호스트 기본값` 우선순위로 한도를 적용합니다.
+- **서브에이전트 보호 자동 압축 및 무응답 `/compact`**: 서브에이전트 세션을 자동 압축에서 제외하고 자식 서브에이전트 실행 중에는 부모 세션 자동 압축을 지연하며, `resume`·`defer` 모드와 추가 응답 턴 없는 순수 `/compact`를 지원합니다.
+- **3-Tier Extenra `AddonManifest.v3` UI**: 호스트 설정 헤더 `[ 한국어 | EN ]` 언어 전환과 연동되는 통합 설정 페이지, 컨텍스트 상세 팝업, 전역 한도 모달, `host.statusbar` 기반 피어 플러그인 상태 항목을 제공합니다.
 
-## 설치 방법
+## 사전 요구사항
 
-Antigravity Desktop에 [Extenra](https://github.com/jaeseongs95/extenra) `>= 3.3.2`이 설치되어 있어야 합니다.
+- **운영체제**: Windows, macOS 또는 Linux
+- **런타임**: Node.js `20.0.0` 이상
+- **호스트**: Antigravity 데스크톱에 설치된 [Extenra](https://github.com/jaeseongs95/extenra) `3.3.2` 이상
+
+## 설치
 
 ```bash
 git clone https://github.com/jaeseongs95/antigravity-statusbar.git
@@ -40,30 +39,79 @@ npm ci --omit=dev
 npm run install-plugin
 ```
 
-설치 후 [Extenra](https://github.com/jaeseongs95/extenra)에 `addon-manifest.v3.json`을 등록하고 `trustLevel: "trusted"`(불변 `runtime/statusbar-renderer.js` SHA-256 핀)를 승인한 뒤, 원격 웹을 사용하는 경우 원격 웹 번들을 다시 빌드합니다(`--include-settings-snapshots` 플래그는 절대 추가하지 마십시오):
+정상 설치 시 출력 예시:
 
-```bash
-# Extenra 설치 경로에서 실행
-node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v3.json
-node bin/addon-host.js trust approve antigravity-statusbar
-# 선택: 원격 웹 번들 재빌드 (--include-settings-snapshots 제외)
-node bin/addon-host.js --build-remote --out-dir ~/.gemini/antigravity/remote-dist
+```json
+{
+  "installed": true,
+  "dryRun": false,
+  "destDir": "~/.gemini/config/plugins/antigravity-statusbar"
+}
 ```
 
-플러그인 복사 전 미리보기:
+## 빠른 시작
+
+1. Extenra 설치 디렉터리에서 매니페스트를 등록하고 SHA-256 신뢰 핀을 승인합니다.
+
+   ```bash
+   node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v3.json
+   node bin/addon-host.js trust approve antigravity-statusbar
+   ```
+
+2. Antigravity 데스크톱을 재시작하고 Plugins Manager에서 **Antigravity Statusbar**를 활성화합니다. 채팅 입력창 아래에 실시간 컨텍스트 사용량, 캐시 적중률, 할당량 및 `[ compact ]` 버튼이 표시됩니다.
+
+3. *(선택)* CLI로 커스텀 명령 버튼을 추가할 수 있습니다.
+
+   ```bash
+   node ~/.gemini/config/plugins/antigravity-statusbar/scripts/statusbar-addon.mjs add \
+     --id plan --label plan --command "/plan" --description "계획 모드 시작"
+   ```
+
+원격 웹 연동과 상세 검증 절차는 [시작하기 튜토리얼](docs/tutorials/getting-started.ko.md)과 [설치 가이드](docs/guides/installation.ko.md)를 참고하세요.
+
+## 주요 설정
+
+| 옵션 / 환경변수 | 필수 | 기본값 | 설명 |
+| --- | :---: | --- | --- |
+| `ANTIGRAVITY_PLUGIN_DATA_DIR` | 아니오 | `~/.gemini/config/plugins/antigravity-statusbar/data` | `settings.json` 저장 경로 |
+| `ANTIGRAVITY_ADDON_HOST_DATA_DIR` | 아니오 | `~/.gemini/antigravity` | `settingsBridge` 런타임 메타데이터용 호스트 데이터 경로 |
+| `STATUSBAR_SIDECAR_PORT` | 아니오 | `0` (임시 포트) | 선호 루프백 TCP 포트 (`1024`–`65535`) |
+
+모든 환경변수, `settings.json` 스키마 및 한도 범위는 [설정 레퍼런스](docs/reference/configuration.ko.md)에서 확인하세요.
+
+## 보안 모델
+
+- **호스트 바이너리 무변조**: 호스트 바이너리 패치나 전역 엔진 플래그 수정 없이 공식 Antigravity 네이티브 플러그인과 로컬 헤드리스 Sidecar로 동작합니다.
+- **SHA-256 신뢰 핀 및 자격증명 격리**: 설치되는 `runtime/statusbar-renderer.js` 번들은 결정론적이고 자격증명이 포함되지 않습니다. 실행 시점 루프백 연결 정보는 `settingsBridge`에 원자적(`0o600`)으로 기록되고 종료 시 `standby`로 회수됩니다.
+- **호스트 중계 기반 엄격 격리**: Sidecar API는 `127.0.0.1` 전용으로 바인딩되며 256비트 토큰·`POST` 전용·정확한 루프백 `Host` 검증 및 Extenra `ctx.net.fetch` 브로커를 통해서만 통신합니다. 피어 플러그인은 `ctx.ui.registerStatusItem(...)`으로만 연동됩니다.
+
+자세한 신뢰 경계는 [아키텍처 및 신뢰 경계](docs/architecture/overview.ko.md)를 참고하세요.
+
+## 문서 안내
+
+| 문서 | 설명 |
+| --- | --- |
+| [문서 목차](docs/guide.ko.md) | 튜토리얼·가이드·레퍼런스·아키텍처 전체 안내 |
+| [시작하기](docs/tutorials/getting-started.ko.md) | 설치부터 첫 동작 확인까지 단계별 실습 |
+| [설치 가이드](docs/guides/installation.ko.md) | 데스크톱 설치, 업그레이드, 신뢰 승인 및 원격 웹 페어링 |
+| [운영 가이드](docs/guides/operations.ko.md) | 커스텀 버튼 관리, 설정 백업·복구 및 문제 해결 |
+| [마이그레이션 가이드](docs/guides/migration.ko.md) | 구버전 v2 또는 `window.statusbarAddons`에서 이전하는 절차 |
+| [CLI 레퍼런스](docs/reference/cli.ko.md) | 설치기, 번들 빌더, 애드온 CLI 명령어 및 옵션 명세 |
+| [설정 레퍼런스](docs/reference/configuration.ko.md) | 환경변수, `settings.json` 스키마 및 한도 제약 |
+| [API 레퍼런스](docs/reference/api.ko.md) | 로컬 Sidecar API, `host.statusbar` 계약 및 오류 코드 |
+| [아키텍처 및 신뢰 경계](docs/architecture/overview.ko.md) | 구성요소 구조, 데이터 흐름 및 보안 경계 해설 |
+| [릴리즈 노트](https://github.com/jaeseongs95/antigravity-statusbar/releases) | 버전별 변경 이력 및 업그레이드 안내 |
+
+## 개발 및 테스트
 
 ```bash
-node scripts/install-plugin.mjs --dry-run
-```
-
-Antigravity를 재시작한 뒤 Plugins Manager에서 **Antigravity Statusbar**를 활성화하세요. 원격 웹에서는 데스크톱 **설정 → 애드온 관리 → 원격 호스트 브리지**를 활성화한 뒤 원격 웹 우측 하단 **Addons → Host Bridge** 탭에서 한 번만 페어링하면 됩니다.
-
-## 검증
-
-```bash
+git clone https://github.com/jaeseongs95/antigravity-statusbar.git
+cd antigravity-statusbar
+npm ci
+npm run build:renderer
 npm test
 ```
 
 ## 라이선스
 
-MIT
+MIT 라이선스를 따릅니다. 자세한 내용은 [LICENSE](LICENSE)를 확인하세요.

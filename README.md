@@ -1,37 +1,36 @@
-# Antigravity Statusbar (v3.5.2)
+# Antigravity Statusbar
 
-Official **Antigravity Native Plugin (`AddonManifest.v3` API-First Trusted Statusbar + `host.statusbar` Provider + Native Host `v3.1.1` Remote Bridge + Headless Native Sidecar)** for monitoring real-time session context usage, prompt cache hit rate, localized 5h & weekly account quota, subagent model display, 4-tier soft context limits (`session > model > default > host`), guarded auto-compaction with auto-resume, token breakdown, and one-click `/compact`.
+**English** | [한국어](README.ko.md)
 
-[한국어 문서 (README.ko.md)](./README.ko.md)
+> Real-time context usage, prompt cache hit rate, localized 5-hour and weekly quota, subagent protection, 4-tier soft context limits, and silent one-click `/compact` for Antigravity Desktop and Remote Web.
 
-## Why v3.5.2 (`AddonManifest.v3` API-First + Security Hardening, Full-Stack Performance Optimization, Subagent Protection & Silent `/compact`)
+[![CI](https://img.shields.io/github/actions/workflow/status/jaeseongs95/antigravity-statusbar/ci.yml?branch=main&style=flat-square)](https://github.com/jaeseongs95/antigravity-statusbar/actions)
+[![Release](https://img.shields.io/github/v/release/jaeseongs95/antigravity-statusbar?style=flat-square)](https://github.com/jaeseongs95/antigravity-statusbar/releases)
+[![License](https://img.shields.io/github/license/jaeseongs95/antigravity-statusbar?style=flat-square)](LICENSE)
 
-**v3.5.2** targets [Extenra](https://github.com/jaeseongs95/extenra) **`>= 3.3.2`** (`AddonManifest.v3` + `AddonContextV3`, verified on 2-OS CI) with least-privilege `trustLevel: "trusted"`, delegating language switching to Extenra's host-owned Settings header `[ 한국어 | EN ]` toggle (`showLocaleSwitch: true`, `getTitle()`, `OverlayHandle.setTitle()`), exposing `autoCompactWhileRunning` (`Compact & auto-resume` / `Wait until idle`) in Settings, enforcing pure silent `/compact`, protecting running subagents, strengthening renderer isolation and host-brokered transport boundaries, and applying full-stack performance optimizations:
-
-- **3-Tier API-First UI (Zero Manual Overlay DOM)**:
-  - **Tier 1**: Unified Settings page (`ctx.ui.registerSettingsPage` — rendered inline inside Desktop Settings and in Remote Web), commands (`ctx.ui.registerCommand`), and notifications (`ctx.ui.showToast`).
-  - **Tier 2**: Context Details popup (`ctx.ui.openPopup`) and Global Context Limits modal (`ctx.ui.openModal`) driven by declarative schemas (`handle.update(nextTree, nextState)` ID in-place patching) with automatic viewport flip/shift and mobile `<=640px` bottom-sheet adaptation.
-  - **Tier 3**: Compact inline statusbar canvas (`ctx.ui.mountCanvas`) adapting to Dark/Light `--ag-*` theme tokens.
-- **Well-Known `host.statusbar` Service Provider (Host-Internal Least Privilege)**: Declares `permissions.services.provide: [{ name: "host.statusbar", allowedCallers: [] }]` so Extenra's internal status-item registry delegates peer `ctx.ui.registerStatusItem(...)` calls safely without exposing direct peer service access or internal DOM elements.
-- **Native Host `v3.1.1` Centralized Remote Host Bridge**: Removes plugin-owned remote Sidecar URL/token input forms, browser credential storage, and direct remote HTTPS endpoints. Both Desktop and Remote Web use the exact same `ctx.net.fetch` (`permissions.net.localLoopback: ["antigravity-sidecar"]`) + `ctx.settingsBridge` path. On Remote Web, pair once in **Addons → Host Bridge**; the statusbar subscribes to `host:remote-bridge-changed` and displays read-only connection status and guidance when offline (`ERR_REMOTE_HOST_NOT_CONNECTED`).
-- **Trusted Immutable Static Renderer**: `scripts/install-plugin.mjs` writes a deterministic, credential-free `runtime/statusbar-renderer.js` for SHA-256 trust pinning. The headless Sidecar publishes live loopback credentials atomically (`0o600`) to `HOST_DATA_DIR/antigravity-statusbar-runtime.json` (`settingsBridge`) and scrubs it to `mode: "standby"` on exit.
-- **Ports & Adapters (Hexagonal) Architecture & Hardened Sidecar Security**: `src/core/` and `src/ui/` are 100% vendor-neutral. Zero `app.asar` patching, zero renderer internals mutation, fail-closed token auth, `POST`-only `/api/*`, `Host` + exact `Origin` validation, SHA-256 `timingSafeEqual`, and synchronous `teardownSync()` scrubbing.
+```mermaid
+flowchart LR
+  UI["Inline Statusbar\n(Desktop & Remote Web)"] -->|"ctx.net.fetch +\nctx.settingsBridge"| Host["Extenra Host Broker"]
+  Host -->|"Loopback POST /api/*\nX-Statusbar-Token"| Sidecar["Headless Local Sidecar"]
+  Sidecar --> LS["Antigravity\nLanguage Server"]
+  Sidecar --> Store["Atomic JSON\nSettings Store"]
+```
 
 ## Features
 
-1. **Real-Time Context Window Usage**: Current tokens / effective limit / % (honest 99% floor below soft-limit boundary), immediate post-compaction updates, and strict cross-session isolation.
-2. **Subagent Model Pill & Focus Pinning**: Displays the active model pill on subagent conversation views (`[data-testid="subagent-tab-conversation"]`) and keeps subagent/main views stably pinned on click/focus.
-3. **Prompt Cache Hit %**: Accurate cache hit ratio from provider-aware token usage (`cacheReadTokens` vs `inputTokens`).
-4. **Localized 5h & Weekly Account Quota**: Displays 5h remaining % with local `HH:mm` reset time and weekly quota (with full local timestamps in tooltips), plus automatic refresh on expired `resetTime`, window focus, or click.
-5. **4-Tier Context Limits (`32K`–`980K`) & Global Limit Modal**: `This session > Per-model global > All-models global default > Host default` — never mutates global host engine flags (`SetMendelFlagOverrides`).
-6. **Guarded Auto-Compaction & Auto-Resume (`autoCompactWhileRunning`)**:
-   - `'resume'` (default): Compacts immediately when a `RUNNING` session reaches its custom limit and dispatches a single-shot guarded continuation prompt once settled into `IDLE` (protected by a 3-run circuit breaker).
-   - `'defer'`: Defers compaction until the active `RUNNING` turn finishes into `IDLE`.
-7. **One-Click Silent `[ compact ]` & `StatusbarAddon.v1`**: Per-session mutex, pure `/compact` (zero trailing text so the agent never fires an extra uncached chat reply turn after compaction), custom command buttons via `scripts/statusbar-addon.mjs`, and `EN` / `KO` locale switching.
+- **Real-Time Context & Cache Metrics**: Displays live token usage, effective limit, percentage, and prompt cache hit ratio per session with strict cross-session isolation.
+- **Localized 5-Hour & Weekly Quota**: Shows remaining 5-hour quota with local `HH:mm` reset time and weekly quota tooltips, refreshing automatically on reset expiry, focus, or click.
+- **4-Tier Soft Context Limits (`32K`–`980K`)**: Resolves limits in priority order (`Session > Model > Global Default > Host Default`) without mutating global host engine flags.
+- **Subagent-Safe Auto-Compaction & Silent `/compact`**: Excludes subagent sessions from auto-compaction, defers parent auto-compaction while child subagents run, supports `resume` and `defer` running-turn modes, and sends pure `/compact` without extra chat reply turns.
+- **3-Tier Extenra `AddonManifest.v3` UI**: Integrates native Settings (with host header `[ 한국어 | EN ]` language switch), Context Details popup, Global Limits modal, and peer plugin status items via `host.statusbar`.
+
+## Prerequisites
+
+- **OS**: Windows, macOS, or Linux
+- **Runtime**: Node.js `>= 20.0.0`
+- **Host**: [Extenra](https://github.com/jaeseongs95/extenra) `>= 3.3.2` installed on Antigravity Desktop
 
 ## Installation
-
-Requires [Extenra](https://github.com/jaeseongs95/extenra) `>= 3.3.2` installed on Antigravity Desktop.
 
 ```bash
 git clone https://github.com/jaeseongs95/antigravity-statusbar.git
@@ -40,30 +39,79 @@ npm ci --omit=dev
 npm run install-plugin
 ```
 
-Register `addon-manifest.v3.json` in [Extenra](https://github.com/jaeseongs95/extenra), approve `trustLevel: "trusted"` (SHA-256 pinning of the immutable `runtime/statusbar-renderer.js`), and optionally rebuild the Remote Web bundle (NEVER pass `--include-settings-snapshots`):
+Expected output:
 
-```bash
-# Run from your Extenra installation directory
-node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v3.json
-node bin/addon-host.js trust approve antigravity-statusbar
-# Optional: rebuild Remote Web bundle (without --include-settings-snapshots)
-node bin/addon-host.js --build-remote --out-dir ~/.gemini/antigravity/remote-dist
+```json
+{
+  "installed": true,
+  "dryRun": false,
+  "destDir": "~/.gemini/config/plugins/antigravity-statusbar"
+}
 ```
 
-Or preview the plugin copy without writing:
+## Quickstart
+
+1. Register the installed manifest and approve its SHA-256 trust pin from your Extenra directory:
+
+   ```bash
+   node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v3.json
+   node bin/addon-host.js trust approve antigravity-statusbar
+   ```
+
+2. Restart Antigravity Desktop and enable **Antigravity Statusbar** in Plugins Manager. The inline statusbar appears beneath the chat input box showing live context usage, cache hit rate, quota, and `[ compact ]`.
+
+3. *(Optional)* Add a custom command button from the CLI:
+
+   ```bash
+   node ~/.gemini/config/plugins/antigravity-statusbar/scripts/statusbar-addon.mjs add \
+     --id plan --label plan --command "/plan" --description "Start planning mode"
+   ```
+
+For Remote Web usage and full setup verification, see [Getting Started](docs/tutorials/getting-started.md) and [Installation Guide](docs/guides/installation.md).
+
+## Configuration
+
+| Option / Env Var | Required | Default | Description |
+| --- | :---: | --- | --- |
+| `ANTIGRAVITY_PLUGIN_DATA_DIR` | No | `~/.gemini/config/plugins/antigravity-statusbar/data` | Directory storing `settings.json` |
+| `ANTIGRAVITY_ADDON_HOST_DATA_DIR` | No | `~/.gemini/antigravity` | Host data directory for `settingsBridge` runtime metadata |
+| `STATUSBAR_SIDECAR_PORT` | No | `0` (ephemeral) | Preferred loopback TCP port (`1024`–`65535`) |
+
+See [Configuration Reference](docs/reference/configuration.md) for all environment variables, `settings.json` fields, and limits.
+
+## Security Model
+
+- **Zero Host Binary Patching**: Runs strictly as an official Antigravity native plugin and local headless Sidecar without modifying host binaries or global engine flags.
+- **SHA-256 Trust Pinning & Credential Isolation**: The installed `runtime/statusbar-renderer.js` bundle is deterministic and credential-free. Per-launch loopback credentials are published atomically (`0o600`) to `settingsBridge` and scrubbed back to `standby` on exit.
+- **Strict Host-Brokered Boundaries**: All Sidecar API calls bind exclusively to `127.0.0.1`, require `POST` with a 256-bit token and exact loopback `Host` validation, and route through Extenra's `ctx.net.fetch` broker. Peer plugins integrate exclusively via `ctx.ui.registerStatusItem(...)`.
+
+See [Architecture & Trust Boundaries](docs/architecture/overview.md) for full details.
+
+## Documentation
+
+| Document | Description |
+| --- | --- |
+| [Documentation Index](docs/guide.md) | Full map of tutorials, guides, reference, and architecture docs |
+| [Getting Started](docs/tutorials/getting-started.md) | Step-by-step tutorial from installation to first verified render |
+| [Installation Guide](docs/guides/installation.md) | Desktop installation, upgrades, trust pinning, and Remote Web pairing |
+| [Operations Guide](docs/guides/operations.md) | Custom buttons, backup/restore, and troubleshooting |
+| [Migration Guide](docs/guides/migration.md) | Upgrading from legacy v2 setups or `window.statusbarAddons` |
+| [CLI Reference](docs/reference/cli.md) | Commands, flags, and exit behavior for installer, builder, and add-on CLI |
+| [Configuration Reference](docs/reference/configuration.md) | Environment variables, `settings.json` schema, and limit boundaries |
+| [API Reference](docs/reference/api.md) | Local Sidecar endpoints, `host.statusbar` contract, and error codes |
+| [Architecture & Trust Boundaries](docs/architecture/overview.md) | Component boundaries, data flow, and security architecture |
+| [Releases](https://github.com/jaeseongs95/antigravity-statusbar/releases) | Version history and upgrade notes |
+
+## Development
 
 ```bash
-node scripts/install-plugin.mjs --dry-run
-```
-
-Restart Antigravity and enable **Antigravity Statusbar** in Plugins Manager. For Remote Web, enable **Remote Host Bridge** in Desktop Settings → Addon Manager and pair once inside the Remote Web **Addons → Host Bridge** tab.
-
-## Verification
-
-```bash
+git clone https://github.com/jaeseongs95/antigravity-statusbar.git
+cd antigravity-statusbar
+npm ci
+npm run build:renderer
 npm test
 ```
 
 ## License
 
-MIT
+Licensed under the MIT License. See [LICENSE](LICENSE).
