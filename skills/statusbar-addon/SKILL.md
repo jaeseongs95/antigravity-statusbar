@@ -66,8 +66,8 @@ item.update({ badge: '3' });
 item.dispose();
 ```
 
-## 3. World 998 Isolation Note (`v3.5.2+`)
+## 3. Isolation & Migration Note (`v3.5.2+`)
 
-As of `v3.5.2`, the legacy unauthenticated `window.statusbarAddons` global has been removed to preserve strict World 998 isolation (`SEC-02` / `W6-01`, `W6-02`). Peer plugins must use Extenra's capability-gated `ctx.ui.registerStatusItem(...)` (`host.statusbar`), and agents should use `scripts/statusbar-addon.mjs`.
+As of `v3.5.2`, the legacy `window.statusbarAddons` global has been removed in favor of Extenra's capability-gated `ctx.ui.registerStatusItem(...)` (`host.statusbar`) API. Agents should continue using `scripts/statusbar-addon.mjs`.
 
 All persisted add-ons automatically appear in the Statusbar Settings (`⚙`) bridge, where the user can toggle them ON/OFF (persisted across restarts) or remove them (`host.statusbar` delegated items appear with a read-only `host.statusbar` badge).

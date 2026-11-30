@@ -1,509 +1,424 @@
-# Release Notes — `v3.5.2` (2026-11-30)
+# v3.5.2 (2026-11-30)
 
-> **Document Policy / 문서 작성 기준**
-> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
-> - Maintain a formal, objective technical tone throughout both editions.
+`antigravity-statusbar` `v3.5.2` is a security hardening release that completes renderer isolation by removing the legacy global statusbar bridge, tightening status item ownership boundaries, and enforcing host-brokered local networking. Users on versions prior to `v3.5.2` are advised to upgrade.
 
----
+## Highlights
+- Removed the legacy unauthenticated `window.statusbarAddons` global so peer plugins integrate strictly through Extenra's capability-gated status item API (`ctx.ui.registerStatusItem`).
+- Strengthened status item ownership checks and input length boundaries across delegated and runtime statusbar buttons.
+- Enforced host-brokered network transport (`ctx.net.fetch`) without falling back to global browser fetch when the host bridge is unavailable.
 
-## [English] `v3.5.2` Release Notes
+## Upgrading & Breaking Changes
+- **Removed legacy global (`window.statusbarAddons`)**: Peer plugins must declare `permissions.ui.statusItems: true` and use Extenra's `ctx.ui.registerStatusItem(...)` API instead of `window.statusbarAddons`. Agent CLI custom buttons (`scripts/statusbar-addon.mjs`) are unaffected.
+- **One-time trust re-approval**: Because the static renderer bundle changed, approve the updated plugin hash in Extenra (`extenra trust approve antigravity-statusbar`) after installing `v3.5.2`.
+- **Compatibility**: Requires Extenra `>= 3.3.2` and Node.js `>= 20.0.0`.
 
-### 1. Summary
-`antigravity-statusbar` `v3.5.2` resolves all 4 security findings (`W6-01`–`W6-04`) and the Rule 7 cross-OS test gap identified in the Wave 6 independent security re-audit of `ANTIGRAVITY_STATUSBAR-I-0045`.
+## What's Changed
 
-### 2. Wave 6 Security Hardening (`ANTIGRAVITY_STATUSBAR-I-0045`)
-- **[MEDIUM / W6-01 & W6-02] Complete Removal of Unauthenticated `window.statusbarAddons` Global & `sessionId` Leakage Prevention** (`bootstrap.mjs`, `addon-bridge.mjs`, `bar-controller.mjs`, `ports.mjs`):
-  - Removed the legacy World 998 `window.statusbarAddons` global and `publicApi` surface completely, eliminating proxy-wrapper `ownerToken` hijacking (`configurable: true` deletion), unauthorized Shadow DOM button spoofing, 24-slot exhaustion DoS, and button enumeration by `restricted` peer plugins. Peer plugins now integrate exclusively through Extenra's capability-gated `ctx.ui.registerStatusItem(...)` (`host.statusbar`, `allowedCallers: []`).
-  - Added bounded length caps on runtime `title` (`200` chars) and `source` (`32` chars) in `createAddonRegistry()`.
-  - Removed `sessionId` from `bar-controller.mjs` `onRuntimeClick` payloads (passing frozen `{ id }` only).
-- **[LOW / W6-03] Strict `ownerToken` Enforcement on `updateDelegatedItem`** (`addon-bridge.mjs`, `bootstrap.mjs`):
-  - Removed the `ownerToken !== undefined` escape hatch in `updateDelegatedItem()`; calling `statusbarService.updateItem()` without a matching `Symbol` `ownerToken` now unconditionally returns `false`.
-  - Wrapped the host-internal `host.statusbar` provider (`allowedCallers: []`) in a private broker closure inside `bootstrap.mjs` so Extenra's host-internal `status-item-registry` (`v3.3.9`–`v3.3.12`) continues updating host-registered items cleanly without leaking `ownerToken`.
-- **[LOW / W6-04] Fail-Closed Network Transport (`fetchImpl: null`)** (`bundle-builder.mjs`):
-  - Explicitly passed `fetchImpl: null` in both `renderAddonRendererBundle()` and `setupStatusbarV3()` so Sidecar calls never fall back to global `window.fetch` (or expose `x-statusbar-token`) when `ctx.net.fetch` is unavailable.
-- **[Rule 7] Unconditional Cross-OS Broken Symlink Test** (`runtime-publisher.mjs`, `test/security/audit-hardening.test.mjs`):
-  - Added optional `fsApi` injection and root symlink checks to `resolveConfinedSettingsBridgeTarget()` / `resolveConfinedRendererTarget()`, and upgraded `TC-SEC-05` to execute deterministic dangling-symlink assertions plus real OS dangling symlink / unprivileged Windows NTFS junction checks on every platform with zero silent skips.
+### Security
+- Hardened renderer isolation by removing the shared-world `window.statusbarAddons` global and restricting runtime button click callbacks to minimal non-sensitive metadata.
+- Enforced strict ownership verification on all delegated status item updates and removals alongside bounded metadata lengths.
+- Enforced fail-closed network transport so Sidecar requests strictly use the host-provided network broker and never fall back to global `fetch`.
+- Strengthened filesystem confinement checks across platforms for symlink and junction targets.
 
----
+### Removed
+- Removed the legacy `window.statusbarAddons` global runtime bridge.
 
-## [한국어] `v3.5.2` 릴리즈 노트
-
-### 1. 요약
-`antigravity-statusbar` `v3.5.2`는 `ANTIGRAVITY_STATUSBAR-I-0045` Wave 6 독립 보안재감사에서 확인된 4건의 보안 결함(`W6-01`~`W6-04`)과 Rule 7 크로스-OS 테스트 갭을 전량 해소한 보안 하드닝 패치 릴리즈입니다.
-
-### 2. Wave 6 보안 하드닝 내역 (`ANTIGRAVITY_STATUSBAR-I-0045`)
-- **[MEDIUM / W6-01 · W6-02] 비인증 World 998 전역 `window.statusbarAddons` 완전 제거 및 `sessionId` 유출 차단** (`bootstrap.mjs`, `addon-bridge.mjs`, `bar-controller.mjs`, `ports.mjs`):
-  - 레거시 World 998 전역 `window.statusbarAddons` 및 `publicApi` 노출을 완전히 제거해 `configurable: true` 삭제 후 프록시 래퍼를 통한 `ownerToken` 탈취, `restricted` 플러그인의 Shadow DOM 버튼 스푸핑·24슬롯 DoS·항목 열거 경로를 원천 차단했습니다. 피어 플러그인은 Extenra의 권한 게이트(`ctx.ui.registerStatusItem` → `host.statusbar`, `allowedCallers: []`)로만 연동됩니다.
-  - `createAddonRegistry()` 내부 런타임 `title`(`200`자)·`source`(`32`자) 길이 상한을 추가했습니다.
-  - `bar-controller.mjs`의 `onRuntimeClick` 콜백에서 활성 `sessionId` 전달을 제거하고 동결된 `{ id }`만 전달합니다.
-- **[LOW / W6-03] `updateDelegatedItem` `ownerToken` 검증 강제** (`addon-bridge.mjs`, `bootstrap.mjs`):
-  - `updateDelegatedItem()`의 `ownerToken !== undefined` 조건부 우회를 제거해 일치하는 `Symbol` `ownerToken`이 없으면 무조건 `false`를 반환하도록 수정했습니다.
-  - `bootstrap.mjs` 내부의 비공개 호스트 브로커 클로저(`allowedCallers: []`)가 Extenra 내부 `status-item-registry`(`v3.3.9`~`v3.3.12`)의 항목 업데이트를 소유 핸들로 중계하면서 `ownerToken`을 외부에 노출하지 않도록 분리했습니다.
-- **[LOW / W6-04] `ctx.net.fetch` 부재 시 Fail-Closed (`fetchImpl: null`)** (`bundle-builder.mjs`):
-  - `renderAddonRendererBundle()` 및 `setupStatusbarV3()`에 `fetchImpl: null`을 명시해 `ctx.net.fetch`가 없을 때 전역 `window.fetch`로 폴백하거나 `x-statusbar-token`이 노출되는 경로를 차단했습니다.
-- **[Rule 7] 크로스-OS 깨진 심볼릭링크 무조건 검증** (`runtime-publisher.mjs`, `test/security/audit-hardening.test.mjs`):
-  - `resolveConfinedSettingsBridgeTarget()`·`resolveConfinedRendererTarget()`에 선택적 `fsApi` 주입과 루트 심볼릭링크 차단을 추가하고, `TC-SEC-05`가 비권한 Windows에서도 조용히 스킵되지 않도록 결정론적 깨진 심볼릭링크 단언 및 실 OS 심볼릭링크/NTFS 디렉터리 정션 검증을 무조건 실행하도록 개선했습니다.
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.5.1...v3.5.2
 
 ---
 
-# Release Notes — `v3.5.1` (2026-11-30)
+# v3.5.2 (2026-11-30)
 
-> **Document Policy / 문서 작성 기준**
-> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
-> - Maintain a formal, objective technical tone throughout both editions.
+`antigravity-statusbar` `v3.5.2`는 레거시 전역 상태바 브리지를 제거하고 상태 항목 소유권 경계와 호스트 중계 네트워크 전송을 강화한 보안 하드닝 릴리즈입니다. `v3.5.2` 미만 버전을 사용 중인 경우 업그레이드를 권장합니다.
 
----
+## 핵심 변경사항
+- 레거시 비인증 전역 객체(`window.statusbarAddons`)를 제거해 다른 플러그인이 Extenra의 권한 검증 기반 상태 항목 API(`ctx.ui.registerStatusItem`)로만 연동되도록 격리했습니다.
+- 위임 및 런타임 상태바 항목 전반의 소유권 검증과 메타데이터 길이 제한을 강화했습니다.
+- 호스트 네트워크 브로커(`ctx.net.fetch`)를 사용할 수 없을 때 전역 브라우저 `fetch`로 폴백하지 않고 안전하게 차단(fail-closed)하도록 강화했습니다.
 
-## [English] `v3.5.1` Release Notes
+## 업그레이드 안내 및 호환성 변경
+- **레거시 전역 객체 제거 (`window.statusbarAddons`)**: 피어 플러그인은 매니페스트에 `permissions.ui.statusItems: true`를 선언하고 Extenra의 `ctx.ui.registerStatusItem(...)` API를 사용해야 합니다. 에이전트 CLI 커스텀 버튼(`scripts/statusbar-addon.mjs`)은 기존과 동일하게 동작합니다.
+- **1회 신뢰 재승인 필요**: 정적 렌더러 번들 해시가 변경되었으므로 `v3.5.2` 설치 후 Extenra에서 `extenra trust approve antigravity-statusbar`를 1회 실행해 주세요.
+- **호환성**: Extenra `3.3.2` 이상, Node.js `20.0.0` 이상 필요.
 
-### 1. Summary
-`antigravity-statusbar` `v3.5.1` resolves all 6 findings from the independent security audit (`ANTIGRAVITY_STATUSBAR-I-0045`: HIGH 1 / MEDIUM 2 / LOW 3), hardening Shadow DOM isolation & trusted-click enforcement, `window.statusbarAddons` / `host.statusbar` least-privilege ownership, `agentapi` CLI option-injection defense (CWE-88), prototype-safe summary lookups, broken-symlink confinement, and GitHub Actions supply-chain pinning.
+## 상세 변경 내역
 
-### 2. Security Fixes (`ANTIGRAVITY_STATUSBAR-I-0045`)
-- **[HIGH / SEC-01] Shadow DOM Escape & Untrusted Click Prevention** (`bar-view.mjs`, `bar-controller.mjs`, `bootstrap.mjs`):
-  - Removed raw Shadow DOM node (`anchorEl`) from delegated `host.statusbar` `onClick` payloads; peer plugins now receive a frozen plain-data `anchorRect` snapshot only.
-  - Enforced `if (ev && ev.isTrusted === false) return;` on all Sidecar/UI click handlers (`compactBtn`, `ctxBtn`, `settingsBtn`, persisted custom command buttons, runtime buttons, delegated buttons, quota refresh triggers, and standby reload button).
-- **[MEDIUM / SEC-02] `window.statusbarAddons` & `host.statusbar` Least-Privilege Hardening** (`addon-bridge.mjs`, `bootstrap.mjs`, `addon-manifest.v3.json`):
-  - Removed `setEnabled` from `window.statusbarAddons` (`publicApi`), keeping Sidecar `/api/addons/toggle` strictly inside the sealed internal controller.
-  - Narrowed `host.statusbar` `allowedCallers` from `["*"]` to `[]` (host-internal Extenra registry only; direct peer `ctx.services.call('host.statusbar', ...)` denied with `ERR_SERVICE_CALLER_FORBIDDEN`).
-  - Added strict identifier validation (forbidding `:` and prototype keys), bounded item caps (`24` runtime, `8/plugin` & `32` total delegated), and unforgeable Symbol `ownerToken` handles for overwrite/update/delete authorization.
-- **[MEDIUM / SEC-03] `agentapi send-message` CLI Option-Injection Defense (CWE-88)** (`context-policy.mjs`, `compaction-adapter.mjs`):
-  - Tightened `SESSION_ID_PATTERN` to `/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/` (blocking leading `-`).
-  - Forced leading-`-` `commandText` strictly through structured `SendUserCascadeMessage` RPC and rejected leading-`-` arguments fail-closed inside `runFallbackSpawn()`.
-- **[LOW / SEC-04] Own-Property Trajectory Lookup** (`telemetry-mapper.mjs`): Added `Object.hasOwn(summaries, sessionId)` and object type validation before reading `trajectorySummaries[sessionId]`.
-- **[LOW / SEC-05] Broken Symlink Confinement** (`runtime-publisher.mjs`): Replaced `fs.existsSync()` pre-checks with direct `fs.lstatSync()` (`ENOENT`-aware) so dangling symlinks are rejected with `ERR_SYMLINK_FORBIDDEN`.
-- **[LOW / SEC-06] CI Workflow Supply-Chain Hardening** (`.github/workflows/ci.yml`): Added top-level `permissions: contents: read` and pinned `actions/checkout`, `actions/setup-node`, and `jaeseongs95/extenra` to exact 40-char commit SHAs.
-- **Security Regression Tests**: Added `test/security/audit-hardening.test.mjs` (`TC-SEC-01`–`06`) and upgraded real Headless Chromium E2E (`test/ui/addon-browser-e2e.test.mjs`) to verify both untrusted `.click()` rejection and CDP `Input.dispatchMouseEvent` trusted clicks.
+### 보안 강화
+- 공유 실행 영역의 `window.statusbarAddons` 전역을 제거하고 런타임 버튼 클릭 콜백에 최소한의 비민감 식별 정보만 전달하도록 격리를 강화했습니다.
+- 위임 상태 항목의 수정·삭제 작업에 엄격한 소유권 검증과 메타데이터 길이 상한을 적용했습니다.
+- Sidecar 요청이 호스트 제공 네트워크 브로커만 사용하도록 고정하고 전역 `fetch` 폴백을 차단했습니다.
+- 크로스 플랫폼 환경에서 심볼릭링크 및 디렉터리 정션 대상에 대한 파일시스템 격리 검증을 보강했습니다.
 
----
+### 제거
+- 레거시 `window.statusbarAddons` 전역 런타임 브리지를 제거했습니다.
 
-## [한국어] `v3.5.1` 릴리즈 노트
-
-### 1. 요약
-`antigravity-statusbar` `v3.5.1`은 독립 보안감사(`ANTIGRAVITY_STATUSBAR-I-0045`: HIGH 1 / MEDIUM 2 / LOW 3)에서 도출된 6개 항목 전건을 해결한 보안 하드닝 패치 릴리즈입니다.
-
-### 2. 주요 보안 수정 내역 (`ANTIGRAVITY_STATUSBAR-I-0045`)
-- **[HIGH / SEC-01] Shadow DOM 탈출 및 비신뢰 클릭 대리호출 차단** (`bar-view.mjs`, `bar-controller.mjs`, `bootstrap.mjs`):
-  - `host.statusbar` 위임 항목 `onClick`에서 배타적 Shadow DOM 생 노드(`anchorEl`) 노출을 제거하고 동결된 좌표 스냅샷(`anchorRect`)만 전달하도록 변경했습니다.
-  - `compactBtn`, `ctxBtn`, `settingsBtn`, 영속 커스텀 명령 버튼, 런타임 버튼, 할당량 갱신, 스탠바이 재로드 등 모든 Sidecar/UI 클릭 핸들러에 `if (ev && ev.isTrusted === false) return;`을 강제했습니다.
-- **[MEDIUM / SEC-02] `window.statusbarAddons` 및 `host.statusbar` 최소 권한·소유권 강제** (`addon-bridge.mjs`, `bootstrap.mjs`, `addon-manifest.v3.json`):
-  - `window.statusbarAddons`(`publicApi`)에서 `setEnabled`를 제거해 World 998 스크립트의 `POST /api/addons/toggle` 대리 호출을 차단했습니다.
-  - `host.statusbar`의 `allowedCallers`를 `["*"]`에서 `[]`로 축소해 Extenra 내부 레지스트리 전용으로 제한하고 피어 플러그인의 직접 서비스 호출을 차단했습니다.
-  - `pluginId`/`id` 엄격 정규식(`:` 및 프로토타입 키 금지), 항목 상한(런타임 `24`, 위임 플러그인당 `8`·전체 `32`), 위조 불가 Symbol `ownerToken` 기반 수정·삭제 소유권 검증을 적용했습니다.
-- **[MEDIUM / SEC-03] `agentapi send-message` CLI 옵션 인젝션 차단(CWE-88)** (`context-policy.mjs`, `compaction-adapter.mjs`):
-  - `SESSION_ID_PATTERN`을 `/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/`로 강화해 선행 `-`를 원천 차단했습니다.
-  - 선행 `-`로 시작하는 `commandText`는 `agentapi` CLI를 우회해 구조화 RPC(`SendUserCascadeMessage`)로만 전송하며, `runFallbackSpawn()` 내부에서도 선행 `-` 인자를 fail-closed 거부합니다.
-- **[LOW / SEC-04] 자체 속성 조회 검증** (`telemetry-mapper.mjs`): `trajectorySummaries[sessionId]` 조회 시 `Object.hasOwn` 및 객체 타입 검증을 추가했습니다.
-- **[LOW / SEC-05] 깨진 심볼릭링크 차단** (`runtime-publisher.mjs`): `fs.existsSync()` 대신 직접 `fs.lstatSync()`(`ENOENT` 처리)를 사용해 깨진 심볼릭링크도 `ERR_SYMLINK_FORBIDDEN`으로 거부합니다.
-- **[LOW / SEC-06] CI 공급망 하드닝** (`.github/workflows/ci.yml`): 최상위 `permissions: contents: read`를 선언하고 `actions/checkout`, `actions/setup-node`, `jaeseongs95/extenra`를 40자리 커밋 SHA로 고정했습니다.
-- **보안 회귀 테스트**: `test/security/audit-hardening.test.mjs`(`TC-SEC-01`~`06`)를 추가하고, 실브라우저 Chromium E2E(`test/ui/addon-browser-e2e.test.mjs`)에서 비신뢰 `.click()` 차단 및 CDP `Input.dispatchMouseEvent` 신뢰 클릭을 검증하도록 보강했습니다.
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.5.1...v3.5.2
 
 ---
 
-# Release Notes — `v3.5.0` (2026-11-30)
+# v3.5.1 (2026-11-30)
 
-> **Document Policy / 문서 작성 기준**
-> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
-> - Maintain a formal, objective technical tone throughout both editions.
+`antigravity-statusbar` `v3.5.1` is a security hardening release that strengthens Shadow DOM isolation, user-interaction verification, statusbar service access controls, session/command argument validation, filesystem path checks, and CI supply-chain pinning. Users on versions prior to `v3.5.1` are advised to upgrade.
 
----
+## Highlights
+- Strengthened UI and Shadow DOM isolation so delegated statusbar items receive read-only layout geometry and control actions require genuine user interaction.
+- Restricted the `host.statusbar` service boundary strictly to Extenra's internal host registry with bounded item capacities and identifier validation.
+- Hardened session/command dispatch validation, filesystem confinement checks, and pinned CI workflow dependencies to immutable commit SHAs.
 
-## [English] `v3.5.0` Release Notes
+## Upgrading & Breaking Changes
+- **One-time trust re-approval**: Approve the updated static renderer bundle hash (`extenra trust approve antigravity-statusbar`) after upgrading.
+- **Compatibility**: Requires Extenra `>= 3.3.2` and Node.js `>= 20.0.0`.
 
-### 1. Summary
-`antigravity-statusbar` `v3.5.0` is a comprehensive full-stack performance optimization release covering Backend RPC & Transport (P0), Storage (P0), Frontend DOM/Observer/Polling/Memoization (P1), and deterministic static renderer bundle compaction (P2).
+## What's Changed
 
-### 2. Key Changes
-- **P0 — Backend RPC, Transport & Storage Optimization**:
-  - `src/adapters/antigravity/telemetry-mapper.mjs` & `sidecar-entry.mjs`: Replaced $O(N^2)$ per-session active-subagent scanning with a single-pass $O(N)$ `buildActiveSubagentParentSet()` (`1,000` sessions mapped in **`1.21 ms`**); added in-flight promise coalescing + `1,200ms` TTL cache for `GetAllCascadeTrajectories` and a `5,000ms` bounded 64-LRU IDLE telemetry cache keyed by `(status, stepCount, lastModifiedTime, hasActiveSubagents)` (immediately bypassed on `RUNNING`, `notFullyIdle`, metadata changes, or `includeTailSteps: true`).
-  - `src/adapters/antigravity/ls-transport.mjs`: Replaced $O(N^2)$ per-chunk `Buffer.concat` in `readFirstStreamFrame()` with $O(N)$ chunk-array accumulation; enabled HTTP `keepAlive: true` socket pooling for unary LS RPCs with clean `lsTransport.dispose()` teardown in `startSidecar()`.
-  - `src/adapters/storage/json-settings-store.mjs`: Added `fs.stat` (`mtimeMs`/`ctimeMs`/`size`/`ino`) read caching with full clone isolation and automatic invalidation on external atomic replacements (`0.034 ms` cached read).
-- **P1 — Frontend DOM, MutationObserver, Polling & Memoization**:
-  - `src/adapters/antigravity/addon/bootstrap.mjs`: Throttled redundant `/api/sessions` polls to `15s` fallback cadence whenever DOM `data-cascade-id` is already present (eliminating `58–270 KB/s` redundant HTTP transfers on Desktop); avoided synchronous `mountToActiveBox()` layout reflows and permanent 400ms burst locks on non-structural chat text mutations; paused scheduled UI snapshot polls while `document.hidden === true` (resuming immediately on `visibilitychange`).
-  - `src/adapters/antigravity/addon/addon-bridge.mjs`, `bar-view.mjs`, `bar-controller.mjs`: Added O(1) integer `addons.getVersion()` revisioning (removing per-render `JSON.stringify` allocations), snapshot & quota render-key memoization in `bar-view.mjs` (zero DOM writes on unchanged polls), and open-overlay patch memoization in `bar-controller.mjs`.
-- **P2 — Deterministic Static Renderer Bundle Compaction**:
-  - `src/adapters/antigravity/addon/bundle-builder.mjs`: Added lexer-aware deterministic `compactJsSource()` (preserving strings, trailing backslashes, indented multiline template literals, and regex literals verbatim) + CSS compaction, shrinking `runtime/statusbar-renderer.js` from `149,841 B` to **`130,032 B`** (**`-19,809 B` / `-13.2%`**).
-- **Regression & Performance Tests**:
-  - Added `test/unit/performance-optimizations.test.mjs` (`TC-PERF-01`–`06`).
+### Security
+- Hardened delegated status item callbacks and interactive statusbar controls so peer plugins remain isolated from internal DOM elements and sensitive controls require genuine user interaction.
+- Narrowed the `host.statusbar` service caller policy to host-internal delegation only, added strict identifier validation and item capacity limits, and restricted privileged settings toggling to the internal controller.
+- Strengthened session identifier validation and structured RPC dispatch for compaction and custom commands.
+- Tightened telemetry summary property lookups and filesystem symlink confinement checks.
+- Hardened CI workflows with least-privilege permissions and commit-SHA pinning for external actions and dependencies.
 
-### 3. Verification
-- `REQUIRE_ADDONS_SDK=1 npm test`: **136 / 136 PASS** (`0` fail, `0` skip) across all 20 test files.
-- Local SonarQube scan (`https://sonar.jaeseong.dev/dashboard?id=antigravity-statusbar`): **QUALITY GATE PASSED** (`0` files ignored, `0.0%` duplication, `0` open issues, **A/A/A/A**).
-- `node scripts/build-renderer.mjs --check`: **PASS** (`130,032` bytes, SHA-256 `e2912c677172c530a517816d718a5aef185e8894890ab39ae0bb858ab034f8c9`).
-- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.5.0"`, `minHostVersion: "3.3.2"`).
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.5.0...v3.5.1
 
 ---
 
-## [한국어] `v3.5.0` 릴리즈 노트
+# v3.5.1 (2026-11-30)
 
-### 1. 요약
-`antigravity-statusbar` `v3.5.0`은 백엔드 LS RPC·트랜스포트·스토리지(P0), 프론트엔드 DOM·`MutationObserver`·폴링·메모이제이션(P1), 정적 렌더러 번들 경량화(P2) 전 구간을 전면 최적화한 릴리즈입니다.
+`antigravity-statusbar` `v3.5.1`은 Shadow DOM 격리, 실제 사용자 입력 검증, 상태바 서비스 접근 통제, 세션·명령 인자 검증, 파일시스템 경로 검사 및 CI 공급망 고정을 강화한 보안 하드닝 릴리즈입니다. `v3.5.1` 미만 버전을 사용 중인 경우 업그레이드를 권장합니다.
 
-### 2. 주요 변경 사항
-- **P0 — 백엔드 RPC·트랜스포트·스토리지 최적화**:
-  - `src/adapters/antigravity/telemetry-mapper.mjs`, `sidecar-entry.mjs`: 세션당 $O(N^2)$ 서브에이전트 탐색을 단일 패스 $O(N)$ `buildActiveSubagentParentSet()`으로 교체(1,000세션 평균 **`1.21 ms`**)하고, `GetAllCascadeTrajectories` in-flight 병합 및 `1,200ms` TTL 캐시와 `(status, stepCount, lastModifiedTime, hasActiveSubagents)` 키 기반 64-LRU `5,000ms` IDLE 텔레메트리 캐시를 적용했습니다(`RUNNING`·`notFullyIdle`·변경·`includeTailSteps: true` 시 즉시 우회).
-  - `src/adapters/antigravity/ls-transport.mjs`: `readFirstStreamFrame()`의 청크당 $O(N^2)$ `Buffer.concat`을 $O(N)$ 청크 배열 누적으로 개선하고, Unary LS RPC에 HTTP `keepAlive: true` 소켓 풀링 및 종료 시 `lsTransport.dispose()` 정리를 도입했습니다.
-  - `src/adapters/storage/json-settings-store.mjs`: `fs.stat`(`mtimeMs`/`ctimeMs`/`size`/`ino`) 기반 설정 읽기 캐시와 복제 격리(외부 프로세스 원자적 교체 즉시 무효화)를 추가했습니다(캐시 히트 평균 **`0.034 ms`**).
-- **P1 — 프론트엔드 DOM·`MutationObserver`·폴링·메모이제이션**:
-  - `src/adapters/antigravity/addon/bootstrap.mjs`: DOM에 명시적 `data-cascade-id`가 있을 때 `/api/sessions` 호출을 초기 1회 + `15s` 폴백 주기로 절감(데스크톱 초당 58~270 KB 중복 전송 제거)하고, 비구조적 채팅 텍스트 변경 시 동기 `mountToActiveBox()` 리플로우 및 400ms 버스트 고정을 방지했으며, `document.hidden === true` 시 UI 스냅샷 폴링을 일시 중지(가시 복귀 시 즉시 재개)하도록 개선했습니다.
-  - `src/adapters/antigravity/addon/addon-bridge.mjs`, `bar-view.mjs`, `bar-controller.mjs`: 애드온 레지스트리 O(1) 정수 리비전(`getVersion()`), `bar-view.mjs` 스냅샷·할당량 렌더 키 메모이제이션(무변화 폴링 시 DOM 쓰기 0회), 열린 오버레이(Popup/Modal/Settings) 패치 메모이제이션을 적용했습니다.
-- **P2 — 결정론적 정적 렌더러 번들 경량화**:
-  - `src/adapters/antigravity/addon/bundle-builder.mjs`: 문자열·이스케이프 백슬래시·멀티라인 템플릿 리터럴·정규식을 손상 없이 보존하는 어휘 분석 기반 `compactJsSource()` 및 CSS 컴팩션을 적용해 `runtime/statusbar-renderer.js` 크기를 `149,841 B`에서 **`130,032 B`**(**`-19,809 B` / `-13.2%`**)로 절감했습니다.
-- **성능·회귀 테스트 추가**:
-  - `test/unit/performance-optimizations.test.mjs` (`TC-PERF-01`~`06`) 신규 추가.
+## 핵심 변경사항
+- 위임 상태바 항목에 읽기 전용 배치 좌표 정보만 전달하고 제어 버튼이 실제 사용자 클릭으로만 동작하도록 UI·Shadow DOM 격리를 강화했습니다.
+- `host.statusbar` 서비스 경계를 Extenra 내부 호스트 레지스트리 전용으로 제한하고 식별자 검증과 항목 개수 상한을 적용했습니다.
+- 세션·명령 전송 검증, 파일시스템 격리 검사 및 CI 외부 의존성 커밋 SHA 고정을 강화했습니다.
 
-### 3. 검증 결과
-- `REQUIRE_ADDONS_SDK=1 npm test`: **136 / 136 PASS** (`0` fail, `0` skip, 20개 전체 테스트 파일).
-- 로컬 SonarQube 스캔 (`https://sonar.jaeseong.dev/dashboard?id=antigravity-statusbar`): **QUALITY GATE PASSED** (제외 파일 **0건**, 중복 **0.0%**, 오픈 이슈 **0건**, **A/A/A/A**).
-- `node scripts/build-renderer.mjs --check`: **PASS** (`130,032` bytes, SHA-256 `e2912c677172c530a517816d718a5aef185e8894890ab39ae0bb858ab034f8c9`).
-- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.5.0"`, `minHostVersion: "3.3.2"`).
+## 업그레이드 안내 및 호환성 변경
+- **1회 신뢰 재승인 필요**: 업그레이드 후 변경된 정적 렌더러 번들 해시를 승인(`extenra trust approve antigravity-statusbar`)해 주세요.
+- **호환성**: Extenra `3.3.2` 이상, Node.js `20.0.0` 이상 필요.
 
----
+## 상세 변경 내역
 
-# Release Notes — `v3.4.7` (2026-11-30)
+### 보안 강화
+- 피어 플러그인이 상태바 내부 DOM에 접근하지 못하도록 위임 클릭 콜백을 격리하고 모든 제어 동작이 실제 사용자 입력으로만 실행되도록 검증을 강화했습니다.
+- `host.statusbar` 서비스 호출 허용 범위를 호스트 내부 위임 전용으로 축소하고, 엄격한 식별자 형식 검증·항목 상한 적용 및 설정 토글 권한 분리를 적용했습니다.
+- 컴팩션 및 커스텀 명령 실행 경로의 세션 식별자 검증과 구조화 RPC 전송을 강화했습니다.
+- 텔레메트리 요약 조회의 자체 속성 검증과 파일시스템 심볼릭링크 격리 검사를 보강했습니다.
+- CI 워크플로에 최소 권한 원칙을 적용하고 외부 액션 및 의존성을 불변 커밋 SHA로 고정했습니다.
 
-> **Document Policy / 문서 작성 기준**
-> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
-> - Maintain a formal, objective technical tone throughout both editions.
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.5.0...v3.5.1
 
 ---
 
-## [English] `v3.4.7` Release Notes
+# v3.5.0 (2026-11-30)
 
-### 1. Summary
-`antigravity-statusbar` `v3.4.7` fixes a critical bug where auto-compaction stopped or permanently froze running subagents: detecting real Antigravity Language Server nested subagent metadata (`trajectoryMetadata.parentConversationId`, `metadata.parentConversationId`, `trajectorySlice.metadata`, `rootConversationId !== sessionId`, `trajectoryType`), excluding subagents from auto-compaction in both `sweepActiveSessions()` and direct `getSessionSnapshot()`, deferring parent session auto-compaction while child/descendant subagents are actively running (`hasActiveSubagents`), and synchronizing freshly probed tail checkpoint baselines into `pendingAutoResume` while skipping duplicate auto-compactions immediately after host native checkpoints.
+`antigravity-statusbar` `v3.5.0` delivers full-stack performance optimizations across backend telemetry, HTTP transport, settings storage, frontend rendering/polling, and static renderer bundle size.
 
-### 2. Key Changes
-- **Real Antigravity LS Subagent & Active Descendant Detection (`src/adapters/antigravity/telemetry-mapper.mjs`)**:
-  - Updated `isSubagentSummary()` and added `extractParentSessionId()` to inspect nested `trajectoryMetadata`, `metadata`, `trajectorySlice.metadata`, and `annotations` for `parentConversationId` / `parentCascadeId` / `parentTrajectoryId`, differing `rootConversationId`, `isSubagent`, and `SUBAGENT` `trajectoryType`.
-  - Added `hasActiveSubagentsForSession()` using the already-fetched `GetAllCascadeTrajectories` map (zero extra RPCs) to detect running or `notFullyIdle` child/descendant subagents without false positives from a parent session's own background daemons.
-- **Subagent Protection, Parent Deferral & Auto-Resume Baseline Sync (`src/core/app/statusbar-service.mjs`)**:
-  - Excluded `telemetry.isSubagent === true` from automatic compaction in both `getSessionSnapshot()` and `requestCompaction({ trigger: 'auto' })` (explicit manual `[ compact ]` clicks remain available).
-  - Deferred auto-compaction cleanly (`autoCompactDeferred: true`, queued in `deferredAutoCompactSessions`) whenever `telemetry.hasActiveSubagents === true` regardless of `autoCompactWhileRunning` mode, automatically compacting once child subagents complete.
-  - Added late-discovery skip guards inside `requestCompaction({ trigger: 'auto' })` (`isSubagent`, `hasActiveSubagents`, `compactionJustCompleted`) and synchronized freshly probed `baselineCompactedStep` / `baselineStepCount` / `baselineUsedTokens` into `pendingAutoResume` before calling `compactSession()`, preventing pre-existing native checkpoints from prematurely deleting `pendingAutoResume`.
-- **Regression Tests**:
-  - Added `TC-ADAPTER-SUBAGENT-NESTED-AND-ACTIVE` (`test/integration/antigravity-adapter.test.mjs`) and `TC-TDD-AC-08` (`test/unit/autocompact-tdd.test.mjs`).
+## Highlights
+- Reduced backend telemetry and settings overhead via linear-time active-subagent indexing, request coalescing, short-TTL idle caching, HTTP Keep-Alive pooling, and stat-based settings read caching.
+- Eliminated redundant DOM writes and background polling overhead through view/overlay memoization, structural-only observer remounting, throttled session discovery, and hidden-tab pause/resume.
+- Reduced the static renderer bundle size by 13.2% with deterministic lexer-aware compaction.
 
-### 3. Verification
-- `REQUIRE_ADDONS_SDK=1 npm test`: **130 / 130 PASS** (`0` fail, `0` skip) across all 19 test files.
-- Local SonarQube scan (`https://sonar.jaeseong.dev/dashboard?id=antigravity-statusbar`): **QUALITY GATE PASSED** (`0` files ignored, `0.0%` duplication, `0` open issues, **A/A/A/A**).
-- `node scripts/build-renderer.mjs --check`: **PASS** (`149,841` bytes, SHA-256 `8175fe9a0af779b98f64aa67517f41682cf68e069feec2acc9a8571108c74ba1`).
-- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.7"`, `minHostVersion: "3.3.2"`).
+## What's Changed
 
----
+### Changed
+- Optimized active-subagent lookup to single-pass $O(N)$ indexing with coalesced trajectory fetching and short-TTL idle telemetry caching.
+- Switched streaming frame assembly to linear-time buffer accumulation and enabled HTTP Keep-Alive connection reuse for Language Server RPCs.
+- Added file-stat caching for settings reads with automatic invalidation on external updates.
+- Throttled redundant session-list polling when the active session ID is available in the UI, avoided synchronous layout remounts on non-structural text updates, and paused UI snapshot polling while the window is hidden.
+- Added integer revision tracking for add-on state and render-key memoization for statusbar metrics, quota badges, and open overlays.
+- Compacted the static renderer bundle deterministically from 149.8 KB to 130.0 KB.
 
-## [한국어] `v3.4.7` 릴리즈 노트
-
-### 1. 요약
-`antigravity-statusbar` `v3.4.7`은 서브에이전트가 실행 중인 상태에서 상태바 자동 압축(`/compact`)이 개입해 서브에이전트가 중단·영구 정지하는 치명적 결함을 수정한 릴리즈입니다. 실제 Antigravity Language Server의 중첩 메타데이터(`trajectoryMetadata.parentConversationId`, `metadata.parentConversationId`, `trajectorySlice.metadata`, `rootConversationId !== sessionId`, `trajectoryType`)로 서브에이전트를 정확히 식별하고, `sweepActiveSessions()`뿐 아니라 직접 조회(`getSessionSnapshot()`)에서도 서브에이전트 자동 압축을 차단하며, 실행 중인 자식 서브에이전트가 있는 부모 세션의 자동 압축을 안전하게 지연하고, `pendingAutoResume` 기준 스텝 동기화 및 호스트 네이티브 컴팩션 직후 중복 자동 압축 방지를 적용했습니다.
-
-### 2. 주요 변경 사항
-- **실제 Antigravity LS 중첩 메타데이터 기반 서브에이전트·활성 자식 탐지 (`src/adapters/antigravity/telemetry-mapper.mjs`)**:
-  - `isSubagentSummary()` 및 `extractParentSessionId()`가 `trajectoryMetadata`·`metadata`·`trajectorySlice.metadata`·`annotations` 내부의 `parentConversationId`/`parentCascadeId`/`parentTrajectoryId`, 자기 ID와 다른 `rootConversationId`, `isSubagent`, `SUBAGENT` `trajectoryType`을 모두 식별하도록 수정했습니다.
-  - 이미 조회한 `GetAllCascadeTrajectories` 응답을 재활용하는 `hasActiveSubagentsForSession()`(추가 RPC 0건)을 도입해 실행 중(`RUNNING`)이거나 백그라운드 대기(`notFullyIdle`) 중인 자식·후손 서브에이전트를 탐지하되, 부모 자신의 백그라운드 데몬으로 인한 오탐은 배제했습니다.
-- **서브에이전트 자동 압축 차단, 부모 지연 및 자동 재개 기준선 동기화 (`src/core/app/statusbar-service.mjs`)**:
-  - `getSessionSnapshot()`과 `requestCompaction({ trigger: 'auto' })` 모두에서 `telemetry.isSubagent === true` 세션의 자동 압축을 차단했습니다(사용자의 명시적 수동 `[ compact ]` 클릭은 유지).
-  - `telemetry.hasActiveSubagents === true`인 부모 세션은 `autoCompactWhileRunning` 설정과 무관하게 자동 압축을 지연(`autoCompactDeferred: true`)한 뒤 서브에이전트 종료 직후 자동 압축되도록 보호했습니다.
-  - `requestCompaction({ trigger: 'auto' })`의 `includeTailSteps: true` 조회 결과로 `isSubagent`·`hasActiveSubagents`·`compactionJustCompleted` 감지 시 중복 `/compact`를 안전 스킵하고, 새로 확인된 `baselineCompactedStep`·`baselineStepCount`·`baselineUsedTokens`를 `pendingAutoResume`에 동기화해 기존 네이티브 체크포인트로 인한 조기 `pendingAutoResume` 삭제 레이스를 제거했습니다.
-- **회귀 테스트 추가**:
-  - `TC-ADAPTER-SUBAGENT-NESTED-AND-ACTIVE` (`test/integration/antigravity-adapter.test.mjs`) 및 `TC-TDD-AC-08` (`test/unit/autocompact-tdd.test.mjs`) 추가.
-
-### 3. 검증 결과
-- `REQUIRE_ADDONS_SDK=1 npm test`: **130 / 130 PASS** (`0` fail, `0` skip, 19개 전체 테스트 파일).
-- 로컬 SonarQube 스캔 (`https://sonar.jaeseong.dev/dashboard?id=antigravity-statusbar`): **QUALITY GATE PASSED** (제외 파일 **0건**, 중복 **0.0%**, 오픈 이슈 **0건**, **A/A/A/A**).
-- `node scripts/build-renderer.mjs --check`: **PASS** (`149,841` bytes, SHA-256 `8175fe9a0af779b98f64aa67517f41682cf68e069feec2acc9a8571108c74ba1`).
-- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.7"`, `minHostVersion: "3.3.2"`).
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.4.7...v3.5.0
 
 ---
 
-# Release Notes — `v3.4.6` (2026-11-30)
+# v3.5.0 (2026-11-30)
 
-> **Document Policy / 문서 작성 기준**
-> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
-> - Maintain a formal, objective technical tone throughout both editions.
+`antigravity-statusbar` `v3.5.0`은 백엔드 텔레메트리·HTTP 전송·설정 저장소부터 프론트엔드 렌더링·폴링·정적 렌더러 번들 크기까지 전 구간 성능을 최적화한 릴리즈입니다.
 
----
+## 핵심 변경사항
+- 단일 패스 $O(N)$ 서브에이전트 인덱싱, 요청 병합, 단기 IDLE 캐시, HTTP Keep-Alive 소켓 재사용, 파일 메타데이터 기반 설정 읽기 캐시로 백엔드 부하를 대폭 절감했습니다.
+- 뷰·오버레이 메모이제이션, 구조 변경 시에만 리마운트, 중복 세션 조회 절감, 백그라운드 탭 폴링 일시 중지로 불필요한 DOM 쓰기와 네트워크 트래픽을 제거했습니다.
+- 결정론적 어휘 기반 번들 경량화로 정적 렌더러 번들 크기를 13.2% 축소했습니다.
 
-## [English] `v3.4.6` Release Notes
+## 상세 변경 내역
 
-### 1. Summary
-`antigravity-statusbar` `v3.4.6` resolves all remaining Wave 4 independent-audit documentation and naming drift findings (`ANTIGRAVITY_STATUSBAR-I-0035`, `ANTIGRAVITY_STATUSBAR-I-0036`, `ANTIGRAVITY_STATUSBAR-I-0042`, `ANTIGRAVITY_STATUSBAR-T-0007`): updating `docs/ARCHITECTURE_V3.md` to reflect pure silent `/compact` (removing the stale `editable /compact prompt` reference), aligning `README.md` / `README.ko.md` section headings and bodies from `v3.4.2` to `v3.4.6` with zero residual `antigravity-addons` references, and renaming all `@antigravity-addons/sdk` parity test titles and loaders in `test/integration/addon-v3-parity.test.mjs` to `@extenra/sdk` so `docs/TEST_CASES.md` matches the test suite 1:1.
+### 개선 및 변경
+- 활성 서브에이전트 탐색을 단일 패스 $O(N)$ 인덱싱으로 개선하고 궤적 조회 요청 병합 및 단기 IDLE 텔레메트리 캐시를 도입했습니다.
+- 스트리밍 프레임 누적 처리를 선형 시간으로 개선하고 Language Server RPC에 HTTP Keep-Alive 연결 풀링을 적용했습니다.
+- 외부 원자적 교체 시 즉시 무효화되는 파일 상태(`stat`) 기반 설정 읽기 캐시를 추가했습니다.
+- UI에 활성 세션 식별자가 있을 때 중복 세션 목록 조회를 줄이고, 비구조적 텍스트 변경 시 동기 리마운트를 생략하며, 창이 숨겨진 동안 스냅샷 폴링을 일시 중지하도록 개선했습니다.
+- 애드온 상태 정수 리비전 추적과 상태바 지표·할당량·열린 오버레이 패치 메모이제이션을 적용해 무변화 폴링 시 불필요한 DOM 갱신을 제거했습니다.
+- 결정론적 정적 렌더러 번들 크기를 149.8 KB에서 130.0 KB로 경량화했습니다.
 
-### 2. Key Changes
-- **Architecture & Test Docs Alignment (`I-0035`, `I-0042`, `T-0007`)**:
-  - `docs/ARCHITECTURE_V3.md`: Updated heading to `v3.4.6`, replaced the obsolete `editable /compact prompt` description in Tier-2 Settings with `pure silent /compact notice with zero trailing prompt text`, and clarified `pure silent /compact` in the data-flow diagram.
-  - `docs/TEST_CASES.md`: Updated version references to `v3.4.6` and documented `I-0042` exact `slashCommand: compact` verification in `test/integration/antigravity-adapter.test.mjs`, maintaining 1:1 exact alignment with `@extenra/sdk` test names in `test/integration/addon-v3-parity.test.mjs`.
-- **README & Legacy `@antigravity-addons/sdk` Cleanup (`I-0036`, `T-0007`)**:
-  - `README.md` & `README.ko.md`: Updated headings and architecture summaries (`L1`, `L7`, `L9`) to `v3.4.6` (including pure silent `/compact` and Extenra `v3.3.9` CI parity verification) and removed the legacy `antigravity-addons` parenthetical from Installation (`L34`).
-  - `test/integration/addon-v3-parity.test.mjs`: Replaced all `@antigravity-addons/sdk` test titles, failure/skip messages, and legacy fallback candidates (`L19–20`, `L83–89`, `L406–412`, `L491–497`) with `@extenra/sdk` (**0 residual `antigravity-addons` references** outside historical `RELEASE_NOTES.md`).
-- **Rule 7 `I-0042` Regression Verification**:
-  - Confirmed both `I-0042` Rule 7 regression test fixes (`test/integration/antigravity-adapter.test.mjs` exact `deepEqual` on `slashCommand: compact` + zero `'text'` property for `sendCommand('/compact ...')`, and `test/unit/core.test.mjs` calling `requestCompaction` before `updateSettings` clears legacy `compactPrompt`) remain passing with `0` skips.
-
-### 3. Verification
-- `REQUIRE_ADDONS_SDK=1 npm test`: **128 / 128 PASS** (`0` fail, `0` skip) across all 19 test files (`all files` Line **97.92%**, Branch **87.50%**).
-- Local SonarQube scan (`https://sonar.jaeseong.dev/dashboard?id=antigravity-statusbar`): **QUALITY GATE PASSED** — `0 files ignored`, **95.6% Coverage** (Line **97.9%**, Branch **87.5%**), **0.0% Duplication**, **0 Open Issues**, **A/A/A/A**.
-- `node scripts/build-renderer.mjs --check`: **PASS** (`149,841` bytes, SHA-256 `8175fe9a0af779b98f64aa67517f41682cf68e069feec2acc9a8571108c74ba1`).
-- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.6"`, `minHostVersion: "3.3.2"`).
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.4.7...v3.5.0
 
 ---
 
-## [한국어] `v3.4.6` 릴리즈 노트
+# v3.4.7 (2026-11-30)
 
-### 1. 요약
-`antigravity-statusbar` `v3.4.6`은 Wave 4 독립 감사에서 지적된 잔여 문서·README·테스트명 드리프트(`ANTIGRAVITY_STATUSBAR-I-0035`, `ANTIGRAVITY_STATUSBAR-I-0036`, `ANTIGRAVITY_STATUSBAR-I-0042`, `ANTIGRAVITY_STATUSBAR-T-0007`)를 전량 해소한 정합화 릴리즈입니다. `docs/ARCHITECTURE_V3.md`에서 삭제된 `editable /compact prompt` 표기를 순수 무응답 `/compact` 안내로 정정하고, `README.md`·`README.ko.md` 본문 절 제목과 설명을 `v3.4.6` 기준으로 통일했으며, `test/integration/addon-v3-parity.test.mjs`에 잔존하던 `@antigravity-addons/sdk` 표기를 `@extenra/sdk`로 일괄 치환해 `docs/TEST_CASES.md`와 1:1로 일치시켰습니다.
+`antigravity-statusbar` `v3.4.7` fixes an issue where automatic context compaction could interrupt or stall running subagents.
 
-### 2. 주요 변경 사항
-- **아키텍처·테스트 문서 정합화 (`I-0035`, `I-0042`, `T-0007`)**:
-  - `docs/ARCHITECTURE_V3.md`: 제목을 `v3.4.6`으로 갱신하고 Tier-2 설정 설명의 구 `editable /compact prompt` 문구를 순수 무응답 `/compact` 안내(`pure silent /compact notice with zero trailing prompt text`)로 수정했으며, 데이터 흐름도의 컴팩션 설명을 정정했습니다.
-  - `docs/TEST_CASES.md`: 버전 표기를 `v3.4.6`으로 갱신하고 `test/integration/antigravity-adapter.test.mjs`의 `I-0042` 순수 `slashCommand: compact` 정밀 검증을 반영하여 `addon-v3-parity.test.mjs`의 `@extenra/sdk` 테스트명과 1:1 정합화했습니다.
-- **README 및 구 `@antigravity-addons/sdk` 잔존 표기 제거 (`I-0036`, `T-0007`)**:
-  - `README.md`·`README.ko.md`: 상단·아키텍처 절 제목과 본문(`L1`, `L7`, `L9`)의 `v3.4.2` 정체 표기를 `v3.4.6`(무응답 `/compact` 및 Extenra `v3.3.9` 2-OS CI 검증 포함)으로 통일하고, 설치 안내(`L34`)의 구 `antigravity-addons` 병기를 제거했습니다.
-  - `test/integration/addon-v3-parity.test.mjs`: `TC-V3-PARITY-01`~`03` 테스트명·오류/스킵 메시지·레거시 로드 후보(`L19–20`, `L83–89`, `L406–412`, `L491–497`)의 `@antigravity-addons/sdk` 표기를 `@extenra/sdk`로 전환했습니다(이력 문서 `RELEASE_NOTES.md` 제외 저장소 전체 `antigravity-addons` 잔존 **0건**).
-- **`I-0042` Rule 7 회귀 검증 유지**:
-  - `v3.4.5`에서 보강한 `test/integration/antigravity-adapter.test.mjs`(`sendCommand('/compact ...')`의 `slashCommand: compact` `deepEqual` 및 `text` 속성 부재 검증) 및 `test/unit/core.test.mjs`(레거시 `compactPrompt` 유지 상태에서 `requestCompaction` 선행 호출 검증)가 0 스킵으로 통과함을 재확인했습니다.
+## Highlights
+- Accurately identifies subagent sessions from nested Antigravity Language Server metadata and excludes them from automatic compaction.
+- Automatically defers parent-session auto-compaction while child or descendant subagents are still running, then compacts cleanly once they complete.
+- Synchronizes compaction checkpoint baselines before dispatching auto-compaction so auto-resume remains reliable.
 
-### 3. 검증 결과
-- `REQUIRE_ADDONS_SDK=1 npm test`: **128 / 128 PASS** (`0` fail, `0` skip, `all files` Line **97.92%**, Branch **87.50%**).
-- 로컬 SonarQube 스캔 (`https://sonar.jaeseong.dev/dashboard?id=antigravity-statusbar`): **QUALITY GATE PASSED** — 제외 파일 **0건**, 커버리지 **95.6%** (Line **97.9%**, Branch **87.5%**), 코드 중복 **0.0%**, 오픈 이슈 **0건**, **A/A/A/A**.
-- `node scripts/build-renderer.mjs --check`: **PASS** (`149,841` bytes, SHA-256 `8175fe9a0af779b98f64aa67517f41682cf68e069feec2acc9a8571108c74ba1`).
-- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.6"`, `minHostVersion: "3.3.2"`).
+## What's Changed
 
----
+### Fixed
+- Fixed subagent detection across nested Language Server trajectory metadata so subagent sessions are never auto-compacted (manual `[ compact ]` clicks remain available).
+- Deferred parent-session automatic compaction whenever child or descendant subagents are actively running, resuming compaction once subagents finish without false positives from unrelated background tasks.
+- Synchronized tail checkpoint baselines prior to auto-compaction and skipped duplicate triggers immediately following host-native checkpoints.
 
-# Release Notes — `v3.4.5` (2026-11-30)
-
-> **Document Policy / 문서 작성 기준**
-> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
-> - Maintain a formal, objective technical tone throughout both editions.
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.4.6...v3.4.7
 
 ---
 
-## [English] `v3.4.5` Release Notes
+# v3.4.7 (2026-11-30)
 
-### 1. Summary
-`antigravity-statusbar` `v3.4.5` resolves all 7 blocking and 4 non-blocking Rule 7 test-quality audit findings (`ANTIGRAVITY_STATUSBAR-I-0043`): enabling real `@extenra/sdk` parity tests (`REQUIRE_ADDONS_SDK=1`) unconditionally on 2-OS GitHub Actions CI, adding full HTTP auth/Origin/validation/persistence tests for `POST /api/addons/{upsert,toggle,remove}`, hardening null-byte (`%00`) and `ALLOWED_ORIGIN_RE` downgrade/spoofing security tests, strengthening every unit/coverage/regression/E2E assertion to be mutation-killing with zero `globalThis` mutations or platform skips, and eliminating E2E harness masking of `showLocaleSwitch`.
+`antigravity-statusbar` `v3.4.7`은 서브에이전트가 실행 중인 상태에서 자동 컨텍스트 압축이 개입해 서브에이전트가 중단되거나 멈추던 문제를 수정한 릴리즈입니다.
 
-### 2. Key Changes
-- **CI `@extenra/sdk` Parity Execution (`I-0043` #3)**:
-  - `.github/workflows/ci.yml`: Checks out sibling `jaeseongs95/extenra@v3.3.9` alongside `antigravity-statusbar` and runs `npm run test:integration` with `REQUIRE_ADDONS_SDK: '1'` across both `ubuntu-latest` and `windows-latest` (**0 skipped tests on CI**).
-  - `test/integration/addon-v3-parity.test.mjs`: Removed the conditional `if (typeof host.setLocale === 'function')` bypass; now asserts `typeof host.setLocale === 'function'` and verifies `host.setLocale('en' -> 'ko')` unconditionally.
-- **Sidecar State-Mutating Addon API & Security Hardening Tests (`I-0043` #5, #7)**:
-  - `test/security/sidecar-security.test.mjs`: Added full HTTP integration & security test coverage for `POST /api/addons/upsert`, `POST /api/addons/toggle` (persisted + runtime), and `POST /api/addons/remove` (405/403/401/400 rejection + atomic persistence verified via `/api/settings/get`), HTTP null-byte (`%00`) blocking tests (`/index.html%00.js`, `/%00` → `400`), and `ALLOWED_ORIGIN_RE` HTTP downgrade (`http://app.antigravity.google.com`) + domain-spoofing + invalid-port rejection tests on both `OPTIONS` and `POST`.
-- **Real-Browser E2E & Regression Oracle Hardening (`I-0043` #4, #6)**:
-  - `test/ui/addon-browser-e2e.test.mjs`: Replaced `showLocaleSwitch: spec.showLocaleSwitch !== false` with strict `spec.showLocaleSwitch === true`, asserted localized `dt5h` and `dtWeekly` quota tooltips, and verified non-writable `window.statusbarAddons` in Headless Chromium.
-  - `test/integration/antigravity-adapter.test.mjs` & `test/unit/core.test.mjs`: Asserted exact `deepEqual` of `slashCommand: compact` items (and zero `'text'` property) for `sendCommand('/compact ...')`, and verified `requestCompaction` drops legacy persisted `compactPrompt` *before* `updateSettings` clears it.
-- **Mutation-Killing Coverage & Clean Dependency Injection (`I-0043` #1, #2, Non-Blocking #1–#4)**:
-  - `test/unit/coverage-addon-and-ui.test.mjs` & `test/unit/coverage-core-and-adapters.test.mjs`: Added concrete assertions for all `bar-view` badge/quota branches, `bar-controller` popups/modals/error rollbacks, `bootstrap` MutationObserver/Tier-1 commands/bridge transitions, `src/ui/app.js` invalid-input/locale/compaction branches, `compaction-adapter` RPC payloads & child kill escalation signals, `ls-transport` and `telemetry-mapper` 64-entry LRU evictions, `startSidecar` `stop()` idempotency, and `statusbar-service` addon mutations & auto-resume `lastError` recording.
-  - `src/adapters/antigravity/addon/api-client.mjs`, `bootstrap.mjs`, `scripts/install-plugin.mjs`, `scripts/statusbar-addon.mjs`: Added clean DI hooks (`fetchImpl: null`, `win.MutationObserver`, `platform`, `env`) to eliminate `globalThis` mutations and platform-conditional skips, plus verified `ANTIGRAVITY_PLUGIN_DATA_DIR` null-byte rejection, attribute-order-independent HTML input check, `TC-BVA-05` `defer` mode check, and `TC-UNIT-05` 4 action payloads.
+## 핵심 변경사항
+- 중첩된 Antigravity Language Server 메타데이터에서 서브에이전트 세션을 정확히 판별해 자동 압축 대상에서 제외했습니다.
+- 실행 중인 자식·후손 서브에이전트가 있는 부모 세션의 자동 압축을 안전하게 지연하고, 서브에이전트 완료 직후 압축이 진행되도록 보호했습니다.
+- 자동 압축 실행 전 체크포인트 기준선을 동기화해 자동 재개가 안정적으로 동작하도록 개선했습니다.
 
-### 3. Verification
-- `REQUIRE_ADDONS_SDK=1 npm test`: **128 / 128 PASS** (`0` fail, `0` skip) across all 19 test files (`all files` Line **97.92%**, Branch **87.50%**).
-- Local SonarQube scan (`https://sonar.jaeseong.dev/dashboard?id=antigravity-statusbar`): **QUALITY GATE PASSED** — `0 files ignored`, **95.6% Coverage** (Line **97.9%**, Branch **87.5%**), **0.0% Duplication**, **0 Open Issues**, **A/A/A/A**.
-- `node scripts/build-renderer.mjs --check`: **PASS** (`149,841` bytes, SHA-256 `8175fe9a0af779b98f64aa67517f41682cf68e069feec2acc9a8571108c74ba1`).
-- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.5"`, `minHostVersion: "3.3.2"`).
+## 상세 변경 내역
+
+### 버그 수정
+- 중첩 궤적 메타데이터 기반 서브에이전트 탐지를 보강해 서브에이전트 세션이 자동 압축되지 않도록 수정했습니다(사용자의 수동 `[ compact ]` 클릭은 유지).
+- 활성 자식·후손 서브에이전트가 실행 중일 때 부모 세션의 자동 압축을 지연하고, 종료 후 자동으로 압축되도록 개선했습니다.
+- 자동 압축 직전 체크포인트 기준선을 동기화하고 호스트 네이티브 체크포인트 직후 중복 자동 압축이 발생하지 않도록 수정했습니다.
+
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.4.6...v3.4.7
 
 ---
 
-## [한국어] `v3.4.5` 릴리즈 노트
+# v3.4.6 (2026-11-30)
 
-### 1. 요약
-`antigravity-statusbar` `v3.4.5`는 Rule 7 테스트 코드 목적 적합성 독립 감사에서 도출된 blocking 7건 및 non-blocking 4건 전건(`ANTIGRAVITY_STATUSBAR-I-0043`)을 시정한 품질·검증 강화 릴리즈입니다. 2-OS GitHub Actions CI에서 `@extenra/sdk` 실패리티 테스트(`REQUIRE_ADDONS_SDK=1`)가 스킵 없이 100% 실행되도록 구성하고, 상태 변경 HTTP API 3종(`POST /api/addons/{upsert,toggle,remove}`)·널바이트(`%00`) 차단·`Origin` 다운그레이드/스푸핑 보안 테스트·커버리지/회귀/브라우저 E2E 단언을 전면 보강했습니다.
+`antigravity-statusbar` `v3.4.6` aligns architecture documentation, bilingual READMEs, and SDK integration naming with Extenra (`@extenra/sdk`) and pure silent `/compact`.
 
-### 2. 주요 변경 사항
-- **2-OS CI `@extenra/sdk` 실패리티 테스트 활성화 (`I-0043` #3)**:
-  - `.github/workflows/ci.yml`: `jaeseongs95/extenra@v3.3.9`를 형제 경로로 체크아웃하고 `REQUIRE_ADDONS_SDK: '1'`로 `npm run test:integration`을 실행해 `ubuntu-latest`·`windows-latest` 모두에서 패리티 테스트 3건이 **0 스킵**으로 통과하도록 강제했습니다.
-  - `test/integration/addon-v3-parity.test.mjs`: `if (typeof host.setLocale === 'function')` 조건부 우회를 제거하고 `host.setLocale('en' → 'ko')` 동기화를 무조건 단언합니다.
-- **상태 변경 애드온 HTTP API 및 보안 테스트 확충 (`I-0043` #5, #7)**:
-  - `test/security/sidecar-security.test.mjs`: `POST /api/addons/upsert`, `/toggle`(영속·런타임), `/remove` 3종의 인증·Origin·메서드·입력 검증(405/403/401/400) 및 원자적 영속화를 검증하고, `%00` 널바이트 HTTP 차단(`400`)과 `ALLOWED_ORIGIN_RE` HTTP 다운그레이드(`http://app.antigravity.google.com`)·도메인 스푸핑·비정상 포트 거부(`403`)를 전수 검증했습니다.
-- **실브라우저 E2E 및 `I-0042` 회귀 오라클 강화 (`I-0043` #4, #6)**:
-  - `test/ui/addon-browser-e2e.test.mjs`: 하네스 `showLocaleSwitch` 판정을 `spec.showLocaleSwitch === true`로 엄격화하고, `dt5h`/`dtWeekly` 툴팁 문자열과 `window.statusbarAddons` 비가변(`writable: false`) 속성을 실제 Headless Chromium에서 검증했습니다.
-  - `test/integration/antigravity-adapter.test.mjs`, `test/unit/core.test.mjs`: `sendCommand('/compact ...')`가 순수 `slashCommand: compact` 단일 항목(`text` 속성 부재)만 전송함을 `deepEqual`로 검증하고, `updateSettings` 호출 전 레거시 `compactPrompt`가 저장된 상태에서도 `requestCompaction`이 프롬프트를 전달하지 않음을 검증했습니다.
-- **커버리지 테스트 단언 강화 및 깔끔한 DI 정리 (`I-0043` #1, #2, Non-Blocking #1–#4)**:
-  - `test/unit/coverage-addon-and-ui.test.mjs`, `test/unit/coverage-core-and-adapters.test.mjs`: 배지·오류 롤백·MutationObserver·Tier-1 명령·브리지 전환·`src/ui/app.js` 입력/로케일/컴팩션 분기·RPC/자식 시그널 스파이·64개 LRU 축출(`ls-transport` 및 `telemetry-mapper`)·`startSidecar.stop()` 멱등성·애드온 5종 변경 및 자동 재개 `lastError` 기록까지 전 분기에 변이 검출 단언을 추가했습니다.
-  - `api-client.mjs`, `bootstrap.mjs`, `install-plugin.mjs`, `statusbar-addon.mjs`에 깔끔한 DI 인자를 도입해 `globalThis` 직접 변이와 `win32` 조건부 스킵을 전면 제거하고, `ANTIGRAVITY_PLUGIN_DATA_DIR` 널바이트 거부·속성 순서 무관 HTML 검사·`TC-BVA-05` `defer` 모드·`TC-UNIT-05` 4개 액션 페이로드를 모두 검증했습니다.
+## What's Changed
 
-### 3. 검증 결과
-- `REQUIRE_ADDONS_SDK=1 npm test`: **128 / 128 PASS** (`0` fail, `0` skip, `all files` Line **97.92%**, Branch **87.50%**).
-- 로컬 SonarQube 스캔 (`https://sonar.jaeseong.dev/dashboard?id=antigravity-statusbar`): **QUALITY GATE PASSED** — 제외 파일 **0건**, 커버리지 **95.6%** (Line **97.9%**, Branch **87.5%**), 코드 중복 **0.0%**, 오픈 이슈 **0건**, **A/A/A/A**.
-- `node scripts/build-renderer.mjs --check`: **PASS** (`149,841` bytes, SHA-256 `8175fe9a0af779b98f64aa67517f41682cf68e069feec2acc9a8571108c74ba1`).
-- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.5"`, `minHostVersion: "3.3.2"`).
+### Changed
+- Updated architecture and README documentation (`README.md`, `README.ko.md`, `docs/ARCHITECTURE_V3.md`, `docs/TEST_CASES.md`) to reflect pure silent `/compact` and Extenra `v3.3.2+` compatibility.
+- Standardized remaining legacy SDK naming references to `@extenra/sdk`.
+
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.4.5...v3.4.6
 
 ---
 
-# Release Notes — `v3.4.4` (2026-11-30)
+# v3.4.6 (2026-11-30)
 
-> **Document Policy / 문서 작성 기준**
-> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
-> - Maintain a formal, objective technical tone throughout both editions.
+`antigravity-statusbar` `v3.4.6`은 아키텍처 문서, 영문·한글 README 및 SDK 연동 명칭을 Extenra(`@extenra/sdk`)와 무응답 `/compact` 기준으로 정합화한 릴리즈입니다.
 
----
+## 상세 변경 내역
 
-## [English] `v3.4.4` Release Notes
+### 개선 및 변경
+- `README.md`, `README.ko.md`, `docs/ARCHITECTURE_V3.md`, `docs/TEST_CASES.md`를 순수 무응답 `/compact`와 Extenra `3.3.2+` 기준으로 갱신했습니다.
+- 잔존하던 구 SDK 명칭을 `@extenra/sdk`로 통일했습니다.
 
-### 1. Summary
-`antigravity-statusbar` `v3.4.4` fixes a critical post-compaction token-waste defect (`I-0042`) by enforcing pure silent `/compact` execution with zero trailing text (preventing Antigravity from firing an uncached `PLANNER_RESPONSE` chat reply turn right after `CHECKPOINT`), and removes every exclusion/inclusion filter from `sonar-project.properties` (`I-0041`) while expanding unit test coverage across `scripts/**` (`Quality Gate: PASSED`, **95.6% Coverage** with **0 files ignored**, **0.0% Duplicated Lines**, **0 Open Issues**, **A/A/A/A**).
-
-### 2. Key Changes
-- **Pure Silent `/compact` Enforcement (`I-0042`, Critical)**:
-  - **Root cause verified empirically across 416 compactions**: Pure `/compact` (`items: [{ item: { slashCommand: compact } }]`) stopped cleanly after `CHECKPOINT` in **113/113 (100%)** runs with **0** follow-up `PLANNER_RESPONSE` turns, whereas appending trailing `{ text }` (`/compact <prompt>`) triggered an immediate uncached `PLANNER_RESPONSE` turn in **285/303 (94.1%)** runs (`cache_read_tokens = 0`, `input_tokens ≈ 18K–28K`, `output_tokens` up to `4,932`) that emitted redundant summaries into chat.
-  - `src/adapters/antigravity/compaction-adapter.mjs`: `compactSession()` and `sendCommand('/compact ...')` now strictly send only the structured `slashCommand: compact` item (and strictly `'/compact'` in `agentapi` fallback) with zero trailing text.
-  - `src/core/app/statusbar-service.mjs`, `src/adapters/antigravity/sidecar-entry.mjs`, `src/adapters/storage/json-settings-store.mjs`: Never forward trailing prompt text to `/compact`, and safely normalize any legacy persisted `compactPrompt` field in existing `settings.json` files to `''` for backward compatibility.
-  - `src/adapters/antigravity/addon/` (`ui-schemas.mjs`, `bar-controller.mjs`, `bar-view.mjs`, `bootstrap.mjs`, `i18n.mjs`): Removed the `set-compact-prompt` editor from Settings, replaced it with a clear silent-compaction note (`set-compact-silent-note`), and pinned the compact button tooltip to `'/compact'`.
-- **Zero-Exclusion SonarQube Configuration & `scripts/**` Coverage (`I-0041`)**:
-  - `sonar-project.properties`: Removed `sonar.exclusions`, `sonar.coverage.exclusions`, and `sonar.test.inclusions` completely (zero ignore/exclusion/inclusion directives across the entire repository).
-  - `test/unit/coverage-scripts.test.mjs` (`COV-SCRIPTS-01`–`03`): Added cross-platform unit & CLI tests covering `scripts/build-renderer.mjs` (`97.50%` line), `scripts/install-plugin.mjs` (`97.85%` line), and `scripts/statusbar-addon.mjs` (`98.17%` line).
-
-### 3. Verification
-- `REQUIRE_ADDONS_SDK=1 npm test`: **127 / 127 PASS** (`0` fail, `0` skip) across `test/static`, `test/unit`, `test/integration`, `test/security`, and `test/ui`.
-- Local SonarQube scan (`https://sonar.jaeseong.dev/dashboard?id=antigravity-statusbar`): **QUALITY GATE PASSED** — `0 files ignored`, **95.6% Coverage** (Line **97.8%**, Branch **87.7%**, `scripts/**` fully included), **0.0% Duplication**, **0 Open Issues**, **A/A/A/A**.
-- `node scripts/build-renderer.mjs --check`: **PASS** (deterministic static renderer bundle, `149,571` bytes, SHA-256 `42b25e98798c9da2016b11ce0495fa022f8256e39a333cf341d66be397fe0491`).
-- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.4"`, `minHostVersion: "3.3.2"`).
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.4.5...v3.4.6
 
 ---
 
-## [한국어] `v3.4.4` 릴리즈 노트
+# v3.4.5 (2026-11-30)
 
-### 1. 요약
-`antigravity-statusbar` `v3.4.4`는 컴팩션(`/compact`) 시 후속 텍스트 첨부로 인해 에이전트가 채팅창에 요약 완료 문구를 출력하며 미캐시 입력·출력 토큰을 추가 소모하던 치명 결함(`I-0042`)을 순수 `/compact` 전용 전송으로 근본 해결하고, `sonar-project.properties`의 모든 제외/필터 지시어를 전면 제거(`I-0041`)하면서 `scripts/**` 포함 전체 커버리지를 **95.6%**까지 끌어올린 패치 릴리즈입니다(**Quality Gate PASSED**, **제외 파일 0건**, **코드 중복 0.0%**, **오픈 이슈 0건**, **A/A/A/A**).
+`antigravity-statusbar` `v3.4.5` expands cross-OS CI verification with `@extenra/sdk` parity tests and strengthens automated regression coverage across Sidecar APIs, Settings UI, and real-browser E2E flows.
 
-### 2. 주요 변경 사항
-- **순수 무응답 `/compact` 전송 강제 (`I-0042`, 치명)**:
-  - **로컬 트랜스크립트 416건 실측 검증**: 후속 텍스트 없는 순수 `/compact`는 **113/113건(100%)** 모두 `CHECKPOINT` 직후 추가 `PLANNER_RESPONSE` 턴 **0건**으로 종료된 반면, 후속 텍스트를 첨부한 `/compact <문구>`는 **285/303건(94.1%)**에서 `CHECKPOINT` 직후 미캐시 `PLANNER_RESPONSE` 턴(`cache_read_tokens = 0`, `input_tokens ≈ 18K~28K`, `output_tokens` 최대 `4,932`)이 즉시 실행되어 채팅창에 중복 요약문을 출력하며 토큰을 소모했습니다.
-  - `src/adapters/antigravity/compaction-adapter.mjs`: `compactSession()` 및 `sendCommand('/compact ...')`가 항상 순수 `slashCommand: compact` 단일 항목(폴백 `agentapi`도 순수 `'/compact'`)만 전송하도록 강제했습니다.
-  - `src/core/app/statusbar-service.mjs`, `src/adapters/antigravity/sidecar-entry.mjs`, `src/adapters/storage/json-settings-store.mjs`: `/compact` 호출 시 후속 텍스트를 절대 전달하지 않으며, 기존 `settings.json`에 남아 있는 레거시 `compactPrompt` 값은 하위 호환을 유지하면서 안전하게 빈 문자열(`''`)로 정규화합니다.
-  - `src/adapters/antigravity/addon/` (`ui-schemas.mjs`, `bar-controller.mjs`, `bar-view.mjs`, `bootstrap.mjs`, `i18n.mjs`): 설정 화면에서 컴팩션 요약 문구 입력 UI(`set-compact-prompt`)를 제거하고 순수 `/compact` 안내 문구(`set-compact-silent-note`)로 교체했으며, 버튼 툴팁을 `'/compact'`로 고정했습니다.
-- **SonarQube 제외/필터 지시어 전면 제거 및 `scripts/**` 테스트 커버리지 확충 (`I-0041`)**:
-  - `sonar-project.properties`: `sonar.exclusions`, `sonar.coverage.exclusions`, `sonar.test.inclusions` 3건을 모두 삭제하여 저장소 전체 ignore/제외 지시어 **0건**을 달성했습니다.
-  - `test/unit/coverage-scripts.test.mjs` (`COV-SCRIPTS-01`–`03`): `scripts/build-renderer.mjs` (`97.50%`), `scripts/install-plugin.mjs` (`97.85%`), `scripts/statusbar-addon.mjs` (`98.17%`)를 검증하는 크로스플랫폼 단위·CLI 테스트를 추가했습니다.
+## What's Changed
 
-### 3. 검증 결과
-- `REQUIRE_ADDONS_SDK=1 npm test`: **127 / 127 PASS** (`0` fail, `0` skip) — `test/static`, `test/unit`, `test/integration`, `test/security`, `test/ui` 전 스위트 통과.
-- 로컬 SonarQube 스캔 (`https://sonar.jaeseong.dev/dashboard?id=antigravity-statusbar`): **QUALITY GATE PASSED** — 제외 파일 **0건**, 전체 커버리지 **95.6%** (`scripts/**` 포함, Line **97.8%**, Branch **87.7%**), 코드 중복 **0.0%**, 오픈 이슈 **0건**, **A/A/A/A**.
-- `node scripts/build-renderer.mjs --check`: **PASS** (결정론적 정적 렌더러 번들 `149,571` bytes, SHA-256 `42b25e98798c9da2016b11ce0495fa022f8256e39a333cf341d66be397fe0491`).
-- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.4"`, `minHostVersion: "3.3.2"`).
+### Changed
+- Enabled full `@extenra/sdk` host-parity tests across both Linux and Windows CI runners with zero skipped tests.
+- Expanded automated test coverage for add-on management APIs, request validation boundaries, localized quota tooltips, and real-browser Shadow DOM behavior.
+
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.4.4...v3.4.5
 
 ---
 
-# Release Notes — `v3.4.3` (2026-11-30)
+# v3.4.5 (2026-11-30)
 
-> **Document Policy / 문서 작성 기준**
-> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
-> - Maintain a formal, objective technical tone throughout both editions.
+`antigravity-statusbar` `v3.4.5`는 양 OS CI에서 `@extenra/sdk` 패리티 테스트를 전면 활성화하고 Sidecar API·설정 UI·실브라우저 E2E 전반의 자동화 회귀 검증을 보강한 릴리즈입니다.
 
----
+## 상세 변경 내역
 
-## [English] `v3.4.3` Release Notes
+### 개선 및 변경
+- Linux와 Windows CI 환경 모두에서 `@extenra/sdk` 호스트 패리티 테스트가 스킵 없이 실행되도록 구성했습니다.
+- 애드온 관리 API, 요청 검증 경계, 로컬 시각 할당량 툴팁 및 실브라우저 Shadow DOM 동작에 대한 자동화 테스트를 확충했습니다.
 
-### 1. Summary
-`antigravity-statusbar` `v3.4.3` is a code-quality, reliability, deduplication, and test-coverage hardening release verified against SonarQube (`Quality Gate: PASSED`, **0 Bugs / Reliability A**, **0 Vulnerabilities / Security A**, **0 Security Hotspots / A**, **0 Code Smells / Maintainability A**, **0.0% Duplicated Lines**, and **95.5% Coverage**).
-
-### 2. Key Changes
-- **Static Analysis & Reliability Hardening (`bar-view.mjs`, `api-client.mjs`, `bar-controller.mjs`, `bootstrap.mjs`, `src/ui/app.js`, `telemetry.mjs`, `src/ui/index.html`)**:
-  - Hoisted the `null` guard outside the child-removal loop in `bar-view.mjs` (`S2189` Blocker fix).
-  - Replaced the trailing-slash backtracking regex in `api-client.mjs` with linear `endsWith('/')` / `slice(0, -1)` (`S8786` fix).
-  - Explicitly annotated intentional fire-and-forget async UI invocations with `void` across `bar-controller.mjs`, `bootstrap.mjs`, and `src/ui/app.js` (`S9383`), normalized `NaN` to `Number.NaN` (`S7773`), and added `aria-label="Custom context limit"` to `#limit-custom-input` (`Web:InputWithoutLabelCheck`).
-- **Zero-Duplication Refactoring (`addon/i18n.mjs`, `src/ui/i18n.mjs`, `ls-transport.mjs`, `ui-schemas.mjs`)**:
-  - Consolidated parallel `en`/`ko` translation tables into a single pipe-delimited dictionary per module (eliminating drift and reducing CPD duplication from `2.6%` to `0.0%`).
-  - Extracted shared `buildRpcRequestOptions` in `ls-transport.mjs` and `buildLimitInputControls` in `ui-schemas.mjs`.
-- **Test Coverage Expansion & Local SonarQube Config (`test/unit/coverage-core-and-adapters.test.mjs`, `test/unit/coverage-addon-and-ui.test.mjs`, `test/unit/addon-ui-modules.test.mjs`, `sonar-project.properties`, `package.json`, `.gitignore`)**:
-  - Added comprehensive unit suites covering core policy validation, storage lock/corruption recovery, compaction adapter fallback & disposal, LS transport stream/oversize tail search/quota backoff, sidecar static/JSON edge cases, service settings/sweep isolation, telemetry mapping LRU eviction, addon host/API/bridge/publisher/controller/bootstrap/standby lifecycles, and web UI controller branches.
-  - Added local `sonar-project.properties`, `"sonar": "sonar-scanner-npm"` script in `package.json`, and `.scannerwork/` in `.gitignore` (local-only SonarQube execution; no CI auto-scan).
-
-### 3. Verification
-- `node scripts/build-renderer.mjs --check`: **PASS** (`152,967` bytes, SHA-256 `6256093eba02d7a4bfcceaa8b786b58867e4efb6924794993940556570629cc7`).
-- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.3"`, `minHostVersion: "3.3.2"`).
-- Local full suite (`REQUIRE_ADDONS_SDK=1 npm test`): **124/124 PASS, 0 FAIL, 0 SKIP**.
-- Local SonarQube scan (`https://sonar.jaeseong.dev/dashboard?id=antigravity-statusbar`): **Quality Gate PASSED**, **Coverage 95.5%** (Line `97.8%`, Branch `87.3%`), **Duplicated Lines 0.0%**, **0 Open Issues** (Reliability **A**, Security **A**, Maintainability **A**).
-- 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20): **100% PASS**.
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.4.4...v3.4.5
 
 ---
 
-## [한국어] `v3.4.3` 릴리즈 노트
+# v3.4.4 (2026-11-30)
 
-### 1. 개요
-`antigravity-statusbar` `v3.4.3`은 SonarQube 정적 분석 및 품질 게이트 기준에 맞춰 코드 신뢰성·중복 제거·테스트 커버리지를 전면 고도화한 패치 릴리즈입니다(**Quality Gate PASSED**, **Bugs 0 / Reliability A**, **Vulnerabilities 0 / Security A**, **Hotspots 0 / A**, **Code Smells 0 / Maintainability A**, **코드 중복 0.0%**, **전체 커버리지 95.5%**).
+`antigravity-statusbar` `v3.4.4` enforces pure silent `/compact` execution so context compaction completes cleanly without triggering an extra uncached chat summary reply turn.
 
-### 2. 주요 변경 사항
-- **정적 분석 및 신뢰성 개선 (`bar-view.mjs`, `api-client.mjs`, `bar-controller.mjs`, `bootstrap.mjs`, `src/ui/app.js`, `telemetry.mjs`, `src/ui/index.html`)**:
-  - `bar-view.mjs`의 `clearChildren` null 가드를 `while` 루프 외부로 이동해 `S2189`(Blocker)를 해소했습니다.
-  - `api-client.mjs`의 후행 `/` 제거 정규식을 선형 `endsWith('/')`/`slice(0, -1)`로 교체해 백트래킹 위험(`S8786`)을 제거했습니다.
-  - `bar-controller.mjs`·`bootstrap.mjs`·`src/ui/app.js`의 의도적 비동기 UI 호출 29건에 `void`를 명시(`S9383`)하고 `NaN` 5건을 `Number.NaN`으로 통일(`S7773`)했으며, `src/ui/index.html`의 `#limit-custom-input`에 `aria-label`을 추가했습니다.
-- **코드 중복 `0.0%` 리팩터링 (`addon/i18n.mjs`, `src/ui/i18n.mjs`, `ls-transport.mjs`, `ui-schemas.mjs`)**:
-  - 병렬 `en`/`ko` 번역 사전을 단일 테이블로 통합하고, `ls-transport.mjs`의 `buildRpcRequestOptions` 및 `ui-schemas.mjs`의 `buildLimitInputControls` 헬퍼를 추출해 중복률을 `2.6%` → `0.0%`로 낮췄습니다.
-- **테스트 커버리지 `95.5%` 확장 및 로컬 SonarQube 구성 (`test/unit/coverage-core-and-adapters.test.mjs`, `test/unit/coverage-addon-and-ui.test.mjs`, `test/unit/addon-ui-modules.test.mjs`, `sonar-project.properties`, `package.json`, `.gitignore`)**:
-  - 코어 정책·스토리지 락/복구·컴팩션 어댑터·LS 트랜스포트 스트림/오버사이즈 탐색/429 백오프·사이드카 경계·서비스 스윕·텔레메트리 매퍼 LRU·애드온 런타임/컨트롤러/스탠바이·웹 UI 전 경로 단위 테스트를 보강했습니다.
-  - 로컬 SonarQube 수동 스캔용 `sonar-project.properties`, `package.json` `"sonar"` 스크립트, `.gitignore` `.scannerwork/`를 추가했습니다(CI 자동 연동 미적용).
+## Highlights
+- Eliminated extra post-compaction chat reply turns and uncached token consumption by sending pure `/compact` without trailing prompt text.
+- Removed the obsolete custom compaction prompt input from Settings while remaining backward-compatible with existing `settings.json` files.
+- Expanded CLI script unit test coverage across installer, renderer builder, and add-on management commands.
 
-### 3. 검증 근거
-- `node scripts/build-renderer.mjs --check`: **PASS** (`152,967` bytes, SHA-256 `6256093eba02d7a4bfcceaa8b786b58867e4efb6924794993940556570629cc7`).
-- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.3"`, `minHostVersion: "3.3.2"`).
-- 로컬 전체 테스트(`REQUIRE_ADDONS_SDK=1 npm test`): **124/124 PASS, 0 FAIL, 0 SKIP**.
-- 로컬 SonarQube 스캔(`https://sonar.jaeseong.dev/dashboard?id=antigravity-statusbar`): **Quality Gate PASSED**, **커버리지 95.5%** (라인 `97.8%`, 브랜치 `87.3%`), **코드 중복 0.0%**, **오픈 이슈 0건** (Reliability **A**, Security **A**, Maintainability **A**).
-- 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20): **100% PASS**.
+## What's Changed
 
----
+### Fixed
+- Fixed an issue where appending prompt text to `/compact` caused Antigravity to execute an extra uncached assistant reply turn immediately after checkpointing; compaction now sends pure `/compact` only.
 
-# Release Notes — `v3.4.2` (2026-11-30)
+### Removed
+- Removed the custom `/compact` trailing prompt editor from Settings and replaced it with a silent-compaction notice.
 
-> **Document Policy / 문서 작성 기준**
-> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
-> - Maintain a formal, objective technical tone throughout both editions.
+### Changed
+- Added cross-platform unit tests covering CLI scripts (`build-renderer.mjs`, `install-plugin.mjs`, `statusbar-addon.mjs`).
+
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.4.3...v3.4.4
 
 ---
 
-## [English] `v3.4.2` Release Notes
+# v3.4.4 (2026-11-30)
 
-### 1. Summary
-`antigravity-statusbar` `v3.4.2` is a security, architecture, documentation, and test-hygiene patch release resolving all six audit findings (`I-0035`–`I-0040`, `T-0007`–`T-0009`). It enforces strict exact-port loopback `Host` header validation in the Sidecar, disables static web UI serving by default in headless mode, exposes the `autoCompactWhileRunning` (`Compact & auto-resume` / `Wait until idle`) Tier-2 `segmented` selector in Settings, removes obsolete `addon-manifest.v2.json` on Windows in-place upgrades, fixes Windows non-ASCII path test failures, expands CI GitFlow branch triggers, and aligns `docs/`, `addon-manifest.v3.json` `$schema`, and `SKILL.md` with Extenra `v3.3.2+`.
+`antigravity-statusbar` `v3.4.4`는 순수 무응답 `/compact` 전송을 강제해 컨텍스트 압축 직후 불필요한 요약 응답 턴과 미캐시 토큰 소모가 발생하던 문제를 해결한 릴리즈입니다.
 
-### 2. Key Changes
-- **Strict Loopback `Host` Exact-Port Validation & Headless Static Disable (`src/adapters/antigravity/sidecar-entry.mjs`)**:
-  - Restores strict canonical `boundPort` matching in `isAllowedLoopbackHostHeader(hostHeader, boundPort)` (accepting only `127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>` matching Extenra's `net-fetch-broker.js`, rejecting mismatched ports, omitted ports, leading zeros, and non-loopback domains with `403 FORBIDDEN_HOST`).
-  - Adds `enableStaticUi` option to `createSidecarServer` and defaults headless `startSidecar()` to `enableStaticUi: false` (`404 STATIC_UI_DISABLED` on `GET /` and `/bridge.js`).
-- **Settings `autoCompactWhileRunning` Tier-2 `segmented` Control & Legacy Cleanup (`src/adapters/antigravity/addon/ui-schemas.mjs`, `bar-controller.mjs`, `bootstrap.mjs`, `i18n.mjs`, `runtime-publisher.mjs`, `bundle-builder.mjs`)**:
-  - Exposes `set-autocompact-mode` (`resume` / `defer`, `visibleWhen: { field: 'autoCompact', eq: true }`) in Settings with optimistic persistence (protected against stale snapshot overwrites) and API failure rollback.
-  - Removes unused `langLabel` i18n keys, updates remaining `antigravity-addons` comments to Extenra/`@extenra/sdk`, and marks legacy test-only helpers `@deprecated`.
-- **Installer Legacy Cleanup, Windows Non-ASCII Path Fix & GitFlow CI (`.github/workflows/ci.yml`, `scripts/install-plugin.mjs`, `test/unit/p0-hardening-tdd.test.mjs`)**:
-  - Removes stale `addon-manifest.v2.json` during Windows `in-place-fallback` upgrades.
-  - Replaces manual `new URL(import.meta.url).pathname` slicing with `fileURLToPath(import.meta.url)` in `test/unit/p0-hardening-tdd.test.mjs`.
-  - Adds `'fix/**'`, `'release/**'`, and `'hotfix/**'` to `.github/workflows/ci.yml` `on.push.branches`.
-- **Documentation, Manifest `$schema` & Skill Sync (`addon-manifest.v3.json`, `docs/ARCHITECTURE_V3.md`, `docs/TEST_CASES.md`, `skills/statusbar-addon/SKILL.md`, `README.md`, `README.ko.md`)**:
-  - Updates `addon-manifest.v3.json` `$schema` to `https://github.com/jaeseongs95/extenra/schemas/addon-manifest.v3.schema.json`.
-  - Rewrites `docs/ARCHITECTURE_V3.md` and `docs/TEST_CASES.md` to match the `v3.4.2` implementation and exact test names, and documents `host.statusbar` (`ctx.ui.registerStatusItem`) in `skills/statusbar-addon/SKILL.md`.
+## 핵심 변경사항
+- `/compact` 호출 시 후속 텍스트를 첨부하지 않고 순수 `/compact`만 전송해 체크포인트 직후 추가 응답 턴과 토큰 낭비를 방지했습니다.
+- 설정 화면에서 불필요해진 컴팩션 요약 문구 입력 UI를 제거하고 기존 `settings.json`과의 하위 호환성을 유지했습니다.
+- 설치기·번들 빌더·애드온 CLI 스크립트 전반의 단위 테스트 커버리지를 확충했습니다.
 
-### 3. Verification
-- `node scripts/build-renderer.mjs --check`: **PASS** (deterministic LF credential-free bundle).
-- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.2"`, `minHostVersion: "3.3.2"`).
-- Local full suite (`REQUIRE_ADDONS_SDK=1 npm test`, Windows non-ASCII path + `@extenra/sdk v3.3.3` + real Headless Chromium Shadow DOM E2E): **112/112 PASS, 0 FAIL, 0 SKIP**.
-- 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20): **100% PASS**.
+## 상세 변경 내역
+
+### 버그 수정
+- `/compact`에 후속 문구가 붙어 압축 직후 미캐시 응답 턴이 추가 실행되던 문제를 순수 `/compact` 전용 전송으로 수정했습니다.
+
+### 제거
+- 설정 화면의 컴팩션 요약 문구 입력칸을 제거하고 순수 `/compact` 동작 안내로 대체했습니다.
+
+### 개선 및 변경
+- CLI 스크립트(`build-renderer.mjs`, `install-plugin.mjs`, `statusbar-addon.mjs`)에 대한 크로스플랫폼 단위 테스트를 추가했습니다.
+
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.4.3...v3.4.4
 
 ---
 
-## [한국어] `v3.4.2` 릴리즈 노트
+# v3.4.3 (2026-11-30)
 
-### 1. 개요
-`antigravity-statusbar` `v3.4.2`는 전체 소스코드 전면분석 및 독립 감사에서 도출된 6개 이슈(`I-0035`~`I-0040`, `T-0007`~`T-0009`)를 일괄 해결한 패치 릴리즈입니다. Sidecar의 정확한 `boundPort` 루프백 `Host` 헤더 검증과 헤드리스 정적 서빙 비활성화를 적용하고, 설정 화면에 `autoCompactWhileRunning`(`즉시 압축 후 자동 재개` / `턴 완료 후 압축`) Tier-2 `segmented` 스위치를 노출했으며, Windows 인플레이스 업그레이드 시 구 `addon-manifest.v2.json` 자동 정리, Windows 한글 경로 테스트 수정, CI GitFlow 브랜치 트리거 보강, 아키텍처·테스트·스킬·`$schema` 문서 정합화를 완료했습니다.
+`antigravity-statusbar` `v3.4.3` improves overall code reliability, accessibility, translation maintainability, and unit test coverage across core, adapter, and UI modules.
 
-### 2. 주요 변경 사항
-- **Sidecar 정확한 `boundPort` 루프백 `Host` 검증 및 헤드리스 정적 서빙 비활성화 (`src/adapters/antigravity/sidecar-entry.mjs`)**:
-  - `isAllowedLoopbackHostHeader(hostHeader, boundPort)`가 Extenra `net-fetch-broker.js`와 일치하는 정규 루프백+바인딩 포트(`127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>`)만 허용하고 타 포트·포트 생략·선행 0·외부 도메인을 `403 FORBIDDEN_HOST`로 차단합니다.
-  - `createSidecarServer`에 `enableStaticUi` 옵션을 도입해 프로덕션 헤드리스 `startSidecar()`에서 정적 웹 UI와 `/bridge.js`를 기본 비활성화(`404 STATIC_UI_DISABLED`)합니다.
-- **설정 `autoCompactWhileRunning` Tier-2 `segmented` UI 노출 및 레거시 정리 (`src/adapters/antigravity/addon/ui-schemas.mjs`, `bar-controller.mjs`, `bootstrap.mjs`, `i18n.mjs`, `runtime-publisher.mjs`, `bundle-builder.mjs`)**:
-  - 설정 화면 컴팩션 섹션에 `set-autocompact-mode`(`resume` / `defer`, `visibleWhen: { field: 'autoCompact', eq: true }`)를 추가하고 구 스냅샷 덮어쓰기 방지 및 API 실패 롤백을 구현했습니다.
-  - 미사용 `langLabel` 키를 제거하고 잔여 `antigravity-addons` 주석을 Extenra/`@extenra/sdk`로 갱신했으며 레거시 테스트 전용 헬퍼에 `@deprecated`를 명시했습니다.
-- **설치기 구 매니페스트 정리, Windows 한글 경로 테스트 수정 및 CI GitFlow 확장 (`.github/workflows/ci.yml`, `scripts/install-plugin.mjs`, `test/unit/p0-hardening-tdd.test.mjs`)**:
-  - Windows `in-place-fallback` 업그레이드 시 잔류 `addon-manifest.v2.json`을 자동 제거합니다.
-  - `test/unit/p0-hardening-tdd.test.mjs`의 수동 `URL.pathname` 치환을 `fileURLToPath(import.meta.url)`로 교체했습니다.
-  - `.github/workflows/ci.yml` `on.push.branches`에 `'fix/**'`, `'release/**'`, `'hotfix/**'`를 추가했습니다.
-- **문서·매니페스트 `$schema`·스킬 전면 정합화 (`addon-manifest.v3.json`, `docs/ARCHITECTURE_V3.md`, `docs/TEST_CASES.md`, `skills/statusbar-addon/SKILL.md`, `README.md`, `README.ko.md`)**:
-  - `addon-manifest.v3.json` `$schema`를 `https://github.com/jaeseongs95/extenra/schemas/addon-manifest.v3.schema.json`으로 갱신했습니다.
-  - `docs/ARCHITECTURE_V3.md`와 `docs/TEST_CASES.md`를 `v3.4.2` 실제 구현 및 실제 테스트 명칭과 100% 일치하도록 개정하고, `skills/statusbar-addon/SKILL.md`에 `host.statusbar`(`ctx.ui.registerStatusItem`) 가이드를 추가했습니다.
+## What's Changed
 
-### 3. 검증 근거
-- `node scripts/build-renderer.mjs --check`: **PASS** (결정론적 LF 무자격증명 번들).
-- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.2"`, `minHostVersion: "3.3.2"`).
-- 로컬 전체 테스트(`REQUIRE_ADDONS_SDK=1 npm test`, Windows 한글 경로 + `@extenra/sdk v3.3.3` + 실제 Headless Chromium Shadow DOM E2E): **112/112 PASS, 0 FAIL, 0 SKIP**.
-- 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20): **100% PASS**.
+### Changed
+- Simplified DOM cleanup loops, URL normalization, and async UI event handling for improved reliability.
+- Consolidated bilingual translation tables and shared RPC/UI helpers to eliminate duplicate definitions.
+- Added an accessible label to the custom context limit input in the auxiliary web view.
+- Expanded unit test coverage across policy, storage recovery, transport, telemetry, and UI controller paths.
+
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.4.2...v3.4.3
+
+---
+
+# v3.4.3 (2026-11-30)
+
+`antigravity-statusbar` `v3.4.3`은 코어·어댑터·UI 전 모듈의 코드 신뢰성, 접근성, 번역 유지보수성 및 단위 테스트 커버리지를 고도화한 릴리즈입니다.
+
+## 상세 변경 내역
+
+### 개선 및 변경
+- DOM 정리 루프, URL 정규화 및 비동기 UI 호출 처리를 정돈해 전반적인 코드 신뢰성을 높였습니다.
+- 영문·한글 번역 사전과 공용 RPC·UI 헬퍼를 통합해 중복 정의를 제거했습니다.
+- 보조 웹 뷰의 사용자 지정 컨텍스트 한도 입력칸에 접근성 레이블(`aria-label`)을 추가했습니다.
+- 정책·저장소 복구·전송 계층·텔레메트리·UI 컨트롤러 전 경로의 단위 테스트를 대폭 확충했습니다.
+
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.4.2...v3.4.3
+
+---
+
+# v3.4.2 (2026-11-30)
+
+`antigravity-statusbar` `v3.4.2` strengthens local Sidecar HTTP request validation, exposes the auto-compaction running-turn mode selector in Settings, and cleans up legacy v2 upgrade artifacts on Windows.
+
+## Highlights
+- Hardened local Sidecar request validation and disabled static web UI serving by default in headless mode.
+- Added the `autoCompactWhileRunning` (`Compact & auto-resume` / `Wait until idle`) selector directly to Settings.
+- Automatically cleans up obsolete v2 manifest files during Windows in-place upgrades and fixes non-ASCII Windows path handling in tests.
+
+## What's Changed
+
+### Security
+- Enforced exact bound-port loopback host header matching for local Sidecar requests and disabled static web asset serving by default in headless mode.
+
+### Added
+- Exposed the running-turn auto-compaction mode toggle (`Compact & auto-resume` / `Wait until idle`) in Settings with rollback on save errors.
+
+### Fixed
+- Automatically removes obsolete legacy `addon-manifest.v2.json` files during Windows in-place upgrades.
+- Fixed test path resolution on Windows directories containing non-ASCII characters.
+
+### Changed
+- Updated manifest `$schema`, architecture docs, and add-on skill guides for Extenra `v3.3.2+`.
+
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.4.1...v3.4.2
+
+---
+
+# v3.4.2 (2026-11-30)
+
+`antigravity-statusbar` `v3.4.2`는 로컬 Sidecar HTTP 요청 검증을 강화하고, 설정 화면에 작업 중 자동 압축 모드 선택 UI를 추가하며, Windows 업그레이드 시 구 v2 매니페스트 정리를 자동화한 릴리즈입니다.
+
+## 핵심 변경사항
+- 로컬 Sidecar 요청의 바인딩 포트 일치 검증을 강화하고 헤드리스 모드에서 정적 웹 UI 서빙을 기본 비활성화했습니다.
+- 설정 화면에 `autoCompactWhileRunning`(`즉시 압축 후 자동 재개` / `턴 완료 후 압축`) 선택 UI를 노출했습니다.
+- Windows 인플레이스 업그레이드 시 구 v2 매니페스트 자동 정리 및 비ASCII 경로 테스트 호환성을 개선했습니다.
+
+## 상세 변경 내역
+
+### 보안 강화
+- 로컬 Sidecar 요청의 루프백 호스트·바인딩 포트 일치 검증을 엄격화하고 헤드리스 기동 시 정적 웹 UI 서빙을 기본 비활성화했습니다.
+
+### 신규 기능
+- 설정 화면에 작업 중 자동 압축 동작 선택(`즉시 압축 후 자동 재개` / `턴 완료 후 압축`) 컨트롤을 추가했습니다.
+
+### 버그 수정
+- Windows 인플레이스 업그레이드 시 잔류하는 구 `addon-manifest.v2.json` 파일을 자동 제거하도록 수정했습니다.
+- 한글 등 비ASCII 문자가 포함된 Windows 경로에서 테스트 경로 해석이 실패하던 문제를 수정했습니다.
+
+### 개선 및 변경
+- 매니페스트 `$schema`, 아키텍처 문서 및 애드온 스킬 가이드를 Extenra `3.3.2+` 기준으로 갱신했습니다.
+
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.4.1...v3.4.2
 
 ---
 
@@ -1062,28 +977,26 @@
 ## [English] `v3.1.0` Release Notes
 
 ### 1. Summary
-`antigravity-statusbar` `v3.1.0` introduces the official **`AddonManifest.v2` Shadow DOM Inline Statusbar** directly beneath the Antigravity chat input box (with `AUX_PANE` retained as a lightweight fallback), 4-tier context limits (`session > model > default > host`), 5h & weekly account quota display, editable `/compact` prompt, `StatusbarAddon.v1` custom command buttons, and full **P0 hardening (`ISS-00`–`ISS-14`)** verified by strict TDD + real Headless Chromium Shadow DOM E2E on 2-OS CI.
+`antigravity-statusbar` `v3.1.0` introduces the official **`AddonManifest.v2` Shadow DOM Inline Statusbar** directly beneath the Antigravity chat input box (with `AUX_PANE` retained as a lightweight fallback), 4-tier context limits (`session > model > default > host`), 5h & weekly account quota display, editable `/compact` prompt, `StatusbarAddon.v1` custom command buttons, and comprehensive reliability hardening verified on 2-OS CI.
 
-### 2. Key Enhancements & P0 Defect Fixes
-- **`ISS-00` (Mid-Work Auto-Compaction Task Interruption Fix)**: Added `autoCompactWhileRunning` (`'resume'` default / `'defer'`). When a `RUNNING` session reaches its custom limit and auto-compacts into `IDLE`, a single-shot guarded continuation prompt is dispatched via `SendUserCascadeMessage` RPC (never for manual `/compact`, `IDLE` sessions, cancelled/errored runs, or after manual user input; capped by a 3-run circuit breaker).
-- **`ISS-01`, `ISS-06`, `ISS-07` (Data-Loss & Silent Reset Prevention)**: Replaced `type="number"` inputs with `type="text" inputmode="numeric"` + `badInput` guard; hardened `scripts/install-plugin.mjs` (`lstat` symlink fail-fast, atomic fallback preserving live renderer, fail-fast rollback); moved `StatusbarAddon.v1` mutations into atomic in-lock delta patches (`addonUpsert`/`addonToggle`/`addonRemove`) with strict CLI flag validation.
-- **`ISS-03`, `ISS-04`, `ISS-05`, `ISS-14` (State Machine & Transport Hardening)**: Preserved per-session 300s host compaction locks across cross-session polling and `<4MB` tail step checks; restricted `ls-transport.mjs` retries strictly to `RESPONSE_CAP_EXCEEDED` (eliminating 12× timeout amplification); guarded against transient `usedTokens: null` cooldown wipes and low-limit (`32K`) compaction loops; excluded identifiable subagent cascades from background auto-compact sweeps by default.
-- **`ISS-08`, `ISS-09`, `ISS-10`, `ISS-13` (UI, Connectivity, Focus & Credential Teardown)**: Added synchronous `teardownSync()` on `SIGBREAK`/`stdin`/`uncaughtException`/`exit`; fixed `AUX_PANE` model-limit leak into session input; fixed `24h` quota labeling, `99.7%` → `99%` non-exceeded rounding, stale-snapshot disconnect visibility, Shadow DOM `composedPath()` outside clicks, modal `modelListEl` focus preservation across polls, `Escape` focus return, non-writable `window.statusbarAddons`, and command tooltips.
-- **`ISS-02`, `ISS-11` (Real-Browser Shadow DOM E2E & Documentation Sync)**: Added `test/ui/addon-browser-e2e.test.mjs` running in real Headless Chromium/Edge on both `ubuntu-latest` and `windows-latest` CI.
+### 2. Key Enhancements & Fixes
+- **Mid-Work Auto-Compaction Continuity**: Added `autoCompactWhileRunning` (`'resume'` default / `'defer'`) so running sessions can either auto-resume safely after compaction or defer compaction until idle.
+- **Input & Persistence Reliability**: Switched numeric limit inputs to text with numeric validation, hardened installer symlink and atomic rollback handling, and moved add-on updates into atomic lock-guarded patches.
+- **State Machine & Transport Stability**: Preserved per-session compaction locks across multi-session polling, narrowed retry conditions to avoid timeout amplification, guarded against transient null telemetry ticks, and excluded subagent cascades from background sweeps by default.
+- **UI, Focus & Teardown Improvements**: Added synchronous shutdown cleanup, fixed quota bucket labeling and rounding, improved disconnect visibility and Shadow DOM outside-click handling, preserved modal focus across polls, and added real-browser E2E coverage on CI.
 
 ---
 
 ## [한국어] `v3.1.0` 릴리즈 노트
 
 ### 1. 개요
-`antigravity-statusbar` `v3.1.0`은 Antigravity 채팅 입력창 바로 아래에 렌더링되는 공식 **`AddonManifest.v2` Shadow DOM 인라인 상태바**(우측 `AUX_PANE` 폴백 유지), 4단계 컨텍스트 한도(`현재 세션 > 모델별 전역 > 일괄 전역 > 호스트 기본값`), 5시간·주간 계정 한도 표시, 편집 가능한 `/compact` 요약 문구, `StatusbarAddon.v1` 커스텀 버튼, 그리고 **P0 결함 일괄 수정(`ISS-00`~`ISS-14`)**을 엄격한 TDD 및 2-OS 실브라우저 Shadow DOM E2E CI 검증과 함께 제공합니다.
+`antigravity-statusbar` `v3.1.0`은 Antigravity 채팅 입력창 바로 아래에 렌더링되는 공식 **`AddonManifest.v2` Shadow DOM 인라인 상태바**(우측 `AUX_PANE` 폴백 유지), 4단계 컨텍스트 한도(`현재 세션 > 모델별 전역 > 일괄 전역 > 호스트 기본값`), 5시간·주간 계정 한도 표시, 편집 가능한 `/compact` 요약 문구, `StatusbarAddon.v1` 커스텀 버튼 및 전반적인 안정성 보강을 제공합니다.
 
-### 2. 주요 개선 및 P0 결함 수정
-- **`ISS-00` (에이전트 작업 중 자동 압축 시 작업 영구 중단 버그 수정)**: `autoCompactWhileRunning` (`'resume'` 기본값 / `'defer'`) 정책을 도입했습니다. `RUNNING` 중 자동 압축 완료 후 `IDLE`로 종료되면 1회성 가드된 이어하기 프롬프트를 `SendUserCascadeMessage` RPC로 전송해 작업 중단을 방지합니다(수동 `/compact`, 기존 `IDLE` 세션, 취소·오류, 사용자 수동 입력 개입, 연속 3회 서킷 브레이커 초과 시 미전송).
-- **`ISS-01`, `ISS-06`, `ISS-07` (데이터 손실 및 무음 초기화 차단)**: 모든 한도 입력칸을 `type="text" inputmode="numeric"`으로 전환해 `badInput` 무음 초기화 차단; `scripts/install-plugin.mjs` 심볼릭 링크 fail-fast 및 안전한 롤백·원자적 폴백 보강; 애드온 CRUD를 파일 락 내부 원자적 델타 패치(`addonUpsert`/`addonToggle`/`addonRemove`)로 전환하고 CLI 플래그 검증 강화.
-- **`ISS-03`, `ISS-04`, `ISS-05`, `ISS-14` (상태 머신 및 전송 계층 안정화)**: 다중 세션 폴링 중 300초 호스트 압축 락 조기 만료 차단 및 `<4MB` 세션 tail step 관측 보강; `ls-transport.mjs` 4MB 초과(`RESPONSE_CAP_EXCEEDED`) 외 타임아웃/502 증폭 차단; 일시적 `usedTokens: null` 쿨다운 증발 및 저한도(`32K`) 무한 압축 루프 차단; 백그라운드 스윕에서 서브에이전트 기본 제외.
-- **`ISS-08`, `ISS-09`, `ISS-10`, `ISS-13` (UI·연결 상태·포커스·종료 토큰 회수)**: `SIGBREAK`/`stdin`/`uncaughtException`/`exit` 경로에 동기 `teardownSync()` 토큰 회수 추가; `AUX_PANE` 모델 한도→세션 입력칸 오표시 수정; `24h` 버킷 오분류 제거, `99.7%` → `99%` 반올림 보정, 연결 끊김 배지 노출, Shadow DOM `composedPath()` 판정, 모달 `modelListEl` 폴링 중 포커스 보존, `Escape` 포커스 복원, `window.statusbarAddons` 불변 정의, 커스텀 버튼 툴팁 명령 표시.
-- **`ISS-02`, `ISS-11` (실브라우저 Shadow DOM E2E CI 및 문서 동기화)**: `ubuntu-latest`·`windows-latest` 양 OS에서 실제 Headless Chromium/Edge로 인라인 Shadow DOM 번들을 검증하는 `test/ui/addon-browser-e2e.test.mjs`를 CI에 편입했습니다.
+### 2. 주요 개선 및 수정
+- **작업 중 자동 압축 연속성 개선**: `autoCompactWhileRunning` (`'resume'` 기본값 / `'defer'`) 정책을 도입해 실행 중 자동 압축 후 안전 재개 또는 턴 완료 후 지연 압축을 지원합니다.
+- **입력 및 영속 저장 안정화**: 한도 입력칸의 숫자 검증을 보강하고, 설치기 심볼릭링크·원자적 롤백 처리 및 애드온 변경의 파일 락 기반 원자적 패치를 적용했습니다.
+- **상태 머신 및 전송 계층 안정화**: 다중 세션 폴링 중 압축 락 보존, 타임아웃 재시도 증폭 방지, 일시적 빈 텔레메트리 응답 가드 및 백그라운드 스윕의 서브에이전트 기본 제외를 적용했습니다.
+- **UI·포커스·종료 정리 개선**: 동기 종료 정리, 할당량 버킷 표기·반올림 보정, 연결 끊김 표시, Shadow DOM 외부 클릭·모달 포커스 보존 및 2-OS 실브라우저 E2E CI 검증을 추가했습니다.
 
 ---
 
@@ -1098,51 +1011,35 @@
 ## [English] `v3.0.0` Release Notes
 
 ### 1. Summary
-`antigravity-statusbar` `v3.0.0` is a clean-slate rebuild implemented as an official **Antigravity Native Plugin + Auxiliary Pane Sidecar (`SIDECAR_UI_ENTRYPOINT_AUX_PANE`)** using a strict vendor-neutral Ports & Adapters architecture (`src/core/`, `src/ui/`, `src/adapters/storage/`, `src/adapters/antigravity/`). It delivers all 7 core features—real-time context window usage, prompt cache hit ratio, 5h/7d account quota, per-session and default soft context limits (`32K`–`980K`), one-click `/compact`, detailed 8-group token breakdown, and `EN`/`KO` locale toggling—without modifying any host binaries.
+`antigravity-statusbar` `v3.0.0` is a clean-slate rebuild implemented as an official **Antigravity Native Plugin + Auxiliary Pane Sidecar** using a vendor-neutral architecture. It delivers real-time context window usage, prompt cache hit ratio, 5h/7d account quota, per-session and default soft context limits (`32K`–`980K`), one-click `/compact`, detailed token breakdown, and `EN`/`KO` locale toggling without modifying any host binaries.
 
 ### 2. Breaking Changes & Migration Guide
-- **Complete removal of `app.asar` patching, renderer injection, UserScript/Bookmarklet bundling, React Fiber/Protobuf mutation, `SetMendelFlagOverrides`, and `hooks.json`.**
-- Remote Control Web support has been decoupled into a separate project (`antigravity-remote-plugin`).
-- **Migration**: Remove any legacy `statusbar_autoinject.js` or `app_storage.json` (`agy-statusbar-code`) entries, then install the official native plugin via `npm ci --omit=dev && npm run install-plugin` and enable **Antigravity Statusbar** in Plugins Manager.
+- **Removed legacy host-patching and script-injection mechanisms** in favor of the official native plugin architecture.
+- Remote Control Web support has been decoupled into a separate project.
+- **Migration**: Remove any legacy pre-v3 scripts, then install the official native plugin via `npm ci --omit=dev && npm run install-plugin` and enable **Antigravity Statusbar** in Plugins Manager.
 
-### 3. Defect Fixes & Enhancements
-- **`ANTIGRAVITY_STATUSBAR-D-0006` (`P2`)**: Bound all DOM, document, and window listeners in `src/ui/app.js` to a single `AbortController` signal released deterministically in `dispose()`.
-- **`ANTIGRAVITY_STATUSBAR-D-0012` (`P2`)**: Eliminated all `innerHTML` usage and React Fiber DFS polling; implemented incremental `textContent` updates and unchanged `<option>` preservation in `src/ui/app.js`.
-- **`ANTIGRAVITY_STATUSBAR-D-0013` (`P1`)**: Removed global host engine flag mutation (`SetMendelFlagOverrides`) and replaced it with Option A per-session/default soft context limits (`src/core/model/context-policy.mjs`).
-- **`ANTIGRAVITY_STATUSBAR-D-0020` (`P3`)**: Added deterministic shutdown cleanup for sidecar HTTP server, child processes (`SIGTERM` → `SIGKILL` escalation in `src/adapters/antigravity/compaction-adapter.mjs`), and UI timers/controllers.
-- **`ANTIGRAVITY_STATUSBAR-D-0025` (`P2`)**: Enforced `textContent`-only DOM rendering, strict CSP (`default-src 'none'; script-src 'self'; style-src 'self'`), Fail-Closed `POST`-only Sidecar API auth, and `path.relative` + `realpathSync` static asset jail (`src/adapters/antigravity/sidecar-entry.mjs`).
-- **`ANTIGRAVITY_STATUSBAR-D-0026` (`P2`)**: Bounded per-session settings and compaction maps to a 200-entry LRU cap (`pruneSessionOverrides`) and adopted trusted `proper-lockfile` + `write-file-atomic` for cross-process persistence (`src/adapters/storage/json-settings-store.mjs`).
-- **`ANTIGRAVITY_STATUSBAR-D-0033` (`P1`)**: Enforced Fail-Closed `conversationId` matching (`409 SESSION_MISMATCH`), per-channel UI epochs + `AbortController`, transient feedback clearing on session switch, and `targetSessionId` guards on async compaction/settings mutations.
-- **Obsolete v1/v2 Defects (`NOT_DEFECT`)**: `D-0001`, `D-0004`, `D-0010`, `D-0011`, `D-0015`, `D-0032`, `D-0034` closed as `NOT_DEFECT` following removal of `app.asar` patching, UserScript bundling, and Remote Web bookmarklet code.
-
-### 4. Verification & CI Evidence
-- **Test Suite**: `npm test` (`31/31` passed on Windows TEST & 2-OS CI; `30/30` passed on Linux TEST with 1 headless-browser skip)
-- **Commit SHA**: Tracked on `feature/v3-native-plugin` and recorded in PostgreSQL ledger `ANTIGRAVITY_STATUSBAR-T-0006`
-- **CI Workflow**: `https://github.com/jaeseongs95/antigravity-statusbar/actions` (2-OS `ubuntu-latest` + `windows-latest`, Node 20)
+### 3. Key Improvements
+- Deterministic listener, timer, and child-process lifecycle cleanup on plugin disposal.
+- Incremental text-only DOM rendering with strict Content Security Policy and authenticated local Sidecar endpoints.
+- Per-session and default soft context limits without mutating global host engine flags.
+- Bounded per-session state caches and cross-process atomic settings persistence.
+- Strict session isolation across concurrent snapshot, compaction, and settings updates.
 
 ---
 
 ## [한국어] `v3.0.0` 릴리즈 노트
 
 ### 1. 개요
-`antigravity-statusbar` `v3.0.0`은 호스트 바이너리를 전혀 수정하지 않는 공식 **Antigravity 네이티브 플러그인 + 우측 보조패널 Sidecar (`SIDECAR_UI_ENTRYPOINT_AUX_PANE`)** 구조로 백지 재구축한 버전입니다. 엄격한 벤더 중립 Ports & Adapters 아키텍처(`src/core/`, `src/ui/`, `src/adapters/storage/`, `src/adapters/antigravity/`) 위에서 7대 핵심 기능(실시간 컨텍스트 사용량, 프롬프트 캐시 적중률, 5시간·7일 계정 할당량, 세션별·기본 소프트 컨텍스트 한도 `32K`–`980K`, 원클릭 `/compact`, 8개 그룹 토큰 상세 내역, `EN`/`KO` 언어 전환)을 제공합니다.
+`antigravity-statusbar` `v3.0.0`은 호스트 바이너리를 수정하지 않는 공식 **Antigravity 네이티브 플러그인 + 보조패널 Sidecar** 구조로 재구축한 버전입니다. 실시간 컨텍스트 사용량, 프롬프트 캐시 적중률, 5시간·주간 계정 할당량, 세션별·기본 소프트 컨텍스트 한도(`32K`–`980K`), 원클릭 `/compact`, 토큰 상세 내역, `EN`/`KO` 언어 전환을 제공합니다.
 
 ### 2. 호환성 및 마이그레이션 안내
-- **`app.asar` 패치, Electron 렌더러 주입, UserScript/북마클릿 번들링, React Fiber/Protobuf 변조, `SetMendelFlagOverrides`, `hooks.json`을 전면 제거했습니다.**
-- 원격 제어 웹 지원은 별도 프로젝트(`antigravity-remote-plugin`)로 분리했습니다.
-- **마이그레이션**: 구버전 `statusbar_autoinject.js` 및 `app_storage.json`(`agy-statusbar-code`) 잔여 항목을 제거한 뒤 `npm ci --omit=dev && npm run install-plugin`으로 공식 네이티브 플러그인을 설치하고 Plugins Manager에서 **Antigravity Statusbar**를 활성화합니다.
+- **구버전 호스트 패치 및 스크립트 주입 방식을 전면 제거**하고 공식 네이티브 플러그인 아키텍처로 전환했습니다.
+- 원격 웹 지원은 별도 프로젝트로 분리했습니다.
+- **마이그레이션**: 구버전 v2 이하 스크립트를 정리한 뒤 `npm ci --omit=dev && npm run install-plugin`으로 공식 네이티브 플러그인을 설치하고 Plugins Manager에서 **Antigravity Statusbar**를 활성화하세요.
 
-### 3. 주요 결함 수정 및 개선 사항
-- **`ANTIGRAVITY_STATUSBAR-D-0006` (`P2`)**: `src/ui/app.js`의 모든 DOM·문서·윈도우 리스너에 단일 `AbortController` 시그널을 바인딩해 `dispose()` 시 일괄 해제하도록 수정했습니다.
-- **`ANTIGRAVITY_STATUSBAR-D-0012` (`P2`)**: `innerHTML` 사용과 React Fiber DFS 폴링을 전면 제거하고, `textContent` 증분 갱신 및 미변경 `<option>` 노드 보존을 구현했습니다.
-- **`ANTIGRAVITY_STATUSBAR-D-0013` (`P1`)**: 전역 호스트 엔진 플래그 변조(`SetMendelFlagOverrides`)를 제거하고 A안 세션별·기본 소프트 컨텍스트 한도(`src/core/model/context-policy.mjs`)로 대체했습니다.
-- **`ANTIGRAVITY_STATUSBAR-D-0020` (`P3`)**: Sidecar HTTP 서버, 자식 프로세스(`src/adapters/antigravity/compaction-adapter.mjs` `SIGTERM` → `SIGKILL` 단계 종료), UI 타이머·컨트롤러의 종료 시 완전 정리를 구현했습니다.
-- **`ANTIGRAVITY_STATUSBAR-D-0025` (`P2`)**: `textContent` 전용 렌더링, 엄격 CSP(`default-src 'none'; script-src 'self'; style-src 'self'`), Fail-Closed `POST` 전용 Sidecar API 인증, `path.relative` + `realpathSync` 정적 경로 격리(`src/adapters/antigravity/sidecar-entry.mjs`)를 적용했습니다.
-- **`ANTIGRAVITY_STATUSBAR-D-0026` (`P2`)**: 세션별 한도·압축 상태 맵에 200-LRU 상한(`pruneSessionOverrides`)을 강제하고, 크로스 프로세스 영속 저장에 신뢰 라이브러리 `proper-lockfile` + `write-file-atomic`(`src/adapters/storage/json-settings-store.mjs`)을 적용했습니다.
-- **`ANTIGRAVITY_STATUSBAR-D-0033` (`P1`)**: `conversationId` 누락·불일치 시 Fail-Closed(`409 SESSION_MISMATCH`), 채널별 UI epoch + `AbortController`, 세션 전환 시 일시 피드백 초기화, 비동기 압축·한도 저장 `targetSessionId` 대조 가드를 적용했습니다.
-- **폐기 구버전 결함 (`NOT_DEFECT`)**: `app.asar` 패치·UserScript·원격 북마클릿 전면 제거에 따라 `D-0001`, `D-0004`, `D-0010`, `D-0011`, `D-0015`, `D-0032`, `D-0034`를 `NOT_DEFECT`로 정리했습니다.
-
-### 4. 검증 및 CI 근거
-- **테스트 결과**: `npm test` (Windows TEST 및 2-OS CI `31/31` 통과, Linux TEST `30/30` 통과·브라우저 미설치 1건 skip)
-- **커밋 SHA**: `feature/v3-native-plugin` 최신 커밋 SHA (PostgreSQL 장부 `ANTIGRAVITY_STATUSBAR-T-0006`에 원시 증빙과 함께 기록)
-- **CI 실행 이력**: `https://github.com/jaeseongs95/antigravity-statusbar/actions` (2-OS `ubuntu-latest` + `windows-latest`, Node 20)
+### 3. 주요 개선 사항
+- 플러그인 종료 시 리스너·타이머·자식 프로세스의 일관된 정리.
+- 텍스트 전용 증분 DOM 렌더링, 엄격한 CSP 및 인증 기반 로컬 Sidecar API 적용.
+- 전역 호스트 플래그 변경 없이 동작하는 세션별·기본 소프트 컨텍스트 한도.
+- 세션별 상태 캐시 상한 및 크로스 프로세스 원자적 설정 저장.
+- 스냅샷·압축·설정 갱신 전반의 엄격한 세션 격리.
