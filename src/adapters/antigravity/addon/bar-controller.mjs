@@ -1276,7 +1276,7 @@ export function createBarController({
   }
 
   barView.ctxBtn.addEventListener('click', (ev) => {
-    if (ev && ev.isTrusted === false) return;
+    if (!ev || ev.isTrusted !== true) return;
     if (isRemoteWeb && (!isRemoteBridgeConnected() || !isApiConfigured())) {
       openSettings();
       return;
@@ -1284,11 +1284,11 @@ export function createBarController({
     openContextPopup(barView.ctxBtn);
   });
   barView.settingsBtn.addEventListener('click', (ev) => {
-    if (ev && ev.isTrusted === false) return;
+    if (!ev || ev.isTrusted !== true) return;
     openSettings();
   });
   barView.compactBtn.addEventListener('click', (ev) => {
-    if (ev && ev.isTrusted === false) return;
+    if (!ev || ev.isTrusted !== true) return;
     void handleCompact();
   });
 

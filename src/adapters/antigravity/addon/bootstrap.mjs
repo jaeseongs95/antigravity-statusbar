@@ -740,7 +740,7 @@ export function startAddonStatusbar({
     void refreshQuotaNow({ forceRefresh: true });
   };
   const onQuotaClick = (ev) => {
-    if (ev && ev.isTrusted === false) return;
+    if (!ev || ev.isTrusted !== true) return;
     if (disposed || !canPollSidecar()) return;
     void refreshQuotaNow({ forceRefresh: true });
   };
@@ -1080,7 +1080,7 @@ export function startStandbyStatusbar({
   reloadBtn.className = 'agy-inline-btn';
   reloadBtn.textContent = i18n.t().reloadNow;
   reloadBtn.addEventListener('click', (ev) => {
-    if (ev && ev.isTrusted === false) return;
+    if (!ev || ev.isTrusted !== true) return;
     try {
       if (win && win.location && typeof win.location.reload === 'function') {
         win.location.reload();

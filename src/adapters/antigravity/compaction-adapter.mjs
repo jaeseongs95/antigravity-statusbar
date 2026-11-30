@@ -2,6 +2,8 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { isUnsafeWindowsOrUncPath } from './fs-safety.mjs';
+
 const MAX_STDIO_BYTES = 64 * 1024; // 64KB bounded stream drain (F6)
 const DEFAULT_FALLBACK_TIMEOUT_MS = 15_000;
 const COMPACT_RPC_TIMEOUT_MS = 20_000;
@@ -22,29 +24,34 @@ function isAmbiguousTimeoutError(err) {
 
 /**
  * Validates ANTIGRAVITY_AGENTAPI_EXE path safely:
- * - Rejects empty paths, null bytes, and UNC paths (\\... or //...)
- * - Resolves realpathSync and ensures target is an existing regular file.
+ * - Rejects empty paths, null bytes, Windows UNC paths (including mixed-slash `\/` and `/\`),
+ *   device namespaces (`\\?\`, `\\.\`), drive-relative paths, and reserved DOS device names.
+ * - Resolves path.resolve + fs.realpathSync, re-validates the resolved path against UNC/device
+ *   escapes, and ensures target is an existing regular file.
  *
  * @param {unknown} rawPath
+ * @param {Pick<typeof fs, 'realpathSync' | 'statSync'>} [fsApi]
  * @returns {string | null}
  */
-export function resolveSafeAgentApiExe(rawPath) {
-  if (typeof rawPath !== 'string') return null;
+export function resolveSafeAgentApiExe(rawPath, fsApi = fs) {
+  if (isUnsafeWindowsOrUncPath(rawPath)) return null;
   const trimmed = rawPath.trim();
-  if (!trimmed || trimmed.includes('\0')) return null;
-
-  // Block UNC paths on Windows and network share prefixes
-  if (trimmed.startsWith('\\\\') || trimmed.startsWith('//')) {
-    return null;
-  }
 
   if (!path.isAbsolute(trimmed)) {
     return null;
   }
 
+  const resolved = path.resolve(trimmed);
+  if (isUnsafeWindowsOrUncPath(resolved)) {
+    return null;
+  }
+
   try {
-    const real = fs.realpathSync(trimmed);
-    const stat = fs.statSync(real);
+    const real = fsApi.realpathSync(resolved);
+    if (isUnsafeWindowsOrUncPath(real)) {
+      return null;
+    }
+    const stat = fsApi.statSync(real);
     if (!stat.isFile()) return null;
     return real;
   } catch {

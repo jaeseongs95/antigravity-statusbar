@@ -20,11 +20,16 @@ import {
 } from '../../src/adapters/antigravity/addon/bundle-builder.mjs';
 import { createInlineI18n } from '../../src/adapters/antigravity/addon/i18n.mjs';
 import {
+  createSettingsBridgePublisher,
   resolveConfinedRendererTarget,
   resolveConfinedSettingsBridgeTarget,
 } from '../../src/adapters/antigravity/addon/runtime-publisher.mjs';
 import { createDeclarativeUiSchemas } from '../../src/adapters/antigravity/addon/ui-schemas.mjs';
-import { createAntigravityCompactionAdapter } from '../../src/adapters/antigravity/compaction-adapter.mjs';
+import {
+  createAntigravityCompactionAdapter,
+  resolveSafeAgentApiExe,
+} from '../../src/adapters/antigravity/compaction-adapter.mjs';
+import { isUnsafeWindowsOrUncPath } from '../../src/adapters/antigravity/fs-safety.mjs';
 import { createAntigravityTelemetryAdapter } from '../../src/adapters/antigravity/telemetry-mapper.mjs';
 import { validateSessionId } from '../../src/core/model/context-policy.mjs';
 
@@ -139,10 +144,11 @@ function createTinyDocument() {
   };
 }
 
-test('TC-SEC-01 (I-0045): delegated onClick exposes frozen anchorRect only (no raw anchorEl) and all Sidecar/UI clicks block ev.isTrusted === false', async () => {
+test('TC-SEC-01 (I-0045 / AUD-STATUSBAR-02): delegated onClick exposes frozen anchorRect only and ALL 8 privileged click handlers fail-closed on missing/forged/untrusted events', async () => {
   const doc = createTinyDoc();
   const i18n = createInlineI18n('en');
   const barView = createBarView({ doc, i18n });
+  const untrustedPayloads = [undefined, null, {}, { isTrusted: false }, { isTrusted: 1 }, { isTrusted: 'true' }];
 
   let delegatedPayload = null;
   barView.renderDelegatedItems({
@@ -158,8 +164,10 @@ test('TC-SEC-01 (I-0045): delegated onClick exposes frozen anchorRect only (no r
     ],
   });
   const peerBtn = barView.rightDelegatedContainer.childNodes[0];
-  peerBtn.click({ isTrusted: false, shiftKey: true });
-  assert.equal(delegatedPayload, null, 'Untrusted delegated click must be ignored');
+  for (const badEv of untrustedPayloads) {
+    peerBtn.click(badEv);
+  }
+  assert.equal(delegatedPayload, null, 'Fail-closed: missing/forged/untrusted delegated clicks must be ignored');
   peerBtn.click({ isTrusted: true, shiftKey: true });
   assert.ok(delegatedPayload);
   assert.equal(delegatedPayload.shiftKey, true);
@@ -175,7 +183,7 @@ test('TC-SEC-01 (I-0045): delegated onClick exposes frozen anchorRect only (no r
     height: 24,
   });
 
-  // Persisted & runtime custom buttons reject untrusted clicks
+  // Persisted & runtime custom buttons fail-closed on missing/forged/untrusted clicks
   let persistedHits = 0;
   let runtimeHits = 0;
   barView.renderAddonButtons({
@@ -189,8 +197,10 @@ test('TC-SEC-01 (I-0045): delegated onClick exposes frozen anchorRect only (no r
     },
   });
   const [pBtn, rBtn] = barView.barEl.childNodes[1].childNodes[2].childNodes;
-  pBtn.click({ isTrusted: false });
-  rBtn.click({ isTrusted: false });
+  for (const badEv of untrustedPayloads) {
+    pBtn.click(badEv);
+    rBtn.click(badEv);
+  }
   assert.equal(persistedHits, 0);
   assert.equal(runtimeHits, 0);
   pBtn.click({ isTrusted: true });
@@ -198,7 +208,7 @@ test('TC-SEC-01 (I-0045): delegated onClick exposes frozen anchorRect only (no r
   assert.equal(persistedHits, 1);
   assert.equal(runtimeHits, 1);
 
-  // Bar controller buttons (compactBtn, ctxBtn, settingsBtn) reject untrusted clicks
+  // Bar controller buttons (compactBtn, ctxBtn, settingsBtn) fail-closed on missing/forged/untrusted clicks
   const apiCalls = [];
   let openedSettings = 0;
   let openedPopup = 0;
@@ -260,13 +270,15 @@ test('TC-SEC-01 (I-0045): delegated onClick exposes frozen anchorRect only (no r
   await new Promise((r) => setTimeout(r, 20));
   apiCalls.length = 0;
 
-  barView.compactBtn.click({ isTrusted: false });
-  barView.ctxBtn.click({ isTrusted: false });
-  barView.settingsBtn.click({ isTrusted: false });
+  for (const badEv of untrustedPayloads) {
+    barView.compactBtn.click(badEv);
+    barView.ctxBtn.click(badEv);
+    barView.settingsBtn.click(badEv);
+  }
   await new Promise((r) => setTimeout(r, 20));
-  assert.equal(apiCalls.length, 0, 'Untrusted compactBtn.click() must NOT trigger /api/compact');
-  assert.equal(openedPopup, 0, 'Untrusted ctxBtn.click() must NOT open popup');
-  assert.equal(openedSettings, 0, 'Untrusted settingsBtn.click() must NOT open settings');
+  assert.equal(apiCalls.length, 0, 'Fail-closed: missing/forged/untrusted compactBtn click must NOT trigger /api/compact');
+  assert.equal(openedPopup, 0, 'Fail-closed: missing/forged/untrusted ctxBtn click must NOT open popup');
+  assert.equal(openedSettings, 0, 'Fail-closed: missing/forged/untrusted settingsBtn click must NOT open settings');
 
   barView.ctxBtn.click({ isTrusted: true });
   barView.settingsBtn.click({ isTrusted: true });
@@ -277,7 +289,69 @@ test('TC-SEC-01 (I-0045): delegated onClick exposes frozen anchorRect only (no r
   assert.equal(apiCalls.filter((c) => c.pathname === '/api/compact').length, 1);
   controller.destroy();
 
-  // Standby reload button rejects untrusted clicks
+  // Bootstrap quota click handler fails closed on missing/forged/untrusted clicks
+  const quotaCalls = [];
+  const bootDoc = createTinyDocument();
+  const bootSlot = createTinyElement('div');
+  let capturedBarView = null;
+  const bootRuntime = startAddonStatusbar({
+    hostPort: {
+      surface: 'desktop',
+      pluginId: 'antigravity-statusbar',
+      mountSlot() { return bootSlot; },
+      unmountSlot() {},
+      injectStyle() {},
+      removeStyle() {},
+      onDispose() {},
+    },
+    api: {
+      isConfigured: () => true,
+      isConnected: () => true,
+      getBaseUrl: () => 'http://127.0.0.1:43210',
+      abortAll() {},
+      async post(pathname, body) {
+        if (pathname === '/api/quota') quotaCalls.push(body);
+        return {};
+      },
+    },
+    i18n,
+    addons,
+    createBarViewFn(opts) {
+      capturedBarView = createBarView(opts);
+      return capturedBarView;
+    },
+    createDeclarativeUiSchemasFn: createDeclarativeUiSchemas,
+    createBarControllerFn: createBarController,
+    doc: bootDoc,
+    win: { location: { reload() {} } },
+    cssText: '',
+    pollConfig: { normalPollMs: 60_000, quotaPollMs: 60_000 },
+  });
+  try {
+    await new Promise((r) => setTimeout(r, 25));
+    const quotaForceBefore = quotaCalls.filter((c) => c && c.forceRefresh === true).length;
+    for (const badEv of untrustedPayloads) {
+      capturedBarView.quota5hEl.click(badEv);
+      capturedBarView.quotaEl.click(badEv);
+    }
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(
+      quotaCalls.filter((c) => c && c.forceRefresh === true).length,
+      quotaForceBefore,
+      'Fail-closed: missing/forged/untrusted quota click must NOT trigger forceRefresh',
+    );
+    capturedBarView.quota5hEl.click({ isTrusted: true });
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(
+      quotaCalls.filter((c) => c && c.forceRefresh === true).length,
+      quotaForceBefore + 1,
+      'Trusted quota5hEl click must trigger forceRefresh',
+    );
+  } finally {
+    bootRuntime.dispose();
+  }
+
+  // Standby reload button fails closed on missing/forged/untrusted clicks
   let reloads = 0;
   const slotEl = createTinyElement('div');
   const standby = startStandbyStatusbar({
@@ -299,8 +373,10 @@ test('TC-SEC-01 (I-0045): delegated onClick exposes frozen anchorRect only (no r
     cssText: '',
   });
   const standbyReloadBtn = slotEl.childNodes[0].childNodes[1].childNodes[0];
-  standbyReloadBtn.click({ isTrusted: false });
-  assert.equal(reloads, 0);
+  for (const badEv of untrustedPayloads) {
+    standbyReloadBtn.click(badEv);
+  }
+  assert.equal(reloads, 0, 'Fail-closed: missing/forged/untrusted standby reloadBtn click must NOT call reload');
   standbyReloadBtn.click({ isTrusted: true });
   assert.equal(reloads, 1);
   standby.dispose();
@@ -738,4 +814,136 @@ test('TC-SEC-06 (I-0045): .github/workflows/ci.yml declares least-privilege perm
   const extenraRefMatch = yml.match(/repository:\s+jaeseongs95\/extenra\r?\n\s+ref:\s+([^\s#]+)/);
   assert.ok(extenraRefMatch, 'Expected jaeseongs95/extenra checkout step');
   assert.match(extenraRefMatch[1], /^[a-f0-9]{40}$/, 'jaeseongs95/extenra ref must be pinned to a 40-char commit SHA');
+});
+
+test('TC-SEC-07 (I-0047 / AUD-STATUSBAR-01): resolveSafeAgentApiExe blocks mixed-slash UNC, device paths, reserved DOS names, and post-realpath UNC escapes', () => {
+  const blockedInputs = [
+    '',
+    '   ',
+    null,
+    '\\\\attacker\\share\\agentapi.exe',
+    '//attacker/share/agentapi.exe',
+    '\\/attacker/share/agentapi.exe',
+    '/\\attacker\\share\\agentapi.exe',
+    '\\\\?\\C:\\Windows\\System32\\cmd.exe',
+    '\\\\.\\pipe\\agentapi',
+    '/?\\C:\\Windows\\System32\\cmd.exe',
+    'C:relative\\agentapi.exe',
+    'C:\\tools\\CON.exe',
+    'C:\\tools\\NUL',
+    'C:\\tools\\COM1.bat',
+    '/tmp/agentapi\0.exe',
+  ];
+  let realpathCalls = 0;
+  const spyFs = {
+    realpathSync(p) {
+      realpathCalls += 1;
+      return p;
+    },
+    statSync() {
+      return { isFile: () => true };
+    },
+  };
+  for (const candidate of blockedInputs) {
+    assert.equal(isUnsafeWindowsOrUncPath(candidate), true, `Expected unsafe path: ${String(candidate)}`);
+    assert.equal(
+      resolveSafeAgentApiExe(candidate, spyFs),
+      null,
+      `resolveSafeAgentApiExe must reject before touching FS: ${String(candidate)}`,
+    );
+  }
+  assert.equal(realpathCalls, 0, 'Unsafe UNC/device paths must be rejected BEFORE calling fs.realpathSync');
+
+  // Post-realpathSync UNC / device path escape MUST also be rejected
+  for (const escapedTarget of [
+    '\\\\attacker\\share\\agentapi.exe',
+    '\\\\?\\UNC\\attacker\\share\\agentapi.exe',
+    '\\/attacker/share/agentapi.exe',
+    '\\\\.\\pipe\\evil',
+  ]) {
+    const escapingFs = {
+      realpathSync: () => escapedTarget,
+      statSync: () => ({ isFile: () => true }),
+    };
+    assert.equal(
+      resolveSafeAgentApiExe(process.execPath, escapingFs),
+      null,
+      `resolveSafeAgentApiExe must reject post-realpathSync escape: ${escapedTarget}`,
+    );
+  }
+
+  // Real local executable file still resolves cleanly
+  assert.equal(resolveSafeAgentApiExe(process.execPath), fsSync.realpathSync(process.execPath));
+});
+
+test('TC-SEC-08 (I-0048 / AUD-STATUSBAR-03): runtime-publisher blocks Windows UNC, mixed-slash, device paths, reserved DOS names, and post-realpath UNC escapes', async () => {
+  const blockedDirs = [
+    '\\\\attacker\\share\\host-data',
+    '//attacker/share/host-data',
+    '\\/attacker/share/host-data',
+    '/\\attacker\\share\\host-data',
+    '\\\\?\\C:\\temp',
+    '\\\\.\\pipe\\evil',
+    'C:relative-dir',
+    'C:\\data\\NUL',
+    'C:\\data\\CON\\sub',
+  ];
+  let fsTouched = 0;
+  const neverTouchFs = {
+    lstatSync() {
+      fsTouched += 1;
+      return null;
+    },
+    realpathSync(p) {
+      fsTouched += 1;
+      return p;
+    },
+  };
+  for (const badDir of blockedDirs) {
+    assert.throws(
+      () => resolveConfinedSettingsBridgeTarget(badDir, 'antigravity-statusbar-runtime.json', neverTouchFs),
+      /ERR_INVALID_HOST_DATA_DIR/,
+      `settingsBridge must reject unsafe hostDataDir: ${badDir}`,
+    );
+    assert.throws(
+      () => createSettingsBridgePublisher({ hostDataDir: badDir }),
+      /ERR_INVALID_HOST_DATA_DIR/,
+      `createSettingsBridgePublisher must fail closed on unsafe hostDataDir: ${badDir}`,
+    );
+    assert.throws(
+      () => resolveConfinedRendererTarget(badDir, 'runtime/statusbar-renderer.js', neverTouchFs),
+      /ERR_INVALID_PLUGIN_ROOT_DIR/,
+      `renderer target must reject unsafe pluginRootDir: ${badDir}`,
+    );
+  }
+  assert.equal(fsTouched, 0, 'Unsafe UNC/device directories must be rejected BEFORE touching FS');
+
+  // Mixed-slash UNC or reserved DOS name inside relativeEntryPath must also be rejected
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agy-sec08-'));
+  try {
+    const realTmpDir = fsSync.realpathSync(tmpDir);
+    for (const badRel of ['\\/attacker/share/x.js', '/\\attacker\\share\\x.js', 'runtime/CON.js', 'runtime/NUL']) {
+      assert.throws(
+        () => resolveConfinedRendererTarget(realTmpDir, badRel),
+        /ERR_RENDERER_ENTRY_ESCAPES_PLUGIN_ROOT/,
+      );
+    }
+
+    // Post-realpathSync UNC escape on hostDataDir & pluginRootDir must be rejected
+    const dirStat = { isSymbolicLink: () => false, isDirectory: () => true, isFile: () => false };
+    const escapingDirFs = {
+      lstatSync: () => dirStat,
+      realpathSync: () => '\\\\attacker\\share\\escaped',
+    };
+    assert.throws(
+      () => resolveConfinedSettingsBridgeTarget(realTmpDir, 'antigravity-statusbar-runtime.json', escapingDirFs),
+      /ERR_INVALID_HOST_DATA_DIR/,
+    );
+    assert.throws(
+      () => resolveConfinedRendererTarget(realTmpDir, 'runtime/statusbar-renderer.js', escapingDirFs),
+      /ERR_INVALID_PLUGIN_ROOT_DIR/,
+    );
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
 });

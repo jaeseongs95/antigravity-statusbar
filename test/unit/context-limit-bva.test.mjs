@@ -108,7 +108,7 @@ function createBvaMockDom() {
       const s = this.listeners.get(evt.type);
       if (s) for (const fn of Array.from(s)) fn(evt);
     }
-    click() { this.dispatchEvent({ type: 'click', target: this, preventDefault() {} }); }
+    click() { this.dispatchEvent({ type: 'click', target: this, isTrusted: true, preventDefault() {} }); }
     focus() { this.ownerDocument.activeElement = this; }
   }
   const docListeners = new Map();

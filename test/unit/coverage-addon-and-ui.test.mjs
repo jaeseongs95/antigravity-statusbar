@@ -154,7 +154,7 @@ function createMockDom() {
     }
     click() {
       if (this.disabled) return;
-      this.dispatchEvent({ type: 'click', target: this, preventDefault() {}, stopPropagation() {} });
+      this.dispatchEvent({ type: 'click', target: this, isTrusted: true, preventDefault() {}, stopPropagation() {} });
     }
     getClientRects() {
       return this.offsetParent ? [{ width: 100, height: 24 }] : [];

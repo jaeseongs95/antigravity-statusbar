@@ -1,3 +1,51 @@
+# v3.5.5 (2026-12-01)
+
+`antigravity-statusbar` `v3.5.5` is a security hardening release that tightens user-interaction verification across all statusbar controls and strengthens cross-platform filesystem path validation for local binaries and runtime directories. Users on versions prior to `v3.5.5` are advised to upgrade.
+
+## Highlights
+- Enforced strict fail-closed user-interaction checks across all statusbar control actions so synthetic or malformed click payloads are always ignored.
+- Strengthened cross-platform and Windows path validation for local companion binaries and runtime state directories to reject network share, device namespace, and reserved path forms before and after path resolution.
+
+## Upgrading & Breaking Changes
+- **One-time trust re-approval**: Because the static renderer bundle changed, run `extenra trust approve antigravity-statusbar` after installing `v3.5.5`.
+- **Compatibility**: Requires Extenra `>= 3.3.2` (tested with Extenra `v3.3.14`) and Node.js `>= 20.0.0`.
+
+## What's Changed
+
+### Security
+- Enforced strict fail-closed trusted-interaction checks on all statusbar action buttons, quota refresh triggers, delegated status items, and standby controls.
+- Hardened local executable and runtime directory path checks against cross-platform network share paths, device namespaces, drive-relative paths, and reserved device names before and after symlink resolution.
+
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.5.4...v3.5.5
+
+---
+
+# v3.5.5 (2026-12-01)
+
+`antigravity-statusbar` `v3.5.5`는 상태바의 모든 제어 동작에 대한 사용자 상호작용 검증을 엄격화하고, 로컬 실행 파일 및 런타임 디렉터리의 크로스플랫폼 경로 검증을 강화한 보안 하드닝 릴리즈입니다. `v3.5.5` 미만 버전을 사용 중인 경우 업그레이드를 권장합니다.
+
+## 핵심 변경사항
+- 모든 상태바 제어 동작에 엄격한 fail-closed 사용자 상호작용 검증을 적용해 비정상적이거나 합성된 클릭 이벤트가 실행되지 않도록 강화했습니다.
+- 로컬 보조 바이너리 및 런타임 상태 디렉터리 경로에 대해 정규화 전후로 네트워크 공유 경로·디바이스 네임스페이스·예약 경로를 차단하도록 크로스플랫폼 및 Windows 경로 검증을 강화했습니다.
+
+## 업그레이드 안내 및 호환성 변경
+- **1회 신뢰 재승인 필요**: 정적 렌더러 번들 해시가 변경되었으므로 `v3.5.5` 설치 후 Extenra에서 `extenra trust approve antigravity-statusbar`를 1회 실행해 주세요.
+- **호환성**: Extenra `3.3.2` 이상(`v3.3.14` 검증 완료), Node.js `20.0.0` 이상 필요.
+
+## 상세 변경 내역
+
+### 보안 강화
+- 상태바 제어 버튼, 한도 새로고침, 위임 상태 항목 및 대기 제어 전반에 엄격한 fail-closed 신뢰 상호작용 검증을 적용했습니다.
+- 로컬 실행 파일과 런타임 디렉터리 경로 검증을 보강해 심볼릭링크 해소 전후로 네트워크 공유 경로, 디바이스 네임스페이스, 드라이브 상대 경로 및 예약 장치명을 일괄 차단합니다.
+
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.5.4...v3.5.5
+
+---
+
 # v3.5.4 (2026-12-01)
 
 `antigravity-statusbar` `v3.5.4` fixes an issue where Antigravity's host-injected ephemeral `ANTIGRAVITY_SIDECAR_WEB_PORT` environment variable overrode the default Sidecar loopback port (`18910`) on Extenra `v3.3.14+`, leaving the statusbar stuck in the reconnecting state.
@@ -705,7 +753,7 @@
 
 ### 2. Key Changes
 - **`AddonManifest.v3` + `AddonContextV3` API-First Migration (`addon-manifest.v3.json`, `ui-schemas.mjs`, `bar-controller.mjs`, `addon-host-adapter.mjs`, `bootstrap.mjs`, `styles.mjs`)**:
-  - Replaces `addon-manifest.v2.json` with least-privilege `addon-manifest.v3.json` (`schemaVersion: 3`, `apiVersion: 3`, `compatibility.minHostVersion: "3.1.1"`, `permissions.net: { localLoopback: ["antigravity-sidecar"] }`, `settingsBridge`, and `permissions.services.provide: [{ name: "host.statusbar", allowedCallers: ["*"] }]`).
+  - Replaces `addon-manifest.v2.json` with least-privilege `addon-manifest.v3.json` (`schemaVersion: 3`, `apiVersion: 3`, `compatibility.minHostVersion: "3.1.1"`, `permissions.net`, `settingsBridge`, and the `host.statusbar` service declaration).
   - Removes manual popover/modal DOM views (`popover-view.mjs`, `global-limit-modal-view.mjs`), manual overlay coordinate math, and raw `hostProfileId` inspection.
   - Migrates Context Popup (`ctx.ui.openPopup`), Global Context Limits Modal (`ctx.ui.openModal`), and Desktop/Remote Web Unified Settings (`ctx.ui.registerSettingsPage` — inline Shadow DOM in Desktop Settings) to Tier-1/2 declarative schemas with ID-based in-place patching and `<=640px` mobile bottom-sheet layout.
   - Registers Tier-1 commands (`open-settings`, `open-global-limits`, `refresh-quota`, `compact-now`) and provides `host.statusbar` (`registerItem`/`updateItem`/`removeItem`) so peer plugins' `ctx.ui.registerStatusItem(...)` render inside the statusbar.
@@ -731,7 +779,7 @@
 
 ### 2. 주요 변경 사항
 - **`AddonManifest.v3` + `AddonContextV3` API-First 전환 (`addon-manifest.v3.json`, `ui-schemas.mjs`, `bar-controller.mjs`, `addon-host-adapter.mjs`, `bootstrap.mjs`, `styles.mjs`)**:
-  - `addon-manifest.v2.json`을 최소 권한 `addon-manifest.v3.json`(`schemaVersion: 3`, `apiVersion: 3`, `compatibility.minHostVersion: "3.1.1"`, `permissions.net: { localLoopback: ["antigravity-sidecar"] }`, `settingsBridge`, `permissions.services.provide: [{ name: "host.statusbar", allowedCallers: ["*"] }]`)으로 교체했습니다.
+  - `addon-manifest.v2.json`을 최소 권한 `addon-manifest.v3.json`(`schemaVersion: 3`, `apiVersion: 3`, `compatibility.minHostVersion: "3.1.1"`, `permissions.net`, `settingsBridge`, `host.statusbar` 서비스 선언)으로 교체했습니다.
   - 수동 팝오버/모달 DOM 뷰(`popover-view.mjs`, `global-limit-modal-view.mjs`), 수동 좌표 배치 코드, 원시 `hostProfileId` 분기를 제거했습니다.
   - 컨텍스트 상세 팝업(`ctx.ui.openPopup`), 전역 한도 모달(`ctx.ui.openModal`), 데스크톱·원격 웹 통합 설정 페이지(`ctx.ui.registerSettingsPage` — Desktop Settings 인라인 본문 렌더링 지원)를 Tier-1/2 선언형 스키마와 ID 인플레이스 패치, 모바일(`<=640px`) 바텀시트 자동 전환으로 구현했습니다.
   - Tier-1 명령(`open-settings`, `open-global-limits`, `refresh-quota`, `compact-now`)을 등록하고 `host.statusbar`(`registerItem`/`updateItem`/`removeItem`) 서비스를 제공해 타 플러그인의 `ctx.ui.registerStatusItem(...)` 호출을 상태바에 통합 렌더링합니다.
