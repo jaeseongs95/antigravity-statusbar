@@ -125,13 +125,63 @@ function scanRegexLiteral(src, start) {
   return src.length;
 }
 
+function trimTrailingHorizontalSpace(text) {
+  let end = text.length;
+  while (end > 0 && (text[end - 1] === ' ' || text[end - 1] === '\t')) {
+    end -= 1;
+  }
+  return end === text.length ? text : text.slice(0, end);
+}
+
+const CSS_NO_SPACE_AROUND = new Set(['{', '}', ';', ',']);
+const CSS_NO_SPACE_AFTER = new Set(['{', '}', ':', ';', ',']);
+
+function isCssWhitespace(ch) {
+  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r';
+}
+
+function stripBlockCommentsLinear(text) {
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    const start = text.indexOf('/*', i);
+    if (start < 0) {
+      out += text.slice(i);
+      break;
+    }
+    out += text.slice(i, start);
+    const end = text.indexOf('*/', start + 2);
+    if (end < 0) break;
+    i = end + 2;
+  }
+  return out;
+}
+
 function compactCssText(css) {
-  return String(css || '')
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/\s*\n\s*/g, '')
-    .replace(/\s*([{}:;,])\s*/g, '$1')
-    .replace(/;}/g, '}')
-    .trim();
+  const withoutComments = stripBlockCommentsLinear(String(css || ''));
+  let out = '';
+  let pendingSpace = false;
+  let lastChar = '';
+  for (const ch of withoutComments) {
+    if (isCssWhitespace(ch)) {
+      if (out.length > 0 && !CSS_NO_SPACE_AFTER.has(lastChar)) {
+        pendingSpace = true;
+      }
+      continue;
+    }
+    if (CSS_NO_SPACE_AROUND.has(ch)) {
+      pendingSpace = false;
+      if (ch === '}' && lastChar === ';') {
+        out = out.slice(0, -1);
+      }
+    } else if (pendingSpace) {
+      out += ' ';
+      pendingSpace = false;
+    }
+    out += ch;
+    lastChar = ch;
+  }
+  return out;
 }
 
 function consumeTemplateTextChar(src, state) {
@@ -201,7 +251,7 @@ function consumeCodeChar(src, state) {
   }
   if (ch === '\n') {
     if (!state.atLineStart) {
-      state.out = state.out.replace(/[ \t]+$/, '') + '\n';
+      state.out = trimTrailingHorizontalSpace(state.out) + '\n';
       state.atLineStart = true;
     }
     state.i += 1;
@@ -252,7 +302,7 @@ export function compactJsSource(source) {
     }
   }
 
-  return state.out.replace(/[ \t]+\n/g, '\n').trim();
+  return trimTrailingHorizontalSpace(state.out).trim();
 }
 
 /**
