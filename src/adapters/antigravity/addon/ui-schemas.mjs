@@ -489,6 +489,7 @@ export function createDeclarativeUiSchemas({ i18n, presets }) {
     remoteBridgeBadgeVariant = '',
     globalSummaryText = '',
     autoCompact = true,
+    autoCompactWhileRunning = 'resume',
     compactPrompt = '',
     addonsList = [],
     feedback = '',
@@ -571,6 +572,17 @@ export function createDeclarativeUiSchemas({ i18n, presets }) {
           id: 'set-autocompact-toggle',
           label: tr.autoCompactLabel,
           field: 'autoCompact',
+        },
+        {
+          type: 'segmented',
+          id: 'set-autocompact-mode',
+          label: tr.autoCompactRunningModeLabel,
+          field: 'autoCompactWhileRunning',
+          visibleWhen: { field: 'autoCompact', eq: true },
+          options: [
+            { value: 'resume', label: tr.autoCompactModeResume },
+            { value: 'defer', label: tr.autoCompactModeDefer },
+          ],
         },
         {
           type: 'textarea',
@@ -687,6 +699,7 @@ export function createDeclarativeUiSchemas({ i18n, presets }) {
     const state = {
       isRemoteWeb: Boolean(isRemoteWeb),
       autoCompact: Boolean(autoCompact),
+      autoCompactWhileRunning: autoCompactWhileRunning === 'defer' ? 'defer' : 'resume',
       compactPrompt: String(compactPrompt || ''),
       hasFeedback: Boolean(feedback),
     };

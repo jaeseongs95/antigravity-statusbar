@@ -147,6 +147,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
   let failSnapshots = false;
   let sessionLimit = 256_000;
   let defaultLimit = 200_000;
+  let autoCompactWhileRunning = 'resume';
   const modelLimits = [{ model: 'Gemini 4 Neon (High)', limit: 128_000, updatedAt: 1 }];
 
   const sidecar = createSidecarServer({
@@ -177,6 +178,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
           thresholdLevel: 'danger',
           exceededSoftLimit: false,
           autoCompact: true,
+          autoCompactWhileRunning,
           autoCompactTriggered: false,
           compactPrompt: '',
           cacheHitPercent: 92,
@@ -213,6 +215,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
       getSettings: async () => ({
         locale: 'ko',
         autoCompact: true,
+        autoCompactWhileRunning,
         compactPrompt: '',
         defaultCustomLimit: defaultLimit,
         modelLimits,
@@ -226,9 +229,13 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
         settingsUpdates.push(patch);
         if (patch.sessionLimit) sessionLimit = patch.sessionLimit.limit;
         if ('defaultCustomLimit' in patch) defaultLimit = patch.defaultCustomLimit;
+        if (patch.autoCompactWhileRunning === 'resume' || patch.autoCompactWhileRunning === 'defer') {
+          autoCompactWhileRunning = patch.autoCompactWhileRunning;
+        }
         return {
           locale: 'ko',
           autoCompact: true,
+          autoCompactWhileRunning,
           compactPrompt: '',
           defaultCustomLimit: defaultLimit,
           modelLimits,
@@ -823,6 +830,20 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
     await waitFor("window.__e2eShadows.settings.querySelector('.ag-ui-title')?.textContent === 'Statusbar' && window.__e2eShadows.settings.textContent.includes('Compaction')");
     await evalExpr("window.__e2eShadows.settings.querySelector('[data-addon-host-control=\"locale-switch\"] [data-addon-host-lang=\"ko\"]').click()");
     await waitFor("window.__e2eShadows.settings.querySelector('.ag-ui-title')?.textContent === '상태바' && window.__e2eShadows.settings.textContent.includes('컴팩션 설정')");
+
+    // 6b. autoCompactWhileRunning Tier-2 segmented control persists 'defer' without stale snapshot clobber
+    await evalExpr("window.__e2eShadows.settings.querySelector('[data-ag-node-id=\"set-autocompact-mode\"] [data-ag-segment-value=\"defer\"]').click()");
+    await waitFor("window.__e2eShadows.settings.querySelector('[data-ag-node-id=\"set-autocompact-mode\"] [data-ag-segment-value=\"defer\"]')?.getAttribute('aria-pressed') === 'true'");
+    assert.ok(
+      settingsUpdates.some((u) => u && u.autoCompactWhileRunning === 'defer'),
+      'Clicking defer segment must persist { autoCompactWhileRunning: "defer" } via /api/settings/update',
+    );
+    await new Promise((r) => setTimeout(r, 1_200));
+    assert.equal(
+      await evalExpr("window.__e2eShadows.settings.querySelector('[data-ag-node-id=\"set-autocompact-mode\"] [data-ag-segment-value=\"defer\"]')?.getAttribute('aria-pressed')"),
+      'true',
+      'autoCompactWhileRunning selection must remain "defer" across live snapshot polls',
+    );
 
     // 7. Disconnect indicator visible even when stale snapshot exists
     failSnapshots = true;

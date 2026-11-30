@@ -45,9 +45,30 @@ Run from the installed plugin directory (`~/.gemini/config/plugins/antigravity-s
 | `enabled` | `boolean` | Optional (default `true`) |
 | `source` | `string` | `'agent' \| 'plugin' \| 'user'` (default `'agent'`) |
 
-## 2. Runtime Plugin Bridge (`window.statusbarAddons`)
+## 2. Extenra `AddonManifest.v3` Well-Known Service (`host.statusbar`) — Recommended for Peer Plugins
 
-Peer `AddonManifest.v2` UI plugins running in the shared native addon host Isolated World (`998`) can attach live interactive buttons without touching Sidecar credentials or host capability handles:
+Peer `AddonManifest.v3` plugins running under [Extenra](https://github.com/jaeseongs95/extenra) (`>= 3.3.2`) should declare `"statusItems": true` in `permissions.ui` and call `ctx.ui.registerStatusItem(...)`. Extenra automatically delegates those items to `antigravity-statusbar`'s `host.statusbar` well-known service (`registerItem` / `updateItem` / `removeItem`) across both Desktop and Remote Web:
+
+```js
+const item = ctx.ui.registerStatusItem({
+  id: 'my-plugin-toggle',
+  label: 'MCP',
+  tooltip: 'Toggle MCP panel',
+  align: 'right',
+  priority: 90,
+  onClick: () => {
+    // plugin action
+  },
+});
+
+// Update or dispose later:
+item.update({ badge: '3' });
+item.dispose();
+```
+
+## 3. Legacy Runtime Plugin Bridge (`window.statusbarAddons`)
+
+For lightweight runtime-only integration inside the shared Isolated World (`998`) without touching Sidecar credentials or host capability handles, `window.statusbarAddons` remains available:
 
 ```js
 window.statusbarAddons?.register({
@@ -65,4 +86,4 @@ window.statusbarAddons?.register({
 window.statusbarAddons?.unregister('my-plugin-toggle');
 ```
 
-All runtime-registered add-ons automatically appear in the Statusbar Settings (`⚙`) bridge, where the user can toggle them ON/OFF (persisted across restarts) or remove them.
+All persisted and runtime-registered add-ons automatically appear in the Statusbar Settings (`⚙`) bridge, where the user can toggle them ON/OFF (persisted across restarts) or remove them (`host.statusbar` delegated items appear with a read-only `host.statusbar` badge).

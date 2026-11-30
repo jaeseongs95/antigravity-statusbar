@@ -1,10 +1,10 @@
 {
-  "$schema": "https://github.com/jaeseongs95/antigravity-addons/schemas/addon-manifest.v3.schema.json",
+  "$schema": "https://github.com/jaeseongs95/extenra/schemas/addon-manifest.v3.schema.json",
   "schemaVersion": 3,
   "apiVersion": 3,
   "pluginId": "antigravity-statusbar",
   "displayName": "Antigravity Statusbar",
-  "version": "3.4.1",
+  "version": "3.4.2",
   "trustLevel": "trusted",
   "compatibility": {
     "surfaces": [

@@ -159,7 +159,7 @@ export function createAddonHostAdapter(addonHost, slotSpec = 'antigravity-status
     adapter.netFetch = (url, init) => addonHost.net.fetch(url, init);
   }
 
-  // Forward antigravity-addons v3.0.3+ settingsBridge namespace (trusted plugins declaring settingsBridge)
+  // Forward Extenra v3.0.3+ settingsBridge namespace (trusted plugins declaring settingsBridge)
   const sb = addonHost.settingsBridge;
   if (sb && typeof sb === 'object') {
     const getFn = typeof sb.getSnapshot === 'function' ? sb.getSnapshot : sb.getSettings;

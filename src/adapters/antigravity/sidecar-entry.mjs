@@ -40,22 +40,36 @@ function timingSafeTokenMatch(expectedDigest, candidate) {
   return crypto.timingSafeEqual(expectedDigest, candidateDigest);
 }
 
-const LOOPBACK_HOST_RE = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::(\d{1,5}))?$/;
 const ALLOWED_ORIGIN_RE =
   /^(?:https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])|https:\/\/(?:[a-z0-9-]+\.)*antigravity\.google\.com)(?::(\d{1,5}))?$/;
 
 function isValidPortString(portStr) {
   if (portStr === undefined) return true;
+  if (!/^[1-9]\d{0,4}$/.test(portStr)) return false;
   const n = Number(portStr);
   return Number.isInteger(n) && n >= 1 && n <= 65535;
 }
 
-function isAllowedLoopbackHostHeader(hostHeader) {
+/**
+ * Strictly validates the HTTP `Host` header against DNS rebinding and cross-port loopback spoofing.
+ * Requires canonical loopback host (`127.0.0.1`, `localhost`, or `[::1]`) matching the exact `boundPort`
+ * (rejects omitted ports, leading-zero ports, non-loopback domains, and mismatched ports).
+ * Compatible with Extenra `net-fetch-broker.js` (`Host: 127.0.0.1:${plan.port}`).
+ */
+function isAllowedLoopbackHostHeader(hostHeader, boundPort) {
   if (typeof hostHeader !== 'string' || !hostHeader.trim()) {
     return false;
   }
-  const match = LOOPBACK_HOST_RE.exec(hostHeader.trim().toLowerCase());
-  return Boolean(match && isValidPortString(match[1]));
+  if (!Number.isInteger(boundPort) || boundPort < 1 || boundPort > 65535) {
+    return false;
+  }
+  const normalized = hostHeader.trim().toLowerCase();
+  const portStr = String(boundPort);
+  return (
+    normalized === `127.0.0.1:${portStr}` ||
+    normalized === `localhost:${portStr}` ||
+    normalized === `[::1]:${portStr}`
+  );
 }
 
 function isAllowedLoopbackOrigin(originHeader) {
@@ -218,6 +232,7 @@ export function createSidecarServer({
   uiRootDir,
   frameAncestors = DEFAULT_FRAME_ANCESTORS,
   port = 0,
+  enableStaticUi = true,
 }) {
   // Fail-Closed token length check
   if (typeof token !== 'string' || token.length < MIN_TOKEN_LENGTH) {
@@ -427,6 +442,12 @@ export function createSidecarServer({
   }
 
   function handleStaticRequest(req, res, pathname) {
+    if (!enableStaticUi) {
+      sendJson(res, 404, {
+        error: { code: 'STATIC_UI_DISABLED', message: 'Static web UI is disabled in headless mode.' },
+      });
+      return;
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       sendJson(
         res,
@@ -476,7 +497,7 @@ export function createSidecarServer({
   }
 
   const server = http.createServer((req, res) => {
-    // F8-F9: Host check on BOTH static GET and API POST
+    // F8-F9 / I-0039: Strict loopback Host + exact boundPort validation on BOTH static GET and API POST
     if (!isAllowedLoopbackHostHeader(req.headers.host, boundPort)) {
       sendJson(res, 403, {
         error: { code: 'FORBIDDEN_HOST', message: 'Invalid Host header.' },
@@ -602,12 +623,14 @@ export async function startSidecar(env = process.env, deps = {}) {
     settingsPort,
   });
 
+  const enableStaticUi = env.STATUSBAR_ENABLE_STATIC_UI === '1';
   const preferredPort = resolvePreferredSidecarPort(env);
   let sidecar = createSidecarServer({
     token,
     service,
     frameAncestors: env.STATUSBAR_FRAME_ANCESTORS || DEFAULT_FRAME_ANCESTORS,
     port: preferredPort,
+    enableStaticUi,
   });
 
   let listenInfo;
@@ -623,6 +646,7 @@ export async function startSidecar(env = process.env, deps = {}) {
         service,
         frameAncestors: env.STATUSBAR_FRAME_ANCESTORS || DEFAULT_FRAME_ANCESTORS,
         port: 0,
+        enableStaticUi,
       });
       listenInfo = await sidecar.listen();
     } else {

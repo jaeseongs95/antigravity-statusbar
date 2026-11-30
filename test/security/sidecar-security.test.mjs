@@ -68,8 +68,25 @@ test('sidecar HTTP security: Host check on GET & POST, POST-only API w/ 405 & ze
   const validOrigin = `http://127.0.0.1:${port}`;
 
   try {
-    // 1. Static GET with evil Host header -> 403 (F8-F9), loopback proxy Host -> 200
-    for (const badHost of ['evil.attacker.example:80', '127.0.0.1.evil.com:80', 'localhost:99999']) {
+    // 1. Static GET with evil/malformed/mismatched-port/portless Host headers -> 403 (F8-F9, I-0039)
+    const wrongPort = port === 9999 ? 9998 : 9999;
+    const wrongProxyPort = port === 54321 ? 54322 : 54321;
+    for (const badHost of [
+      'evil.attacker.example:80',
+      '127.0.0.1.evil.com:80',
+      'localhost.evil.com:80',
+      `127.0.0.1:${wrongPort}`,
+      `localhost:${wrongProxyPort}`,
+      'localhost',
+      '[::1]',
+      '127.0.0.1',
+      '127.0.0.1:00080',
+      `127.0.0.1:0${port}`,
+      'localhost:0',
+      '127.0.0.1:65536',
+      '[::1]:0',
+      'localhost:99999',
+    ]) {
       const badHostStatic = await rawHttpRequest({
         port,
         method: 'GET',
@@ -78,13 +95,15 @@ test('sidecar HTTP security: Host check on GET & POST, POST-only API w/ 405 & ze
       });
       assert.equal(badHostStatic.status, 403, `Expected 403 for Host ${badHost}`);
     }
-    const proxyHostStatic = await rawHttpRequest({
-      port,
-      method: 'GET',
-      path: '/',
-      headers: { host: 'localhost:54321' },
-    });
-    assert.equal(proxyHostStatic.status, 200);
+    for (const okHost of [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]) {
+      const okHostStatic = await rawHttpRequest({
+        port,
+        method: 'GET',
+        path: '/',
+        headers: { host: okHost },
+      });
+      assert.equal(okHostStatic.status, 200, `Expected 200 for exact boundPort Host ${okHost}`);
+    }
 
     // 2. Static GET / returns index.html with strict CSP (including vscode-file:), Referrer-Policy, Cache-Control, nosniff
     const indexRes = await rawHttpRequest({
@@ -253,6 +272,53 @@ test('sidecar HTTP security: Host check on GET & POST, POST-only API w/ 405 & ze
     });
     assert.equal(cmdRes.status, 200);
     assert.equal(JSON.parse(cmdRes.body).command, '/plan');
+  } finally {
+    await sidecar.close();
+  }
+});
+
+test('headless sidecar (enableStaticUi: false) disables static web UI and /bridge.js while serving authenticated POST /api/*', async () => {
+  const sidecar = createSidecarServer({
+    token: TEST_TOKEN,
+    service: createFakeService(),
+    enableStaticUi: false,
+  });
+  const { port } = await sidecar.listen();
+  const validHost = `127.0.0.1:${port}`;
+  const validOrigin = `http://127.0.0.1:${port}`;
+  try {
+    const rootRes = await rawHttpRequest({
+      port,
+      method: 'GET',
+      path: '/',
+      headers: { host: validHost },
+    });
+    assert.equal(rootRes.status, 404);
+    assert.equal(JSON.parse(rootRes.body).error.code, 'STATIC_UI_DISABLED');
+
+    const bridgeRes = await rawHttpRequest({
+      port,
+      method: 'GET',
+      path: '/bridge.js',
+      headers: { host: validHost },
+    });
+    assert.equal(bridgeRes.status, 404);
+    assert.equal(JSON.parse(bridgeRes.body).error.code, 'STATIC_UI_DISABLED');
+
+    const apiRes = await rawHttpRequest({
+      port,
+      method: 'POST',
+      path: '/api/sessions',
+      headers: {
+        host: validHost,
+        origin: validOrigin,
+        'x-statusbar-token': TEST_TOKEN,
+        'content-type': 'application/json',
+      },
+      body: '{}',
+    });
+    assert.equal(apiRes.status, 200);
+    assert.equal(JSON.parse(apiRes.body).sessions[0].sessionId, 'sess-1');
   } finally {
     await sidecar.close();
   }

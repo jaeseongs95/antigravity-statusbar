@@ -1,12 +1,12 @@
-# Antigravity Statusbar (v3.4.1)
+# Antigravity Statusbar (v3.4.2)
 
 공식 **Antigravity 네이티브 플러그인 (`AddonManifest.v3` API-First 신뢰 승인 상태바 + `host.statusbar` 제공자 + Native Host `v3.1.1` 중앙 원격 브리지 + 헤드리스 네이티브 Sidecar)** 입니다. 데스크톱 채팅 입력창 아래 및 원격 웹(`antigravity-remote-web`)에서 실시간 컨텍스트 사용량, 서브에이전트 모델 배지, 프롬프트 캐시 적중률, 로컬 시각 기반 5시간·주간 계정 한도, 4단계 컨텍스트 한도(`현재 세션 > 모델별 전역 > 일괄 전역 > 호스트 기본값`), 작업 중단 없는 가드된 자동 압축·자동 재개, 토큰 상세 내역, 원클릭 `/compact`를 제공합니다.
 
 [English README (README.md)](./README.md)
 
-## v3.4.1 아키텍처 (`AddonManifest.v3` API-First + Extenra `v3.3.2+` 헤더 언어 스위치·동적 제목 연동)
+## v3.4.2 아키텍처 (`AddonManifest.v3` API-First + Extenra `v3.3.2+` 연동 및 헤드리스 Sidecar 보안 강화)
 
-**v3.4.1**은 [Extenra](https://github.com/jaeseongs95/extenra)(구 `antigravity-addons`) **`>= 3.3.2`** (`AddonManifest.v3` + `AddonContextV3`, Extenra `v3.3.3` 검증 완료) 표준에서 최소 권한 `trustLevel: "trusted"`로 동작하며, 본문 하단의 중복 언어 선택 섹션을 제거하고 Extenra 호스트 공용 설정 헤더 `[ 한국어 | EN ]` 토글(`showLocaleSwitch: true`, `getTitle()`, `OverlayHandle.setTitle()`)과 호스트 단일 진실 원천 기반 `ctx.i18n` 실시간 동기화를 적용했습니다.
+**v3.4.2**는 [Extenra](https://github.com/jaeseongs95/extenra) **`>= 3.3.2`** (`AddonManifest.v3` + `AddonContextV3`, Extenra `v3.3.4` 검증 완료) 표준에서 최소 권한 `trustLevel: "trusted"`로 동작하며, Extenra 호스트 공용 설정 헤더 `[ 한국어 | EN ]` 토글(`showLocaleSwitch: true`, `getTitle()`, `OverlayHandle.setTitle()`), 설정 화면의 `autoCompactWhileRunning`(`즉시 압축 후 자동 재개` / `턴 완료 후 압축`) 선택 UI, 헤드리스 Sidecar 정적 서빙 비활성화 및 정확한 `boundPort` 루프백 `Host` 헤더 검증을 적용했습니다.
 
 - **3-Tier API-First UI (수동 오버레이 DOM·좌표 계산 제거)**:
   - **Tier 1**: 통합 설정 페이지(`ctx.ui.registerSettingsPage` — Desktop Settings 인라인 본문 및 Remote Web 공용), 명령(`ctx.ui.registerCommand`), 토스트 알림(`ctx.ui.showToast`).
@@ -40,10 +40,10 @@ npm ci --omit=dev
 npm run install-plugin
 ```
 
-설치 후 `antigravity-addons`에 `addon-manifest.v3.json`을 등록하고 `trustLevel: "trusted"`(불변 `runtime/statusbar-renderer.js` SHA-256 핀)를 승인한 뒤, 원격 웹을 사용하는 경우 원격 웹 번들을 다시 빌드합니다(`--include-settings-snapshots` 플래그는 절대 추가하지 마십시오):
+설치 후 [Extenra](https://github.com/jaeseongs95/extenra)에 `addon-manifest.v3.json`을 등록하고 `trustLevel: "trusted"`(불변 `runtime/statusbar-renderer.js` SHA-256 핀)를 승인한 뒤, 원격 웹을 사용하는 경우 원격 웹 번들을 다시 빌드합니다(`--include-settings-snapshots` 플래그는 절대 추가하지 마십시오):
 
 ```bash
-# antigravity-addons 설치 경로에서 실행
+# Extenra 설치 경로에서 실행
 node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v3.json
 node bin/addon-host.js trust approve antigravity-statusbar
 # 선택: 원격 웹 번들 재빌드 (--include-settings-snapshots 제외)

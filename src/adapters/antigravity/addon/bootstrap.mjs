@@ -89,6 +89,7 @@ export function startAddonStatusbar({
 
   const sharedState = {
     autoCompactEnabled: true,
+    autoCompactWhileRunning: 'resume',
     compactPrompt: '',
     defaultCustomLimit: null,
     modelLimits: [],
@@ -187,6 +188,9 @@ export function startAddonStatusbar({
     }
     if (typeof settings.autoCompact === 'boolean') {
       sharedState.autoCompactEnabled = settings.autoCompact;
+    }
+    if (settings.autoCompactWhileRunning === 'resume' || settings.autoCompactWhileRunning === 'defer') {
+      sharedState.autoCompactWhileRunning = settings.autoCompactWhileRunning;
     }
     if (typeof settings.compactPrompt === 'string') {
       sharedState.compactPrompt = settings.compactPrompt;

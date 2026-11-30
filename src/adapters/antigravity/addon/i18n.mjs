@@ -1,5 +1,5 @@
 /**
- * Self-contained localization & formatting module for the AddonManifest.v1 inline statusbar (SRP).
+ * Self-contained localization & formatting module for the AddonManifest.v3 inline statusbar (SRP).
  */
 
 export function createInlineI18n(initialLocale = 'ko') {
@@ -56,6 +56,9 @@ export function createInlineI18n(initialLocale = 'ko') {
       editBtn: 'Edit',
       autoCompactError: 'Auto-compact failed: {msg}',
       autoCompactLabel: 'Auto /compact on limit',
+      autoCompactRunningModeLabel: 'When reaching limit while running',
+      autoCompactModeResume: 'Compact & auto-resume',
+      autoCompactModeDefer: 'Wait until idle',
       compactPromptTitle: 'Compaction Prompt (/compact …)',
       compactPromptPlaceholder: 'e.g. Focus on modified files and remaining tasks (blank = default)',
       compactPromptHint: 'Ctrl+Enter to save · blank = default /compact',
@@ -80,7 +83,6 @@ export function createInlineI18n(initialLocale = 'ko') {
       steps: 'Steps',
       model: 'Model',
       close: 'Close',
-      langLabel: 'Language',
       stale: 'stale',
       addonsTitle: 'Attached Add-ons',
       addonEmpty: 'No add-ons attached. Ask an agent to attach a button.',
@@ -152,6 +154,9 @@ export function createInlineI18n(initialLocale = 'ko') {
       editBtn: '수정',
       autoCompactError: '자동 컴팩션 실패: {msg}',
       autoCompactLabel: '한도 도달 시 자동 /compact',
+      autoCompactRunningModeLabel: '작업 중 한도 도달 시 동작',
+      autoCompactModeResume: '즉시 압축 후 자동 재개',
+      autoCompactModeDefer: '턴 완료 후 압축',
       compactPromptTitle: '컴팩션 요약 문구 (/compact …)',
       compactPromptPlaceholder: '예: 수정 중인 파일과 남은 작업 위주로 요약해줘 (비우면 기본)',
       compactPromptHint: 'Ctrl+Enter로 저장 · 비우면 기본 /compact',
@@ -176,7 +181,6 @@ export function createInlineI18n(initialLocale = 'ko') {
       steps: '스텝',
       model: '모델',
       close: '닫기',
-      langLabel: '언어 선택',
       stale: '오래됨',
       addonsTitle: '연결된 애드온',
       addonEmpty: '연결된 애드온이 없습니다. 에이전트에게 버튼 추가를 요청하세요.',

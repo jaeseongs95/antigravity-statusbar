@@ -5,6 +5,10 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(TEST_DIR, '../..');
 
 import { createSidecarApiClient } from '../../src/adapters/antigravity/addon/api-client.mjs';
 import { createBarView } from '../../src/adapters/antigravity/addon/bar-view.mjs';
@@ -944,7 +948,7 @@ test('TC-P0-06 (ISS-06): install-plugin refuses symlinked data directory instead
   const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'statusbar-inst-p0-'));
   const destDir = path.join(tmpRoot, 'dest');
   const outsideDir = path.join(tmpRoot, 'outside-secret');
-  const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../..');
+  const repoRoot = REPO_ROOT;
   try {
     await fs.mkdir(destDir, { recursive: true });
     await fs.mkdir(outsideDir, { recursive: true });
@@ -1032,10 +1036,7 @@ test('TC-P0-08 (ISS-08): runtime-publisher teardownSync atomically revokes token
 });
 
 test('TC-P0-09 (ISS-09 & ISS-01): AUX_PANE syncLimitInputs does not leak model limit into session input, and index.html avoids type=number', async () => {
-  const indexHtmlPath = path.resolve(
-    path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')),
-    '../../src/ui/index.html',
-  );
+  const indexHtmlPath = path.resolve(REPO_ROOT, 'src/ui/index.html');
   const html = await fs.readFile(indexHtmlPath, 'utf8');
   assert.equal(
     /id="limit-custom-input"[^>]*type="number"/.test(html),
@@ -2125,7 +2126,7 @@ test('TC-P0-06b (v3.1.5): install-plugin isolates staging/backup outside plugins
   const fakeTmpDir = path.join(tmpRoot, 'tmp');
   const destDir = path.join(fakePluginsDir, 'antigravity-statusbar');
   const dataDir = path.join(destDir, 'data');
-  const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../..');
+  const repoRoot = REPO_ROOT;
 
   try {
     await fs.mkdir(dataDir, { recursive: true });

@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Deterministic static renderer bundle builder for AddonManifest.v3 (v3.3.0).
+ * Deterministic static renderer bundle builder for AddonManifest.v3.
  *
  * Emits the credential-free `runtime/statusbar-renderer.js` expected by
- * `antigravity-addons` v3.0.0+ (`--build-addon-userscript` and Desktop trusted SHA-256 pinning).
+ * Extenra (`>= 3.3.2`) (`--build-addon-userscript` and Desktop trusted SHA-256 pinning).
  *
  * Usage:
  *   node scripts/build-renderer.mjs [--out <path>] [--check]

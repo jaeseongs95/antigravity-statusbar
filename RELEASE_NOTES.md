@@ -1,3 +1,67 @@
+# Release Notes — `v3.4.2` (2026-11-30)
+
+> **Document Policy / 문서 작성 기준**
+> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
+> - Maintain a formal, objective technical tone throughout both editions.
+
+---
+
+## [English] `v3.4.2` Release Notes
+
+### 1. Summary
+`antigravity-statusbar` `v3.4.2` is a security, architecture, documentation, and test-hygiene patch release resolving all six audit findings (`I-0035`–`I-0040`, `T-0007`–`T-0009`). It enforces strict exact-port loopback `Host` header validation in the Sidecar, disables static web UI serving by default in headless mode, exposes the `autoCompactWhileRunning` (`Compact & auto-resume` / `Wait until idle`) Tier-2 `segmented` selector in Settings, removes obsolete `addon-manifest.v2.json` on Windows in-place upgrades, fixes Windows non-ASCII path test failures, expands CI GitFlow branch triggers, and aligns `docs/`, `addon-manifest.v3.json` `$schema`, and `SKILL.md` with Extenra `v3.3.2+`.
+
+### 2. Key Changes
+- **Strict Loopback `Host` Exact-Port Validation & Headless Static Disable (`src/adapters/antigravity/sidecar-entry.mjs`)**:
+  - Restores strict canonical `boundPort` matching in `isAllowedLoopbackHostHeader(hostHeader, boundPort)` (accepting only `127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>` matching Extenra's `net-fetch-broker.js`, rejecting mismatched ports, omitted ports, leading zeros, and non-loopback domains with `403 FORBIDDEN_HOST`).
+  - Adds `enableStaticUi` option to `createSidecarServer` and defaults headless `startSidecar()` to `enableStaticUi: false` (`404 STATIC_UI_DISABLED` on `GET /` and `/bridge.js`).
+- **Settings `autoCompactWhileRunning` Tier-2 `segmented` Control & Legacy Cleanup (`src/adapters/antigravity/addon/ui-schemas.mjs`, `bar-controller.mjs`, `bootstrap.mjs`, `i18n.mjs`, `runtime-publisher.mjs`, `bundle-builder.mjs`)**:
+  - Exposes `set-autocompact-mode` (`resume` / `defer`, `visibleWhen: { field: 'autoCompact', eq: true }`) in Settings with optimistic persistence (protected against stale snapshot overwrites) and API failure rollback.
+  - Removes unused `langLabel` i18n keys, updates remaining `antigravity-addons` comments to Extenra/`@extenra/sdk`, and marks legacy test-only helpers `@deprecated`.
+- **Installer Legacy Cleanup, Windows Non-ASCII Path Fix & GitFlow CI (`.github/workflows/ci.yml`, `scripts/install-plugin.mjs`, `test/unit/p0-hardening-tdd.test.mjs`)**:
+  - Removes stale `addon-manifest.v2.json` during Windows `in-place-fallback` upgrades.
+  - Replaces manual `new URL(import.meta.url).pathname` slicing with `fileURLToPath(import.meta.url)` in `test/unit/p0-hardening-tdd.test.mjs`.
+  - Adds `'fix/**'`, `'release/**'`, and `'hotfix/**'` to `.github/workflows/ci.yml` `on.push.branches`.
+- **Documentation, Manifest `$schema` & Skill Sync (`addon-manifest.v3.json`, `docs/ARCHITECTURE_V3.md`, `docs/TEST_CASES.md`, `skills/statusbar-addon/SKILL.md`, `README.md`, `README.ko.md`)**:
+  - Updates `addon-manifest.v3.json` `$schema` to `https://github.com/jaeseongs95/extenra/schemas/addon-manifest.v3.schema.json`.
+  - Rewrites `docs/ARCHITECTURE_V3.md` and `docs/TEST_CASES.md` to match the `v3.4.2` implementation and exact test names, and documents `host.statusbar` (`ctx.ui.registerStatusItem`) in `skills/statusbar-addon/SKILL.md`.
+
+### 3. Verification
+- `node scripts/build-renderer.mjs --check`: **PASS** (deterministic LF credential-free bundle).
+- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.2"`, `minHostVersion: "3.3.2"`).
+- Local full suite (`REQUIRE_ADDONS_SDK=1 npm test`, Windows non-ASCII path + `@extenra/sdk v3.3.3` + real Headless Chromium Shadow DOM E2E): **112/112 PASS, 0 FAIL, 0 SKIP**.
+- 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20): **100% PASS**.
+
+---
+
+## [한국어] `v3.4.2` 릴리즈 노트
+
+### 1. 개요
+`antigravity-statusbar` `v3.4.2`는 전체 소스코드 전면분석 및 독립 감사에서 도출된 6개 이슈(`I-0035`~`I-0040`, `T-0007`~`T-0009`)를 일괄 해결한 패치 릴리즈입니다. Sidecar의 정확한 `boundPort` 루프백 `Host` 헤더 검증과 헤드리스 정적 서빙 비활성화를 적용하고, 설정 화면에 `autoCompactWhileRunning`(`즉시 압축 후 자동 재개` / `턴 완료 후 압축`) Tier-2 `segmented` 스위치를 노출했으며, Windows 인플레이스 업그레이드 시 구 `addon-manifest.v2.json` 자동 정리, Windows 한글 경로 테스트 수정, CI GitFlow 브랜치 트리거 보강, 아키텍처·테스트·스킬·`$schema` 문서 정합화를 완료했습니다.
+
+### 2. 주요 변경 사항
+- **Sidecar 정확한 `boundPort` 루프백 `Host` 검증 및 헤드리스 정적 서빙 비활성화 (`src/adapters/antigravity/sidecar-entry.mjs`)**:
+  - `isAllowedLoopbackHostHeader(hostHeader, boundPort)`가 Extenra `net-fetch-broker.js`와 일치하는 정규 루프백+바인딩 포트(`127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>`)만 허용하고 타 포트·포트 생략·선행 0·외부 도메인을 `403 FORBIDDEN_HOST`로 차단합니다.
+  - `createSidecarServer`에 `enableStaticUi` 옵션을 도입해 프로덕션 헤드리스 `startSidecar()`에서 정적 웹 UI와 `/bridge.js`를 기본 비활성화(`404 STATIC_UI_DISABLED`)합니다.
+- **설정 `autoCompactWhileRunning` Tier-2 `segmented` UI 노출 및 레거시 정리 (`src/adapters/antigravity/addon/ui-schemas.mjs`, `bar-controller.mjs`, `bootstrap.mjs`, `i18n.mjs`, `runtime-publisher.mjs`, `bundle-builder.mjs`)**:
+  - 설정 화면 컴팩션 섹션에 `set-autocompact-mode`(`resume` / `defer`, `visibleWhen: { field: 'autoCompact', eq: true }`)를 추가하고 구 스냅샷 덮어쓰기 방지 및 API 실패 롤백을 구현했습니다.
+  - 미사용 `langLabel` 키를 제거하고 잔여 `antigravity-addons` 주석을 Extenra/`@extenra/sdk`로 갱신했으며 레거시 테스트 전용 헬퍼에 `@deprecated`를 명시했습니다.
+- **설치기 구 매니페스트 정리, Windows 한글 경로 테스트 수정 및 CI GitFlow 확장 (`.github/workflows/ci.yml`, `scripts/install-plugin.mjs`, `test/unit/p0-hardening-tdd.test.mjs`)**:
+  - Windows `in-place-fallback` 업그레이드 시 잔류 `addon-manifest.v2.json`을 자동 제거합니다.
+  - `test/unit/p0-hardening-tdd.test.mjs`의 수동 `URL.pathname` 치환을 `fileURLToPath(import.meta.url)`로 교체했습니다.
+  - `.github/workflows/ci.yml` `on.push.branches`에 `'fix/**'`, `'release/**'`, `'hotfix/**'`를 추가했습니다.
+- **문서·매니페스트 `$schema`·스킬 전면 정합화 (`addon-manifest.v3.json`, `docs/ARCHITECTURE_V3.md`, `docs/TEST_CASES.md`, `skills/statusbar-addon/SKILL.md`, `README.md`, `README.ko.md`)**:
+  - `addon-manifest.v3.json` `$schema`를 `https://github.com/jaeseongs95/extenra/schemas/addon-manifest.v3.schema.json`으로 갱신했습니다.
+  - `docs/ARCHITECTURE_V3.md`와 `docs/TEST_CASES.md`를 `v3.4.2` 실제 구현 및 실제 테스트 명칭과 100% 일치하도록 개정하고, `skills/statusbar-addon/SKILL.md`에 `host.statusbar`(`ctx.ui.registerStatusItem`) 가이드를 추가했습니다.
+
+### 3. 검증 근거
+- `node scripts/build-renderer.mjs --check`: **PASS** (결정론적 LF 무자격증명 번들).
+- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.2"`, `minHostVersion: "3.3.2"`).
+- 로컬 전체 테스트(`REQUIRE_ADDONS_SDK=1 npm test`, Windows 한글 경로 + `@extenra/sdk v3.3.3` + 실제 Headless Chromium Shadow DOM E2E): **112/112 PASS, 0 FAIL, 0 SKIP**.
+- 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20): **100% PASS**.
+
+---
+
 # Release Notes — `v3.4.1` (2026-11-27)
 
 > **Document Policy / 문서 작성 기준**
