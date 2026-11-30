@@ -151,10 +151,47 @@ export function startAddonStatusbar({
   }
 
   // Provide well-known service `host.statusbar` for Extenra Host's internal status-item-registry only.
-  // SEC-02: Default-deny allowedCallers ([]) prevents direct peer calls via ctx.services.call('host.statusbar', ...).
+  // SEC-02 / W6-03: Default-deny allowedCallers ([]) prevents peer ctx.services.call('host.statusbar', ...).
+  // The private host broker binds ownership handles internally so Extenra's 3-arg status-item-registry
+  // updateItem(pluginId, id, patch) stays compatible while addon-bridge strictly requires ownerToken.
+  const hostBrokerHandles = new Map();
   if (hostPort.services && typeof hostPort.services.provide === 'function' && addons.statusbarService) {
     try {
-      statusbarServiceHandle = hostPort.services.provide('host.statusbar', addons.statusbarService, {
+      const hostStatusbarBroker = Object.freeze({
+        registerItem(spec) {
+          const handle = addons.statusbarService.registerItem(spec);
+          const key = `${String(spec.pluginId).trim()}:${String(spec.id).trim()}`;
+          hostBrokerHandles.set(key, handle);
+          return Object.freeze({
+            update(patch) {
+              return handle.update(patch);
+            },
+            dispose() {
+              if (hostBrokerHandles.get(key) === handle) {
+                hostBrokerHandles.delete(key);
+              }
+              return handle.dispose();
+            },
+          });
+        },
+        updateItem(pluginId, id, patch, ownerToken) {
+          if (ownerToken !== undefined) {
+            return addons.statusbarService.updateItem(pluginId, id, patch, ownerToken);
+          }
+          const key = `${String(pluginId || '').trim()}:${String(id || '').trim()}`;
+          const handle = hostBrokerHandles.get(key);
+          return handle ? handle.update(patch) : false;
+        },
+        removeItem(pluginId, id, ownerToken) {
+          const removed = addons.statusbarService.removeItem(pluginId, id, ownerToken);
+          if (removed) {
+            const key = `${String(pluginId || '').trim()}:${String(id || '').trim()}`;
+            hostBrokerHandles.delete(key);
+          }
+          return removed;
+        },
+      });
+      statusbarServiceHandle = hostPort.services.provide('host.statusbar', hostStatusbarBroker, {
         allowedCallers: [],
       });
     } catch {}
@@ -795,21 +832,6 @@ export function startAddonStatusbar({
     });
   }
 
-  if (win && typeof win === 'object') {
-    try {
-      Object.defineProperty(win, 'statusbarAddons', {
-        value: addons.publicApi,
-        writable: false,
-        enumerable: true,
-        configurable: true,
-      });
-    } catch {
-      try {
-        win.statusbarAddons = addons.publicApi;
-      } catch {}
-    }
-  }
-
   // Register Tier-1 commands across both Desktop and Remote Web
   if (typeof hostPort.registerCommand === 'function') {
     const commands = [
@@ -957,14 +979,8 @@ export function startAddonStatusbar({
     }
     api.abortAll();
     controller.destroy();
+    hostBrokerHandles.clear();
     addons.clear();
-    if (win && typeof win === 'object') {
-      try {
-        if (win.statusbarAddons === addons.publicApi) {
-          delete win.statusbarAddons;
-        }
-      } catch {}
-    }
     try {
       hostPort.unmountSlot();
     } catch {}

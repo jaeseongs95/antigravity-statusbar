@@ -1,14 +1,23 @@
 import assert from 'node:assert/strict';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 
 import { createAddonRegistry } from '../../src/adapters/antigravity/addon/addon-bridge.mjs';
 import { createBarController } from '../../src/adapters/antigravity/addon/bar-controller.mjs';
 import { createBarView } from '../../src/adapters/antigravity/addon/bar-view.mjs';
-import { startStandbyStatusbar } from '../../src/adapters/antigravity/addon/bootstrap.mjs';
+import {
+  startAddonStatusbar,
+  startStandbyStatusbar,
+} from '../../src/adapters/antigravity/addon/bootstrap.mjs';
+import {
+  renderAddonRendererBundle,
+  setupStatusbarV3,
+} from '../../src/adapters/antigravity/addon/bundle-builder.mjs';
 import { createInlineI18n } from '../../src/adapters/antigravity/addon/i18n.mjs';
 import {
   resolveConfinedRendererTarget,
@@ -77,10 +86,55 @@ function createTinyElement(tagName) {
   return el;
 }
 
+function findAll(root, predicate, out = []) {
+  if (!root || typeof root !== 'object') return out;
+  if (predicate(root)) out.push(root);
+  const children = Array.isArray(root.childNodes) ? root.childNodes : [];
+  for (const child of children) {
+    findAll(child, predicate, out);
+  }
+  return out;
+}
+
 function createTinyDoc() {
   return {
     createElement(tag) {
       return createTinyElement(tag);
+    },
+  };
+}
+
+function createTinyDocument() {
+  const body = createTinyElement('body');
+  const listeners = new Map();
+  return {
+    body,
+    documentElement: body,
+    visibilityState: 'visible',
+    createElement(tag) {
+      return createTinyElement(tag);
+    },
+    querySelectorAll(sel) {
+      if (sel === '[data-testid="agent-input-box"]') {
+        return findAll(body, (n) => n.getAttribute('data-testid') === 'agent-input-box');
+      }
+      if (sel === '[data-cascade-id]') {
+        return findAll(body, (n) => Boolean(n.getAttribute('data-cascade-id')));
+      }
+      return [];
+    },
+    querySelector(sel) {
+      return this.querySelectorAll(sel)[0] || null;
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    removeEventListener(type, fn) {
+      const list = listeners.get(type);
+      if (!list) return;
+      const idx = list.indexOf(fn);
+      if (idx >= 0) list.splice(idx, 1);
     },
   };
 }
@@ -252,37 +306,46 @@ test('TC-SEC-01 (I-0045): delegated onClick exposes frozen anchorRect only (no r
   standby.dispose();
 });
 
-test('TC-SEC-02 (I-0045): publicApi removes setEnabled, enforces regex/caps/ownership on runtime & delegated host.statusbar items', () => {
+test('TC-SEC-02 & W6-03 (I-0045): removes publicApi, bounds title/source, and strictly requires ownerToken on runtime & delegated host.statusbar items', () => {
   const reg = createAddonRegistry({
     api: { async post() { return {}; } },
     onChange() {},
   });
 
-  // 1. publicApi must NOT expose setEnabled
-  assert.equal('setEnabled' in reg.publicApi, false);
+  // 1. Unauthenticated publicApi must NOT exist; internal controller retains sealed setEnabled
+  assert.equal('publicApi' in reg, false);
   assert.equal(typeof reg.setEnabled, 'function', 'Internal controller retains sealed setEnabled');
 
-  // 2. Runtime buttons: ownership token & cap (24)
-  const h1 = reg.publicApi.register({ id: 'btn-1', label: 'B1', onClick() {} });
+  // 2. Runtime buttons: ownership token, bounded title/source length, & cap (24)
+  const h1 = reg.register({
+    id: 'btn-1',
+    label: 'B1',
+    title: 'T'.repeat(500),
+    source: 'S'.repeat(200),
+    onClick() {},
+  });
   assert.ok(h1 && typeof h1.ownerToken === 'symbol');
-  assert.equal(reg.publicApi.register({ id: 'btn-1', label: 'Hijack', onClick() {} }), false);
-  assert.equal(reg.publicApi.register({ id: 'a:b', label: 'Colon', onClick() {} }), false);
-  assert.equal(reg.publicApi.register({ id: '__proto__', label: 'Proto', onClick() {} }), false);
-  assert.equal(reg.publicApi.unregister('btn-1'), false);
-  assert.equal(reg.publicApi.unregister('btn-1', Symbol('fake')), false);
-  assert.ok(reg.publicApi.register({ id: 'btn-1', label: 'B1-v2', ownerToken: h1.ownerToken, onClick() {} }));
-  assert.equal(reg.publicApi.unregister('btn-1', h1.ownerToken), true);
+  const storedBtn = reg.getSortedRuntime()[0];
+  assert.equal(storedBtn.title.length, 200, 'W6-02: runtime title must be capped at 200 chars');
+  assert.equal(storedBtn.source.length, 32, 'W6-02: runtime source must be capped at 32 chars');
+  assert.equal(reg.register({ id: 'btn-1', label: 'Hijack', onClick() {} }), false);
+  assert.equal(reg.register({ id: 'a:b', label: 'Colon', onClick() {} }), false);
+  assert.equal(reg.register({ id: '__proto__', label: 'Proto', onClick() {} }), false);
+  assert.equal(reg.unregister('btn-1'), false);
+  assert.equal(reg.unregister('btn-1', Symbol('fake')), false);
+  assert.ok(reg.register({ id: 'btn-1', label: 'B1-v2', ownerToken: h1.ownerToken, onClick() {} }));
+  assert.equal(reg.unregister('btn-1', h1.ownerToken), true);
 
   const rtHandles = [];
   for (let i = 0; i < 24; i += 1) {
-    const h = reg.publicApi.register({ id: `rt-${i}`, label: `R${i}`, onClick() {} });
+    const h = reg.register({ id: `rt-${i}`, label: `R${i}`, onClick() {} });
     assert.ok(h, `Expected runtime registration ${i} to succeed`);
     rtHandles.push(h);
   }
-  assert.equal(reg.publicApi.register({ id: 'rt-overflow', label: 'Overflow', onClick() {} }), false);
+  assert.equal(reg.register({ id: 'rt-overflow', label: 'Overflow', onClick() {} }), false);
   for (const h of rtHandles) h.dispose();
 
-  // 3. Delegated host.statusbar items: strict regex (forbids ':'), ownership, per-plugin cap (8), total cap (32)
+  // 3. Delegated host.statusbar items: strict regex (forbids ':'), strict ownerToken on update & remove (W6-03), per-plugin cap (8), total cap (32)
   assert.throws(() => reg.statusbarService.registerItem({ pluginId: 'a:b', id: 'c', label: 'X' }), /ERR_INVALID_STATUS_ITEM_ID/);
   assert.throws(() => reg.statusbarService.registerItem({ pluginId: 'a', id: 'b:c', label: 'X' }), /ERR_INVALID_STATUS_ITEM_ID/);
   assert.throws(() => reg.statusbarService.registerItem({ pluginId: '__proto__', id: 'x', label: 'X' }), /ERR_INVALID_STATUS_ITEM_ID/);
@@ -294,9 +357,12 @@ test('TC-SEC-02 (I-0045): publicApi removes setEnabled, enforces regex/caps/owne
   );
   assert.equal(reg.statusbarService.removeItem('peer-a', 'mode'), false);
   assert.equal(reg.statusbarService.removeItem('peer-a', 'mode', Symbol('wrong')), false);
+  assert.equal(reg.statusbarService.updateItem('peer-a', 'mode', { label: 'NoToken' }), false, 'W6-03: undefined ownerToken must be rejected');
   assert.equal(reg.statusbarService.updateItem('peer-a', 'mode', { label: 'Bad' }, Symbol('wrong')), false);
   assert.equal(d1.update({ label: 'Mode A+' }), true);
   assert.equal(reg.getSortedDelegatedItems().right[0].label, 'Mode A+');
+  assert.equal(reg.statusbarService.updateItem('peer-a', 'mode', { label: 'Mode A++' }, d1.ownerToken), true);
+  assert.equal(reg.getSortedDelegatedItems().right[0].label, 'Mode A++');
 
   // Per-plugin cap (8)
   const peerAHandles = [d1];
@@ -321,6 +387,181 @@ test('TC-SEC-02 (I-0045): publicApi removes setEnabled, enforces regex/caps/owne
   );
   for (const h of [...peerAHandles, ...extraHandles]) h.dispose();
   assert.equal(reg.getSortedDelegatedItems().right.length, 0);
+});
+
+test('TC-W6-01 & TC-W6-02 (I-0045): bootstrap never defines window.statusbarAddons and runtime onClick never leaks active sessionId', () => {
+  const doc = createTinyDocument();
+  const win = { location: { reload() {} } };
+  const slotEl = createTinyElement('div');
+  const providedServices = new Map();
+  const addons = createAddonRegistry({
+    api: { async post() { return {}; } },
+    onChange() {},
+  });
+  let runtimeClickArg = null;
+  addons.register({
+    id: 'rt-sec',
+    label: 'Sec',
+    onClick(payload) {
+      runtimeClickArg = payload;
+    },
+  });
+
+  const viewBox = createTinyElement('div');
+  viewBox.setAttribute('data-cascade-id', 'secret-active-session-999');
+  const inputBox = createTinyElement('div');
+  inputBox.setAttribute('data-testid', 'agent-input-box');
+  inputBox.offsetParent = doc.body;
+  viewBox.appendChild(inputBox);
+  doc.body.appendChild(viewBox);
+
+  const runtime = startAddonStatusbar({
+    hostPort: {
+      pluginId: 'antigravity-statusbar',
+      surface: 'desktop',
+      slotId: 'antigravity-statusbar.root',
+      mountSlot(parentEl) {
+        parentEl.appendChild(slotEl);
+        return slotEl;
+      },
+      unmountSlot() {
+        if (slotEl.parentNode) slotEl.parentNode.removeChild(slotEl);
+      },
+      injectStyle() {},
+      removeStyle() {},
+      onDispose() {},
+      services: {
+        provide(name, impl, opts) {
+          providedServices.set(name, { impl, opts });
+          return { dispose() { providedServices.delete(name); } };
+        },
+      },
+    },
+    api: {
+      async post() { return {}; },
+      isConnected: () => false,
+      isConfigured: () => false,
+      abortAll() {},
+    },
+    i18n: createInlineI18n('ko'),
+    addons,
+    createBarViewFn: createBarView,
+    createDeclarativeUiSchemasFn: createDeclarativeUiSchemas,
+    createBarControllerFn: createBarController,
+    doc,
+    win,
+    cssText: '',
+    styleId: 's',
+    pollConfig: { normalPollMs: 60_000, quotaPollMs: 60_000 },
+  });
+
+  try {
+    // W6-01 / W6-02: World 998 global window.statusbarAddons must NEVER be defined
+    assert.equal('statusbarAddons' in win, false);
+    assert.equal(Object.getOwnPropertyDescriptor(win, 'statusbarAddons'), undefined);
+
+    // W6-02: Clicking a runtime button must NEVER leak active sessionId
+    const rtBtn = findAll(slotEl, (n) => n.className === 'agy-inline-btn' && n.textContent === 'Sec')[0];
+    assert.ok(rtBtn);
+    rtBtn.click({ isTrusted: true });
+    assert.ok(runtimeClickArg && typeof runtimeClickArg === 'object');
+    assert.equal(Object.isFrozen(runtimeClickArg), true);
+    assert.equal(runtimeClickArg.id, 'rt-sec');
+    assert.equal('sessionId' in runtimeClickArg, false, 'W6-02: runtime onClick must never leak sessionId');
+
+    // W6-03: host.statusbar broker must not expose ownerToken and must reject direct removeItem without ownerToken
+    const broker = providedServices.get('host.statusbar')?.impl;
+    assert.ok(broker);
+    const bh = broker.registerItem({ pluginId: 'ext-peer', id: 'btn', label: 'A' });
+    assert.equal('ownerToken' in bh, false);
+    assert.equal(broker.removeItem('ext-peer', 'btn'), false);
+    assert.equal(broker.updateItem('ext-peer', 'btn', { label: 'B' }), true);
+    bh.dispose();
+  } finally {
+    runtime.dispose();
+  }
+});
+
+test('TC-W6-04 (I-0045): bundle-builder and setupStatusbarV3 fail closed when ctx.net.fetch is absent (zero window.fetch fallback or token leak)', async () => {
+  const token = 'w6-secret-sidecar-token-32-chars-ok';
+  let globalFetchCalls = 0;
+  let leakedToken = false;
+  const spyFetch = async (_url, init) => {
+    globalFetchCalls += 1;
+    if (init?.headers?.['x-statusbar-token'] === token) leakedToken = true;
+    return { ok: true, status: 200, async json() { return {}; } };
+  };
+
+  // 1. Direct setupStatusbarV3 without ctx.net.fetch must fail closed with ERR_NET_UNAVAILABLE
+  const doc1 = createTinyDocument();
+  const slot1 = createTinyElement('div');
+  const app = setupStatusbarV3(
+    {
+      apiVersion: 3,
+      env: { surface: 'desktop', capabilities: { hasLocalLoopback: false } },
+      ui: {
+        mountCanvas: () => slot1,
+        injectStyle() {},
+        removeStyle() {},
+      },
+      dom: { unmountSlot() {} },
+      lifecycle: { onDispose() {} },
+    },
+    {
+      doc: doc1,
+      win: { fetch: spyFetch, location: { reload() {} } },
+      baseUrl: 'http://127.0.0.1:43210',
+      token,
+      pollConfig: { normalPollMs: 60_000, quotaPollMs: 60_000 },
+    },
+  );
+  try {
+    await assert.rejects(() => app.api.post('/api/quota', {}), (err) => err?.code === 'ERR_NET_UNAVAILABLE');
+    assert.equal(globalFetchCalls, 0);
+    assert.equal(leakedToken, false);
+  } finally {
+    app.runtime.dispose();
+  }
+
+  // 2. Compiled static renderer bundle executed without ctx.net.fetch must NEVER touch global fetch
+  const bundleSource = renderAddonRendererBundle({ baseUrl: 'http://127.0.0.1:43210', token });
+  const doc2 = createTinyDocument();
+  const slot2 = createTinyElement('div');
+  let vmDispose = null;
+  const vmWin = { fetch: spyFetch, location: { reload() {} } };
+  vm.runInNewContext(`(function(addonHost){\n${bundleSource}\n})(addonHost);`, {
+    window: vmWin,
+    document: doc2,
+    fetch: spyFetch,
+    URL,
+    AbortController,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    addonHost: {
+      apiVersion: 3,
+      env: { surface: 'desktop', capabilities: { hasLocalLoopback: false } },
+      ui: {
+        mountCanvas: () => slot2,
+        injectStyle() {},
+        removeStyle() {},
+      },
+      dom: { unmountSlot() {} },
+      lifecycle: {
+        onDispose(fn) {
+          vmDispose = fn;
+        },
+      },
+    },
+  });
+  try {
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(globalFetchCalls, 0, 'W6-04: bundle must never fall back to global window.fetch');
+    assert.equal(leakedToken, false, 'W6-04: x-statusbar-token must never reach global fetch');
+  } finally {
+    if (typeof vmDispose === 'function') vmDispose();
+  }
 });
 
 test('TC-SEC-03 (I-0045 / CWE-88): leading-dash sessionId rejected and leading-dash commandText forced to structured RPC (never spawned)', async () => {
@@ -384,37 +625,103 @@ test('TC-SEC-04 (I-0045): telemetry-mapper ignores inherited prototype propertie
   await assert.rejects(() => adapter.getSessionTelemetry('constructor'), /stream failed/);
 });
 
-test('TC-SEC-05 (I-0045): runtime-publisher rejects broken/dangling symlinks with ERR_SYMLINK_FORBIDDEN', async () => {
+test('TC-SEC-05 (I-0045 / Rule 7): runtime-publisher unconditionally rejects broken/dangling symlinks on all OSes (deterministic + real OS symlink/junction)', async () => {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agy-sec05-'));
   try {
-    const danglingSettingsLink = path.join(tmpDir, 'antigravity-statusbar-runtime.json');
-    const missingTarget = path.join(tmpDir, 'does-not-exist.json');
-    const runtimeDir = path.join(tmpDir, 'runtime');
+    const realTmpDir = fsSync.realpathSync(tmpDir);
+    const runtimeDir = path.join(realTmpDir, 'runtime');
     await fs.mkdir(runtimeDir, { recursive: true });
-    const danglingRendererLink = path.join(runtimeDir, 'statusbar-renderer.js');
+    const danglingSettingsPath = path.join(realTmpDir, 'antigravity-statusbar-runtime.json');
+    const danglingRendererPath = path.join(runtimeDir, 'statusbar-renderer.js');
 
-    let symlinkSupported = true;
+    // 1. Unconditional deterministic dangling-symlink check (executes on EVERY OS including unprivileged Windows):
+    //    existsSync returns false (dangling target), while lstatSync reports isSymbolicLink() === true.
+    const symlinkStat = {
+      isSymbolicLink: () => true,
+      isDirectory: () => false,
+      isFile: () => false,
+    };
+    const makeDanglingFs = (danglingPaths) => ({
+      existsSync: (p) => (danglingPaths.has(path.resolve(p)) ? false : fsSync.existsSync(p)),
+      lstatSync: (p) => (danglingPaths.has(path.resolve(p)) ? symlinkStat : fsSync.lstatSync(p)),
+      realpathSync: (p) => fsSync.realpathSync(p),
+    });
+
+    assert.throws(
+      () =>
+        resolveConfinedSettingsBridgeTarget(
+          realTmpDir,
+          'antigravity-statusbar-runtime.json',
+          makeDanglingFs(new Set([path.resolve(danglingSettingsPath)])),
+        ),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+    assert.throws(
+      () =>
+        resolveConfinedSettingsBridgeTarget(
+          realTmpDir,
+          'antigravity-statusbar-runtime.json',
+          makeDanglingFs(new Set([path.resolve(realTmpDir)])),
+        ),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+    assert.throws(
+      () =>
+        resolveConfinedRendererTarget(
+          realTmpDir,
+          'runtime/statusbar-renderer.js',
+          makeDanglingFs(new Set([path.resolve(danglingRendererPath)])),
+        ),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+    assert.throws(
+      () =>
+        resolveConfinedRendererTarget(
+          realTmpDir,
+          'runtime/statusbar-renderer.js',
+          makeDanglingFs(new Set([path.resolve(realTmpDir)])),
+        ),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+
+    // 2. Real OS dangling symlink / Windows unprivileged directory junction check (zero silent 0-assertion skip)
+    const missingTarget = path.join(realTmpDir, 'does-not-exist.json');
+    let realOsVerified = false;
     try {
-      await fs.symlink(missingTarget, danglingSettingsLink);
-      await fs.symlink(missingTarget, danglingRendererLink);
+      await fs.symlink(missingTarget, danglingSettingsPath);
+      await fs.symlink(missingTarget, danglingRendererPath);
+      assert.equal(fsSync.existsSync(danglingSettingsPath), false, 'Precondition: dangling file symlink has existsSync===false');
+      assert.throws(
+        () => resolveConfinedSettingsBridgeTarget(realTmpDir, 'antigravity-statusbar-runtime.json'),
+        /ERR_SYMLINK_FORBIDDEN/,
+      );
+      assert.throws(
+        () => resolveConfinedRendererTarget(realTmpDir, 'runtime/statusbar-renderer.js'),
+        /ERR_SYMLINK_FORBIDDEN/,
+      );
+      realOsVerified = true;
     } catch (err) {
-      if (err && (err.code === 'EPERM' || err.code === 'EACCES')) {
-        symlinkSupported = false;
-      } else {
+      if (!err || (err.code !== 'EPERM' && err.code !== 'EACCES')) {
         throw err;
       }
-    }
-
-    if (symlinkSupported) {
+      // On unprivileged Windows, NTFS directory junctions do NOT require elevation and produce real OS dangling links
+      const danglingJunctionBase = path.join(realTmpDir, 'dangling-host-dir');
+      const danglingJunctionRuntime = path.join(realTmpDir, 'dangling-runtime-dir');
+      const missingDir = path.join(realTmpDir, 'missing-target-dir');
+      await fs.symlink(missingDir, danglingJunctionBase, 'junction');
+      await fs.symlink(missingDir, danglingJunctionRuntime, 'junction');
+      assert.equal(fsSync.existsSync(danglingJunctionBase), false, 'Precondition: dangling NTFS junction has existsSync===false');
       assert.throws(
-        () => resolveConfinedSettingsBridgeTarget(tmpDir, 'antigravity-statusbar-runtime.json'),
+        () => resolveConfinedSettingsBridgeTarget(danglingJunctionBase, 'antigravity-statusbar-runtime.json'),
         /ERR_SYMLINK_FORBIDDEN/,
       );
       assert.throws(
-        () => resolveConfinedRendererTarget(tmpDir, 'runtime/statusbar-renderer.js'),
+        () => resolveConfinedRendererTarget(realTmpDir, 'dangling-runtime-dir/statusbar-renderer.js'),
         /ERR_SYMLINK_FORBIDDEN/,
       );
+      realOsVerified = true;
     }
+    assert.equal(realOsVerified, true, 'Real OS dangling symlink/junction assertion must always execute');
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }

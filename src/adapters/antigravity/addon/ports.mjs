@@ -87,11 +87,10 @@ export function assertAddonRegistryPort(port) {
     'getSortedDelegatedItems',
     'statusbarService',
     'clear',
-    'publicApi',
   ];
   for (let i = 0; i < required.length; i += 1) {
     const key = required[i];
-    if (key === 'publicApi' || key === 'statusbarService') {
+    if (key === 'statusbarService') {
       if (!port[key] || typeof port[key] !== 'object') {
         throw new Error(`ERR_INVALID_ADDON_REGISTRY_PORT:missing_${key}`);
       }

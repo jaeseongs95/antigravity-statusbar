@@ -549,10 +549,28 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
         services,
       };
 
+      const hostNativeFetch = window.fetch.bind(window);
+      window.__e2eWindowFetchCalls = 0;
+      window.fetch = function forbiddenWindowFetch() {
+        window.__e2eWindowFetchCalls += 1;
+        return Promise.reject(new Error('FORBIDDEN_WINDOW_FETCH'));
+      };
+
       window.addonHost = {
         apiVersion: 3,
-        meta: { pluginId: 'antigravity-statusbar', displayName: 'Antigravity Statusbar', version: '3.4.1', trustLevel: 'trusted' },
-        env: { surface: 'desktop', layoutMode: 'desktop', capabilities: { hasLocalLoopback: false, hasNetHttps: false, hasSettingsBridge: false } },
+        meta: { pluginId: 'antigravity-statusbar', displayName: 'Antigravity Statusbar', version: '3.5.2', trustLevel: 'trusted' },
+        env: { surface: 'desktop', layoutMode: 'desktop', capabilities: { hasLocalLoopback: true, hasNetHttps: false, hasSettingsBridge: false } },
+        net: {
+          async fetch(url, init) {
+            const resp = await hostNativeFetch(url, {
+              method: init && init.method ? init.method : 'POST',
+              headers: init && init.headers ? init.headers : {},
+              body: init && init.body !== undefined ? init.body : undefined,
+            });
+            const bodyText = await resp.text();
+            return { ok: resp.ok, status: resp.status, bodyText };
+          },
+        },
         theme: { getMode: () => 'dark', getTokenCss: () => ':host { --ag-accent: #38bdf8; }', onDidChange: () => () => {} },
         i18n: {
           getLocale: () => currentHostLocale,
@@ -814,35 +832,16 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
     await new Promise((r) => setTimeout(r, 250));
     assert.ok(quotaRequests.some((req) => req && req.forceRefresh === true));
 
-    // 2b. window.statusbarAddons is defined non-writable & omits setEnabled (SEC-02)
-    const addonsGlobalCheck = await evalExpr(`(() => {
-      const desc = Object.getOwnPropertyDescriptor(window, 'statusbarAddons');
-      const before = window.statusbarAddons;
-      let strictThrow = false;
-      try {
-        (() => {
-          'use strict';
-          window.statusbarAddons = null;
-        })();
-      } catch {
-        strictThrow = true;
-      }
-      return {
-        exists: Boolean(before && typeof before.register === 'function'),
-        hasSetEnabled: Boolean(before && 'setEnabled' in before),
-        writable: desc ? desc.writable : null,
-        enumerable: desc ? desc.enumerable : null,
-        strictThrow,
-        unchanged: window.statusbarAddons === before,
-      };
-    })()`);
+    // 2b. World 998 global window.statusbarAddons is NOT exposed (W6-01/W6-02) & window.fetch is never called (W6-04)
+    const addonsGlobalCheck = await evalExpr(`(() => ({
+      hasOwn: Object.prototype.hasOwnProperty.call(window, 'statusbarAddons'),
+      valueIsUndefined: window.statusbarAddons === undefined,
+      windowFetchCalls: window.__e2eWindowFetchCalls,
+    }))()`);
     assert.deepEqual(addonsGlobalCheck, {
-      exists: true,
-      hasSetEnabled: false,
-      writable: false,
-      enumerable: true,
-      strictThrow: true,
-      unchanged: true,
+      hasOwn: false,
+      valueIsUndefined: true,
+      windowFetchCalls: 0,
     });
 
     // 3. host.statusbar delegation renders peer plugin button in Shadow DOM

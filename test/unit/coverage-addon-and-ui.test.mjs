@@ -308,7 +308,6 @@ test('COV-PORTS-HOST: ports assertions, addon-host-adapter, api-client, addon-br
         getSortedDelegatedItems() {},
         statusbarService: null,
         clear() {},
-        publicApi: {},
       }),
     /missing_statusbarService/,
   );
@@ -430,14 +429,15 @@ test('COV-PORTS-HOST: ports assertions, addon-host-adapter, api-client, addon-br
   assert.equal(reg.register({ id: 'bad id!', label: 'x', onClick() {} }), false);
   const rtHandle = reg.register({ id: 'rt1', label: 'RT1', title: 'T', description: 'D', order: 5, source: 'ext', onClick() {} });
   assert.ok(rtHandle && typeof rtHandle.ownerToken === 'symbol');
-  assert.equal(reg.publicApi.setEnabled, undefined, 'SEC-02: publicApi must not expose setEnabled');
+  assert.equal('publicApi' in reg, false, 'W6-01/W6-02: registry must not expose unauthenticated publicApi');
   assert.throws(() => reg.statusbarService.registerItem(null), /ERR_INVALID_STATUS_ITEM_SPEC/);
   assert.throws(() => reg.statusbarService.registerItem({ pluginId: '', id: '' }), /ERR_INVALID_STATUS_ITEM_ID/);
   const d1 = reg.statusbarService.registerItem({ pluginId: 'b-plug', id: 'i1', label: 'B1', priority: 10, align: 'left', badge: 2 });
   const d2 = reg.statusbarService.registerItem({ pluginId: 'a-plug', id: 'i2', label: 'A2', priority: 10, align: 'right' });
   const d3 = reg.statusbarService.registerItem({ pluginId: 'a-plug', id: 'i1', label: 'A1', priority: 10, align: 'right' });
-  assert.equal(reg.statusbarService.updateItem('a-plug', 'i1', { label: 'A1+', icon: '*', tooltip: 'tip', badge: null, priority: 5 }), true);
-  assert.equal(reg.statusbarService.updateItem('missing', 'x', {}), false);
+  assert.equal(reg.statusbarService.updateItem('a-plug', 'i1', { label: 'NoToken' }), false);
+  assert.equal(reg.statusbarService.updateItem('a-plug', 'i1', { label: 'A1+', icon: '*', tooltip: 'tip', badge: null, priority: 5 }, d3.ownerToken), true);
+  assert.equal(reg.statusbarService.updateItem('missing', 'x', {}, Symbol('x')), false);
   assert.equal(reg.getSortedDelegatedItems().right[0].id, 'i1');
   assert.equal(reg.list().length, 4);
   assert.equal(await reg.setEnabled('', true), false);

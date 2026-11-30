@@ -1,4 +1,4 @@
-# Architecture v3.5.1 — Official Antigravity Native Plugin (`AddonManifest.v3` API-First Trusted Inline Statusbar + `host.statusbar` Provider + Headless Native Sidecar)
+# Architecture v3.5.2 — Official Antigravity Native Plugin (`AddonManifest.v3` API-First Trusted Inline Statusbar + `host.statusbar` Provider + Headless Native Sidecar)
 
 ## 1. Design Principles
 

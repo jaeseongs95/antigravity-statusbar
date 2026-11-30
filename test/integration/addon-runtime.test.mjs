@@ -876,8 +876,57 @@ test('TC-ADDON-12 (v3.3.0): bundled v3 renderer pins subagent-tab-conversation, 
   subView.appendChild(subBox);
   doc.body.appendChild(subView);
 
-  const host = createMockAddonContextV3(doc, MockElement, { surface: 'desktop' });
   const snapshotCalls = [];
+  let forbiddenGlobalFetchCalls = 0;
+  const netHandler = (_url, init) => {
+    const pathname = new URL(_url).pathname;
+    const body = JSON.parse(init?.body || '{}');
+    if (pathname === '/api/settings/get') {
+      return { ok: true, status: 200, bodyText: JSON.stringify({ locale: 'ko', autoCompact: true, customButtons: [], disabledRuntimeAddonIds: [] }) };
+    }
+    if (pathname === '/api/quota') {
+      return {
+        ok: true,
+        status: 200,
+        bodyText: JSON.stringify({
+          available: true,
+          stale: false,
+          groups: [
+            {
+              label: 'Gemini Models',
+              buckets: [
+                { window: '5h', remainingPercent: 84, resetTime: '2026-11-23T14:05:00Z' },
+                { window: 'weekly', remainingPercent: 61, resetTime: '2026-11-30T00:00:00Z' },
+              ],
+            },
+          ],
+        }),
+      };
+    }
+    if (pathname === '/api/sessions') {
+      return { ok: true, status: 200, bodyText: JSON.stringify({ sessions: [{ sessionId: 'sess-main-vm', isSubagent: false }] }) };
+    }
+    if (pathname === '/api/snapshot') {
+      snapshotCalls.push(body.sessionId);
+      const isSub = body.sessionId === 'sess-sub-vm';
+      return {
+        ok: true,
+        status: 200,
+        bodyText: JSON.stringify({
+          sessionId: body.sessionId,
+          isSubagent: isSub,
+          modelName: isSub ? 'Gemini 4 Neon (High)' : 'Claude Opus 5.5',
+          usedTokens: isSub ? 52000 : 190000,
+          effectiveLimit: 200000,
+          maxContextTokens: 512000,
+          usagePercent: isSub ? 26 : 95,
+          compaction: { inProgress: false, lastError: null },
+        }),
+      };
+    }
+    return { ok: true, status: 200, bodyText: '{}' };
+  };
+  const host = createMockAddonContextV3(doc, MockElement, { surface: 'desktop', netHandler });
 
   vm.runInNewContext(`(function(addonHost){\n${staticSource}\n})(addonHost);`, {
     window: { innerWidth: 1280, innerHeight: 800, location: { reload() {} } },
@@ -889,57 +938,9 @@ test('TC-ADDON-12 (v3.3.0): bundled v3 renderer pins subagent-tab-conversation, 
     clearTimeout,
     setInterval,
     clearInterval,
-    fetch: async (url, init) => {
-      const pathname = new URL(url).pathname;
-      const body = JSON.parse(init.body || '{}');
-      if (pathname === '/api/settings/get') {
-        return { ok: true, status: 200, async json() { return { locale: 'ko', autoCompact: true, customButtons: [], disabledRuntimeAddonIds: [] }; } };
-      }
-      if (pathname === '/api/quota') {
-        return {
-          ok: true,
-          status: 200,
-          async json() {
-            return {
-              available: true,
-              stale: false,
-              groups: [
-                {
-                  label: 'Gemini Models',
-                  buckets: [
-                    { window: '5h', remainingPercent: 84, resetTime: '2026-11-23T14:05:00Z' },
-                    { window: 'weekly', remainingPercent: 61, resetTime: '2026-11-30T00:00:00Z' },
-                  ],
-                },
-              ],
-            };
-          },
-        };
-      }
-      if (pathname === '/api/sessions') {
-        return { ok: true, status: 200, async json() { return { sessions: [{ sessionId: 'sess-main-vm', isSubagent: false }] }; } };
-      }
-      if (pathname === '/api/snapshot') {
-        snapshotCalls.push(body.sessionId);
-        const isSub = body.sessionId === 'sess-sub-vm';
-        return {
-          ok: true,
-          status: 200,
-          async json() {
-            return {
-              sessionId: body.sessionId,
-              isSubagent: isSub,
-              modelName: isSub ? 'Gemini 4 Neon (High)' : 'Claude Opus 5.5',
-              usedTokens: isSub ? 52000 : 190000,
-              effectiveLimit: 200000,
-              maxContextTokens: 512000,
-              usagePercent: isSub ? 26 : 95,
-              compaction: { inProgress: false, lastError: null },
-            };
-          },
-        };
-      }
-      return { ok: true, status: 200, async json() { return {}; } };
+    fetch: async () => {
+      forbiddenGlobalFetchCalls += 1;
+      throw new Error('FORBIDDEN_GLOBAL_FETCH');
     },
   });
 
@@ -966,6 +967,7 @@ test('TC-ADDON-12 (v3.3.0): bundled v3 renderer pins subagent-tab-conversation, 
     await flushMicrotasks();
     assert.equal(host.slots.get('antigravity-statusbar.root').container, subBox);
     assert.equal(subModelPill.style.display, '');
+    assert.equal(forbiddenGlobalFetchCalls, 0, 'W6-04: bundled v3 renderer must never fall back to global fetch');
   } finally {
     host.ctx.lifecycle.dispose();
   }

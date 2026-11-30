@@ -1,12 +1,12 @@
-# Antigravity Statusbar (v3.5.1)
+# Antigravity Statusbar (v3.5.2)
 
 공식 **Antigravity 네이티브 플러그인 (`AddonManifest.v3` API-First 신뢰 승인 상태바 + `host.statusbar` 제공자 + Native Host `v3.1.1` 중앙 원격 브리지 + 헤드리스 네이티브 Sidecar)** 입니다. 데스크톱 채팅 입력창 아래 및 원격 웹(`antigravity-remote-web`)에서 실시간 컨텍스트 사용량, 서브에이전트 모델 배지, 프롬프트 캐시 적중률, 로컬 시각 기반 5시간·주간 계정 한도, 4단계 컨텍스트 한도(`현재 세션 > 모델별 전역 > 일괄 전역 > 호스트 기본값`), 작업 중단 없는 가드된 자동 압축·자동 재개, 토큰 상세 내역, 원클릭 `/compact`를 제공합니다.
 
 [English README (README.md)](./README.md)
 
-## v3.5.1 아키텍처 (`AddonManifest.v3` API-First + 보안 하드닝, 전 구간 성능 최적화, 서브에이전트 보호 및 무응답 `/compact`)
+## v3.5.2 아키텍처 (`AddonManifest.v3` API-First + 보안 하드닝, 전 구간 성능 최적화, 서브에이전트 보호 및 무응답 `/compact`)
 
-**v3.5.1**은 [Extenra](https://github.com/jaeseongs95/extenra) **`>= 3.3.2`** (`AddonManifest.v3` + `AddonContextV3`, 2-OS CI에서 Extenra `v3.3.9` 패리티 검증 완료) 표준에서 최소 권한 `trustLevel: "trusted"`로 동작하며, Extenra 호스트 공용 설정 헤더 `[ 한국어 | EN ]` 토글(`showLocaleSwitch: true`, `getTitle()`, `OverlayHandle.setTitle()`), `autoCompactWhileRunning` 선택 UI, 순수 무응답 `/compact`, 실행 중 서브에이전트 보호, 전 구간 성능 최적화(P0/P1/P2) 및 독립 보안감사 전건 하드닝(`SEC-01`~`SEC-06`: Shadow DOM 탈출·`ev.isTrusted`·`window.statusbarAddons`/`host.statusbar` 소유권·CWE-88 인자 주입·깨진 심볼릭링크·CI SHA 고정)을 적용했습니다.
+**v3.5.2**는 [Extenra](https://github.com/jaeseongs95/extenra) **`>= 3.3.2`** (`AddonManifest.v3` + `AddonContextV3`, 2-OS CI에서 Extenra `v3.3.9` 패리티 검증 완료) 표준에서 최소 권한 `trustLevel: "trusted"`로 동작하며, Extenra 호스트 공용 설정 헤더 `[ 한국어 | EN ]` 토글(`showLocaleSwitch: true`, `getTitle()`, `OverlayHandle.setTitle()`), `autoCompactWhileRunning` 선택 UI, 순수 무응답 `/compact`, 실행 중 서브에이전트 보호, 전 구간 성능 최적화(P0/P1/P2) 및 독립 보안감사·Wave 6 재감사 전건 하드닝(`SEC-01`~`SEC-06`, `W6-01`~`W6-04`: Shadow DOM 탈출·`ev.isTrusted`·World 998 `window.statusbarAddons` 전역 제거·`host.statusbar` 엄격 소유권·`ctx.net.fetch` 전용 fail-closed·CWE-88 인자 주입·깨진 심볼릭링크·CI SHA 고정)을 적용했습니다.
 
 - **3-Tier API-First UI (수동 오버레이 DOM·좌표 계산 제거)**:
   - **Tier 1**: 통합 설정 페이지(`ctx.ui.registerSettingsPage` — Desktop Settings 인라인 본문 및 Remote Web 공용), 명령(`ctx.ui.registerCommand`), 토스트 알림(`ctx.ui.showToast`).

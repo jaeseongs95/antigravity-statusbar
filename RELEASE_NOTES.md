@@ -1,3 +1,51 @@
+# Release Notes — `v3.5.2` (2026-11-30)
+
+> **Document Policy / 문서 작성 기준**
+> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
+> - Maintain a formal, objective technical tone throughout both editions.
+
+---
+
+## [English] `v3.5.2` Release Notes
+
+### 1. Summary
+`antigravity-statusbar` `v3.5.2` resolves all 4 security findings (`W6-01`–`W6-04`) and the Rule 7 cross-OS test gap identified in the Wave 6 independent security re-audit of `ANTIGRAVITY_STATUSBAR-I-0045`.
+
+### 2. Wave 6 Security Hardening (`ANTIGRAVITY_STATUSBAR-I-0045`)
+- **[MEDIUM / W6-01 & W6-02] Complete Removal of Unauthenticated `window.statusbarAddons` Global & `sessionId` Leakage Prevention** (`bootstrap.mjs`, `addon-bridge.mjs`, `bar-controller.mjs`, `ports.mjs`):
+  - Removed the legacy World 998 `window.statusbarAddons` global and `publicApi` surface completely, eliminating proxy-wrapper `ownerToken` hijacking (`configurable: true` deletion), unauthorized Shadow DOM button spoofing, 24-slot exhaustion DoS, and button enumeration by `restricted` peer plugins. Peer plugins now integrate exclusively through Extenra's capability-gated `ctx.ui.registerStatusItem(...)` (`host.statusbar`, `allowedCallers: []`).
+  - Added bounded length caps on runtime `title` (`200` chars) and `source` (`32` chars) in `createAddonRegistry()`.
+  - Removed `sessionId` from `bar-controller.mjs` `onRuntimeClick` payloads (passing frozen `{ id }` only).
+- **[LOW / W6-03] Strict `ownerToken` Enforcement on `updateDelegatedItem`** (`addon-bridge.mjs`, `bootstrap.mjs`):
+  - Removed the `ownerToken !== undefined` escape hatch in `updateDelegatedItem()`; calling `statusbarService.updateItem()` without a matching `Symbol` `ownerToken` now unconditionally returns `false`.
+  - Wrapped the host-internal `host.statusbar` provider (`allowedCallers: []`) in a private broker closure inside `bootstrap.mjs` so Extenra's host-internal `status-item-registry` (`v3.3.9`–`v3.3.12`) continues updating host-registered items cleanly without leaking `ownerToken`.
+- **[LOW / W6-04] Fail-Closed Network Transport (`fetchImpl: null`)** (`bundle-builder.mjs`):
+  - Explicitly passed `fetchImpl: null` in both `renderAddonRendererBundle()` and `setupStatusbarV3()` so Sidecar calls never fall back to global `window.fetch` (or expose `x-statusbar-token`) when `ctx.net.fetch` is unavailable.
+- **[Rule 7] Unconditional Cross-OS Broken Symlink Test** (`runtime-publisher.mjs`, `test/security/audit-hardening.test.mjs`):
+  - Added optional `fsApi` injection and root symlink checks to `resolveConfinedSettingsBridgeTarget()` / `resolveConfinedRendererTarget()`, and upgraded `TC-SEC-05` to execute deterministic dangling-symlink assertions plus real OS dangling symlink / unprivileged Windows NTFS junction checks on every platform with zero silent skips.
+
+---
+
+## [한국어] `v3.5.2` 릴리즈 노트
+
+### 1. 요약
+`antigravity-statusbar` `v3.5.2`는 `ANTIGRAVITY_STATUSBAR-I-0045` Wave 6 독립 보안재감사에서 확인된 4건의 보안 결함(`W6-01`~`W6-04`)과 Rule 7 크로스-OS 테스트 갭을 전량 해소한 보안 하드닝 패치 릴리즈입니다.
+
+### 2. Wave 6 보안 하드닝 내역 (`ANTIGRAVITY_STATUSBAR-I-0045`)
+- **[MEDIUM / W6-01 · W6-02] 비인증 World 998 전역 `window.statusbarAddons` 완전 제거 및 `sessionId` 유출 차단** (`bootstrap.mjs`, `addon-bridge.mjs`, `bar-controller.mjs`, `ports.mjs`):
+  - 레거시 World 998 전역 `window.statusbarAddons` 및 `publicApi` 노출을 완전히 제거해 `configurable: true` 삭제 후 프록시 래퍼를 통한 `ownerToken` 탈취, `restricted` 플러그인의 Shadow DOM 버튼 스푸핑·24슬롯 DoS·항목 열거 경로를 원천 차단했습니다. 피어 플러그인은 Extenra의 권한 게이트(`ctx.ui.registerStatusItem` → `host.statusbar`, `allowedCallers: []`)로만 연동됩니다.
+  - `createAddonRegistry()` 내부 런타임 `title`(`200`자)·`source`(`32`자) 길이 상한을 추가했습니다.
+  - `bar-controller.mjs`의 `onRuntimeClick` 콜백에서 활성 `sessionId` 전달을 제거하고 동결된 `{ id }`만 전달합니다.
+- **[LOW / W6-03] `updateDelegatedItem` `ownerToken` 검증 강제** (`addon-bridge.mjs`, `bootstrap.mjs`):
+  - `updateDelegatedItem()`의 `ownerToken !== undefined` 조건부 우회를 제거해 일치하는 `Symbol` `ownerToken`이 없으면 무조건 `false`를 반환하도록 수정했습니다.
+  - `bootstrap.mjs` 내부의 비공개 호스트 브로커 클로저(`allowedCallers: []`)가 Extenra 내부 `status-item-registry`(`v3.3.9`~`v3.3.12`)의 항목 업데이트를 소유 핸들로 중계하면서 `ownerToken`을 외부에 노출하지 않도록 분리했습니다.
+- **[LOW / W6-04] `ctx.net.fetch` 부재 시 Fail-Closed (`fetchImpl: null`)** (`bundle-builder.mjs`):
+  - `renderAddonRendererBundle()` 및 `setupStatusbarV3()`에 `fetchImpl: null`을 명시해 `ctx.net.fetch`가 없을 때 전역 `window.fetch`로 폴백하거나 `x-statusbar-token`이 노출되는 경로를 차단했습니다.
+- **[Rule 7] 크로스-OS 깨진 심볼릭링크 무조건 검증** (`runtime-publisher.mjs`, `test/security/audit-hardening.test.mjs`):
+  - `resolveConfinedSettingsBridgeTarget()`·`resolveConfinedRendererTarget()`에 선택적 `fsApi` 주입과 루트 심볼릭링크 차단을 추가하고, `TC-SEC-05`가 비권한 Windows에서도 조용히 스킵되지 않도록 결정론적 깨진 심볼릭링크 단언 및 실 OS 심볼릭링크/NTFS 디렉터리 정션 검증을 무조건 실행하도록 개선했습니다.
+
+---
+
 # Release Notes — `v3.5.1` (2026-11-30)
 
 > **Document Policy / 문서 작성 기준**

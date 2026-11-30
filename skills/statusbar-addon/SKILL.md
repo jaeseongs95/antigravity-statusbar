@@ -66,24 +66,8 @@ item.update({ badge: '3' });
 item.dispose();
 ```
 
-## 3. Legacy Runtime Plugin Bridge (`window.statusbarAddons`)
+## 3. World 998 Isolation Note (`v3.5.2+`)
 
-For lightweight runtime-only integration inside the shared Isolated World (`998`) without touching Sidecar credentials or host capability handles, `window.statusbarAddons` remains available:
+As of `v3.5.2`, the legacy unauthenticated `window.statusbarAddons` global has been removed to preserve strict World 998 isolation (`SEC-02` / `W6-01`, `W6-02`). Peer plugins must use Extenra's capability-gated `ctx.ui.registerStatusItem(...)` (`host.statusbar`), and agents should use `scripts/statusbar-addon.mjs`.
 
-```js
-window.statusbarAddons?.register({
-  id: 'my-plugin-toggle',
-  label: 'MCP',
-  description: 'Toggle MCP panel',
-  source: 'plugin',
-  order: 90,
-  onClick: ({ sessionId }) => {
-    // plugin action
-  },
-});
-
-// Remove later:
-window.statusbarAddons?.unregister('my-plugin-toggle');
-```
-
-All persisted and runtime-registered add-ons automatically appear in the Statusbar Settings (`⚙`) bridge, where the user can toggle them ON/OFF (persisted across restarts) or remove them (`host.statusbar` delegated items appear with a read-only `host.statusbar` badge).
+All persisted add-ons automatically appear in the Statusbar Settings (`⚙`) bridge, where the user can toggle them ON/OFF (persisted across restarts) or remove them (`host.statusbar` delegated items appear with a read-only `host.statusbar` badge).
