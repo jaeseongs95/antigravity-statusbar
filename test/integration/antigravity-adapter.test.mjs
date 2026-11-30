@@ -898,14 +898,14 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
     const preserved = await fs.readFile(path.join(dataDir, 'settings.json'), 'utf8');
     assert.equal(preserved, '{"locale":"ko"}');
     const manifest = JSON.parse(await fs.readFile(path.join(destDir, 'plugin.json'), 'utf8'));
-    assert.equal(manifest.version, '3.5.2');
+    assert.equal(manifest.version, '3.5.3');
     const addonManifest = JSON.parse(
       await fs.readFile(path.join(destDir, 'addon-manifest.v3.json'), 'utf8'),
     );
     assert.equal(addonManifest.schemaVersion, 3);
     assert.equal(addonManifest.apiVersion, 3);
     assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-    assert.equal(addonManifest.version, '3.5.2');
+    assert.equal(addonManifest.version, '3.5.3');
     assert.equal(addonManifest.trustLevel, 'trusted');
     assert.deepEqual(addonManifest.compatibility.surfaces, ['desktop', 'remote-web']);
     assert.deepEqual(addonManifest.compatibility.hostProfiles, [
@@ -1009,11 +1009,12 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
   }
 });
 
-test('TC-ADDON-11 (v3.2.0): resolvePreferredSidecarPort validates [1024, 65535] precedence and startSidecar falls back to ephemeral port on EADDRINUSE', async () => {
-  assert.equal(resolvePreferredSidecarPort({}), 0);
-  assert.equal(resolvePreferredSidecarPort({ STATUSBAR_SIDECAR_PORT: '80' }), 0);
-  assert.equal(resolvePreferredSidecarPort({ STATUSBAR_SIDECAR_PORT: '70000' }), 0);
-  assert.equal(resolvePreferredSidecarPort({ STATUSBAR_SIDECAR_PORT: 'abc' }), 0);
+test('TC-ADDON-11 (v3.2.0 / v3.5.3): resolvePreferredSidecarPort defaults to 18910, honors explicit 0 and [1024, 65535] precedence, and startSidecar falls back to ephemeral port on EADDRINUSE', async () => {
+  assert.equal(resolvePreferredSidecarPort({}), 18910);
+  assert.equal(resolvePreferredSidecarPort({ STATUSBAR_SIDECAR_PORT: '0' }), 0);
+  assert.equal(resolvePreferredSidecarPort({ STATUSBAR_SIDECAR_PORT: '80' }), 18910);
+  assert.equal(resolvePreferredSidecarPort({ STATUSBAR_SIDECAR_PORT: '70000' }), 18910);
+  assert.equal(resolvePreferredSidecarPort({ STATUSBAR_SIDECAR_PORT: 'abc' }), 18910);
   assert.equal(
     resolvePreferredSidecarPort({
       STATUSBAR_SIDECAR_PORT: '43120',

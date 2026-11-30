@@ -556,23 +556,28 @@ export function createSidecarServer({
   };
 }
 
+export const DEFAULT_SIDECAR_PORT = 18910;
+
 /**
- * Resolves an optional configured Sidecar loopback port from environment variables.
- * Accepts integers in [1024, 65535]; falls back to `0` (ephemeral OS-assigned port) otherwise.
+ * Resolves the preferred Sidecar loopback port from environment variables.
+ * Defaults to `18910` (matching Extenra's pre-authorized `antigravity-sidecar` named loopback
+ * target); accepts `'0'` for explicit OS-assigned ephemeral ports or integers in [1024, 65535].
  *
  * @param {Record<string, string | undefined>} env
  * @returns {number}
  */
 export function resolvePreferredSidecarPort(env = process.env) {
   const raw =
-    env?.STATUSBAR_SIDECAR_PORT ||
-    env?.ANTIGRAVITY_SIDECAR_WEB_PORT ||
-    env?.ANTIGRAVITY_SIDECAR_PORT ||
+    env?.STATUSBAR_SIDECAR_PORT ??
+    env?.ANTIGRAVITY_SIDECAR_WEB_PORT ??
+    env?.ANTIGRAVITY_SIDECAR_PORT ??
     '';
   const trimmed = String(raw).trim();
-  if (!/^\d+$/.test(trimmed)) return 0;
+  if (!trimmed) return DEFAULT_SIDECAR_PORT;
+  if (trimmed === '0') return 0;
+  if (!/^\d+$/.test(trimmed)) return DEFAULT_SIDECAR_PORT;
   const parsed = Number(trimmed);
-  if (!Number.isInteger(parsed) || parsed < 1024 || parsed > 65535) return 0;
+  if (!Number.isInteger(parsed) || parsed < 1024 || parsed > 65535) return DEFAULT_SIDECAR_PORT;
   return parsed;
 }
 
