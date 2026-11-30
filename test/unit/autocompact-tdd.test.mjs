@@ -479,3 +479,257 @@ test('TC-TDD-AC-07: mapSessionTelemetry falls back to chatModel.usage total toke
   assert.equal(openaiFallback.usedTokens, 180_000);
   assert.equal(openaiFallback.usedTokensSource, 'usage_fallback');
 });
+
+test('TC-TDD-AC-08 (v3.4.7): subagent direct snapshot skips auto-compact, parent defers while subagent active, and auto-resume syncs tail baseline before /compact', async () => {
+  // 1. Direct getSessionSnapshot on a viewed running subagent NEVER triggers auto-compact,
+  //    while explicit manual requestCompaction still works.
+  const hSub = createHarness({
+    startNow: 30_000_000,
+    initialSettings: { defaultCustomLimit: 200_000, autoCompact: true, autoCompactWhileRunning: 'resume' },
+    initialTelemetryBySession: {
+      'sess-sub-viewed': {
+        sessionId: 'sess-sub-viewed',
+        status: 'CASCADE_RUN_STATUS_RUNNING',
+        isSubagent: true,
+        hasActiveSubagents: false,
+        modelName: 'Gemini 4 Neon (High)',
+        stepCount: 90,
+        usedTokens: 280_000,
+        maxContextTokens: 512_000,
+        lastCompactedStep: null,
+        compactionJustCompleted: false,
+        hostCompactionInProgress: false,
+        tokenBreakdown: [],
+      },
+    },
+  });
+
+  const subSnap = await hSub.service.getSessionSnapshot('sess-sub-viewed');
+  await flush();
+  assert.equal(subSnap.isSubagent, true);
+  assert.equal(subSnap.exceededSoftLimit, true);
+  assert.equal(subSnap.autoCompactTriggered, false, 'Viewed subagent must NEVER auto-compact');
+  assert.equal(subSnap.autoCompactDeferred, false);
+  assert.equal(subSnap.autoResumePending, false);
+  assert.equal(hSub.compactCalls.length, 0);
+
+  // Explicit manual click still compacts if the user requests it
+  const manualRes = await hSub.service.requestCompaction('sess-sub-viewed');
+  assert.equal(manualRes.accepted, true);
+  assert.equal(hSub.compactCalls.length, 1);
+
+  // 2. Parent session with active child subagents defers auto-compact even when IDLE + resume mode,
+  //    then auto-compacts cleanly on sweep once child subagents finish.
+  let parentHasSubagents = true;
+  const hParent = createHarness({
+    startNow: 40_000_000,
+    initialSettings: { defaultCustomLimit: 200_000, autoCompact: true, autoCompactWhileRunning: 'resume' },
+    sessionsList: () => [
+      {
+        sessionId: 'sess-parent',
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        isSubagent: false,
+        hasActiveSubagents: parentHasSubagents,
+        lastModifiedMs: 39_999_000,
+      },
+    ],
+    initialTelemetryBySession: {
+      'sess-parent': {
+        sessionId: 'sess-parent',
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        isSubagent: false,
+        hasActiveSubagents: true,
+        modelName: 'Gemini 4 Neon (High)',
+        stepCount: 300,
+        usedTokens: 260_000,
+        maxContextTokens: 512_000,
+        lastCompactedStep: null,
+        compactionJustCompleted: false,
+        hostCompactionInProgress: false,
+        tokenBreakdown: [],
+      },
+    },
+  });
+
+  const deferredSnap = await hParent.service.getSessionSnapshot('sess-parent');
+  await flush();
+  assert.equal(deferredSnap.hasActiveSubagents, true);
+  assert.equal(deferredSnap.autoCompactDeferred, true, 'Parent with active subagent must defer auto-compact');
+  assert.equal(deferredSnap.autoCompactTriggered, false);
+  assert.equal(hParent.compactCalls.length, 0);
+
+  // Child subagent finishes -> next sweep compacts parent cleanly!
+  parentHasSubagents = false;
+  hParent.telemetryBySession.set('sess-parent', {
+    ...hParent.telemetryBySession.get('sess-parent'),
+    hasActiveSubagents: false,
+  });
+  const sweepRes = await hParent.service.sweepActiveSessions();
+  await flush();
+  assert.equal(sweepRes.triggered, 1);
+  assert.deepEqual(hParent.compactCalls.map((c) => c.sid), ['sess-parent']);
+
+  // 3. Late-discovery skips inside requestCompaction(trigger: 'auto') when includeTailSteps reveals
+  //    isSubagent, hasActiveSubagents, or compactionJustCompleted (no duplicate /compact, no spurious error).
+  for (const scenario of [
+    { sid: 'sess-late-sub', tailPatch: { isSubagent: true }, expectDeferred: false },
+    { sid: 'sess-late-active', tailPatch: { hasActiveSubagents: true }, expectDeferred: true },
+    { sid: 'sess-late-cp', tailPatch: { compactionJustCompleted: true, lastCompactedStep: 85 }, expectDeferred: false },
+  ]) {
+    let now = 50_000_000;
+    const compactCalls = [];
+    let tailDiscovered = false;
+    const svc = createStatusbarService({
+      clock: () => now,
+      telemetryPort: {
+        listSessions: async () => [],
+        getSessionTelemetry: async (sid, opts) => ({
+          sessionId: sid,
+          status: 'CASCADE_RUN_STATUS_RUNNING',
+          isSubagent: false,
+          hasActiveSubagents: false,
+          modelName: 'Gemini 4 Neon (High)',
+          stepCount: 86,
+          usedTokens: 280_000,
+          maxContextTokens: 512_000,
+          lastCompactedStep: null,
+          compactionJustCompleted: false,
+          hostCompactionInProgress: false,
+          tokenBreakdown: [],
+          ...(opts?.includeTailSteps && !tailDiscovered ? ((tailDiscovered = true), scenario.tailPatch) : {}),
+        }),
+        getQuotaSummary: async () => ({ available: false, groups: [], stale: false, fetchedAt: now }),
+      },
+      compactionPort: {
+        compactSession: async (sid) => {
+          compactCalls.push(sid);
+          return { accepted: true, method: 'rpc' };
+        },
+        sendCommand: async () => ({ accepted: true, method: 'agentapi' }),
+      },
+      settingsPort: {
+        read: async () => ({
+          locale: 'ko',
+          autoCompact: true,
+          autoCompactWhileRunning: 'resume',
+          compactPrompt: '',
+          defaultCustomLimit: 200_000,
+          modelLimits: new Map(),
+          sessions: new Map(),
+          customButtons: [],
+          disabledRuntimeAddonIds: [],
+        }),
+        update: async () => ({}),
+      },
+    });
+
+    await svc.getSessionSnapshot(scenario.sid);
+    await flush();
+    assert.equal(compactCalls.length, 0, `${scenario.sid}: must skip /compact on late-discovered tail guard`);
+    const afterSnap = await svc.getSessionSnapshot(scenario.sid);
+    assert.equal(afterSnap.compaction.lastError, null, `${scenario.sid}: skip must not record an error`);
+    if (scenario.expectDeferred) {
+      // Deferred skip cleared cooldown so next poll (now with hasActiveSubagents=false) triggers compaction
+      assert.equal(afterSnap.autoCompactTriggered, true);
+      await flush();
+      assert.equal(compactCalls.length, 1);
+    } else {
+      assert.equal(afterSnap.autoResumePending, false, `${scenario.sid}: must clear pendingAutoResume on skip`);
+      assert.equal(afterSnap.autoCompactTriggered, false, `${scenario.sid}: cooldown must prevent immediate retry`);
+      assert.equal(compactCalls.length, 0);
+    }
+  }
+
+  // 4. a261fb6c race regression: non-tail getSessionSnapshot sees lastCompactedStep=null,
+  //    requestCompaction(includeTailSteps: true) discovers prior native checkpoint step=85 & syncs
+  //    into pendingAutoResume BEFORE /compact, so step 85 + runningStepDelta>=2 (steps 86..90)
+  //    does NOT prematurely delete pendingAutoResume before queued /compact completes at step 92!
+  let raceNow = 60_000_000;
+  const raceCompactCalls = [];
+  const raceResumeCmds = [];
+  let raceTelemetry = {
+    sessionId: 'sess-race-a261',
+    status: 'CASCADE_RUN_STATUS_RUNNING',
+    isSubagent: false,
+    hasActiveSubagents: false,
+    modelName: 'Gemini 4 Neon (High)',
+    stepCount: 86,
+    usedTokens: 280_000,
+    maxContextTokens: 512_000,
+    lastCompactedStep: null,
+    compactionJustCompleted: false,
+    hostCompactionInProgress: false,
+    tokenBreakdown: [],
+  };
+
+  const raceSvc = createStatusbarService({
+    clock: () => raceNow,
+    telemetryPort: {
+      listSessions: async () => [],
+      getSessionTelemetry: async (_sid, opts) => ({
+        ...raceTelemetry,
+        lastCompactedStep: opts?.includeTailSteps
+          ? (raceTelemetry.tailCompactedStep ?? 85)
+          : raceTelemetry.lastCompactedStep,
+      }),
+      getQuotaSummary: async () => ({ available: false, groups: [], stale: false, fetchedAt: raceNow }),
+    },
+    compactionPort: {
+      compactSession: async (sid) => {
+        raceCompactCalls.push(sid);
+        return { accepted: true, method: 'rpc' };
+      },
+      sendCommand: async (sid, cmd) => {
+        raceResumeCmds.push({ sid, cmd });
+        return { accepted: true, method: 'agentapi' };
+      },
+    },
+    settingsPort: {
+      read: async () => ({
+        locale: 'ko',
+        autoCompact: true,
+        autoCompactWhileRunning: 'resume',
+        compactPrompt: '',
+        defaultCustomLimit: 200_000,
+        modelLimits: new Map(),
+        sessions: new Map(),
+        customButtons: [],
+        disabledRuntimeAddonIds: [],
+      }),
+      update: async () => ({}),
+    },
+  });
+
+  // Trigger auto-compact while non-tail poll reports lastCompactedStep=null
+  const triggerSnap = await raceSvc.getSessionSnapshot('sess-race-a261');
+  await flush();
+  assert.equal(triggerSnap.autoCompactTriggered, true);
+  assert.equal(raceCompactCalls.length, 1);
+
+  // While queued /compact has NOT yet run, session advances 4 steps (86 -> 90) with old checkpoint 85 in tail!
+  raceNow += 5_000;
+  raceTelemetry = { ...raceTelemetry, stepCount: 90, tailCompactedStep: 85, status: 'CASCADE_RUN_STATUS_RUNNING' };
+  const midSnap = await raceSvc.getSessionSnapshot('sess-race-a261');
+  assert.equal(
+    midSnap.autoResumePending,
+    true,
+    'Old native checkpoint step 85 + stepCount 90 must NOT delete pendingAutoResume before queued /compact runs',
+  );
+  assert.equal(raceResumeCmds.length, 0);
+
+  // Now queued /compact actually executes (step 92 CHECKPOINT DONE) and session drops to IDLE -> auto-resume fires!
+  raceNow += 10_000;
+  raceTelemetry = {
+    ...raceTelemetry,
+    stepCount: 93,
+    tailCompactedStep: 92,
+    usedTokens: 45_000,
+    compactionJustCompleted: true,
+    status: 'CASCADE_RUN_STATUS_IDLE',
+  };
+  const doneSnap = await raceSvc.getSessionSnapshot('sess-race-a261');
+  await flush();
+  assert.equal(doneSnap.autoResumeTriggered, true, 'Auto-resume must fire once new checkpoint step 92 settles to IDLE');
+  assert.equal(raceResumeCmds.length, 1);
+  assert.equal(raceResumeCmds[0].sid, 'sess-race-a261');
+});
