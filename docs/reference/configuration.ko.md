@@ -12,7 +12,7 @@
 | `ANTIGRAVITY_ADDON_HOST_DATA_DIR` | `~/.gemini/antigravity` | 심볼릭링크가 아닌 디렉터리 | `settingsBridge`가 `antigravity-statusbar-runtime.json`을 기록하는 호스트 데이터 디렉터리. |
 | `ANTIGRAVITY_PLUGINS_DIR` | `~/.gemini/config/plugins` | 심볼릭링크가 아닌 디렉터리 | `--target` 생략 시 `scripts/install-plugin.mjs`가 사용하는 기본 플러그인 루트. |
 | `ANTIGRAVITY_SIDECAR_UI_TOKEN` | 64자 랜덤 16진수 (프로세스별 생성) | 지정 시 최소 `16`자 | Sidecar API 인증 토큰; 미지정 시 256비트 임시 토큰을 자동 생성합니다. |
-| `STATUSBAR_SIDECAR_PORT` | `0` (OS 자동 할당 임시 포트) | 정수 `1024`–`65535` | `127.0.0.1` 선호 바인딩 포트(`EADDRINUSE` 시 `0`으로 폴백). 하위 별칭으로 `ANTIGRAVITY_SIDECAR_WEB_PORT`, `ANTIGRAVITY_SIDECAR_PORT`를 인식합니다. |
+| `STATUSBAR_SIDECAR_PORT` | `18910` | 정수 `1024`–`65535` 또는 `'0'` | Extenra `antigravity-sidecar` 대상과 일치하는 `127.0.0.1` 선호 바인딩 포트(`EADDRINUSE` 시 `0`으로 폴백, `'0'` 지정 시 OS 임시 포트 할당). 하위 별칭으로 `ANTIGRAVITY_SIDECAR_WEB_PORT`, `ANTIGRAVITY_SIDECAR_PORT`를 인식합니다. |
 | `ANTIGRAVITY_LS_ADDRESS` | 자동 탐색 | 루프백 주소 전용 | Antigravity Language Server 명시 주소. |
 | `ANTIGRAVITY_CSRF_TOKEN` | 자동 탐색 | 비어 있지 않은 문자열 | Language Server Connect RPC 호출용 CSRF 토큰(별칭: `ANTIGRAVITY_LS_CSRF_TOKEN`). |
 | `ANTIGRAVITY_AGENTAPI_EXE` | 자동 탐색 | UNC가 아닌 로컬 실행 파일 경로 | 폴백 전송에 사용할 `agentapi` 바이너리 명시 경로. |

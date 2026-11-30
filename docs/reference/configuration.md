@@ -12,7 +12,7 @@ This document is the single source of truth for environment variables, `settings
 | `ANTIGRAVITY_ADDON_HOST_DATA_DIR` | `~/.gemini/antigravity` | Non-symlink directory | Host data directory where `settingsBridge` publishes `antigravity-statusbar-runtime.json`. |
 | `ANTIGRAVITY_PLUGINS_DIR` | `~/.gemini/config/plugins` | Non-symlink directory | Base plugins root used by `scripts/install-plugin.mjs` when `--target` is omitted. |
 | `ANTIGRAVITY_SIDECAR_UI_TOKEN` | Ephemeral 64-char random hex | Minimum `16` chars if set | Optional Sidecar API bearer token; unset generates a per-process 256-bit token. |
-| `STATUSBAR_SIDECAR_PORT` | `0` (OS-assigned ephemeral port) | Integer `1024`–`65535` | Preferred loopback port on `127.0.0.1` (falls back to `0` on `EADDRINUSE`). Also checks `ANTIGRAVITY_SIDECAR_WEB_PORT` and `ANTIGRAVITY_SIDECAR_PORT` as lower-precedence aliases. |
+| `STATUSBAR_SIDECAR_PORT` | `18910` | Integer `1024`–`65535` or `'0'` | Preferred loopback port on `127.0.0.1` matching Extenra's `antigravity-sidecar` target (falls back to `0` on `EADDRINUSE`; `'0'` requests an OS-assigned ephemeral port). Also checks `ANTIGRAVITY_SIDECAR_WEB_PORT` and `ANTIGRAVITY_SIDECAR_PORT` as lower-precedence aliases. |
 | `ANTIGRAVITY_LS_ADDRESS` | Auto-discovered | Loopback only | Explicit Antigravity Language Server address. |
 | `ANTIGRAVITY_CSRF_TOKEN` | Auto-discovered | Non-empty string | CSRF token for Language Server Connect RPC calls (alias: `ANTIGRAVITY_LS_CSRF_TOKEN`). |
 | `ANTIGRAVITY_AGENTAPI_EXE` | Auto-discovered | Local non-UNC executable path | Optional explicit path to the `agentapi` binary used for fallback dispatch. |

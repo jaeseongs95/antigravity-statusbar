@@ -204,8 +204,8 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
             {
               label: 'Gemini Models',
               buckets: [
-                { window: '5h', remainingPercent: 85, resetTime: '2026-11-23T14:00:00Z' },
-                { window: 'weekly', remainingPercent: 60, resetTime: '2026-11-30T00:00:00Z' },
+                { window: '5h', remainingPercent: 85, resetTime: '2099-11-23T14:00:00Z' },
+                { window: 'weekly', remainingPercent: 60, resetTime: '2099-11-30T00:00:00Z' },
               ],
             },
           ],
@@ -747,6 +747,15 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
       throw new Error(`Timed out waiting for browser condition: ${expression}`);
     };
 
+    const waitForCondition = async (predicate, description, timeoutMs = 5_000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (predicate()) return true;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      throw new Error(`Timed out waiting for condition: ${description}`);
+    };
+
     // SEC-01: Dispatch real browser-trusted mouse clicks via CDP Input.dispatchMouseEvent (ev.isTrusted === true)
     const trustedClick = async (elementExpr) => {
       const rect = await evalExpr(`(() => {
@@ -797,7 +806,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
         const d = new Date(iso);
         return String(d.getFullYear()) + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
       };
-      return { hhmm5h: fmtHHMM('2026-11-23T14:00:00Z'), dt5h: fmtDT('2026-11-23T14:00:00Z'), dtWeekly: fmtDT('2026-11-30T00:00:00Z') };
+      return { hhmm5h: fmtHHMM('2099-11-23T14:00:00Z'), dt5h: fmtDT('2099-11-23T14:00:00Z'), dtWeekly: fmtDT('2099-11-30T00:00:00Z') };
     })()`);
     await waitFor(`window.__e2eShadows.root.textContent.includes('5시간 한도 85% (${expectedBrowserQuota.hhmm5h})')`);
     const quotaTooltips = await evalExpr(`(() => {
@@ -829,7 +838,10 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
       'SEC-01: untrusted .click() on quota metric must NOT trigger Sidecar forceRefresh',
     );
     await trustedClick("Array.from(window.__e2eShadows.root.querySelectorAll('.agy-inline-metric')).slice(-2)[0]");
-    await new Promise((r) => setTimeout(r, 250));
+    await waitForCondition(
+      () => quotaRequests.some((req) => req && req.forceRefresh === true),
+      'trusted quota click forceRefresh request',
+    );
     assert.ok(quotaRequests.some((req) => req && req.forceRefresh === true));
 
     // 2b. World 998 global window.statusbarAddons is NOT exposed (W6-01/W6-02) & window.fetch is never called (W6-04)
@@ -929,6 +941,10 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
     // 6b. autoCompactWhileRunning Tier-2 segmented control persists 'defer' without stale snapshot clobber
     await evalExpr("window.__e2eShadows.settings.querySelector('[data-ag-node-id=\"set-autocompact-mode\"] [data-ag-segment-value=\"defer\"]').click()");
     await waitFor("window.__e2eShadows.settings.querySelector('[data-ag-node-id=\"set-autocompact-mode\"] [data-ag-segment-value=\"defer\"]')?.getAttribute('aria-pressed') === 'true'");
+    await waitForCondition(
+      () => settingsUpdates.some((u) => u && u.autoCompactWhileRunning === 'defer'),
+      'POST /api/settings/update { autoCompactWhileRunning: "defer" }',
+    );
     assert.ok(
       settingsUpdates.some((u) => u && u.autoCompactWhileRunning === 'defer'),
       'Clicking defer segment must persist { autoCompactWhileRunning: "defer" } via /api/settings/update',

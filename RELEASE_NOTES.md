@@ -1,3 +1,55 @@
+# v3.5.3 (2026-12-01)
+
+`antigravity-statusbar` `v3.5.3` fixes a connection issue on Extenra `v3.3.14+` where the local Sidecar bound to a random ephemeral port instead of the pre-authorized `antigravity-sidecar` loopback port (`18910`), causing the statusbar to remain in the reconnecting state.
+
+## Highlights
+- Defaults the local Sidecar loopback port to `18910` to match Extenra's pre-authorized `antigravity-sidecar` target while preserving automatic fallback to an ephemeral port on port conflict and explicit `STATUSBAR_SIDECAR_PORT=0` opt-in.
+- Includes the refreshed bilingual README, Diátaxis documentation suite (`docs/`), and `SECURITY.md` policy.
+
+## Upgrading & Breaking Changes
+- **One-time trust re-approval**: After installing `v3.5.3`, run `extenra trust approve antigravity-statusbar` and restart Antigravity Desktop so the Sidecar restarts on port `18910`.
+- **Compatibility**: Requires Extenra `>= 3.3.2` (tested with Extenra `v3.3.14`) and Node.js `>= 20.0.0`.
+
+## What's Changed
+
+### Fixed
+- Defaulted the local Sidecar loopback port to `18910` when `STATUSBAR_SIDECAR_PORT` is unset so Extenra `v3.3.14+` permits local loopback API requests immediately without manual port approvals.
+
+### Changed
+- Rewrote `README.md` / `README.ko.md`, established a bilingual Diátaxis `docs/` suite with ADRs, and added bilingual `SECURITY.md` / `SECURITY.ko.md` policies.
+
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.5.2...v3.5.3
+
+---
+
+# v3.5.3 (2026-12-01)
+
+`antigravity-statusbar` `v3.5.3`은 Extenra `3.3.14+` 환경에서 로컬 Sidecar가 사전 허용된 `antigravity-sidecar` 루프백 포트(`18910`) 대신 임의의 임시 포트에 바인딩되어 상태바가 `재연결 중...` 상태에 머무르던 문제를 수정한 패치 릴리즈입니다.
+
+## 핵심 변경사항
+- 로컬 Sidecar의 기본 루프백 포트를 Extenra의 사전 허용 `antigravity-sidecar` 대상과 일치하는 `18910`으로 설정했습니다(포트 충돌 시 자동 임시 포트 폴백 및 `STATUSBAR_SIDECAR_PORT=0` 명시 옵션 유지).
+- 개편된 영문·한글 README, Diátaxis 기반 `docs/` 기술 문서 체계 및 `SECURITY.md` 보안 정책을 포함합니다.
+
+## 업그레이드 안내 및 호환성 변경
+- **1회 신뢰 재승인 및 재시작 필요**: `v3.5.3` 설치 후 `extenra trust approve antigravity-statusbar`를 실행하고 Antigravity 데스크톱을 재시작해 Sidecar가 `18910` 포트로 기동되도록 해 주세요.
+- **호환성**: Extenra `3.3.2` 이상(`v3.3.14` 검증 완료), Node.js `20.0.0` 이상 필요.
+
+## 상세 변경 내역
+
+### 버그 수정
+- `STATUSBAR_SIDECAR_PORT`가 미지정일 때 로컬 Sidecar 기본 포트를 `18910`으로 고정해 Extenra `3.3.14+`에서 별도 수동 포트 승인 없이 상태바가 즉시 연결되도록 수정했습니다.
+
+### 개선 및 변경
+- `README.md`·`README.ko.md` 개편, ADR이 포함된 이중언어 Diátaxis `docs/` 문서 체계 구축 및 `SECURITY.md`·`SECURITY.ko.md` 보안 정책을 추가했습니다.
+
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.5.2...v3.5.3
+
+---
+
 # v3.5.2 (2026-11-30)
 
 `antigravity-statusbar` `v3.5.2` is a security hardening release that completes renderer isolation by removing the legacy global statusbar bridge, tightening status item ownership boundaries, and enforcing host-brokered local networking. Users on versions prior to `v3.5.2` are advised to upgrade.
