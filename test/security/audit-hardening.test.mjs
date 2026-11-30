@@ -931,6 +931,7 @@ test('TC-SEC-08 (I-0048 / AUD-STATUSBAR-03): runtime-publisher blocks Windows UN
 
     // Post-realpathSync UNC escape on hostDataDir & pluginRootDir must be rejected
     const dirStat = { isSymbolicLink: () => false, isDirectory: () => true, isFile: () => false };
+    const fileStat = { isSymbolicLink: () => false, isDirectory: () => false, isFile: () => true };
     const escapingDirFs = {
       lstatSync: () => dirStat,
       realpathSync: () => '\\\\attacker\\share\\escaped',
@@ -942,6 +943,28 @@ test('TC-SEC-08 (I-0048 / AUD-STATUSBAR-03): runtime-publisher blocks Windows UN
     assert.throws(
       () => resolveConfinedRendererTarget(realTmpDir, 'runtime/statusbar-renderer.js', escapingDirFs),
       /ERR_INVALID_PLUGIN_ROOT_DIR/,
+    );
+
+    // Post-realpathSync UNC escape on existing target file or intermediate renderer segment must also be rejected
+    const targetFilePath = path.resolve(realTmpDir, 'antigravity-statusbar-runtime.json');
+    const escapingTargetFs = {
+      lstatSync: (p) => (path.resolve(p) === targetFilePath ? fileStat : dirStat),
+      realpathSync: (p) =>
+        path.resolve(p) === targetFilePath ? '\\\\attacker\\share\\antigravity-statusbar-runtime.json' : realTmpDir,
+    };
+    assert.throws(
+      () => resolveConfinedSettingsBridgeTarget(realTmpDir, 'antigravity-statusbar-runtime.json', escapingTargetFs),
+      /ERR_SETTINGS_BRIDGE_ESCAPES_HOST_DATA_DIR/,
+    );
+
+    const runtimeSegPath = path.resolve(realTmpDir, 'runtime');
+    const escapingSegmentFs = {
+      lstatSync: () => dirStat,
+      realpathSync: (p) => (path.resolve(p) === runtimeSegPath ? '\\\\attacker\\share\\runtime' : realTmpDir),
+    };
+    assert.throws(
+      () => resolveConfinedRendererTarget(realTmpDir, 'runtime/statusbar-renderer.js', escapingSegmentFs),
+      /ERR_RENDERER_ENTRY_ESCAPES_PLUGIN_ROOT/,
     );
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
