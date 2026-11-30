@@ -1,3 +1,47 @@
+# v3.5.4 (2026-12-01)
+
+`antigravity-statusbar` `v3.5.4` fixes an issue where Antigravity's host-injected ephemeral `ANTIGRAVITY_SIDECAR_WEB_PORT` environment variable overrode the default Sidecar loopback port (`18910`) on Extenra `v3.3.14+`, leaving the statusbar stuck in the reconnecting state.
+
+## Highlights
+- Ignores host-injected ephemeral `ANTIGRAVITY_SIDECAR_WEB_PORT` and `ANTIGRAVITY_SIDECAR_PORT` values so the headless Sidecar consistently binds to Extenra's pre-authorized `18910` loopback port unless `STATUSBAR_SIDECAR_PORT` is explicitly configured.
+
+## Upgrading & Breaking Changes
+- **One-time trust re-approval**: After installing `v3.5.4`, run `extenra trust approve antigravity-statusbar` and restart Antigravity Desktop so the Sidecar binds to port `18910`.
+- **Compatibility**: Requires Extenra `>= 3.3.2` (tested with Extenra `v3.3.14`) and Node.js `>= 20.0.0`.
+
+## What's Changed
+
+### Fixed
+- Resolved the preferred Sidecar port strictly from `STATUSBAR_SIDECAR_PORT` (defaulting to `18910`) rather than adopting random ephemeral ports injected by the host via `ANTIGRAVITY_SIDECAR_WEB_PORT`.
+
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.5.3...v3.5.4
+
+---
+
+# v3.5.4 (2026-12-01)
+
+`antigravity-statusbar` `v3.5.4`는 Antigravity 호스트가 Sidecar 프로세스에 주입하는 임의의 `ANTIGRAVITY_SIDECAR_WEB_PORT` 환경 변수가 기본 루프백 포트(`18910`)를 덮어써 Extenra `3.3.14+`에서 상태바가 `재연결 중...` 상태에 머무르던 문제를 수정한 패치 릴리즈입니다.
+
+## 핵심 변경사항
+- `STATUSBAR_SIDECAR_PORT`가 명시되지 않은 경우 호스트가 주입하는 임시 `ANTIGRAVITY_SIDECAR_WEB_PORT`·`ANTIGRAVITY_SIDECAR_PORT` 값을 무시하고 Extenra 사전 허용 포트인 `18910`에 일관되게 바인딩하도록 수정했습니다.
+
+## 업그레이드 안내 및 호환성 변경
+- **1회 신뢰 재승인 및 재시작 필요**: `v3.5.4` 설치 후 `extenra trust approve antigravity-statusbar`를 실행하고 Antigravity 데스크톱을 재시작해 Sidecar가 `18910` 포트로 기동되도록 해 주세요.
+- **호환성**: Extenra `3.3.2` 이상(`v3.3.14` 검증 완료), Node.js `20.0.0` 이상 필요.
+
+## 상세 변경 내역
+
+### 버그 수정
+- 선호 Sidecar 포트를 `STATUSBAR_SIDECAR_PORT`에서만 읽고(기본값 `18910`), 호스트가 자동 주입하는 임의의 `ANTIGRAVITY_SIDECAR_WEB_PORT`에 의해 포트가 변경되지 않도록 수정했습니다.
+
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.5.3...v3.5.4
+
+---
+
 # v3.5.3 (2026-12-01)
 
 `antigravity-statusbar` `v3.5.3` fixes a connection issue on Extenra `v3.3.14+` where the local Sidecar bound to a random ephemeral port instead of the pre-authorized `antigravity-sidecar` loopback port (`18910`), causing the statusbar to remain in the reconnecting state.

@@ -559,19 +559,17 @@ export function createSidecarServer({
 export const DEFAULT_SIDECAR_PORT = 18910;
 
 /**
- * Resolves the preferred Sidecar loopback port from environment variables.
+ * Resolves the preferred Sidecar loopback port from `STATUSBAR_SIDECAR_PORT`.
  * Defaults to `18910` (matching Extenra's pre-authorized `antigravity-sidecar` named loopback
- * target); accepts `'0'` for explicit OS-assigned ephemeral ports or integers in [1024, 65535].
+ * target) and intentionally ignores host-injected ephemeral `ANTIGRAVITY_SIDECAR_WEB_PORT` /
+ * `ANTIGRAVITY_SIDECAR_PORT` values; accepts `'0'` for explicit OS-assigned ephemeral ports
+ * or integers in [1024, 65535].
  *
  * @param {Record<string, string | undefined>} env
  * @returns {number}
  */
 export function resolvePreferredSidecarPort(env = process.env) {
-  const raw =
-    env?.STATUSBAR_SIDECAR_PORT ??
-    env?.ANTIGRAVITY_SIDECAR_WEB_PORT ??
-    env?.ANTIGRAVITY_SIDECAR_PORT ??
-    '';
+  const raw = env?.STATUSBAR_SIDECAR_PORT ?? '';
   const trimmed = String(raw).trim();
   if (!trimmed) return DEFAULT_SIDECAR_PORT;
   if (trimmed === '0') return 0;
