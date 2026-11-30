@@ -283,6 +283,9 @@ export function createStatusbarApp({
     if (snap.compaction?.status === 'completed') {
       setTextIfChanged(el.compactStatus, t.compactCompleted);
       el.compactStatus.classList.remove('hidden');
+    } else if (isCompacting) {
+      setTextIfChanged(el.compactStatus, t.compactAccepted);
+      el.compactStatus.classList.remove('hidden');
     } else if (!isCompacting && snap.compaction?.status === 'idle') {
       // F5: Clear stale compact status when session is idle
       setTextIfChanged(el.compactStatus, '');
