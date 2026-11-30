@@ -85,7 +85,7 @@ npm run install-plugin
 - **SHA-256 신뢰 핀 및 자격증명 격리**: 설치되는 `runtime/statusbar-renderer.js` 번들은 결정론적이고 자격증명이 포함되지 않습니다. 실행 시점 루프백 연결 정보는 `settingsBridge`에 원자적(`0o600`)으로 기록되고 종료 시 `standby`로 회수됩니다.
 - **호스트 중계 기반 엄격 격리**: Sidecar API는 `127.0.0.1` 전용으로 바인딩되며 256비트 토큰·`POST` 전용·정확한 루프백 `Host` 검증 및 Extenra `ctx.net.fetch` 브로커를 통해서만 통신합니다. 피어 플러그인은 `ctx.ui.registerStatusItem(...)`으로만 연동됩니다.
 
-자세한 신뢰 경계는 [아키텍처 및 신뢰 경계](docs/architecture/overview.ko.md)를 참고하세요.
+자세한 신뢰 경계는 [아키텍처 및 신뢰 경계](docs/architecture/overview.ko.md)를, 취약점 제보 및 지원 버전 정책은 [보안 정책](SECURITY.ko.md)을 참고하세요.
 
 ## 문서 안내
 
@@ -100,6 +100,7 @@ npm run install-plugin
 | [설정 레퍼런스](docs/reference/configuration.ko.md) | 환경변수, `settings.json` 스키마 및 한도 제약 |
 | [API 레퍼런스](docs/reference/api.ko.md) | 로컬 Sidecar API, `host.statusbar` 계약 및 오류 코드 |
 | [아키텍처 및 신뢰 경계](docs/architecture/overview.ko.md) | 구성요소 구조, 데이터 흐름 및 보안 경계 해설 |
+| [보안 정책](SECURITY.ko.md) | 보안 지원 버전 및 비공개 취약점 제보 절차 |
 | [릴리즈 노트](https://github.com/jaeseongs95/antigravity-statusbar/releases) | 버전별 변경 이력 및 업그레이드 안내 |
 
 ## 개발 및 테스트

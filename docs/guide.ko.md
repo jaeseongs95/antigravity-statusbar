@@ -25,3 +25,4 @@
 - [핵심 개념](architecture/concepts.ko.md) — 4단계 소프트 컨텍스트 한도, 무응답 `/compact`, 서브에이전트 보호 및 가드된 자동 재개 원리.
 - [아키텍처 및 신뢰 경계](architecture/overview.ko.md) — 헥사고날 모듈 경계, 3-Tier UI 구조, 데이터 흐름 및 보안 경계.
 - [아키텍처 결정 기록(ADR)](architecture/decisions/README.md) — 주요 설계 결정의 불변 이력.
+- [보안 정책](../SECURITY.ko.md) — 보안 지원 버전 및 비공개 취약점 제보 절차.
