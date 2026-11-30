@@ -25,3 +25,4 @@ Use this index to find the right document for your goal. Each document serves on
 - [Core Concepts](architecture/concepts.md) — 4-tier soft context limits, pure silent `/compact`, subagent protection, and guarded auto-resume.
 - [Architecture and Trust Boundaries](architecture/overview.md) — Hexagonal module layout, 3-Tier UI surfaces, data flow, and security boundaries.
 - [Architecture Decision Records](architecture/decisions/README.md) — Immutable records of key design decisions.
+- [Security Policy](../SECURITY.md) — Supported versions and private vulnerability reporting process.

@@ -85,7 +85,7 @@ See [Configuration Reference](docs/reference/configuration.md) for all environme
 - **SHA-256 Trust Pinning & Credential Isolation**: The installed `runtime/statusbar-renderer.js` bundle is deterministic and credential-free. Per-launch loopback credentials are published atomically (`0o600`) to `settingsBridge` and scrubbed back to `standby` on exit.
 - **Strict Host-Brokered Boundaries**: All Sidecar API calls bind exclusively to `127.0.0.1`, require `POST` with a 256-bit token and exact loopback `Host` validation, and route through Extenra's `ctx.net.fetch` broker. Peer plugins integrate exclusively via `ctx.ui.registerStatusItem(...)`.
 
-See [Architecture & Trust Boundaries](docs/architecture/overview.md) for full details.
+See [Architecture & Trust Boundaries](docs/architecture/overview.md) for full details, and [SECURITY.md](SECURITY.md) for vulnerability reporting and supported versions.
 
 ## Documentation
 
@@ -100,6 +100,7 @@ See [Architecture & Trust Boundaries](docs/architecture/overview.md) for full de
 | [Configuration Reference](docs/reference/configuration.md) | Environment variables, `settings.json` schema, and limit boundaries |
 | [API Reference](docs/reference/api.md) | Local Sidecar endpoints, `host.statusbar` contract, and error codes |
 | [Architecture & Trust Boundaries](docs/architecture/overview.md) | Component boundaries, data flow, and security architecture |
+| [Security Policy](SECURITY.md) | Supported versions and private vulnerability reporting |
 | [Releases](https://github.com/jaeseongs95/antigravity-statusbar/releases) | Version history and upgrade notes |
 
 ## Development
