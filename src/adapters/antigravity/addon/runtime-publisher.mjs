@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import writeFileAtomic from 'write-file-atomic';
 
+import { isUnsafeWindowsOrUncPath, WINDOWS_DOS_DEVICE_RE } from '../fs-safety.mjs';
 import { renderAddonRendererBundle, renderAddonStandbyStub } from './bundle-builder.mjs';
 
 export const DEFAULT_RENDERER_ENTRY = 'runtime/statusbar-renderer.js';
@@ -33,7 +34,6 @@ const RESERVED_SETTINGS_FILES = new Set([
   'package.json',
   'remote-preferences.json',
 ]);
-const WINDOWS_DOS_DEVICE_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 
 /**
  * Resolves and verifies that `fileName` is a flat, non-reserved JSON file strictly inside
@@ -59,7 +59,7 @@ export function resolveConfinedSettingsBridgeTarget(
   fileName = DEFAULT_SETTINGS_BRIDGE_FILE,
   fsApi = fs,
 ) {
-  if (typeof hostDataDir !== 'string' || !hostDataDir.trim() || hostDataDir.includes('\0')) {
+  if (isUnsafeWindowsOrUncPath(hostDataDir)) {
     throw new Error('ERR_INVALID_HOST_DATA_DIR');
   }
   if (
@@ -82,6 +82,9 @@ export function resolveConfinedSettingsBridgeTarget(
   }
 
   const resolvedBase = path.resolve(hostDataDir);
+  if (isUnsafeWindowsOrUncPath(resolvedBase)) {
+    throw new Error('ERR_INVALID_HOST_DATA_DIR');
+  }
   const baseLstat = lstatSyncOrNull(resolvedBase, fsApi);
   if (baseLstat) {
     if (baseLstat.isSymbolicLink()) {
@@ -91,6 +94,9 @@ export function resolveConfinedSettingsBridgeTarget(
       throw new Error('ERR_INVALID_HOST_DATA_DIR');
     }
     const realBase = fsApi.realpathSync(resolvedBase);
+    if (isUnsafeWindowsOrUncPath(realBase)) {
+      throw new Error('ERR_INVALID_HOST_DATA_DIR');
+    }
     const targetPath = path.resolve(realBase, fileName);
     if (path.dirname(targetPath) !== realBase) {
       throw new Error('ERR_SETTINGS_BRIDGE_ESCAPES_HOST_DATA_DIR');
@@ -104,7 +110,7 @@ export function resolveConfinedSettingsBridgeTarget(
         throw new Error('ERR_INVALID_SETTINGS_BRIDGE_FILE');
       }
       const realTarget = fsApi.realpathSync(targetPath);
-      if (path.dirname(realTarget) !== realBase) {
+      if (isUnsafeWindowsOrUncPath(realTarget) || path.dirname(realTarget) !== realBase) {
         throw new Error('ERR_SETTINGS_BRIDGE_ESCAPES_HOST_DATA_DIR');
       }
     }
@@ -172,6 +178,7 @@ export function createSettingsBridgePublisher({
   }
 
   async function writeAtomically(payloadText) {
+    resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
     fs.mkdirSync(path.resolve(hostDataDir), { recursive: true });
     const verifiedTarget = resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
     await writeFileAtomic(verifiedTarget, payloadText, { encoding: 'utf8', mode: 0o600 });
@@ -187,6 +194,7 @@ export function createSettingsBridgePublisher({
   }
 
   function teardownSync() {
+    resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
     fs.mkdirSync(path.resolve(hostDataDir), { recursive: true });
     const verifiedTarget = resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
     writeFileAtomic.sync(verifiedTarget, buildStandbyPayload(), { encoding: 'utf8', mode: 0o600 });
@@ -213,13 +221,11 @@ export function resolveConfinedRendererTarget(
   relativeEntryPath = DEFAULT_RENDERER_ENTRY,
   fsApi = fs,
 ) {
-  if (typeof pluginRootDir !== 'string' || !pluginRootDir.trim()) {
+  if (isUnsafeWindowsOrUncPath(pluginRootDir)) {
     throw new Error('ERR_INVALID_PLUGIN_ROOT_DIR');
   }
   if (
-    typeof relativeEntryPath !== 'string' ||
-    !relativeEntryPath.trim() ||
-    relativeEntryPath.includes('\0') ||
+    isUnsafeWindowsOrUncPath(relativeEntryPath) ||
     path.isAbsolute(relativeEntryPath) ||
     /^[A-Za-z]:/.test(relativeEntryPath)
   ) {
@@ -232,6 +238,9 @@ export function resolveConfinedRendererTarget(
   }
 
   const rootResolved = path.resolve(pluginRootDir);
+  if (isUnsafeWindowsOrUncPath(rootResolved)) {
+    throw new Error('ERR_INVALID_PLUGIN_ROOT_DIR');
+  }
   const rootLstat = lstatSyncOrNull(rootResolved, fsApi);
   if (!rootLstat) {
     throw new Error('ERR_PLUGIN_ROOT_NOT_FOUND');
@@ -243,6 +252,9 @@ export function resolveConfinedRendererTarget(
     throw new Error('ERR_PLUGIN_ROOT_NOT_FOUND');
   }
   const realRoot = fsApi.realpathSync(rootResolved);
+  if (isUnsafeWindowsOrUncPath(realRoot)) {
+    throw new Error('ERR_INVALID_PLUGIN_ROOT_DIR');
+  }
   const candidateTarget = path.resolve(realRoot, normalizedRel);
   const relCheck = path.relative(realRoot, candidateTarget);
   if (!relCheck || relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
@@ -260,6 +272,9 @@ export function resolveConfinedRendererTarget(
         throw new Error('ERR_SYMLINK_FORBIDDEN');
       }
       const realCursor = fsApi.realpathSync(cursor);
+      if (isUnsafeWindowsOrUncPath(realCursor)) {
+        throw new Error('ERR_RENDERER_ENTRY_ESCAPES_PLUGIN_ROOT');
+      }
       const cursorRel = path.relative(realRoot, realCursor);
       if (!cursorRel || cursorRel.startsWith('..') || path.isAbsolute(cursorRel)) {
         throw new Error('ERR_RENDERER_ENTRY_ESCAPES_PLUGIN_ROOT');

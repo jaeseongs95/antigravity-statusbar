@@ -500,7 +500,7 @@ export function createBarView({ doc, i18n }) {
       b.appendChild(badgeSpan);
     }
     b.addEventListener('click', (ev) => {
-      if (ev && ev.isTrusted === false) return;
+      if (!ev || ev.isTrusted !== true) return;
       if (typeof item.onClick === 'function') {
         try {
           // SEC-01: Never pass raw Shadow DOM node (anchorEl) to peer plugins; pass frozen geometry snapshot only.
@@ -542,7 +542,7 @@ export function createBarView({ doc, i18n }) {
         ? `${btnDef.description} (${btnDef.command})`
         : btnDef.command;
       b.addEventListener('click', (ev) => {
-        if (ev && ev.isTrusted === false) return;
+        if (!ev || ev.isTrusted !== true) return;
         onPersistedClick(btnDef, b);
       });
       customBtnsContainer.appendChild(b);
@@ -554,7 +554,7 @@ export function createBarView({ doc, i18n }) {
       b.textContent = rtDef.label;
       if (rtDef.title || rtDef.description) b.title = rtDef.title || rtDef.description;
       b.addEventListener('click', (ev) => {
-        if (ev && ev.isTrusted === false) return;
+        if (!ev || ev.isTrusted !== true) return;
         onRuntimeClick(rtDef, b);
       });
       customBtnsContainer.appendChild(b);
