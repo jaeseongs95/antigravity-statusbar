@@ -1,12 +1,12 @@
-# Antigravity Statusbar (v3.4.5)
+# Antigravity Statusbar (v3.4.6)
 
 공식 **Antigravity 네이티브 플러그인 (`AddonManifest.v3` API-First 신뢰 승인 상태바 + `host.statusbar` 제공자 + Native Host `v3.1.1` 중앙 원격 브리지 + 헤드리스 네이티브 Sidecar)** 입니다. 데스크톱 채팅 입력창 아래 및 원격 웹(`antigravity-remote-web`)에서 실시간 컨텍스트 사용량, 서브에이전트 모델 배지, 프롬프트 캐시 적중률, 로컬 시각 기반 5시간·주간 계정 한도, 4단계 컨텍스트 한도(`현재 세션 > 모델별 전역 > 일괄 전역 > 호스트 기본값`), 작업 중단 없는 가드된 자동 압축·자동 재개, 토큰 상세 내역, 원클릭 `/compact`를 제공합니다.
 
 [English README (README.md)](./README.md)
 
-## v3.4.2 아키텍처 (`AddonManifest.v3` API-First + Extenra `v3.3.2+` 연동 및 헤드리스 Sidecar 보안 강화)
+## v3.4.6 아키텍처 (`AddonManifest.v3` API-First + Extenra `v3.3.2+` 연동, 무응답 `/compact` 및 헤드리스 Sidecar 보안 강화)
 
-**v3.4.2**는 [Extenra](https://github.com/jaeseongs95/extenra) **`>= 3.3.2`** (`AddonManifest.v3` + `AddonContextV3`, Extenra `v3.3.4` 검증 완료) 표준에서 최소 권한 `trustLevel: "trusted"`로 동작하며, Extenra 호스트 공용 설정 헤더 `[ 한국어 | EN ]` 토글(`showLocaleSwitch: true`, `getTitle()`, `OverlayHandle.setTitle()`), 설정 화면의 `autoCompactWhileRunning`(`즉시 압축 후 자동 재개` / `턴 완료 후 압축`) 선택 UI, 헤드리스 Sidecar 정적 서빙 비활성화 및 정확한 `boundPort` 루프백 `Host` 헤더 검증을 적용했습니다.
+**v3.4.6**은 [Extenra](https://github.com/jaeseongs95/extenra) **`>= 3.3.2`** (`AddonManifest.v3` + `AddonContextV3`, 2-OS CI에서 Extenra `v3.3.9` 패리티 검증 완료) 표준에서 최소 권한 `trustLevel: "trusted"`로 동작하며, Extenra 호스트 공용 설정 헤더 `[ 한국어 | EN ]` 토글(`showLocaleSwitch: true`, `getTitle()`, `OverlayHandle.setTitle()`), 설정 화면의 `autoCompactWhileRunning`(`즉시 압축 후 자동 재개` / `턴 완료 후 압축`) 선택 UI, 순수 무응답 `/compact`(후속 텍스트 제거로 요약 직후 미캐시 응답 턴 차단), 헤드리스 Sidecar 정적 서빙 비활성화 및 정확한 `boundPort` 루프백 `Host` 헤더 검증을 적용했습니다.
 
 - **3-Tier API-First UI (수동 오버레이 DOM·좌표 계산 제거)**:
   - **Tier 1**: 통합 설정 페이지(`ctx.ui.registerSettingsPage` — Desktop Settings 인라인 본문 및 Remote Web 공용), 명령(`ctx.ui.registerCommand`), 토스트 알림(`ctx.ui.showToast`).
@@ -31,7 +31,7 @@
 
 ## 설치 방법
 
-Antigravity Desktop에 [Extenra](https://github.com/jaeseongs95/extenra)(구 `antigravity-addons`) `>= 3.3.2`이 설치되어 있어야 합니다.
+Antigravity Desktop에 [Extenra](https://github.com/jaeseongs95/extenra) `>= 3.3.2`이 설치되어 있어야 합니다.
 
 ```bash
 git clone https://github.com/jaeseongs95/antigravity-statusbar.git

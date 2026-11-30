@@ -1,3 +1,57 @@
+# Release Notes — `v3.4.6` (2026-11-30)
+
+> **Document Policy / 문서 작성 기준**
+> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
+> - Maintain a formal, objective technical tone throughout both editions.
+
+---
+
+## [English] `v3.4.6` Release Notes
+
+### 1. Summary
+`antigravity-statusbar` `v3.4.6` resolves all remaining Wave 4 independent-audit documentation and naming drift findings (`ANTIGRAVITY_STATUSBAR-I-0035`, `ANTIGRAVITY_STATUSBAR-I-0036`, `ANTIGRAVITY_STATUSBAR-I-0042`, `ANTIGRAVITY_STATUSBAR-T-0007`): updating `docs/ARCHITECTURE_V3.md` to reflect pure silent `/compact` (removing the stale `editable /compact prompt` reference), aligning `README.md` / `README.ko.md` section headings and bodies from `v3.4.2` to `v3.4.6` with zero residual `antigravity-addons` references, and renaming all `@antigravity-addons/sdk` parity test titles and loaders in `test/integration/addon-v3-parity.test.mjs` to `@extenra/sdk` so `docs/TEST_CASES.md` matches the test suite 1:1.
+
+### 2. Key Changes
+- **Architecture & Test Docs Alignment (`I-0035`, `I-0042`, `T-0007`)**:
+  - `docs/ARCHITECTURE_V3.md`: Updated heading to `v3.4.6`, replaced the obsolete `editable /compact prompt` description in Tier-2 Settings with `pure silent /compact notice with zero trailing prompt text`, and clarified `pure silent /compact` in the data-flow diagram.
+  - `docs/TEST_CASES.md`: Updated version references to `v3.4.6` and documented `I-0042` exact `slashCommand: compact` verification in `test/integration/antigravity-adapter.test.mjs`, maintaining 1:1 exact alignment with `@extenra/sdk` test names in `test/integration/addon-v3-parity.test.mjs`.
+- **README & Legacy `@antigravity-addons/sdk` Cleanup (`I-0036`, `T-0007`)**:
+  - `README.md` & `README.ko.md`: Updated headings and architecture summaries (`L1`, `L7`, `L9`) to `v3.4.6` (including pure silent `/compact` and Extenra `v3.3.9` CI parity verification) and removed the legacy `antigravity-addons` parenthetical from Installation (`L34`).
+  - `test/integration/addon-v3-parity.test.mjs`: Replaced all `@antigravity-addons/sdk` test titles, failure/skip messages, and legacy fallback candidates (`L19–20`, `L83–89`, `L406–412`, `L491–497`) with `@extenra/sdk` (**0 residual `antigravity-addons` references** outside historical `RELEASE_NOTES.md`).
+- **Rule 7 `I-0042` Regression Verification**:
+  - Confirmed both `I-0042` Rule 7 regression test fixes (`test/integration/antigravity-adapter.test.mjs` exact `deepEqual` on `slashCommand: compact` + zero `'text'` property for `sendCommand('/compact ...')`, and `test/unit/core.test.mjs` calling `requestCompaction` before `updateSettings` clears legacy `compactPrompt`) remain passing with `0` skips.
+
+### 3. Verification
+- `REQUIRE_ADDONS_SDK=1 npm test`: **128 / 128 PASS** (`0` fail, `0` skip) across all 19 test files (`all files` Line **97.92%**, Branch **87.50%**).
+- Local SonarQube scan (`https://sonar.jaeseong.dev/dashboard?id=antigravity-statusbar`): **QUALITY GATE PASSED** — `0 files ignored`, **95.6% Coverage** (Line **97.9%**, Branch **87.5%**), **0.0% Duplication**, **0 Open Issues**, **A/A/A/A**.
+- `node scripts/build-renderer.mjs --check`: **PASS** (`149,841` bytes, SHA-256 `8175fe9a0af779b98f64aa67517f41682cf68e069feec2acc9a8571108c74ba1`).
+- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.6"`, `minHostVersion: "3.3.2"`).
+
+---
+
+## [한국어] `v3.4.6` 릴리즈 노트
+
+### 1. 요약
+`antigravity-statusbar` `v3.4.6`은 Wave 4 독립 감사에서 지적된 잔여 문서·README·테스트명 드리프트(`ANTIGRAVITY_STATUSBAR-I-0035`, `ANTIGRAVITY_STATUSBAR-I-0036`, `ANTIGRAVITY_STATUSBAR-I-0042`, `ANTIGRAVITY_STATUSBAR-T-0007`)를 전량 해소한 정합화 릴리즈입니다. `docs/ARCHITECTURE_V3.md`에서 삭제된 `editable /compact prompt` 표기를 순수 무응답 `/compact` 안내로 정정하고, `README.md`·`README.ko.md` 본문 절 제목과 설명을 `v3.4.6` 기준으로 통일했으며, `test/integration/addon-v3-parity.test.mjs`에 잔존하던 `@antigravity-addons/sdk` 표기를 `@extenra/sdk`로 일괄 치환해 `docs/TEST_CASES.md`와 1:1로 일치시켰습니다.
+
+### 2. 주요 변경 사항
+- **아키텍처·테스트 문서 정합화 (`I-0035`, `I-0042`, `T-0007`)**:
+  - `docs/ARCHITECTURE_V3.md`: 제목을 `v3.4.6`으로 갱신하고 Tier-2 설정 설명의 구 `editable /compact prompt` 문구를 순수 무응답 `/compact` 안내(`pure silent /compact notice with zero trailing prompt text`)로 수정했으며, 데이터 흐름도의 컴팩션 설명을 정정했습니다.
+  - `docs/TEST_CASES.md`: 버전 표기를 `v3.4.6`으로 갱신하고 `test/integration/antigravity-adapter.test.mjs`의 `I-0042` 순수 `slashCommand: compact` 정밀 검증을 반영하여 `addon-v3-parity.test.mjs`의 `@extenra/sdk` 테스트명과 1:1 정합화했습니다.
+- **README 및 구 `@antigravity-addons/sdk` 잔존 표기 제거 (`I-0036`, `T-0007`)**:
+  - `README.md`·`README.ko.md`: 상단·아키텍처 절 제목과 본문(`L1`, `L7`, `L9`)의 `v3.4.2` 정체 표기를 `v3.4.6`(무응답 `/compact` 및 Extenra `v3.3.9` 2-OS CI 검증 포함)으로 통일하고, 설치 안내(`L34`)의 구 `antigravity-addons` 병기를 제거했습니다.
+  - `test/integration/addon-v3-parity.test.mjs`: `TC-V3-PARITY-01`~`03` 테스트명·오류/스킵 메시지·레거시 로드 후보(`L19–20`, `L83–89`, `L406–412`, `L491–497`)의 `@antigravity-addons/sdk` 표기를 `@extenra/sdk`로 전환했습니다(이력 문서 `RELEASE_NOTES.md` 제외 저장소 전체 `antigravity-addons` 잔존 **0건**).
+- **`I-0042` Rule 7 회귀 검증 유지**:
+  - `v3.4.5`에서 보강한 `test/integration/antigravity-adapter.test.mjs`(`sendCommand('/compact ...')`의 `slashCommand: compact` `deepEqual` 및 `text` 속성 부재 검증) 및 `test/unit/core.test.mjs`(레거시 `compactPrompt` 유지 상태에서 `requestCompaction` 선행 호출 검증)가 0 스킵으로 통과함을 재확인했습니다.
+
+### 3. 검증 결과
+- `REQUIRE_ADDONS_SDK=1 npm test`: **128 / 128 PASS** (`0` fail, `0` skip, `all files` Line **97.92%**, Branch **87.50%**).
+- 로컬 SonarQube 스캔 (`https://sonar.jaeseong.dev/dashboard?id=antigravity-statusbar`): **QUALITY GATE PASSED** — 제외 파일 **0건**, 커버리지 **95.6%** (Line **97.9%**, Branch **87.5%**), 코드 중복 **0.0%**, 오픈 이슈 **0건**, **A/A/A/A**.
+- `node scripts/build-renderer.mjs --check`: **PASS** (`149,841` bytes, SHA-256 `8175fe9a0af779b98f64aa67517f41682cf68e069feec2acc9a8571108c74ba1`).
+- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.6"`, `minHostVersion: "3.3.2"`).
+
+---
+
 # Release Notes — `v3.4.5` (2026-11-30)
 
 > **Document Policy / 문서 작성 기준**

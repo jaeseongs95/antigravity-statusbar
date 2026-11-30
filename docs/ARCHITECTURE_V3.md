@@ -1,4 +1,4 @@
-# Architecture v3.4 — Official Antigravity Native Plugin (`AddonManifest.v3` API-First Trusted Inline Statusbar + `host.statusbar` Provider + Headless Native Sidecar)
+# Architecture v3.4.6 — Official Antigravity Native Plugin (`AddonManifest.v3` API-First Trusted Inline Statusbar + `host.statusbar` Provider + Headless Native Sidecar)
 
 ## 1. Design Principles
 
@@ -7,7 +7,7 @@
    - `addon-manifest.v3.json` (`$schema: https://github.com/jaeseongs95/extenra/schemas/addon-manifest.v3.schema.json`) declares `schemaVersion: 3`, `apiVersion: 3`, `trustLevel: "trusted"`, `compatibility.surfaces: ["desktop", "remote-web"]`, `compatibility.minHostVersion: "3.3.2"`, `permissions.net.localLoopback: ["antigravity-sidecar"]`, `permissions.services.provide: [{ name: "host.statusbar", allowedCallers: ["*"] }]`, `uiSlots[0]` (`status-bar`, `shadow: true`, `exclusive: true`), and `settingsBridge: { fileName: "antigravity-statusbar-runtime.json", maxBytes: 16384 }`.
    - **3-Tier API-First UI (`AddonContextV3`)**:
      - **Tier 1**: Unified Settings page (`ctx.ui.registerSettingsPage` with `showLocaleSwitch: true` and dynamic `getTitle()`), commands (`ctx.ui.registerCommand`: `open-settings`, `open-global-limits`, `refresh-quota`, `compact-now`), and notifications (`ctx.ui.showToast`).
-     - **Tier 2**: Declarative schema overlays (`src/adapters/antigravity/addon/ui-schemas.mjs`) rendered by Extenra for Context Details popup (`ctx.ui.openPopup`), Global Context Limits modal (`ctx.ui.openModal`, plus in-place Settings subview with `← Back to Settings` to avoid modal-on-modal stacking), and Settings (`autoCompact`, `autoCompactWhileRunning` `segmented` mode selector, editable `/compact` prompt, and attached add-ons). Uses ID-based in-place patching (`handle.update(nextTree, nextState)`) and `OverlayHandle.setTitle()`.
+     - **Tier 2**: Declarative schema overlays (`src/adapters/antigravity/addon/ui-schemas.mjs`) rendered by Extenra for Context Details popup (`ctx.ui.openPopup`), Global Context Limits modal (`ctx.ui.openModal`, plus in-place Settings subview with `← Back to Settings` to avoid modal-on-modal stacking), and Settings (`autoCompact`, `autoCompactWhileRunning` `segmented` mode selector, pure silent `/compact` notice with zero trailing prompt text, and attached add-ons). Uses ID-based in-place patching (`handle.update(nextTree, nextState)`) and `OverlayHandle.setTitle()`.
      - **Tier 3**: Compact Shadow DOM inline statusbar canvas (`ctx.ui.mountCanvas`, `bar-view.mjs`, `styles.mjs`) styled via host `--ag-*` semantic theme tokens (`ctx.theme.getTokenCss()` + `onDidChange`).
    - **Extenra `v3.3.2+` Centralized Host i18n**: Settings language switching is delegated exclusively to Extenra's top-right header `[ 한국어 | EN ]` toggle (zero duplicate bottom language card). On boot, `ctx.i18n.getLocale()` is strictly authoritative (`hasHostLocaleAuthority`), preventing stale Sidecar `settings.locale` polls from reverting the UI and lazily syncing mismatches back to Sidecar.
    - **Well-Known `host.statusbar` Delegation Service (`addon-bridge.mjs`)**: Provides `registerItem` / `updateItem` / `removeItem` so peer `AddonManifest.v3` plugins calling `ctx.ui.registerStatusItem(...)` render natively inside the statusbar on Desktop and Remote Web.
@@ -37,7 +37,7 @@ Headless Sidecar HTTP Server (src/adapters/antigravity/sidecar-entry.mjs, has_we
    ▼
 Statusbar Service (src/core/app/statusbar-service.mjs)
    ├── TelemetryPort  ──► ls-transport.mjs (Connect JSON & 5B stream, 4MiB cap, oversize tail fallback, quota cache/expiry)
-   ├── CompactionPort ──► compaction-adapter.mjs (/compact: 20s RPC-first + spawn fallback; continuation: agentapi-first + RPC fallback)
+   ├── CompactionPort ──► compaction-adapter.mjs (pure silent /compact: 20s RPC-first + spawn fallback; continuation: agentapi-first + RPC fallback)
    └── SettingsPort   ──► json-settings-store.mjs (proper-lockfile + write-file-atomic in-lock delta patches)
 ```
 

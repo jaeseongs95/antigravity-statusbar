@@ -16,8 +16,6 @@ function loadAddonsSdk() {
   const candidates = [
     '@extenra/sdk',
     path.resolve(REPO_ROOT, '..', 'extenra', 'packages', 'sdk', 'src', 'index.js'),
-    '@antigravity-addons/sdk',
-    path.resolve(REPO_ROOT, '..', 'antigravity-addons', 'packages', 'sdk', 'src', 'index.js'),
   ];
   for (const cand of candidates) {
     try {
@@ -80,13 +78,13 @@ function appendConversationInputBox(doc, sessionId) {
   return { view, box };
 }
 
-test('TC-V3-PARITY-01 (Desktop): @antigravity-addons/sdk createTestHost({ surface: "desktop" }) verifies host.statusbar delegation, ctx.net.fetch, Tier 1/2 overlays, mobile sheet, and clean dispose', async (t) => {
+test('TC-V3-PARITY-01 (Desktop): @extenra/sdk createTestHost({ surface: "desktop" }) verifies host.statusbar delegation, ctx.net.fetch, Tier 1/2 overlays, mobile sheet, and clean dispose', async (t) => {
   const sdk = loadAddonsSdk();
   if (!sdk || typeof sdk.createTestHost !== 'function') {
     if (process.env.REQUIRE_ADDONS_SDK === '1') {
-      assert.fail('REQUIRE_ADDONS_SDK=1 set, but @antigravity-addons/sdk could not be loaded');
+      assert.fail('REQUIRE_ADDONS_SDK=1 set, but @extenra/sdk could not be loaded');
     }
-    t.skip('@antigravity-addons/sdk sibling repo is not present on this CI runner');
+    t.skip('@extenra/sdk sibling repo is not present on this CI runner');
     return;
   }
 
@@ -403,13 +401,13 @@ test('TC-V3-PARITY-01 (Desktop): @antigravity-addons/sdk createTestHost({ surfac
   }
 });
 
-test('TC-V3-PARITY-02 (Remote Web, Host Bridge Disconnected): @antigravity-addons/sdk v3.1.1 createTestHost({ surface: "remote-web", remoteBridgeConnected: false }) renders read-only Host Bridge guidance with zero URL/token inputs and zero fetches', async (t) => {
+test('TC-V3-PARITY-02 (Remote Web, Host Bridge Disconnected): @extenra/sdk v3.1.1 createTestHost({ surface: "remote-web", remoteBridgeConnected: false }) renders read-only Host Bridge guidance with zero URL/token inputs and zero fetches', async (t) => {
   const sdk = loadAddonsSdk();
   if (!sdk || typeof sdk.createTestHost !== 'function') {
     if (process.env.REQUIRE_ADDONS_SDK === '1') {
-      assert.fail('REQUIRE_ADDONS_SDK=1 set, but @antigravity-addons/sdk could not be loaded');
+      assert.fail('REQUIRE_ADDONS_SDK=1 set, but @extenra/sdk could not be loaded');
     }
-    t.skip('@antigravity-addons/sdk sibling repo is not present on this CI runner');
+    t.skip('@extenra/sdk sibling repo is not present on this CI runner');
     return;
   }
 
@@ -488,13 +486,13 @@ test('TC-V3-PARITY-02 (Remote Web, Host Bridge Disconnected): @antigravity-addon
   }
 });
 
-test('TC-V3-PARITY-03 (Remote Web, Host Bridge Connected): @antigravity-addons/sdk v3.1.1 createTestHost({ surface: "remote-web", remoteBridgeConnected: true }) routes localLoopback transparently via ctx.net.fetch + ctx.settingsBridge and reacts to host:remote-bridge-changed & ERR_REMOTE_HOST_NOT_CONNECTED', async (t) => {
+test('TC-V3-PARITY-03 (Remote Web, Host Bridge Connected): @extenra/sdk v3.1.1 createTestHost({ surface: "remote-web", remoteBridgeConnected: true }) routes localLoopback transparently via ctx.net.fetch + ctx.settingsBridge and reacts to host:remote-bridge-changed & ERR_REMOTE_HOST_NOT_CONNECTED', async (t) => {
   const sdk = loadAddonsSdk();
   if (!sdk || typeof sdk.createTestHost !== 'function') {
     if (process.env.REQUIRE_ADDONS_SDK === '1') {
-      assert.fail('REQUIRE_ADDONS_SDK=1 set, but @antigravity-addons/sdk could not be loaded');
+      assert.fail('REQUIRE_ADDONS_SDK=1 set, but @extenra/sdk could not be loaded');
     }
-    t.skip('@antigravity-addons/sdk sibling repo is not present on this CI runner');
+    t.skip('@extenra/sdk sibling repo is not present on this CI runner');
     return;
   }
 
