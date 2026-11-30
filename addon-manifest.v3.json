@@ -4,7 +4,7 @@
   "apiVersion": 3,
   "pluginId": "antigravity-statusbar",
   "displayName": "Antigravity Statusbar",
-  "version": "3.5.0",
+  "version": "3.5.1",
   "trustLevel": "trusted",
   "compatibility": {
     "surfaces": [
@@ -39,9 +39,7 @@
       "provide": [
         {
           "name": "host.statusbar",
-          "allowedCallers": [
-            "*"
-          ]
+          "allowedCallers": []
         }
       ]
     },

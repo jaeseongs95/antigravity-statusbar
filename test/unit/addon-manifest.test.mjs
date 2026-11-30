@@ -62,7 +62,7 @@ test('TC-ADDON-01: addon-manifest.v3.json conforms strictly to AddonManifest.v3 
   assert.equal(manifest.pluginId, 'antigravity-statusbar');
   assert.equal(manifest.displayName, 'Antigravity Statusbar');
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
-  assert.equal(manifest.version, '3.5.0');
+  assert.equal(manifest.version, '3.5.1');
   assert.equal(manifest.trustLevel, 'trusted');
   assert.deepEqual(manifest.settingsBridge, {
     fileName: DEFAULT_SETTINGS_BRIDGE_FILE,
@@ -75,7 +75,7 @@ test('TC-ADDON-01: addon-manifest.v3.json conforms strictly to AddonManifest.v3 
   assert.equal(manifest.permissions?.ui?.dialogs, false);
   assert.equal(manifest.permissions?.ui?.statusItems, false);
   assert.deepEqual(manifest.permissions?.services, {
-    provide: [{ name: 'host.statusbar', allowedCallers: ['*'] }],
+    provide: [{ name: 'host.statusbar', allowedCallers: [] }],
   });
   assert.deepEqual(manifest.permissions?.net, {
     localLoopback: ['antigravity-sidecar'],
@@ -538,7 +538,8 @@ test('TC-ADDON-05: i18n.mjs, api-client.mjs (ctx.net.fetch + fetchImpl), and add
 
   itemHandle.dispose();
   assert.equal(registry.getSortedDelegatedItems().right.length, 0);
-  registry.statusbarService.removeItem('peer-sync', 'cloud');
+  assert.equal(registry.statusbarService.removeItem('peer-sync', 'cloud'), false);
+  assert.equal(registry.statusbarService.removeItem('peer-sync', 'cloud', leftHandle.ownerToken), true);
   assert.equal(registry.getSortedDelegatedItems().left.length, 0);
   leftHandle.dispose();
 });

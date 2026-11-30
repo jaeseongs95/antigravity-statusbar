@@ -1,5 +1,8 @@
 name: CI
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main, develop, 'feature/**', 'fix/**', 'release/**', 'hotfix/**']
@@ -22,20 +25,20 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           path: antigravity-statusbar
 
       - name: Checkout @extenra/sdk sibling repository (v3.3.9)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: jaeseongs95/extenra
-          ref: v3.3.9
+          ref: 03469d17156e4ee46452217a7812ec42e32e83a8 # v3.3.9
           path: extenra
           fetch-depth: 1
 
       - name: Setup Node.js ${{ matrix.node }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ matrix.node }}
 

@@ -111,7 +111,22 @@ export function createAntigravityCompactionAdapter({
   /** @type {Set<import('node:child_process').ChildProcess>} */
   const activeChildren = new Set();
 
+  function isSafeAgentApiSessionId(sessionId) {
+    return typeof sessionId === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(sessionId);
+  }
+
+  function isSafeAgentApiMessageArg(messageText) {
+    return typeof messageText === 'string' && messageText.length > 0 && !messageText.startsWith('-');
+  }
+
   function runFallbackSpawn(realExe, sessionId, messageText = '/compact') {
+    if (!isSafeAgentApiSessionId(sessionId) || !isSafeAgentApiMessageArg(messageText)) {
+      return Promise.resolve({
+        accepted: false,
+        method: 'agentapi',
+        reason: 'Rejected unsafe leading-dash CLI argument for agentapi send-message.',
+      });
+    }
     return new Promise((resolve) => {
       const controller = new AbortController();
       const timer = setTimeout(() => {
@@ -247,11 +262,12 @@ export function createAntigravityCompactionAdapter({
       if (trimmed === '/compact' || trimmed.startsWith('/compact ')) {
         return this.compactSession(sessionId);
       }
-      // v3.1.1: Prefer official `agentapi send-message` first (shell: false, UTF-16 safe via CreateProcessW
-      // on Windows, automatically attaches active cascadeConfig); fall back to SendUserCascadeMessage RPC.
+      // SEC-03 (CWE-88): Messages starting with '-' could be parsed as CLI flags by agentapi;
+      // route them strictly through structured SendUserCascadeMessage RPC.
       const realExe = resolveSafeAgentApiExe(agentApiExePath);
+      const canUseAgentApi = Boolean(realExe && isSafeAgentApiSessionId(sessionId) && isSafeAgentApiMessageArg(trimmed));
       let agentApiError = null;
-      if (realExe) {
+      if (canUseAgentApi) {
         const res = await runFallbackSpawn(realExe, sessionId, trimmed);
         if (res.accepted) {
           return res;
@@ -277,7 +293,7 @@ export function createAntigravityCompactionAdapter({
         const rpcReason = rpcErr?.message || 'Failed to send command.';
         return {
           accepted: false,
-          method: realExe ? 'agentapi' : 'rpc',
+          method: canUseAgentApi ? 'agentapi' : 'rpc',
           ...(isAmbiguousTimeoutError(rpcErr) ? { ambiguous: true } : {}),
           reason: agentApiError ? `${agentApiError}; fallback: ${rpcReason}` : rpcReason,
         };

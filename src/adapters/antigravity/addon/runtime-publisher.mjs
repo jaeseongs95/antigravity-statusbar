@@ -43,6 +43,17 @@ const WINDOWS_DOS_DEVICE_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
  * @param {string} fileName
  * @returns {string}
  */
+function lstatSyncOrNull(targetPath) {
+  try {
+    return fs.lstatSync(targetPath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      return null;
+    }
+    throw err;
+  }
+}
+
 export function resolveConfinedSettingsBridgeTarget(
   hostDataDir,
   fileName = DEFAULT_SETTINGS_BRIDGE_FILE,
@@ -70,8 +81,8 @@ export function resolveConfinedSettingsBridgeTarget(
   }
 
   const resolvedBase = path.resolve(hostDataDir);
-  if (fs.existsSync(resolvedBase)) {
-    const baseLstat = fs.lstatSync(resolvedBase);
+  const baseLstat = lstatSyncOrNull(resolvedBase);
+  if (baseLstat) {
     if (baseLstat.isSymbolicLink()) {
       throw new Error('ERR_SYMLINK_FORBIDDEN');
     }
@@ -83,8 +94,8 @@ export function resolveConfinedSettingsBridgeTarget(
     if (path.dirname(targetPath) !== realBase) {
       throw new Error('ERR_SETTINGS_BRIDGE_ESCAPES_HOST_DATA_DIR');
     }
-    if (fs.existsSync(targetPath)) {
-      const targetLstat = fs.lstatSync(targetPath);
+    const targetLstat = lstatSyncOrNull(targetPath);
+    if (targetLstat) {
       if (targetLstat.isSymbolicLink()) {
         throw new Error('ERR_SYMLINK_FORBIDDEN');
       }
@@ -226,13 +237,13 @@ export function resolveConfinedRendererTarget(pluginRootDir, relativeEntryPath =
     throw new Error('ERR_RENDERER_ENTRY_ESCAPES_PLUGIN_ROOT');
   }
 
-  // Verify no intermediate directory or existing target file is a symlink
+  // Verify no intermediate directory or existing target file (including broken symlinks) is a symlink
   const segments = relCheck.split(path.sep);
   let cursor = realRoot;
   for (let i = 0; i < segments.length; i += 1) {
     cursor = path.join(cursor, segments[i]);
-    if (fs.existsSync(cursor)) {
-      const lstat = fs.lstatSync(cursor);
+    const lstat = lstatSyncOrNull(cursor);
+    if (lstat) {
       if (lstat.isSymbolicLink()) {
         throw new Error('ERR_SYMLINK_FORBIDDEN');
       }

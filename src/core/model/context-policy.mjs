@@ -24,7 +24,7 @@ export const PRESET_LIMITS = Object.freeze([
   980_000,
 ]);
 
-const SESSION_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 /**

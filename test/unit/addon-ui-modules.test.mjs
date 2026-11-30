@@ -484,11 +484,12 @@ test('TC-UNIT-03: bar-view.mjs renders thresholds (warn/danger/unclamped>100%), 
   // Untrusted click ignored
   leftBtn.click({ isTrusted: false });
   assert.equal(delegatedClicks.length, 0);
-  // Trusted click delivers modifiers + anchorEl
+  // Trusted click delivers modifiers + frozen anchorRect (never raw Shadow DOM anchorEl, SEC-01)
   leftBtn.click({ isTrusted: true, altKey: true });
   assert.equal(delegatedClicks.length, 1);
   assert.equal(delegatedClicks[0][1].altKey, true);
-  assert.equal(delegatedClicks[0][1].anchorEl, leftBtn);
+  assert.equal(delegatedClicks[0][1].anchorEl, undefined);
+  assert.equal('anchorRect' in delegatedClicks[0][1], true);
 
   // Addon buttons skip disabled persisted items
   const clicks = [];
@@ -1174,7 +1175,7 @@ test('TC-UNIT-06: bootstrap.mjs picks visible input box, provides host.statusbar
   assert.equal(slotEl.parentNode, bVis);
   assert.equal(win.statusbarAddons, addons.publicApi);
   assert.ok(fakeHost.services.has('host.statusbar'), 'Must provide host.statusbar service');
-  assert.deepEqual(fakeHost.services.get('host.statusbar').opts, { allowedCallers: ['*'] });
+  assert.deepEqual(fakeHost.services.get('host.statusbar').opts, { allowedCallers: [] });
   assert.equal(fakeHost.commands.has('open-settings'), true);
   assert.equal(fakeHost.commands.has('compact-now'), true);
   assert.equal(localeListeners.size, 1, 'Must subscribe to hostPort.hostI18n.onDidChange');

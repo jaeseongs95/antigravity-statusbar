@@ -242,7 +242,15 @@ test('TC-V3-PARITY-01 (Desktop): @extenra/sdk createTestHost({ surface: "desktop
     };
     let peerClickPayload = null;
     let peerItemHandle = null;
+    let peerHasDirectService = null;
+    let peerDirectCallError = null;
     await host.mountPlugin(peerManifest, (peerCtx) => {
+      peerHasDirectService = peerCtx.services.has('host.statusbar');
+      try {
+        peerCtx.services.call('host.statusbar', 'removeItem', 'peer-translator', 'mode');
+      } catch (err) {
+        peerDirectCallError = err?.message || String(err);
+      }
       peerItemHandle = peerCtx.ui.registerStatusItem({
         id: 'mode',
         label: '번역:구글',
@@ -257,6 +265,8 @@ test('TC-V3-PARITY-01 (Desktop): @extenra/sdk createTestHost({ surface: "desktop
       });
     });
 
+    assert.equal(peerHasDirectService, false, 'SEC-02: peer plugin must NOT have direct service access to host.statusbar');
+    assert.match(String(peerDirectCallError || ''), /ERR_SERVICE_CALLER_FORBIDDEN|ERR_SERVICE_CONSUME_NOT_DECLARED/);
     assert.equal(
       host.doc.querySelector('[data-addon-host-fallback-statusbar="1"]'),
       null,
@@ -273,11 +283,11 @@ test('TC-V3-PARITY-01 (Desktop): @extenra/sdk createTestHost({ surface: "desktop
     assert.ok(updatedBtn.textContent.includes('번역:DeepL'));
     assert.ok(updatedBtn.textContent.includes('EN'));
 
-    // Trusted click forwards modifiers & anchorEl back to peer plugin
+    // Trusted click forwards modifiers back to peer plugin WITHOUT leaking raw Shadow DOM anchorEl (SEC-01)
     updatedBtn.click({ shiftKey: true });
     assert.ok(peerClickPayload, 'Clicking delegated status item must invoke peer plugin onClick');
     assert.equal(peerClickPayload.shiftKey, true);
-    assert.equal(peerClickPayload.anchorEl, updatedBtn);
+    assert.equal(peerClickPayload.anchorEl, null, 'SEC-01: peer plugin must NEVER receive raw Shadow DOM anchorEl');
 
     // Dispose peer status item removes it from statusbar
     peerItemHandle.dispose();
@@ -426,13 +436,50 @@ test('TC-V3-PARITY-02 (Remote Web, Host Bridge Disconnected): @extenra/sdk v3.1.
   });
 
   let mountedApp = null;
+  const hostEventListeners = new Map();
   const ctx = await host.mountPlugin(manifest, (pluginCtx) => {
-    mountedApp = setupStatusbarV3(pluginCtx, {
+    const wrappedCtx =
+      pluginCtx?.events && typeof pluginCtx.events.on === 'function'
+        ? {
+            ...pluginCtx,
+            events: {
+              ...pluginCtx.events,
+              on(topic, handler) {
+                if (!hostEventListeners.has(topic)) hostEventListeners.set(topic, new Set());
+                hostEventListeners.get(topic).add(handler);
+                const unsub = pluginCtx.events.on(topic, handler);
+                return () => {
+                  hostEventListeners.get(topic)?.delete(handler);
+                  if (typeof unsub === 'function') unsub();
+                };
+              },
+            },
+          }
+        : pluginCtx;
+    mountedApp = setupStatusbarV3(wrappedCtx, {
       doc: host.doc,
       win: host.win,
       pollConfig: { normalPollMs: 60_000, quotaPollMs: 60_000 },
     });
   });
+
+  const emitRemoteBridgeChanged = (payload) => {
+    if (typeof host.emitHostEvent === 'function') {
+      host.emitHostEvent('host:remote-bridge-changed', payload);
+      return;
+    }
+    try {
+      ctx.events.emit('host:remote-bridge-changed', payload);
+    } catch (err) {
+      if (String(err?.message || '').includes('ERR_RESERVED_HOST_EVENT_TOPIC')) {
+        for (const cb of hostEventListeners.get('host:remote-bridge-changed') || []) {
+          cb(payload);
+        }
+        return;
+      }
+      throw err;
+    }
+  };
 
   try {
     await flush(40);
@@ -546,13 +593,50 @@ test('TC-V3-PARITY-03 (Remote Web, Host Bridge Connected): @extenra/sdk v3.1.1 c
   });
 
   let mountedApp = null;
+  const hostEventListeners = new Map();
   const ctx = await host.mountPlugin(manifest, (pluginCtx) => {
-    mountedApp = setupStatusbarV3(pluginCtx, {
+    const wrappedCtx =
+      pluginCtx?.events && typeof pluginCtx.events.on === 'function'
+        ? {
+            ...pluginCtx,
+            events: {
+              ...pluginCtx.events,
+              on(topic, handler) {
+                if (!hostEventListeners.has(topic)) hostEventListeners.set(topic, new Set());
+                hostEventListeners.get(topic).add(handler);
+                const unsub = pluginCtx.events.on(topic, handler);
+                return () => {
+                  hostEventListeners.get(topic)?.delete(handler);
+                  if (typeof unsub === 'function') unsub();
+                };
+              },
+            },
+          }
+        : pluginCtx;
+    mountedApp = setupStatusbarV3(wrappedCtx, {
       doc: host.doc,
       win: host.win,
       pollConfig: { normalPollMs: 60_000, quotaPollMs: 60_000 },
     });
   });
+
+  const emitRemoteBridgeChanged = (payload) => {
+    if (typeof host.emitHostEvent === 'function') {
+      host.emitHostEvent('host:remote-bridge-changed', payload);
+      return;
+    }
+    try {
+      ctx.events.emit('host:remote-bridge-changed', payload);
+    } catch (err) {
+      if (String(err?.message || '').includes('ERR_RESERVED_HOST_EVENT_TOPIC')) {
+        for (const cb of hostEventListeners.get('host:remote-bridge-changed') || []) {
+          cb(payload);
+        }
+        return;
+      }
+      throw err;
+    }
+  };
 
   try {
     await flush(50);
@@ -580,14 +664,14 @@ test('TC-V3-PARITY-03 (Remote Web, Host Bridge Connected): @extenra/sdk v3.1.1 c
     assert.ok(statusEl && statusEl.textContent.includes('Native Host 원격 브리지'));
 
     // 3. host:remote-bridge-changed disconnect event immediately transitions UI to offline guidance
-    ctx.events.emit('host:remote-bridge-changed', { connected: false, baseUrl: null });
+    emitRemoteBridgeChanged({ connected: false, baseUrl: null });
     await flush(30);
     assert.ok(badgeEl.textContent.includes('Host Bridge 미연결'));
     assert.ok(statusEl.textContent.includes('Addons → Host Bridge'));
 
     // 4. host:remote-bridge-changed reconnect event immediately resumes Sidecar polling & updates badge/URL
     const callsBeforeReconnect = netCalls.length;
-    ctx.events.emit('host:remote-bridge-changed', { connected: true, baseUrl: 'http://127.0.0.1:19384' });
+    emitRemoteBridgeChanged({ connected: true, baseUrl: 'http://127.0.0.1:19384' });
     await flush(50);
     assert.ok(netCalls.length > callsBeforeReconnect, 'Reconnecting Host Bridge must immediately resume Sidecar polling');
     assert.ok(badgeEl.textContent.includes('Host Bridge 연결됨'));

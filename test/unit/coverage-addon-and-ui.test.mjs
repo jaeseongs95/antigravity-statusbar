@@ -428,7 +428,9 @@ test('COV-PORTS-HOST: ports assertions, addon-host-adapter, api-client, addon-br
   });
   assert.equal(reg.register(null), false);
   assert.equal(reg.register({ id: 'bad id!', label: 'x', onClick() {} }), false);
-  assert.equal(reg.register({ id: 'rt1', label: 'RT1', title: 'T', description: 'D', order: 5, source: 'ext', onClick() {} }), true);
+  const rtHandle = reg.register({ id: 'rt1', label: 'RT1', title: 'T', description: 'D', order: 5, source: 'ext', onClick() {} });
+  assert.ok(rtHandle && typeof rtHandle.ownerToken === 'symbol');
+  assert.equal(reg.publicApi.setEnabled, undefined, 'SEC-02: publicApi must not expose setEnabled');
   assert.throws(() => reg.statusbarService.registerItem(null), /ERR_INVALID_STATUS_ITEM_SPEC/);
   assert.throws(() => reg.statusbarService.registerItem({ pluginId: '', id: '' }), /ERR_INVALID_STATUS_ITEM_ID/);
   const d1 = reg.statusbarService.registerItem({ pluginId: 'b-plug', id: 'i1', label: 'B1', priority: 10, align: 'left', badge: 2 });

@@ -464,6 +464,24 @@ export function createBarView({ doc, i18n }) {
     quotaEl.title = '';
   }
 
+  function buildFrozenAnchorRect(el) {
+    if (!el || typeof el.getBoundingClientRect !== 'function') return null;
+    try {
+      const rect = el.getBoundingClientRect();
+      if (!rect || typeof rect !== 'object') return null;
+      return Object.freeze({
+        top: Number.isFinite(Number(rect.top)) ? Number(rect.top) : 0,
+        right: Number.isFinite(Number(rect.right)) ? Number(rect.right) : 0,
+        bottom: Number.isFinite(Number(rect.bottom)) ? Number(rect.bottom) : 0,
+        left: Number.isFinite(Number(rect.left)) ? Number(rect.left) : 0,
+        width: Number.isFinite(Number(rect.width)) ? Number(rect.width) : 0,
+        height: Number.isFinite(Number(rect.height)) ? Number(rect.height) : 0,
+      });
+    } catch {
+      return null;
+    }
+  }
+
   function buildDelegatedButton(item) {
     const b = doc.createElement('button');
     b.type = 'button';
@@ -485,13 +503,16 @@ export function createBarView({ doc, i18n }) {
       if (ev && ev.isTrusted === false) return;
       if (typeof item.onClick === 'function') {
         try {
-          item.onClick({
-            shiftKey: Boolean(ev?.shiftKey),
-            ctrlKey: Boolean(ev?.ctrlKey),
-            metaKey: Boolean(ev?.metaKey),
-            altKey: Boolean(ev?.altKey),
-            anchorEl: b,
-          });
+          // SEC-01: Never pass raw Shadow DOM node (anchorEl) to peer plugins; pass frozen geometry snapshot only.
+          item.onClick(
+            Object.freeze({
+              shiftKey: Boolean(ev?.shiftKey),
+              ctrlKey: Boolean(ev?.ctrlKey),
+              metaKey: Boolean(ev?.metaKey),
+              altKey: Boolean(ev?.altKey),
+              anchorRect: buildFrozenAnchorRect(b),
+            }),
+          );
         } catch {}
       }
     });
@@ -520,7 +541,10 @@ export function createBarView({ doc, i18n }) {
       b.title = btnDef.description
         ? `${btnDef.description} (${btnDef.command})`
         : btnDef.command;
-      b.addEventListener('click', () => onPersistedClick(btnDef, b));
+      b.addEventListener('click', (ev) => {
+        if (ev && ev.isTrusted === false) return;
+        onPersistedClick(btnDef, b);
+      });
       customBtnsContainer.appendChild(b);
     }
     for (const rtDef of runtimeButtons) {
@@ -529,7 +553,10 @@ export function createBarView({ doc, i18n }) {
       b.className = 'agy-inline-btn';
       b.textContent = rtDef.label;
       if (rtDef.title || rtDef.description) b.title = rtDef.title || rtDef.description;
-      b.addEventListener('click', () => onRuntimeClick(rtDef, b));
+      b.addEventListener('click', (ev) => {
+        if (ev && ev.isTrusted === false) return;
+        onRuntimeClick(rtDef, b);
+      });
       customBtnsContainer.appendChild(b);
     }
   }

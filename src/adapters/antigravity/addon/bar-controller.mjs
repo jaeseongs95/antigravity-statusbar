@@ -1275,17 +1275,22 @@ export function createBarController({
     }
   }
 
-  barView.ctxBtn.addEventListener('click', () => {
+  barView.ctxBtn.addEventListener('click', (ev) => {
+    if (ev && ev.isTrusted === false) return;
     if (isRemoteWeb && (!isRemoteBridgeConnected() || !isApiConfigured())) {
       openSettings();
       return;
     }
     openContextPopup(barView.ctxBtn);
   });
-  barView.settingsBtn.addEventListener('click', () => {
+  barView.settingsBtn.addEventListener('click', (ev) => {
+    if (ev && ev.isTrusted === false) return;
     openSettings();
   });
-  barView.compactBtn.addEventListener('click', handleCompact);
+  barView.compactBtn.addEventListener('click', (ev) => {
+    if (ev && ev.isTrusted === false) return;
+    void handleCompact();
+  });
 
   registerUnifiedSettingsPage();
 
