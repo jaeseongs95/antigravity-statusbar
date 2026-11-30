@@ -1,0 +1,11 @@
+# Architecture Decision Records (ADR)
+
+[Documentation Index](../../guide.md) · [문서 목차](../../guide.ko.md)
+
+This directory records significant architectural decisions for `antigravity-statusbar`. Accepted records remain immutable; superseding decisions are added as new numbered files.
+
+| ADR | Title | Status | Date |
+| --- | --- | --- | --- |
+| [ADR-0001](0001-immutable-static-renderer-and-settings-bridge.md) | Immutable Static Renderer Bundle and `settingsBridge` Credential Separation | Accepted | 2026-11-26 |
+| [ADR-0002](0002-pure-silent-compact-without-trailing-prompt.md) | Enforce Pure Silent `/compact` Without Trailing Prompt Text | Accepted | 2026-11-30 |
+| [ADR-0003](0003-host-brokered-status-items-without-world-globals.md) | Host-Brokered `host.statusbar` Delegation Without Shared `window` Globals | Accepted | 2026-11-30 |

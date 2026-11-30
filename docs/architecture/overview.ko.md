@@ -1,0 +1,66 @@
+# 아키텍처 및 신뢰 경계
+
+[English](overview.md) · [문서 목차](../guide.ko.md)
+
+## 배경
+
+`antigravity-statusbar`는 호스트 바이너리를 패치하거나 전역 호스트 엔진 플래그를 수정하지 않고 Antigravity 데스크톱과 원격 웹에서 실시간 세션 텔레메트리, 소프트 컨텍스트 한도, 원클릭 컴팩션을 제공합니다. 헥사고날(Ports & Adapters) 아키텍처와 Extenra의 `AddonManifest.v3` API-First 런타임을 결합해 설계했습니다.
+
+## 구성요소 개요
+
+```mermaid
+flowchart TB
+  subgraph Renderer["Extenra 격리 렌더러 (Shadow DOM)"]
+    Bar["Tier-3 인라인 상태바 캔버스"]
+    Overlays["Tier-1/2 선언형 설정 · 팝업 · 모달"]
+    Broker["host.statusbar 비공개 브로커"]
+  end
+
+  subgraph Host["Extenra 호스트 (데스크톱 · 원격 웹 브리지)"]
+    Net["ctx.net.fetch (localLoopback)"]
+    SB["ctx.settingsBridge"]
+    SIR["내부 상태 항목 레지스트리"]
+  end
+
+  subgraph Sidecar["헤드리스 로컬 Sidecar (127.0.0.1)"]
+    HTTP["인증 기반 POST /api/* 서버"]
+    Core["벤더 중립 코어 서비스 · 정책"]
+    LS["Language Server Connect RPC 어댑터"]
+    Store["원자적 잠금 보호 설정 저장소"]
+  end
+
+  Bar --> Net
+  Overlays --> Net
+  Bar --> SB
+  SIR --> Broker
+  Net --> HTTP
+  HTTP --> Core
+  Core --> LS
+  Core --> Store
+  HTTP --> SB
+```
+
+### 계층 분리
+
+- **벤더 중립 코어 (`src/core/`)**: 순수 자바스크립트 도메인 모델, 4단계 컨텍스트 정책, 자동 압축 상태 머신, 도메인 오류 코드, 포트 계약을 포함합니다. 파일시스템 I/O, 환경변수 직접 접근, 벤더 고유 식별자를 일절 포함하지 않습니다.
+- **저장소 어댑터 (`src/adapters/storage/`)**: 크로스 프로세스 파일 잠금(`proper-lockfile`), 원자적 쓰기(`write-file-atomic`, `0o600`, `fsync: true`), 복제 격리 기반 파일 상태(`stat`) 읽기 캐시 및 손상 파일 자동 복구로 `settings.json`을 관리합니다.
+- **Antigravity · Extenra 어댑터 (`src/adapters/antigravity/`)**: Language Server Connect RPC 전송(HTTP Keep-Alive 풀링 및 선형 시간 스트림 프레이밍), 텔레메트리 매핑(선형 시간 서브에이전트 부모 인덱싱 및 단기 IDLE 캐시), 컴팩션 전송, 헤드리스 로컬 HTTP Sidecar 및 모듈화된 `AddonManifest.v3` 렌더러를 구현합니다.
+
+### 3-Tier API-First UI
+
+- **Tier 1 (호스트 관리 페이지·명령)**: Extenra 헤더 `[ 한국어 | EN ]` 토글과 연동되는 통합 설정 페이지, 전역 명령(`open-settings`, `open-global-limits`, `refresh-quota`, `compact-now`), 토스트 알림을 등록합니다.
+- **Tier 2 (선언형 오버레이)**: 컨텍스트 상세 팝업과 전역 컨텍스트 한도 모달을 선언형 스키마와 ID 기반 인플레이스 패치로 렌더링하여 실시간 폴링 중에도 포커스된 입력칸이 초기화되지 않도록 유지합니다.
+- **Tier 3 (인라인 캔버스)**: Extenra의 `--ag-*` 시맨틱 테마 토큰만 사용하는 배타적 Shadow DOM 상태바를 채팅 입력창 아래에 마운트합니다.
+
+## 신뢰 경계
+
+- **호스트–렌더러 경계**: `runtime/statusbar-renderer.js`는 자격증명이 없는 결정론적 파일로 빌드되어 로드 전 SHA-256 신뢰 핀으로 검증됩니다. 실행 시점 루프백 연결 정보는 `ctx.settingsBridge`(데스크톱 원자적 `0o600` 파일, 원격 웹 Host Bridge)로만 전달되며 Sidecar 종료 시 `standby`로 회수됩니다.
+- **렌더러–피어 플러그인 경계**: 상태바는 배타적 Shadow DOM 슬롯에서 동작하며 공유 `window` API 전역을 노출하지 않습니다. 모든 제어 버튼은 실제 사용자 입력만 허용하며, 피어 상태 항목은 Extenra 호스트 내부 `host.statusbar` 브로커(`allowedCallers: []`)를 통해 수량 제한과 읽기 전용 좌표 정보만으로 연동됩니다.
+- **렌더러–Sidecar 경계**: 모든 Sidecar 네트워크 요청은 Extenra의 `ctx.net.fetch` 브로커만 사용하며 미제공 시 안전하게 차단(`ERR_NET_UNAVAILABLE`)됩니다. Sidecar는 `127.0.0.1` 전용으로 바인딩되며 정확한 바인딩 포트 `Host`·`Origin` 검증, `/api/*` `POST` 전용, 상수 시간 256비트 토큰 검증 및 `16 KB` 본문 상한을 강제합니다.
+- **파일시스템 격리 경계**: 런타임 게시와 플러그인 설치는 쓰기 전에 심볼릭링크, 디렉터리 정션, 경로 이탈, 예약된 호스트 파일명 및 널 바이트를 차단합니다.
+
+## 설계 트레이드오프
+
+- **동적 스크립트 재작성 대신 불변 정적 번들 + `settingsBridge` 채택**: 불변 코드와 실행별 자격증명을 분리해 재시작 전반의 SHA-256 신뢰 핀 무결성을 보장하는 대신, 업그레이드 시 1회 신뢰 승인이 필요합니다. 자세한 내용은 [ADR-0001](decisions/0001-immutable-static-renderer-and-settings-bridge.md)을 참고하세요.
+- **사용자 지정 요약 문구 대신 순수 무응답 `/compact` 강제**: 추가 미캐시 응답 턴과 토큰 소모를 원천 제거하는 대신 `/compact` 뒤 사용자 지정 텍스트 첨부를 지원하지 않습니다. 자세한 내용은 [ADR-0002](decisions/0002-pure-silent-compact-without-trailing-prompt.md)를 참고하세요.
+- **공유 전역 객체 대신 호스트 내부 `host.statusbar` 브로커 채택**: 피어 플러그인이 Extenra `ctx.ui.registerStatusItem`을 사용하도록 강제해 공유 렌더러 영역의 권한 격리를 유지하는 대신 레거시 비인증 전역을 제거했습니다. 자세한 내용은 [ADR-0003](decisions/0003-host-brokered-status-items-without-world-globals.md)을 참고하세요.

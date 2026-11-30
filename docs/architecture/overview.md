@@ -1,0 +1,66 @@
+# Architecture and Trust Boundaries
+
+[한국어](overview.ko.md) · [Documentation Index](../guide.md)
+
+## Context
+
+`antigravity-statusbar` delivers real-time session telemetry, soft context limits, and one-click compaction inside Antigravity Desktop and Remote Web without patching host binaries or mutating global host engine flags. It follows a Ports and Adapters (Hexagonal) architecture paired with Extenra's `AddonManifest.v3` API-First runtime.
+
+## Component Overview
+
+```mermaid
+flowchart TB
+  subgraph Renderer["Extenra Isolated Renderer (Shadow DOM)"]
+    Bar["Tier-3 Inline Statusbar Canvas"]
+    Overlays["Tier-1/2 Declarative Settings, Popup & Modal"]
+    Broker["host.statusbar Private Broker"]
+  end
+
+  subgraph Host["Extenra Host (Desktop / Remote Web Bridge)"]
+    Net["ctx.net.fetch (localLoopback)"]
+    SB["ctx.settingsBridge"]
+    SIR["Internal Status Item Registry"]
+  end
+
+  subgraph Sidecar["Headless Local Sidecar (127.0.0.1)"]
+    HTTP["Authenticated POST /api/* Server"]
+    Core["Vendor-Neutral Core Service & Policy"]
+    LS["Language Server Connect RPC Adapter"]
+    Store["Atomic Lock-Guarded Settings Store"]
+  end
+
+  Bar --> Net
+  Overlays --> Net
+  Bar --> SB
+  SIR --> Broker
+  Net --> HTTP
+  HTTP --> Core
+  Core --> LS
+  Core --> Store
+  HTTP --> SB
+```
+
+### Layer separation
+
+- **Vendor-neutral core (`src/core/`)**: Pure JavaScript domain models, 4-tier context policy, auto-compaction state machine, domain error codes, and port contracts. It performs no filesystem I/O, reads no environment variables, and holds no vendor-specific identifiers.
+- **Storage adapter (`src/adapters/storage/`)**: Persists `settings.json` with cross-process file locking (`proper-lockfile`), atomic writes (`write-file-atomic`, `0o600`, `fsync: true`), file-stat read caching with clone isolation, and automatic recovery from malformed files.
+- **Antigravity and Extenra adapters (`src/adapters/antigravity/`)**: Implements Language Server Connect RPC transport (HTTP Keep-Alive pooling and linear-time stream framing), telemetry mapping (linear-time subagent parent indexing and short-TTL idle caching), compaction dispatch, the headless local HTTP Sidecar, and the modular `AddonManifest.v3` renderer.
+
+### 3-Tier API-First UI
+
+- **Tier 1 (Host-managed pages & actions)**: Registers a unified Settings page (delegating language switching to Extenra's header `[ 한국어 | EN ]` toggle), global commands (`open-settings`, `open-global-limits`, `refresh-quota`, `compact-now`), and host toast notifications.
+- **Tier 2 (Declarative overlays)**: Renders the Context Details popup and Global Context Limits modal from declarative schemas with ID-based in-place updates so focused inputs never reset during live telemetry polls.
+- **Tier 3 (Inline canvas)**: Mounts an exclusive Shadow DOM statusbar beneath the chat input box styled strictly through Extenra's `--ag-*` semantic theme tokens.
+
+## Trust Boundaries
+
+- **Host-to-renderer boundary**: `runtime/statusbar-renderer.js` is built deterministically without embedded credentials and verified via SHA-256 trust pinning before loading. Runtime loopback credentials live exclusively in `ctx.settingsBridge` (atomic `0o600` file on Desktop; Host Bridge on Remote Web) and revert to `standby` on Sidecar shutdown.
+- **Renderer-to-peer boundary**: The statusbar runs inside an exclusive Shadow DOM slot, exposes no shared `window` API globals, requires genuine user interaction on all interactive controls, and accepts peer status items exclusively through Extenra's host-internal `host.statusbar` broker (`allowedCallers: []`) with bounded capacities and read-only click geometry.
+- **Renderer-to-Sidecar boundary**: All Sidecar network requests route strictly through Extenra's `ctx.net.fetch` broker and fail closed (`ERR_NET_UNAVAILABLE`) when unavailable. The Sidecar binds exclusively to `127.0.0.1`, enforces exact bound-port `Host` and `Origin` checks, rejects non-`POST` `/api/*` requests, verifies a 256-bit token in constant time, and caps JSON payloads at `16 KB`.
+- **Filesystem confinement boundary**: Runtime publication and plugin installation reject symbolic links, junctions, path traversal, reserved host filenames, and null bytes before writing.
+
+## Design Trade-offs
+
+- **Deterministic static bundle + `settingsBridge` over dynamic script rewriting**: Separating immutable code from per-launch credentials enables strict SHA-256 trust pinning across restarts at the cost of a one-time human trust approval after upgrades. See [ADR-0001](decisions/0001-immutable-static-renderer-and-settings-bridge.md).
+- **Pure silent `/compact` over customizable summary prompts**: Enforcing pure `/compact` eliminates extra uncached assistant reply turns at the cost of retiring custom trailing compaction text. See [ADR-0002](decisions/0002-pure-silent-compact-without-trailing-prompt.md).
+- **Host-internal `host.statusbar` broker over shared window globals**: Requiring peer plugins to use Extenra's `ctx.ui.registerStatusItem` enforces capability-gated isolation across shared renderer worlds while dropping support for legacy unauthenticated globals. See [ADR-0003](decisions/0003-host-brokered-status-items-without-world-globals.md).

@@ -1,0 +1,93 @@
+# CLI Reference
+
+[한국어](cli.ko.md) · [Documentation Index](../guide.md)
+
+This reference documents the exact commands, flags, defaults, and exit codes for all CLI scripts shipped in `antigravity-statusbar`.
+
+## `scripts/install-plugin.mjs`
+
+Installs `antigravity-statusbar` into the Antigravity plugins directory while preserving `data/` and generating the deterministic `runtime/statusbar-renderer.js` bundle.
+
+```bash
+node scripts/install-plugin.mjs [--target <dir>] [--dry-run]
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--target <dir>` | path | `$ANTIGRAVITY_PLUGINS_DIR/antigravity-statusbar` or `~/.gemini/config/plugins/antigravity-statusbar` | Destination directory; rejects values starting with `-` or containing null bytes. |
+| `--dry-run` | boolean | `false` | Prints the planned destination and entry list without modifying disk files. |
+
+### Exit codes
+
+| Code | Meaning |
+| :---: | --- |
+| `0` | Installation or dry-run completed; JSON summary written to `stdout`. |
+| `1` | Missing `node_modules` dependency, symlink target detected, invalid `--target`, or filesystem failure; error written to `stderr`. |
+
+## `scripts/build-renderer.mjs`
+
+Generates or verifies the deterministic, credential-free `AddonManifest.v3` static renderer bundle.
+
+```bash
+node scripts/build-renderer.mjs [--out <path>] [--check]
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--out <path>` | path | `runtime/statusbar-renderer.js` | Output file path; rejects values starting with `-` or containing null bytes. |
+| `--check` | boolean | `false` | Verifies deterministic output and prints byte length and SHA-256 digest without writing to disk. |
+
+### Exit codes
+
+| Code | Meaning |
+| :---: | --- |
+| `0` | Bundle built or verified; JSON metadata (`ok`, `check`, `outPath`, `bytes`, `sha256`) written to `stdout`. |
+| `1` | Invalid flag, non-deterministic output (`ERR_NON_DETERMINISTIC_RENDERER_BUNDLE`), or write failure. |
+
+## `scripts/statusbar-addon.mjs`
+
+Manages persisted custom buttons and runtime button disabled state in `data/settings.json` through the lock-protected settings store.
+
+```bash
+node scripts/statusbar-addon.mjs <action> [flags]
+```
+
+### Actions
+
+| Action | Aliases | Required Flags | Optional Flags | Behavior |
+| --- | --- | --- | --- | --- |
+| `list` | *(default if omitted)* | — | `--data-dir` | Lists persisted custom buttons (`addons`) and `disabledRuntimeAddonIds`. |
+| `add` | `upsert` | `--id`, `--label`, `--command` | `--description`, `--slot`, `--order`, `--enabled`, `--source`, `--data-dir` | Creates or updates a persisted custom command button. |
+| `toggle` | — | `--id`, `--enabled` | `--runtime`, `--data-dir` | Enables or disables a persisted button (or a runtime button when `--runtime` is set). |
+| `remove` | `delete` | `--id` | `--data-dir` | Removes a persisted custom button by ID. |
+
+### Flags
+
+| Flag | Type | Default | Constraints |
+| --- | --- | --- | --- |
+| `--data-dir <dir>` | path | `$ANTIGRAVITY_PLUGIN_DATA_DIR` or `~/.gemini/config/plugins/antigravity-statusbar/data` | Non-empty path without null bytes. |
+| `--id <id>` | string | — | Matches `/^[A-Za-z0-9_-]{1,48}$/`; prototype keys rejected. |
+| `--label <text>` | string | — | 1–24 characters displayed on the button. |
+| `--command <cmd>` | string | — | 1–500 characters sent when the button is clicked. |
+| `--description <text>` | string | `""` | Up to 120 characters for tooltip and Settings detail. |
+| `--slot <side>` | enum | `right` | `left` or `right`. |
+| `--order <num>` | number | `100` | Finite number in `-999..999` (ascending display order). |
+| `--enabled <bool>` | enum | `true` (`add`) / required (`toggle`) | `true`, `false`, `1`, or `0`. |
+| `--source <src>` | enum | `agent` | `agent`, `plugin`, or `user`. |
+| `--runtime` | boolean | `false` | Targets `disabledRuntimeAddonIds` in `toggle`. |
+
+### Exit codes
+
+| Code | Meaning |
+| :---: | --- |
+| `0` | Action succeeded; JSON payload with `"ok": true` written to `stdout`. |
+| `1` | Unknown action or flag, validation error, or storage lock failure; error written to `stderr`. |
+
+## npm scripts (`package.json`)
+
+| Script | Command | Purpose |
+| --- | --- | --- |
+| `npm start` | `node sidecars/statusbar/main.mjs` | Starts the headless local Sidecar directly. |
+| `npm run build:renderer` | `node scripts/build-renderer.mjs` | Rebuilds `runtime/statusbar-renderer.js`. |
+| `npm run install-plugin` | `node scripts/install-plugin.mjs` | Installs the plugin into the default plugins directory. |
+| `npm test` | `node --test ...` | Runs static, unit, integration, security, and browser E2E suites. |
