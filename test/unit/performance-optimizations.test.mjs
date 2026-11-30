@@ -266,7 +266,8 @@ test('TC-PERF-04 (v3.5.0): addon-bridge O(1) getVersion(), bar-view snapshot/quo
   assert.equal(addons.getVersion(), 0);
   assert.equal(addons.register({ id: 'bad id!', label: 'x', onClick() {} }), false);
   assert.equal(addons.getVersion(), 0, 'Invalid register must not bump version');
-  assert.equal(addons.register({ id: 'btn1', label: 'Btn1', onClick() {} }), true);
+  const btnHandle = addons.register({ id: 'btn1', label: 'Btn1', onClick() {} });
+  assert.ok(btnHandle && typeof btnHandle.ownerToken === 'symbol');
   assert.equal(addons.getVersion(), 1);
   const handle = addons.statusbarService.registerItem({ pluginId: 'p1', id: 'i1', label: 'L1' });
   assert.equal(addons.getVersion(), 2);

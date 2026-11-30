@@ -150,11 +150,12 @@ export function startAddonStatusbar({
     } catch {}
   }
 
-  // Provide well-known service `host.statusbar` so other plugins' `ctx.ui.registerStatusItem()` render here
+  // Provide well-known service `host.statusbar` for Extenra Host's internal status-item-registry only.
+  // SEC-02: Default-deny allowedCallers ([]) prevents direct peer calls via ctx.services.call('host.statusbar', ...).
   if (hostPort.services && typeof hostPort.services.provide === 'function' && addons.statusbarService) {
     try {
       statusbarServiceHandle = hostPort.services.provide('host.statusbar', addons.statusbarService, {
-        allowedCallers: ['*'],
+        allowedCallers: [],
       });
     } catch {}
   }
@@ -701,7 +702,8 @@ export function startAddonStatusbar({
     if (now - lastQuotaRefreshAt < QUOTA_FOCUS_THROTTLE_MS) return;
     void refreshQuotaNow({ forceRefresh: true });
   };
-  const onQuotaClick = () => {
+  const onQuotaClick = (ev) => {
+    if (ev && ev.isTrusted === false) return;
     if (disposed || !canPollSidecar()) return;
     void refreshQuotaNow({ forceRefresh: true });
   };
@@ -1061,7 +1063,8 @@ export function startStandbyStatusbar({
   reloadBtn.type = 'button';
   reloadBtn.className = 'agy-inline-btn';
   reloadBtn.textContent = i18n.t().reloadNow;
-  reloadBtn.addEventListener('click', () => {
+  reloadBtn.addEventListener('click', (ev) => {
+    if (ev && ev.isTrusted === false) return;
     try {
       if (win && win.location && typeof win.location.reload === 'function') {
         win.location.reload();

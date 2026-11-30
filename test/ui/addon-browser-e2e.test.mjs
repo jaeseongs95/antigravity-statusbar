@@ -729,6 +729,39 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
       throw new Error(`Timed out waiting for browser condition: ${expression}`);
     };
 
+    // SEC-01: Dispatch real browser-trusted mouse clicks via CDP Input.dispatchMouseEvent (ev.isTrusted === true)
+    const trustedClick = async (elementExpr) => {
+      const rect = await evalExpr(`(() => {
+        const el = (${elementExpr});
+        if (!el) return null;
+        el.scrollIntoView({ block: 'center', inline: 'center' });
+        const r = el.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
+      })()`);
+      assert.ok(rect && rect.w > 0 && rect.h > 0, `Expected visible clickable rect for: ${elementExpr}`);
+      await cdp.call('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        x: rect.x,
+        y: rect.y,
+        button: 'left',
+        clickCount: 1,
+      });
+      await cdp.call('Input.dispatchMouseEvent', {
+        type: 'mousePressed',
+        x: rect.x,
+        y: rect.y,
+        button: 'left',
+        clickCount: 1,
+      });
+      await cdp.call('Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        x: rect.x,
+        y: rect.y,
+        button: 'left',
+        clickCount: 1,
+      });
+    };
+
     await cdp.call('Page.navigate', { url: `http://127.0.0.1:${harnessPort}/` });
 
     // 1. Live metrics & 99.7% -> 99% non-exceeded rounding
@@ -765,14 +798,23 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
       `Expected 5h quota tooltip to include localized dtWeekly (${expectedBrowserQuota.dtWeekly}), got: ${quotaTooltips.fiveHourTitle}`,
     );
     assert.equal(quotaTooltips.weeklyTitle, quotaTooltips.fiveHourTitle);
+    // SEC-01: Untrusted programmatic .click() on quota refresh MUST be ignored
+    const quotaReqsBeforeUntrusted = quotaRequests.filter((req) => req && req.forceRefresh === true).length;
     await evalExpr(`(() => {
       const metrics = Array.from(window.__e2eShadows.root.querySelectorAll('.agy-inline-metric'));
       metrics[metrics.length - 2].click();
     })()`);
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(
+      quotaRequests.filter((req) => req && req.forceRefresh === true).length,
+      quotaReqsBeforeUntrusted,
+      'SEC-01: untrusted .click() on quota metric must NOT trigger Sidecar forceRefresh',
+    );
+    await trustedClick("Array.from(window.__e2eShadows.root.querySelectorAll('.agy-inline-metric')).slice(-2)[0]");
     await new Promise((r) => setTimeout(r, 250));
     assert.ok(quotaRequests.some((req) => req && req.forceRefresh === true));
 
-    // 2b. window.statusbarAddons is defined non-writable (cannot be clobbered by page scripts)
+    // 2b. window.statusbarAddons is defined non-writable & omits setEnabled (SEC-02)
     const addonsGlobalCheck = await evalExpr(`(() => {
       const desc = Object.getOwnPropertyDescriptor(window, 'statusbarAddons');
       const before = window.statusbarAddons;
@@ -787,6 +829,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
       }
       return {
         exists: Boolean(before && typeof before.register === 'function'),
+        hasSetEnabled: Boolean(before && 'setEnabled' in before),
         writable: desc ? desc.writable : null,
         enumerable: desc ? desc.enumerable : null,
         strictThrow,
@@ -795,6 +838,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
     })()`);
     assert.deepEqual(addonsGlobalCheck, {
       exists: true,
+      hasSetEnabled: false,
       writable: false,
       enumerable: true,
       strictThrow: true,
@@ -811,8 +855,15 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
     })()`);
     assert.equal(peerDelegatedOk, true);
 
-    // 4. Tier-2 Context Popup: invalid 'abc' rejected, '32,000' saves cleanly
+    // 4. Tier-2 Context Popup: untrusted .click() blocked (SEC-01), trusted click opens popup, invalid 'abc' rejected, '32,000' saves cleanly
     await evalExpr("window.__e2eShadows.root.querySelector('.agy-inline-metric-btn').click()");
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(
+      await evalExpr("window.__e2eShadows.popover === null"),
+      true,
+      'SEC-01: untrusted .click() on ctxBtn must NOT open context popup',
+    );
+    await trustedClick("window.__e2eShadows.root.querySelector('.agy-inline-metric-btn')");
     await waitFor("Boolean(window.__e2eShadows.popover?.querySelector('[data-ag-node-id=\"ctx-custom-input\"] input'))");
     const inputType = await evalExpr("window.__e2eShadows.popover.querySelector('[data-ag-node-id=\"ctx-custom-input\"] input').type");
     assert.equal(inputType, 'text');

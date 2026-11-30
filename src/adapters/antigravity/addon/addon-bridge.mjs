@@ -3,13 +3,22 @@
  *
  * - Provides the `host.statusbar` well-known service (`registerItem`, `updateItem`, `removeItem`)
  *   so other v3 plugins calling `ctx.ui.registerStatusItem(...)` render natively on this statusbar.
- * - Retains frozen, capability-free `publicApi` (`window.statusbarAddons`) and persisted Sidecar
- *   command buttons without exposing host handles or Sidecar credentials.
+ * - Enforces strict identifier validation (forbidding `:` and prototype keys), bounded item caps,
+ *   and per-registration unforgeable Symbol ownership handles/tokens (SEC-02).
+ * - Exposes a frozen, capability-free `publicApi` (`window.statusbarAddons`) without `setEnabled`
+ *   so World 998 scripts cannot mutate persisted `settings.json` via Sidecar `POST /api/addons/toggle`.
  */
 
 export function createAddonRegistry({ api, onChange }) {
-  const runtimeButtons = new Map();
-  const delegatedItems = new Map(); // `${pluginId}:${id}` -> item
+  const MAX_RUNTIME_BUTTONS = 24;
+  const MAX_DELEGATED_ITEMS_PER_PLUGIN = 8;
+  const MAX_DELEGATED_ITEMS_TOTAL = 32;
+  const RUNTIME_ID_RE = /^[A-Za-z0-9_-]{1,48}$/;
+  const DELEGATED_SEGMENT_RE = /^[A-Za-z0-9._-]{1,64}$/;
+  const FORBIDDEN_IDS = new Set(['__proto__', 'constructor', 'prototype']);
+
+  const runtimeButtons = new Map(); // id -> { ..., ownerToken }
+  const delegatedItems = new Map(); // `${pluginId}:${id}` -> { ..., ownerToken }
   let customButtons = [];
   let disabledRuntimeAddonIds = new Set();
   let version = 0;
@@ -25,13 +34,42 @@ export function createAddonRegistry({ api, onChange }) {
     }
   }
 
+  function isValidDelegatedSegment(raw) {
+    if (typeof raw !== 'string') return false;
+    const trimmed = raw.trim();
+    return Boolean(trimmed && !FORBIDDEN_IDS.has(trimmed) && DELEGATED_SEGMENT_RE.test(trimmed));
+  }
+
+  function countDelegatedByPlugin(pluginId) {
+    let count = 0;
+    for (const item of delegatedItems.values()) {
+      if (item.pluginId === pluginId) count += 1;
+    }
+    return count;
+  }
+
   function register(def) {
     if (!def || typeof def !== 'object') return false;
     const id = typeof def.id === 'string' ? def.id.trim() : '';
     const label = typeof def.label === 'string' ? def.label.trim() : '';
-    if (!id || !/^[A-Za-z0-9_-]{1,48}$/.test(id) || !label || typeof def.onClick !== 'function') {
+    if (
+      !id ||
+      FORBIDDEN_IDS.has(id) ||
+      !RUNTIME_ID_RE.test(id) ||
+      !label ||
+      typeof def.onClick !== 'function'
+    ) {
       return false;
     }
+    const existing = runtimeButtons.get(id);
+    if (existing) {
+      if (!def.ownerToken || def.ownerToken !== existing.ownerToken) {
+        return false;
+      }
+    } else if (runtimeButtons.size >= MAX_RUNTIME_BUTTONS) {
+      return false;
+    }
+    const ownerToken = existing ? existing.ownerToken : Symbol(`statusbar-runtime:${id}`);
     runtimeButtons.set(id, {
       id,
       label: label.slice(0, 24),
@@ -40,19 +78,36 @@ export function createAddonRegistry({ api, onChange }) {
       order: typeof def.order === 'number' && Number.isFinite(def.order) ? def.order : 100,
       source: typeof def.source === 'string' && def.source.trim() ? def.source.trim() : 'plugin',
       onClick: def.onClick,
+      ownerToken,
     });
     notify();
-    return true;
+    return Object.freeze({
+      id,
+      ownerToken,
+      unregister() {
+        return unregister(id, ownerToken);
+      },
+      dispose() {
+        return unregister(id, ownerToken);
+      },
+    });
   }
 
-  function unregister(id) {
-    if (!runtimeButtons.delete(String(id || ''))) return false;
+  function unregister(id, ownerToken) {
+    const key = String(id || '').trim();
+    const existing = runtimeButtons.get(key);
+    if (!existing) return false;
+    if (!ownerToken || existing.ownerToken !== ownerToken) return false;
+    runtimeButtons.delete(key);
     notify();
     return true;
   }
 
   function removeRuntime(id) {
-    return unregister(id);
+    const key = String(id || '').trim();
+    if (!runtimeButtons.delete(key)) return false;
+    notify();
+    return true;
   }
 
   function registerDelegatedItem(spec) {
@@ -61,10 +116,22 @@ export function createAddonRegistry({ api, onChange }) {
     }
     const pluginId = typeof spec.pluginId === 'string' ? spec.pluginId.trim() : '';
     const id = typeof spec.id === 'string' ? spec.id.trim() : '';
-    if (!pluginId || !id) {
+    if (!isValidDelegatedSegment(pluginId) || !isValidDelegatedSegment(id)) {
       throw new Error('ERR_INVALID_STATUS_ITEM_ID');
     }
     const key = `${pluginId}:${id}`;
+    const existing = delegatedItems.get(key);
+    if (existing) {
+      if (!spec.ownerToken || spec.ownerToken !== existing.ownerToken) {
+        throw new Error('ERR_STATUS_ITEM_OWNERSHIP_DENIED');
+      }
+    } else if (
+      delegatedItems.size >= MAX_DELEGATED_ITEMS_TOTAL ||
+      countDelegatedByPlugin(pluginId) >= MAX_DELEGATED_ITEMS_PER_PLUGIN
+    ) {
+      throw new Error('ERR_STATUS_ITEM_LIMIT_EXCEEDED');
+    }
+    const ownerToken = existing ? existing.ownerToken : Symbol(`statusbar-item:${key}`);
     const priorityNum = Number(spec.priority);
     delegatedItems.set(key, {
       key,
@@ -77,19 +144,30 @@ export function createAddonRegistry({ api, onChange }) {
       align: spec.align === 'left' ? 'left' : 'right',
       priority: Number.isFinite(priorityNum) ? priorityNum : 100,
       onClick: typeof spec.onClick === 'function' ? spec.onClick : null,
+      ownerToken,
     });
     notify();
     return Object.freeze({
+      ownerToken,
+      update(patch) {
+        return updateDelegatedItem(pluginId, id, patch, ownerToken);
+      },
       dispose() {
-        removeDelegatedItem(pluginId, id);
+        return removeDelegatedItem(pluginId, id, ownerToken);
       },
     });
   }
 
-  function updateDelegatedItem(pluginId, id, patch) {
-    const key = `${String(pluginId || '').trim()}:${String(id || '').trim()}`;
+  function updateDelegatedItem(pluginId, id, patch, ownerToken) {
+    const cleanPluginId = typeof pluginId === 'string' ? pluginId.trim() : '';
+    const cleanId = typeof id === 'string' ? id.trim() : '';
+    if (!isValidDelegatedSegment(cleanPluginId) || !isValidDelegatedSegment(cleanId)) {
+      return false;
+    }
+    const key = `${cleanPluginId}:${cleanId}`;
     const existing = delegatedItems.get(key);
     if (!existing || !patch || typeof patch !== 'object') return false;
+    if (ownerToken !== undefined && existing.ownerToken !== ownerToken) return false;
     if (patch.label !== undefined) existing.label = String(patch.label || existing.id).slice(0, 48);
     if (patch.icon !== undefined) existing.icon = typeof patch.icon === 'string' ? patch.icon.slice(0, 8) : '';
     if (patch.tooltip !== undefined) existing.tooltip = typeof patch.tooltip === 'string' ? patch.tooltip.slice(0, 200) : '';
@@ -104,9 +182,17 @@ export function createAddonRegistry({ api, onChange }) {
     return true;
   }
 
-  function removeDelegatedItem(pluginId, id) {
-    const key = `${String(pluginId || '').trim()}:${String(id || '').trim()}`;
-    if (!delegatedItems.delete(key)) return false;
+  function removeDelegatedItem(pluginId, id, ownerToken) {
+    const cleanPluginId = typeof pluginId === 'string' ? pluginId.trim() : '';
+    const cleanId = typeof id === 'string' ? id.trim() : '';
+    if (!isValidDelegatedSegment(cleanPluginId) || !isValidDelegatedSegment(cleanId)) {
+      return false;
+    }
+    const key = `${cleanPluginId}:${cleanId}`;
+    const existing = delegatedItems.get(key);
+    if (!existing) return false;
+    if (!ownerToken || existing.ownerToken !== ownerToken) return false;
+    delegatedItems.delete(key);
     notify();
     return true;
   }
@@ -225,7 +311,6 @@ export function createAddonRegistry({ api, onChange }) {
     register,
     unregister,
     list,
-    setEnabled,
   });
 
   return Object.freeze({

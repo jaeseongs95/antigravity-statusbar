@@ -1,3 +1,57 @@
+# Release Notes — `v3.5.1` (2026-11-30)
+
+> **Document Policy / 문서 작성 기준**
+> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
+> - Maintain a formal, objective technical tone throughout both editions.
+
+---
+
+## [English] `v3.5.1` Release Notes
+
+### 1. Summary
+`antigravity-statusbar` `v3.5.1` resolves all 6 findings from the independent security audit (`ANTIGRAVITY_STATUSBAR-I-0045`: HIGH 1 / MEDIUM 2 / LOW 3), hardening Shadow DOM isolation & trusted-click enforcement, `window.statusbarAddons` / `host.statusbar` least-privilege ownership, `agentapi` CLI option-injection defense (CWE-88), prototype-safe summary lookups, broken-symlink confinement, and GitHub Actions supply-chain pinning.
+
+### 2. Security Fixes (`ANTIGRAVITY_STATUSBAR-I-0045`)
+- **[HIGH / SEC-01] Shadow DOM Escape & Untrusted Click Prevention** (`bar-view.mjs`, `bar-controller.mjs`, `bootstrap.mjs`):
+  - Removed raw Shadow DOM node (`anchorEl`) from delegated `host.statusbar` `onClick` payloads; peer plugins now receive a frozen plain-data `anchorRect` snapshot only.
+  - Enforced `if (ev && ev.isTrusted === false) return;` on all Sidecar/UI click handlers (`compactBtn`, `ctxBtn`, `settingsBtn`, persisted custom command buttons, runtime buttons, delegated buttons, quota refresh triggers, and standby reload button).
+- **[MEDIUM / SEC-02] `window.statusbarAddons` & `host.statusbar` Least-Privilege Hardening** (`addon-bridge.mjs`, `bootstrap.mjs`, `addon-manifest.v3.json`):
+  - Removed `setEnabled` from `window.statusbarAddons` (`publicApi`), keeping Sidecar `/api/addons/toggle` strictly inside the sealed internal controller.
+  - Narrowed `host.statusbar` `allowedCallers` from `["*"]` to `[]` (host-internal Extenra registry only; direct peer `ctx.services.call('host.statusbar', ...)` denied with `ERR_SERVICE_CALLER_FORBIDDEN`).
+  - Added strict identifier validation (forbidding `:` and prototype keys), bounded item caps (`24` runtime, `8/plugin` & `32` total delegated), and unforgeable Symbol `ownerToken` handles for overwrite/update/delete authorization.
+- **[MEDIUM / SEC-03] `agentapi send-message` CLI Option-Injection Defense (CWE-88)** (`context-policy.mjs`, `compaction-adapter.mjs`):
+  - Tightened `SESSION_ID_PATTERN` to `/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/` (blocking leading `-`).
+  - Forced leading-`-` `commandText` strictly through structured `SendUserCascadeMessage` RPC and rejected leading-`-` arguments fail-closed inside `runFallbackSpawn()`.
+- **[LOW / SEC-04] Own-Property Trajectory Lookup** (`telemetry-mapper.mjs`): Added `Object.hasOwn(summaries, sessionId)` and object type validation before reading `trajectorySummaries[sessionId]`.
+- **[LOW / SEC-05] Broken Symlink Confinement** (`runtime-publisher.mjs`): Replaced `fs.existsSync()` pre-checks with direct `fs.lstatSync()` (`ENOENT`-aware) so dangling symlinks are rejected with `ERR_SYMLINK_FORBIDDEN`.
+- **[LOW / SEC-06] CI Workflow Supply-Chain Hardening** (`.github/workflows/ci.yml`): Added top-level `permissions: contents: read` and pinned `actions/checkout`, `actions/setup-node`, and `jaeseongs95/extenra` to exact 40-char commit SHAs.
+- **Security Regression Tests**: Added `test/security/audit-hardening.test.mjs` (`TC-SEC-01`–`06`) and upgraded real Headless Chromium E2E (`test/ui/addon-browser-e2e.test.mjs`) to verify both untrusted `.click()` rejection and CDP `Input.dispatchMouseEvent` trusted clicks.
+
+---
+
+## [한국어] `v3.5.1` 릴리즈 노트
+
+### 1. 요약
+`antigravity-statusbar` `v3.5.1`은 독립 보안감사(`ANTIGRAVITY_STATUSBAR-I-0045`: HIGH 1 / MEDIUM 2 / LOW 3)에서 도출된 6개 항목 전건을 해결한 보안 하드닝 패치 릴리즈입니다.
+
+### 2. 주요 보안 수정 내역 (`ANTIGRAVITY_STATUSBAR-I-0045`)
+- **[HIGH / SEC-01] Shadow DOM 탈출 및 비신뢰 클릭 대리호출 차단** (`bar-view.mjs`, `bar-controller.mjs`, `bootstrap.mjs`):
+  - `host.statusbar` 위임 항목 `onClick`에서 배타적 Shadow DOM 생 노드(`anchorEl`) 노출을 제거하고 동결된 좌표 스냅샷(`anchorRect`)만 전달하도록 변경했습니다.
+  - `compactBtn`, `ctxBtn`, `settingsBtn`, 영속 커스텀 명령 버튼, 런타임 버튼, 할당량 갱신, 스탠바이 재로드 등 모든 Sidecar/UI 클릭 핸들러에 `if (ev && ev.isTrusted === false) return;`을 강제했습니다.
+- **[MEDIUM / SEC-02] `window.statusbarAddons` 및 `host.statusbar` 최소 권한·소유권 강제** (`addon-bridge.mjs`, `bootstrap.mjs`, `addon-manifest.v3.json`):
+  - `window.statusbarAddons`(`publicApi`)에서 `setEnabled`를 제거해 World 998 스크립트의 `POST /api/addons/toggle` 대리 호출을 차단했습니다.
+  - `host.statusbar`의 `allowedCallers`를 `["*"]`에서 `[]`로 축소해 Extenra 내부 레지스트리 전용으로 제한하고 피어 플러그인의 직접 서비스 호출을 차단했습니다.
+  - `pluginId`/`id` 엄격 정규식(`:` 및 프로토타입 키 금지), 항목 상한(런타임 `24`, 위임 플러그인당 `8`·전체 `32`), 위조 불가 Symbol `ownerToken` 기반 수정·삭제 소유권 검증을 적용했습니다.
+- **[MEDIUM / SEC-03] `agentapi send-message` CLI 옵션 인젝션 차단(CWE-88)** (`context-policy.mjs`, `compaction-adapter.mjs`):
+  - `SESSION_ID_PATTERN`을 `/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/`로 강화해 선행 `-`를 원천 차단했습니다.
+  - 선행 `-`로 시작하는 `commandText`는 `agentapi` CLI를 우회해 구조화 RPC(`SendUserCascadeMessage`)로만 전송하며, `runFallbackSpawn()` 내부에서도 선행 `-` 인자를 fail-closed 거부합니다.
+- **[LOW / SEC-04] 자체 속성 조회 검증** (`telemetry-mapper.mjs`): `trajectorySummaries[sessionId]` 조회 시 `Object.hasOwn` 및 객체 타입 검증을 추가했습니다.
+- **[LOW / SEC-05] 깨진 심볼릭링크 차단** (`runtime-publisher.mjs`): `fs.existsSync()` 대신 직접 `fs.lstatSync()`(`ENOENT` 처리)를 사용해 깨진 심볼릭링크도 `ERR_SYMLINK_FORBIDDEN`으로 거부합니다.
+- **[LOW / SEC-06] CI 공급망 하드닝** (`.github/workflows/ci.yml`): 최상위 `permissions: contents: read`를 선언하고 `actions/checkout`, `actions/setup-node`, `jaeseongs95/extenra`를 40자리 커밋 SHA로 고정했습니다.
+- **보안 회귀 테스트**: `test/security/audit-hardening.test.mjs`(`TC-SEC-01`~`06`)를 추가하고, 실브라우저 Chromium E2E(`test/ui/addon-browser-e2e.test.mjs`)에서 비신뢰 `.click()` 차단 및 CDP `Input.dispatchMouseEvent` 신뢰 클릭을 검증하도록 보강했습니다.
+
+---
+
 # Release Notes — `v3.5.0` (2026-11-30)
 
 > **Document Policy / 문서 작성 기준**

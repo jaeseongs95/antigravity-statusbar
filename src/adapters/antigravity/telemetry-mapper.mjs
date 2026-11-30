@@ -897,8 +897,17 @@ export function createAntigravityTelemetryAdapter(
     return reqPromise;
   }
 
+  function getOwnTrajectorySummary(trajectoriesResp, sessionId) {
+    const summaries = trajectoriesResp?.trajectorySummaries;
+    if (!summaries || typeof summaries !== 'object' || !Object.hasOwn(summaries, sessionId)) {
+      return null;
+    }
+    const summary = summaries[sessionId];
+    return summary && typeof summary === 'object' ? summary : null;
+  }
+
   function readCachedIdleTelemetry(sessionId, trajectoriesEntry, now) {
-    const summary = trajectoriesEntry?.resp?.trajectorySummaries?.[sessionId] ?? null;
+    const summary = getOwnTrajectorySummary(trajectoriesEntry?.resp, sessionId);
     const activeSubs = Boolean(trajectoriesEntry?.activeParents?.has(sessionId));
     const sig = buildIdleSignature(summary, activeSubs);
     const cached = sig ? idleTelemetryCache.get(sessionId) : null;
@@ -989,7 +998,7 @@ export function createAntigravityTelemetryAdapter(
       ]);
 
       const trajectoriesResp = fetchedTrajectories?.resp ?? null;
-      const trajectorySummary = trajectoriesResp?.trajectorySummaries?.[sessionId] ?? null;
+      const trajectorySummary = getOwnTrajectorySummary(trajectoriesResp, sessionId);
 
       let streamFrame;
       if (streamOutcome.ok) {
