@@ -13,10 +13,14 @@ import { createAntigravityCompactionAdapter, resolveSafeAgentApiExe } from '../.
 import { createLsTransport, encodeConnectFrame, parseLoopbackLsAddress } from '../../src/adapters/antigravity/ls-transport.mjs';
 import { createSidecarServer, resolvePreferredSidecarPort, startSidecar } from '../../src/adapters/antigravity/sidecar-entry.mjs';
 import {
+  createAntigravityTelemetryAdapter,
   extractLatestUsageMetadata,
+  extractParentSessionId,
   extractTailCheckpoint,
+  hasActiveSubagentsForSession,
   mapQuotaSummary,
   mapSessionTelemetry,
+  mapTrajectorySummaries,
   normalizeResetTime,
 } from '../../src/adapters/antigravity/telemetry-mapper.mjs';
 import { createStatusbarService } from '../../src/core/app/statusbar-service.mjs';
@@ -894,14 +898,14 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
     const preserved = await fs.readFile(path.join(dataDir, 'settings.json'), 'utf8');
     assert.equal(preserved, '{"locale":"ko"}');
     const manifest = JSON.parse(await fs.readFile(path.join(destDir, 'plugin.json'), 'utf8'));
-    assert.equal(manifest.version, '3.4.6');
+    assert.equal(manifest.version, '3.4.7');
     const addonManifest = JSON.parse(
       await fs.readFile(path.join(destDir, 'addon-manifest.v3.json'), 'utf8'),
     );
     assert.equal(addonManifest.schemaVersion, 3);
     assert.equal(addonManifest.apiVersion, 3);
     assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-    assert.equal(addonManifest.version, '3.4.6');
+    assert.equal(addonManifest.version, '3.4.7');
     assert.equal(addonManifest.trustLevel, 'trusted');
     assert.deepEqual(addonManifest.compatibility.surfaces, ['desktop', 'remote-web']);
     assert.deepEqual(addonManifest.compatibility.hostProfiles, [
@@ -1246,4 +1250,208 @@ test('TC-ADAPTER-QUOTA-REFRESH (v3.3.0): ls-transport bypasses 15s quotaCache on
     mockLs.closeAllConnections?.();
     await new Promise((resolve) => mockLs.close(resolve));
   }
+});
+
+test('TC-ADAPTER-SUBAGENT-NESTED-AND-ACTIVE (v3.4.7): detects nested trajectoryMetadata/metadata subagents and active descendant subagents without false positives', async () => {
+  // 1. Real Antigravity LS nested trajectoryMetadata.parentConversationId & rootConversationId
+  const summaries = {
+    'sess-main': {
+      summary: 'Main Lead',
+      status: 'CASCADE_RUN_STATUS_IDLE',
+      notFullyIdle: true,
+      stepCount: 500,
+      lastModifiedTime: '2026-11-30T11:00:00Z',
+      trajectoryType: 'CORTEX_TRAJECTORY_TYPE_CASCADE',
+      trajectoryMetadata: {
+        rootConversationId: 'sess-main',
+      },
+    },
+    'sess-sub-running': {
+      summary: '',
+      status: 'CASCADE_RUN_STATUS_RUNNING',
+      stepCount: 120,
+      lastModifiedTime: '2026-11-30T11:00:05Z',
+      trajectoryType: 'CORTEX_TRAJECTORY_TYPE_CASCADE',
+      trajectoryMetadata: {
+        parentConversationId: 'sess-main',
+        rootConversationId: 'sess-main',
+      },
+    },
+    'sess-sub-bg-wait': {
+      summary: '',
+      status: 'CASCADE_RUN_STATUS_IDLE',
+      notFullyIdle: true,
+      stepCount: 80,
+      lastModifiedTime: '2026-11-30T11:00:04Z',
+      trajectoryMetadata: {
+        parentConversationId: 'sess-main-bg',
+        rootConversationId: 'sess-main-bg',
+      },
+    },
+    'sess-main-bg': {
+      summary: 'Waiting on BG Subagent',
+      status: 'CASCADE_RUN_STATUS_IDLE',
+      stepCount: 200,
+      lastModifiedTime: '2026-11-30T11:00:03Z',
+      trajectoryMetadata: {
+        rootConversationId: 'sess-main-bg',
+      },
+    },
+    'sess-main-daemon-only': {
+      summary: 'Daemon Only Main',
+      status: 'CASCADE_RUN_STATUS_IDLE',
+      notFullyIdle: true,
+      stepCount: 150,
+      lastModifiedTime: '2026-11-30T11:00:02Z',
+      trajectoryMetadata: {
+        rootConversationId: 'sess-main-daemon-only',
+      },
+    },
+    'sess-sub-done': {
+      summary: '',
+      status: 'CASCADE_RUN_STATUS_IDLE',
+      notFullyIdle: false,
+      stepCount: 90,
+      lastModifiedTime: '2026-11-30T10:55:00Z',
+      trajectoryMetadata: {
+        parentConversationId: 'sess-main-daemon-only',
+        rootConversationId: 'sess-main-daemon-only',
+      },
+    },
+    'sess-grandchild-root-only': {
+      summary: '',
+      status: 'CASCADE_RUN_STATUS_RUNNING',
+      stepCount: 15,
+      lastModifiedTime: '2026-11-30T11:00:06Z',
+      trajectoryMetadata: {
+        rootConversationId: 'sess-main-grandparent',
+      },
+    },
+    'sess-main-grandparent': {
+      summary: 'Grandparent',
+      status: 'CASCADE_RUN_STATUS_IDLE',
+      stepCount: 300,
+      lastModifiedTime: '2026-11-30T11:00:01Z',
+      trajectoryMetadata: {
+        rootConversationId: 'sess-main-grandparent',
+      },
+    },
+    'sess-type-subagent': {
+      summary: '',
+      status: 'CASCADE_RUN_STATUS_IDLE',
+      stepCount: 10,
+      lastModifiedTime: '2026-11-30T10:50:00Z',
+      trajectoryType: 'CORTEX_TRAJECTORY_TYPE_SUBAGENT',
+    },
+  };
+
+  assert.equal(extractParentSessionId(summaries['sess-main'], 'sess-main'), null);
+  assert.equal(extractParentSessionId(summaries['sess-sub-running'], 'sess-sub-running'), 'sess-main');
+  assert.equal(
+    extractParentSessionId(summaries['sess-grandchild-root-only'], 'sess-grandchild-root-only'),
+    'sess-main-grandparent',
+  );
+  assert.equal(extractParentSessionId(null, 'sess-x'), null);
+
+  assert.equal(hasActiveSubagentsForSession(summaries, 'sess-main'), true);
+  assert.equal(hasActiveSubagentsForSession(summaries, 'sess-main-bg'), true);
+  assert.equal(hasActiveSubagentsForSession(summaries, 'sess-main-grandparent'), true);
+  assert.equal(
+    hasActiveSubagentsForSession(summaries, 'sess-main-daemon-only'),
+    false,
+    'Own notFullyIdle (e.g. daemon) with only idle child subagents must not set hasActiveSubagents',
+  );
+  assert.equal(hasActiveSubagentsForSession(null, 'sess-main'), false);
+  assert.equal(hasActiveSubagentsForSession(summaries, ''), false);
+
+  const list = mapTrajectorySummaries({ trajectorySummaries: summaries });
+  const byId = new Map(list.map((s) => [s.sessionId, s]));
+  assert.equal(byId.get('sess-main').isSubagent, false);
+  assert.equal(byId.get('sess-main').hasActiveSubagents, true);
+  assert.equal(byId.get('sess-sub-running').isSubagent, true);
+  assert.equal(byId.get('sess-sub-running').hasActiveSubagents, false);
+  assert.equal(byId.get('sess-sub-bg-wait').isSubagent, true);
+  assert.equal(byId.get('sess-main-bg').hasActiveSubagents, true);
+  assert.equal(byId.get('sess-main-daemon-only').isSubagent, false);
+  assert.equal(byId.get('sess-main-daemon-only').hasActiveSubagents, false);
+  assert.equal(byId.get('sess-grandchild-root-only').isSubagent, true);
+  assert.equal(byId.get('sess-main-grandparent').hasActiveSubagents, true);
+  assert.equal(byId.get('sess-type-subagent').isSubagent, true);
+
+  // 2. StreamAgentStateUpdates nested metadata.parentConversationId & trajectorySlice.metadata
+  const fromStreamMeta = mapSessionTelemetry({
+    requestedSessionId: 'sess-stream-sub',
+    streamFrame: {
+      update: {
+        conversationId: 'sess-stream-sub',
+        status: 'CASCADE_RUN_STATUS_RUNNING',
+        metadata: { parentConversationId: 'sess-main' },
+      },
+    },
+  });
+  assert.equal(fromStreamMeta.isSubagent, true);
+
+  const fromSliceMeta = mapSessionTelemetry({
+    requestedSessionId: 'sess-slice-sub',
+    streamFrame: {
+      update: {
+        conversationId: 'sess-slice-sub',
+        status: 'CASCADE_RUN_STATUS_RUNNING',
+        trajectorySlice: { metadata: { rootConversationId: 'sess-main' } },
+      },
+    },
+  });
+  assert.equal(fromSliceMeta.isSubagent, true);
+
+  // 3. createAntigravityTelemetryAdapter propagates hasActiveSubagents dynamically from GetAllCascadeTrajectories
+  let childActive = true;
+  const adapter = createAntigravityTelemetryAdapter({
+    callUnaryRpc: async (method) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            'sess-main': {
+              summary: 'Main',
+              status: 'CASCADE_RUN_STATUS_IDLE',
+              stepCount: 50,
+              trajectoryMetadata: { rootConversationId: 'sess-main' },
+            },
+            'sess-child': {
+              summary: '',
+              status: childActive ? 'CASCADE_RUN_STATUS_RUNNING' : 'CASCADE_RUN_STATUS_IDLE',
+              notFullyIdle: childActive,
+              stepCount: 20,
+              trajectoryMetadata: {
+                parentConversationId: 'sess-main',
+                rootConversationId: 'sess-main',
+              },
+            },
+          },
+        };
+      }
+      return {};
+    },
+    readFirstStreamFrame: async (_method, payload) => ({
+      update: {
+        conversationId: payload.conversationId,
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        contextWindowUsage: { estimatedTokensUsed: 250_000, maxContextTokens: 512_000 },
+      },
+    }),
+    getTailGeneratorMetadata: async () => [],
+    getQuotaSummaryRaw: async () => ({ data: {}, stale: false, fetchedAt: 0 }),
+  });
+
+  const tActive = await adapter.getSessionTelemetry('sess-main');
+  assert.equal(tActive.isSubagent, false);
+  assert.equal(tActive.hasActiveSubagents, true);
+
+  const tChild = await adapter.getSessionTelemetry('sess-child');
+  assert.equal(tChild.isSubagent, true);
+  assert.equal(tChild.hasActiveSubagents, false);
+
+  childActive = false;
+  const tDone = await adapter.getSessionTelemetry('sess-main');
+  assert.equal(tDone.isSubagent, false);
+  assert.equal(tDone.hasActiveSubagents, false);
 });

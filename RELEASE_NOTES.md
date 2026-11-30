@@ -1,3 +1,59 @@
+# Release Notes — `v3.4.7` (2026-11-30)
+
+> **Document Policy / 문서 작성 기준**
+> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
+> - Maintain a formal, objective technical tone throughout both editions.
+
+---
+
+## [English] `v3.4.7` Release Notes
+
+### 1. Summary
+`antigravity-statusbar` `v3.4.7` fixes a critical bug where auto-compaction stopped or permanently froze running subagents: detecting real Antigravity Language Server nested subagent metadata (`trajectoryMetadata.parentConversationId`, `metadata.parentConversationId`, `trajectorySlice.metadata`, `rootConversationId !== sessionId`, `trajectoryType`), excluding subagents from auto-compaction in both `sweepActiveSessions()` and direct `getSessionSnapshot()`, deferring parent session auto-compaction while child/descendant subagents are actively running (`hasActiveSubagents`), and synchronizing freshly probed tail checkpoint baselines into `pendingAutoResume` while skipping duplicate auto-compactions immediately after host native checkpoints.
+
+### 2. Key Changes
+- **Real Antigravity LS Subagent & Active Descendant Detection (`src/adapters/antigravity/telemetry-mapper.mjs`)**:
+  - Updated `isSubagentSummary()` and added `extractParentSessionId()` to inspect nested `trajectoryMetadata`, `metadata`, `trajectorySlice.metadata`, and `annotations` for `parentConversationId` / `parentCascadeId` / `parentTrajectoryId`, differing `rootConversationId`, `isSubagent`, and `SUBAGENT` `trajectoryType`.
+  - Added `hasActiveSubagentsForSession()` using the already-fetched `GetAllCascadeTrajectories` map (zero extra RPCs) to detect running or `notFullyIdle` child/descendant subagents without false positives from a parent session's own background daemons.
+- **Subagent Protection, Parent Deferral & Auto-Resume Baseline Sync (`src/core/app/statusbar-service.mjs`)**:
+  - Excluded `telemetry.isSubagent === true` from automatic compaction in both `getSessionSnapshot()` and `requestCompaction({ trigger: 'auto' })` (explicit manual `[ compact ]` clicks remain available).
+  - Deferred auto-compaction cleanly (`autoCompactDeferred: true`, queued in `deferredAutoCompactSessions`) whenever `telemetry.hasActiveSubagents === true` regardless of `autoCompactWhileRunning` mode, automatically compacting once child subagents complete.
+  - Added late-discovery skip guards inside `requestCompaction({ trigger: 'auto' })` (`isSubagent`, `hasActiveSubagents`, `compactionJustCompleted`) and synchronized freshly probed `baselineCompactedStep` / `baselineStepCount` / `baselineUsedTokens` into `pendingAutoResume` before calling `compactSession()`, preventing pre-existing native checkpoints from prematurely deleting `pendingAutoResume`.
+- **Regression Tests**:
+  - Added `TC-ADAPTER-SUBAGENT-NESTED-AND-ACTIVE` (`test/integration/antigravity-adapter.test.mjs`) and `TC-TDD-AC-08` (`test/unit/autocompact-tdd.test.mjs`).
+
+### 3. Verification
+- `REQUIRE_ADDONS_SDK=1 npm test`: **130 / 130 PASS** (`0` fail, `0` skip) across all 19 test files.
+- Local SonarQube scan (`https://sonar.jaeseong.dev/dashboard?id=antigravity-statusbar`): **QUALITY GATE PASSED** (`0` files ignored, `0.0%` duplication, `0` open issues, **A/A/A/A**).
+- `node scripts/build-renderer.mjs --check`: **PASS** (`149,841` bytes, SHA-256 `8175fe9a0af779b98f64aa67517f41682cf68e069feec2acc9a8571108c74ba1`).
+- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.7"`, `minHostVersion: "3.3.2"`).
+
+---
+
+## [한국어] `v3.4.7` 릴리즈 노트
+
+### 1. 요약
+`antigravity-statusbar` `v3.4.7`은 서브에이전트가 실행 중인 상태에서 상태바 자동 압축(`/compact`)이 개입해 서브에이전트가 중단·영구 정지하는 치명적 결함을 수정한 릴리즈입니다. 실제 Antigravity Language Server의 중첩 메타데이터(`trajectoryMetadata.parentConversationId`, `metadata.parentConversationId`, `trajectorySlice.metadata`, `rootConversationId !== sessionId`, `trajectoryType`)로 서브에이전트를 정확히 식별하고, `sweepActiveSessions()`뿐 아니라 직접 조회(`getSessionSnapshot()`)에서도 서브에이전트 자동 압축을 차단하며, 실행 중인 자식 서브에이전트가 있는 부모 세션의 자동 압축을 안전하게 지연하고, `pendingAutoResume` 기준 스텝 동기화 및 호스트 네이티브 컴팩션 직후 중복 자동 압축 방지를 적용했습니다.
+
+### 2. 주요 변경 사항
+- **실제 Antigravity LS 중첩 메타데이터 기반 서브에이전트·활성 자식 탐지 (`src/adapters/antigravity/telemetry-mapper.mjs`)**:
+  - `isSubagentSummary()` 및 `extractParentSessionId()`가 `trajectoryMetadata`·`metadata`·`trajectorySlice.metadata`·`annotations` 내부의 `parentConversationId`/`parentCascadeId`/`parentTrajectoryId`, 자기 ID와 다른 `rootConversationId`, `isSubagent`, `SUBAGENT` `trajectoryType`을 모두 식별하도록 수정했습니다.
+  - 이미 조회한 `GetAllCascadeTrajectories` 응답을 재활용하는 `hasActiveSubagentsForSession()`(추가 RPC 0건)을 도입해 실행 중(`RUNNING`)이거나 백그라운드 대기(`notFullyIdle`) 중인 자식·후손 서브에이전트를 탐지하되, 부모 자신의 백그라운드 데몬으로 인한 오탐은 배제했습니다.
+- **서브에이전트 자동 압축 차단, 부모 지연 및 자동 재개 기준선 동기화 (`src/core/app/statusbar-service.mjs`)**:
+  - `getSessionSnapshot()`과 `requestCompaction({ trigger: 'auto' })` 모두에서 `telemetry.isSubagent === true` 세션의 자동 압축을 차단했습니다(사용자의 명시적 수동 `[ compact ]` 클릭은 유지).
+  - `telemetry.hasActiveSubagents === true`인 부모 세션은 `autoCompactWhileRunning` 설정과 무관하게 자동 압축을 지연(`autoCompactDeferred: true`)한 뒤 서브에이전트 종료 직후 자동 압축되도록 보호했습니다.
+  - `requestCompaction({ trigger: 'auto' })`의 `includeTailSteps: true` 조회 결과로 `isSubagent`·`hasActiveSubagents`·`compactionJustCompleted` 감지 시 중복 `/compact`를 안전 스킵하고, 새로 확인된 `baselineCompactedStep`·`baselineStepCount`·`baselineUsedTokens`를 `pendingAutoResume`에 동기화해 기존 네이티브 체크포인트로 인한 조기 `pendingAutoResume` 삭제 레이스를 제거했습니다.
+- **회귀 테스트 추가**:
+  - `TC-ADAPTER-SUBAGENT-NESTED-AND-ACTIVE` (`test/integration/antigravity-adapter.test.mjs`) 및 `TC-TDD-AC-08` (`test/unit/autocompact-tdd.test.mjs`) 추가.
+
+### 3. 검증 결과
+- `REQUIRE_ADDONS_SDK=1 npm test`: **130 / 130 PASS** (`0` fail, `0` skip, 19개 전체 테스트 파일).
+- 로컬 SonarQube 스캔 (`https://sonar.jaeseong.dev/dashboard?id=antigravity-statusbar`): **QUALITY GATE PASSED** (제외 파일 **0건**, 중복 **0.0%**, 오픈 이슈 **0건**, **A/A/A/A**).
+- `node scripts/build-renderer.mjs --check`: **PASS** (`149,841` bytes, SHA-256 `8175fe9a0af779b98f64aa67517f41682cf68e069feec2acc9a8571108c74ba1`).
+- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.7"`, `minHostVersion: "3.3.2"`).
+
+---
+
 # Release Notes — `v3.4.6` (2026-11-30)
 
 > **Document Policy / 문서 작성 기준**

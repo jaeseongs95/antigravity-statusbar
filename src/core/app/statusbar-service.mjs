@@ -107,6 +107,59 @@ export function createStatusbarService({
     }
   }
 
+  function evaluateAutoCompactSkip(currentTelemetry) {
+    if (currentTelemetry.isSubagent === true) {
+      return { accepted: false, skipped: true, deferred: false, reason: 'SUBAGENT_AUTO_COMPACT_DISABLED' };
+    }
+    if (currentTelemetry.hasActiveSubagents === true) {
+      return { accepted: false, skipped: true, deferred: true, reason: 'ACTIVE_SUBAGENTS_DEFERRED' };
+    }
+    if (currentTelemetry.compactionJustCompleted === true) {
+      return { accepted: false, skipped: true, deferred: false, reason: 'COMPACTION_JUST_COMPLETED' };
+    }
+    return null;
+  }
+
+  function syncAutoResumeBaseline(sessionId, resumeAttemptToken, baseline) {
+    if (!resumeAttemptToken) return;
+    const resumeRec = pendingAutoResume.get(sessionId);
+    if (!resumeRec || resumeRec.attemptToken !== resumeAttemptToken) return;
+    if (
+      baseline.baselineCompactedStep !== null &&
+      (resumeRec.baselineCompactedStep === null ||
+        baseline.baselineCompactedStep > resumeRec.baselineCompactedStep)
+    ) {
+      resumeRec.baselineCompactedStep = baseline.baselineCompactedStep;
+    }
+    if (
+      baseline.baselineStepCount !== null &&
+      (resumeRec.baselineStepCount === null ||
+        baseline.baselineStepCount > resumeRec.baselineStepCount)
+    ) {
+      resumeRec.baselineStepCount = baseline.baselineStepCount;
+    }
+    if (baseline.baselineUsedTokens !== null) {
+      resumeRec.baselineUsedTokens = baseline.baselineUsedTokens;
+    }
+  }
+
+  function reconcileAutoCompactSkip(sessionId, resumeAttemptToken, triggerRecord, res) {
+    if (!res || res.skipped !== true) return;
+    if (resumeAttemptToken && pendingAutoResume.get(sessionId)?.attemptToken === resumeAttemptToken) {
+      pendingAutoResume.delete(sessionId);
+    }
+    const cur = autoCompactState.get(sessionId);
+    if (cur === triggerRecord) {
+      cur.waitingForDrop = false;
+      if (res.deferred === true) {
+        cur.cooldownUntil = 0;
+      }
+    }
+    if (res.deferred === true) {
+      deferredAutoCompactSessions.add(sessionId);
+    }
+  }
+
   function formatModelLimits(modelLimitsMap) {
     if (!(modelLimitsMap instanceof Map)) return [];
     return Array.from(modelLimitsMap.entries()).map(([model, entry]) => ({
@@ -556,7 +609,9 @@ export function createStatusbarService({
         const canTriggerAgain =
           !prevAuto.waitingForDrop || (stepAdvancedSinceLast && tokensGrewSinceLast);
 
-        if (
+        if (telemetry.isSubagent === true) {
+          deferredAutoCompactSessions.delete(sessionId);
+        } else if (
           autoCompactEnabled &&
           limitInfo.isCustomActive &&
           !compaction.inProgress &&
@@ -566,8 +621,12 @@ export function createStatusbarService({
           cooldownExpired &&
           canTriggerAgain
         ) {
-          if (isRunning && autoCompactWhileRunning === 'defer') {
-            // ISS-00 Option B/C: Defer compaction cleanly until RUNNING turn completes into IDLE
+          if (
+            telemetry.hasActiveSubagents === true ||
+            (isRunning && autoCompactWhileRunning === 'defer')
+          ) {
+            // Defer auto-compaction cleanly while child subagents are actively running
+            // or when autoCompactWhileRunning='defer' is enabled for a RUNNING turn.
             deferredAutoCompactSessions.add(sessionId);
             autoCompactDeferred = true;
           } else {
@@ -616,7 +675,11 @@ export function createStatusbarService({
             compaction.lastError = null;
             autoCompactTriggered = true;
             // Fire-and-forget guarded auto-compaction for this session
-            this.requestCompaction(sessionId, { trigger: 'auto' }).catch((err) => {
+            this.requestCompaction(sessionId, { trigger: 'auto', resumeAttemptToken })
+              .then((res) => {
+                reconcileAutoCompactSkip(sessionId, resumeAttemptToken, triggerRecord, res);
+              })
+              .catch((err) => {
               const isAmbiguous =
                 err?.httpStatus === 504 ||
                 err?.details?.ambiguous === true ||
@@ -654,6 +717,7 @@ export function createStatusbarService({
         title: telemetry.title ?? '',
         status: telemetry.status ?? 'unknown',
         isSubagent: Boolean(telemetry.isSubagent),
+        hasActiveSubagents: Boolean(telemetry.hasActiveSubagents),
         modelName: telemetry.modelName ?? null,
         stepCount: telemetry.stepCount ?? null,
         usedTokens: telemetry.usedTokens ?? null,
@@ -1030,6 +1094,13 @@ export function createStatusbarService({
               { sessionId, status: 'running' },
             );
           }
+          if (trigger === 'auto') {
+            const skipResult = evaluateAutoCompactSkip(currentTelemetry);
+            if (skipResult) {
+              releaseOwnMutex();
+              return { ...skipResult, sessionId };
+            }
+          }
           baselineCompactedStep =
             typeof currentTelemetry.lastCompactedStep === 'number'
               ? currentTelemetry.lastCompactedStep
@@ -1042,6 +1113,13 @@ export function createStatusbarService({
             typeof currentTelemetry.stepCount === 'number'
               ? currentTelemetry.stepCount
               : null;
+          if (trigger === 'auto') {
+            syncAutoResumeBaseline(sessionId, options?.resumeAttemptToken, {
+              baselineCompactedStep,
+              baselineStepCount,
+              baselineUsedTokens,
+            });
+          }
         }
       } catch (err) {
         if (err instanceof DomainError && err.code === ERROR_CODES.COMPACTION_IN_PROGRESS) {

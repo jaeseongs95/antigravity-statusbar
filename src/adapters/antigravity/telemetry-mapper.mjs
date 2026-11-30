@@ -115,14 +115,98 @@ export function providerInputIncludesCache(apiProvider) {
   return false;
 }
 
-function isSubagentSummary(info) {
+function collectMetadataSources(info) {
+  if (!info || typeof info !== 'object') return [];
+  const candidates = [
+    info,
+    info.trajectoryMetadata,
+    info.metadata,
+    info.trajectorySlice?.metadata,
+    info.annotations,
+  ];
+  return candidates.filter((src) => src && typeof src === 'object');
+}
+
+function readTrimmedString(obj, key) {
+  return typeof obj[key] === 'string' && obj[key].trim() ? obj[key].trim() : null;
+}
+
+/**
+ * Extracts the parent conversation ID for a subagent trajectory across both
+ * legacy flat fields and real Antigravity LS nested `trajectoryMetadata`/`metadata`.
+ *
+ * @param {any} info
+ * @param {string | null} [sessionId=null]
+ * @returns {string | null}
+ */
+export function extractParentSessionId(info, sessionId = null) {
+  const sources = collectMetadataSources(info);
+  for (const src of sources) {
+    for (const key of ['parentConversationId', 'parentCascadeId', 'parentTrajectoryId']) {
+      const val = readTrimmedString(src, key);
+      if (val) return val;
+    }
+  }
+  const selfId = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (selfId) {
+    for (const src of sources) {
+      const rootId = readTrimmedString(src, 'rootConversationId');
+      if (rootId && rootId !== selfId) {
+        return rootId;
+      }
+    }
+  }
+  return null;
+}
+
+function extractRootSessionId(info) {
+  for (const src of collectMetadataSources(info)) {
+    const rootId = readTrimmedString(src, 'rootConversationId');
+    if (rootId) return rootId;
+  }
+  return null;
+}
+
+function isSubagentSummary(info, sessionId = null) {
+  const sources = collectMetadataSources(info);
+  if (sources.length === 0) return false;
+  for (const src of sources) {
+    if (src.isSubagent === true) return true;
+    const trajType = readTrimmedString(src, 'trajectoryType');
+    if (trajType && trajType.toUpperCase().includes('SUBAGENT')) {
+      return true;
+    }
+  }
+  return extractParentSessionId(info, sessionId) !== null;
+}
+
+function isChildTrajectoryActive(info) {
   if (!info || typeof info !== 'object') return false;
-  return Boolean(
-    info.isSubagent === true ||
-      (typeof info.parentCascadeId === 'string' && info.parentCascadeId.trim()) ||
-      (typeof info.parentConversationId === 'string' && info.parentConversationId.trim()) ||
-      (typeof info.parentTrajectoryId === 'string' && info.parentTrajectoryId.trim()),
-  );
+  if (info.notFullyIdle === true) return true;
+  return typeof info.status === 'string' && info.status.toUpperCase().includes('RUNNING');
+}
+
+/**
+ * Returns true when any child/descendant subagent trajectory belonging to `sessionId`
+ * is actively running or waiting on in-flight background work (`notFullyIdle`).
+ *
+ * @param {Record<string, any> | null | undefined} summariesObj
+ * @param {string} sessionId
+ * @returns {boolean}
+ */
+export function hasActiveSubagentsForSession(summariesObj, sessionId) {
+  if (!summariesObj || typeof summariesObj !== 'object' || typeof sessionId !== 'string' || !sessionId) {
+    return false;
+  }
+  for (const [childId, info] of Object.entries(summariesObj)) {
+    if (!childId || childId === sessionId || !isChildTrajectoryActive(info)) continue;
+    const parentId = extractParentSessionId(info, childId);
+    const rootId = extractRootSessionId(info);
+    if (parentId === sessionId || rootId === sessionId) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -141,13 +225,15 @@ export function mapTrajectorySummaries(resp) {
     if (!info || typeof info !== 'object') continue;
     const lastModifiedTime = normalizeResetTime(info.lastModifiedTime) || '';
     const lastModifiedMs = lastModifiedTime ? Date.parse(lastModifiedTime) : 0;
-    const isSubagent = isSubagentSummary(info);
+    const isSubagent = isSubagentSummary(info, sessionId);
+    const hasActiveSubagents = hasActiveSubagentsForSession(summariesObj, sessionId);
     items.push({
       sessionId,
       title: typeof info.summary === 'string' ? info.summary : '',
       stepCount: toNonNegativeIntOrNull(info.stepCount),
       status: typeof info.status === 'string' ? info.status : 'unknown',
       isSubagent,
+      hasActiveSubagents,
       lastModifiedTime,
       lastModifiedMs: Number.isFinite(lastModifiedMs) ? lastModifiedMs : 0,
     });
@@ -424,6 +510,7 @@ export function mapSessionTelemetry({
   tailSteps = [],
   tailStepsOffset = 0,
   knownCheckpoint = null,
+  hasActiveSubagents = false,
 }) {
   const update = streamFrame?.update ?? streamFrame ?? {};
 
@@ -607,7 +694,14 @@ export function mapSessionTelemetry({
         ? trajectorySummary.status.trim()
         : 'unknown';
 
-  const isSubagent = Boolean(isSubagentSummary(trajectorySummary) || isSubagentSummary(update));
+  const isSubagent = Boolean(
+    isSubagentSummary(trajectorySummary, reportedId) || isSubagentSummary(update, reportedId),
+  );
+  const activeSubagents = Boolean(
+    hasActiveSubagents ||
+      trajectorySummary?.hasActiveSubagents === true ||
+      update?.hasActiveSubagents === true,
+  );
   const fallbackModelName =
     (typeof update.modelDisplayName === 'string' && update.modelDisplayName.trim()) ||
     (typeof update.modelName === 'string' && update.modelName.trim()) ||
@@ -622,6 +716,7 @@ export function mapSessionTelemetry({
     title: typeof trajectorySummary?.summary === 'string' ? trajectorySummary.summary : '',
     status,
     isSubagent,
+    hasActiveSubagents: activeSubagents,
     modelName: latestUsage?.modelName ?? fallbackModelName,
     stepCount:
       toNonNegativeIntOrNull(trajectorySummary?.stepCount) ??
@@ -785,6 +880,10 @@ export function createAntigravityTelemetryAdapter(lsTransport) {
         tailStepsResult.stepOffset,
       );
       const knownCheckpoint = knownCheckpoints.get(sessionId) ?? null;
+      const hasActiveSubagents = hasActiveSubagentsForSession(
+        trajectoriesResp?.trajectorySummaries,
+        sessionId,
+      );
 
       const mapped = mapSessionTelemetry({
         requestedSessionId: sessionId,
@@ -794,6 +893,7 @@ export function createAntigravityTelemetryAdapter(lsTransport) {
         tailSteps: tailStepsResult.steps,
         tailStepsOffset: tailStepsResult.stepOffset,
         knownCheckpoint,
+        hasActiveSubagents,
       });
 
       // Monotonically retain the highest observed checkpoint per session so oversized >4MB sessions
