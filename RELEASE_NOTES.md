@@ -1,3 +1,62 @@
+# Release Notes — `v3.4.3` (2026-11-30)
+
+> **Document Policy / 문서 작성 기준**
+> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
+> - Maintain a formal, objective technical tone throughout both editions.
+
+---
+
+## [English] `v3.4.3` Release Notes
+
+### 1. Summary
+`antigravity-statusbar` `v3.4.3` is a code-quality, reliability, deduplication, and test-coverage hardening release verified against SonarQube (`Quality Gate: PASSED`, **0 Bugs / Reliability A**, **0 Vulnerabilities / Security A**, **0 Security Hotspots / A**, **0 Code Smells / Maintainability A**, **0.0% Duplicated Lines**, and **95.5% Coverage**).
+
+### 2. Key Changes
+- **Static Analysis & Reliability Hardening (`bar-view.mjs`, `api-client.mjs`, `bar-controller.mjs`, `bootstrap.mjs`, `src/ui/app.js`, `telemetry.mjs`, `src/ui/index.html`)**:
+  - Hoisted the `null` guard outside the child-removal loop in `bar-view.mjs` (`S2189` Blocker fix).
+  - Replaced the trailing-slash backtracking regex in `api-client.mjs` with linear `endsWith('/')` / `slice(0, -1)` (`S8786` fix).
+  - Explicitly annotated intentional fire-and-forget async UI invocations with `void` across `bar-controller.mjs`, `bootstrap.mjs`, and `src/ui/app.js` (`S9383`), normalized `NaN` to `Number.NaN` (`S7773`), and added `aria-label="Custom context limit"` to `#limit-custom-input` (`Web:InputWithoutLabelCheck`).
+- **Zero-Duplication Refactoring (`addon/i18n.mjs`, `src/ui/i18n.mjs`, `ls-transport.mjs`, `ui-schemas.mjs`)**:
+  - Consolidated parallel `en`/`ko` translation tables into a single pipe-delimited dictionary per module (eliminating drift and reducing CPD duplication from `2.6%` to `0.0%`).
+  - Extracted shared `buildRpcRequestOptions` in `ls-transport.mjs` and `buildLimitInputControls` in `ui-schemas.mjs`.
+- **Test Coverage Expansion & Local SonarQube Config (`test/unit/coverage-core-and-adapters.test.mjs`, `test/unit/coverage-addon-and-ui.test.mjs`, `test/unit/addon-ui-modules.test.mjs`, `sonar-project.properties`, `package.json`, `.gitignore`)**:
+  - Added comprehensive unit suites covering core policy validation, storage lock/corruption recovery, compaction adapter fallback & disposal, LS transport stream/oversize tail search/quota backoff, sidecar static/JSON edge cases, service settings/sweep isolation, telemetry mapping LRU eviction, addon host/API/bridge/publisher/controller/bootstrap/standby lifecycles, and web UI controller branches.
+  - Added local `sonar-project.properties`, `"sonar": "sonar-scanner-npm"` script in `package.json`, and `.scannerwork/` in `.gitignore` (local-only SonarQube execution; no CI auto-scan).
+
+### 3. Verification
+- `node scripts/build-renderer.mjs --check`: **PASS** (`152,967` bytes, SHA-256 `6256093eba02d7a4bfcceaa8b786b58867e4efb6924794993940556570629cc7`).
+- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.3"`, `minHostVersion: "3.3.2"`).
+- Local full suite (`REQUIRE_ADDONS_SDK=1 npm test`): **124/124 PASS, 0 FAIL, 0 SKIP**.
+- Local SonarQube scan (`https://sonar.jaeseong.dev/dashboard?id=antigravity-statusbar`): **Quality Gate PASSED**, **Coverage 95.5%** (Line `97.8%`, Branch `87.3%`), **Duplicated Lines 0.0%**, **0 Open Issues** (Reliability **A**, Security **A**, Maintainability **A**).
+- 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20): **100% PASS**.
+
+---
+
+## [한국어] `v3.4.3` 릴리즈 노트
+
+### 1. 개요
+`antigravity-statusbar` `v3.4.3`은 SonarQube 정적 분석 및 품질 게이트 기준에 맞춰 코드 신뢰성·중복 제거·테스트 커버리지를 전면 고도화한 패치 릴리즈입니다(**Quality Gate PASSED**, **Bugs 0 / Reliability A**, **Vulnerabilities 0 / Security A**, **Hotspots 0 / A**, **Code Smells 0 / Maintainability A**, **코드 중복 0.0%**, **전체 커버리지 95.5%**).
+
+### 2. 주요 변경 사항
+- **정적 분석 및 신뢰성 개선 (`bar-view.mjs`, `api-client.mjs`, `bar-controller.mjs`, `bootstrap.mjs`, `src/ui/app.js`, `telemetry.mjs`, `src/ui/index.html`)**:
+  - `bar-view.mjs`의 `clearChildren` null 가드를 `while` 루프 외부로 이동해 `S2189`(Blocker)를 해소했습니다.
+  - `api-client.mjs`의 후행 `/` 제거 정규식을 선형 `endsWith('/')`/`slice(0, -1)`로 교체해 백트래킹 위험(`S8786`)을 제거했습니다.
+  - `bar-controller.mjs`·`bootstrap.mjs`·`src/ui/app.js`의 의도적 비동기 UI 호출 29건에 `void`를 명시(`S9383`)하고 `NaN` 5건을 `Number.NaN`으로 통일(`S7773`)했으며, `src/ui/index.html`의 `#limit-custom-input`에 `aria-label`을 추가했습니다.
+- **코드 중복 `0.0%` 리팩터링 (`addon/i18n.mjs`, `src/ui/i18n.mjs`, `ls-transport.mjs`, `ui-schemas.mjs`)**:
+  - 병렬 `en`/`ko` 번역 사전을 단일 테이블로 통합하고, `ls-transport.mjs`의 `buildRpcRequestOptions` 및 `ui-schemas.mjs`의 `buildLimitInputControls` 헬퍼를 추출해 중복률을 `2.6%` → `0.0%`로 낮췄습니다.
+- **테스트 커버리지 `95.5%` 확장 및 로컬 SonarQube 구성 (`test/unit/coverage-core-and-adapters.test.mjs`, `test/unit/coverage-addon-and-ui.test.mjs`, `test/unit/addon-ui-modules.test.mjs`, `sonar-project.properties`, `package.json`, `.gitignore`)**:
+  - 코어 정책·스토리지 락/복구·컴팩션 어댑터·LS 트랜스포트 스트림/오버사이즈 탐색/429 백오프·사이드카 경계·서비스 스윕·텔레메트리 매퍼 LRU·애드온 런타임/컨트롤러/스탠바이·웹 UI 전 경로 단위 테스트를 보강했습니다.
+  - 로컬 SonarQube 수동 스캔용 `sonar-project.properties`, `package.json` `"sonar"` 스크립트, `.gitignore` `.scannerwork/`를 추가했습니다(CI 자동 연동 미적용).
+
+### 3. 검증 근거
+- `node scripts/build-renderer.mjs --check`: **PASS** (`152,967` bytes, SHA-256 `6256093eba02d7a4bfcceaa8b786b58867e4efb6924794993940556570629cc7`).
+- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.3"`, `minHostVersion: "3.3.2"`).
+- 로컬 전체 테스트(`REQUIRE_ADDONS_SDK=1 npm test`): **124/124 PASS, 0 FAIL, 0 SKIP**.
+- 로컬 SonarQube 스캔(`https://sonar.jaeseong.dev/dashboard?id=antigravity-statusbar`): **Quality Gate PASSED**, **커버리지 95.5%** (라인 `97.8%`, 브랜치 `87.3%`), **코드 중복 0.0%**, **오픈 이슈 0건** (Reliability **A**, Security **A**, Maintainability **A**).
+- 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20): **100% PASS**.
+
+---
+
 # Release Notes — `v3.4.2` (2026-11-30)
 
 > **Document Policy / 문서 작성 기준**
