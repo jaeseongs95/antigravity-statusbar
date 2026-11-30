@@ -50,6 +50,10 @@ function isValidPortString(portStr) {
   return Number.isInteger(n) && n >= 1 && n <= 65535;
 }
 
+/**
+ * Validates the HTTP `Host` header against DNS rebinding while permitting loopback
+ * reverse-proxy / Remote Host Bridge ports (`127.0.0.1`, `localhost`, `[::1]`, port `1..65535`).
+ */
 function isAllowedLoopbackHostHeader(hostHeader) {
   if (typeof hostHeader !== 'string' || !hostHeader.trim()) {
     return false;
@@ -218,6 +222,7 @@ export function createSidecarServer({
   uiRootDir,
   frameAncestors = DEFAULT_FRAME_ANCESTORS,
   port = 0,
+  enableStaticUi = true,
 }) {
   // Fail-Closed token length check
   if (typeof token !== 'string' || token.length < MIN_TOKEN_LENGTH) {
@@ -427,6 +432,12 @@ export function createSidecarServer({
   }
 
   function handleStaticRequest(req, res, pathname) {
+    if (!enableStaticUi) {
+      sendJson(res, 404, {
+        error: { code: 'STATIC_UI_DISABLED', message: 'Static web UI is disabled in headless mode.' },
+      });
+      return;
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       sendJson(
         res,
@@ -476,8 +487,8 @@ export function createSidecarServer({
   }
 
   const server = http.createServer((req, res) => {
-    // F8-F9: Host check on BOTH static GET and API POST
-    if (!isAllowedLoopbackHostHeader(req.headers.host, boundPort)) {
+    // F8-F9: Loopback Host header validation on BOTH static GET and API POST (blocks DNS rebinding)
+    if (!isAllowedLoopbackHostHeader(req.headers.host)) {
       sendJson(res, 403, {
         error: { code: 'FORBIDDEN_HOST', message: 'Invalid Host header.' },
       });
@@ -602,12 +613,14 @@ export async function startSidecar(env = process.env, deps = {}) {
     settingsPort,
   });
 
+  const enableStaticUi = env.STATUSBAR_ENABLE_STATIC_UI === '1';
   const preferredPort = resolvePreferredSidecarPort(env);
   let sidecar = createSidecarServer({
     token,
     service,
     frameAncestors: env.STATUSBAR_FRAME_ANCESTORS || DEFAULT_FRAME_ANCESTORS,
     port: preferredPort,
+    enableStaticUi,
   });
 
   let listenInfo;
@@ -623,6 +636,7 @@ export async function startSidecar(env = process.env, deps = {}) {
         service,
         frameAncestors: env.STATUSBAR_FRAME_ANCESTORS || DEFAULT_FRAME_ANCESTORS,
         port: 0,
+        enableStaticUi,
       });
       listenInfo = await sidecar.listen();
     } else {

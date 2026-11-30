@@ -214,6 +214,10 @@ export function renderAddonStaticBundle() {
 }
 
 /**
+ * @deprecated Retained only for legacy standby stub contract tests (`TC-ADDON-08`).
+ * Production `scripts/install-plugin.mjs` and `scripts/build-renderer.mjs` emit the single static
+ * `renderAddonStaticBundle()` and rely on `settingsBridge` standby/active snapshots.
+ *
  * Builds the credential-free AddonManifest.v3 standby renderer stub installed prior to
  * Sidecar startup and written back on Sidecar shutdown.
  *

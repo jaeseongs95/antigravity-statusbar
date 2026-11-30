@@ -40,10 +40,10 @@ npm ci --omit=dev
 npm run install-plugin
 ```
 
-설치 후 `antigravity-addons`에 `addon-manifest.v3.json`을 등록하고 `trustLevel: "trusted"`(불변 `runtime/statusbar-renderer.js` SHA-256 핀)를 승인한 뒤, 원격 웹을 사용하는 경우 원격 웹 번들을 다시 빌드합니다(`--include-settings-snapshots` 플래그는 절대 추가하지 마십시오):
+설치 후 [Extenra](https://github.com/jaeseongs95/extenra)에 `addon-manifest.v3.json`을 등록하고 `trustLevel: "trusted"`(불변 `runtime/statusbar-renderer.js` SHA-256 핀)를 승인한 뒤, 원격 웹을 사용하는 경우 원격 웹 번들을 다시 빌드합니다(`--include-settings-snapshots` 플래그는 절대 추가하지 마십시오):
 
 ```bash
-# antigravity-addons 설치 경로에서 실행
+# Extenra 설치 경로에서 실행
 node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v3.json
 node bin/addon-host.js trust approve antigravity-statusbar
 # 선택: 원격 웹 번들 재빌드 (--include-settings-snapshots 제외)

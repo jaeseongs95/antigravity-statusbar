@@ -170,6 +170,10 @@ test('plugin.json, sidecars/statusbar/sidecar.json, and addon-manifest.v3.json d
   assert.equal(sidecarManifest.has_web_ui, false);
   assert.equal(sidecarManifest.ui_config, undefined);
 
+  assert.equal(
+    addonManifest.$schema,
+    'https://github.com/jaeseongs95/extenra/schemas/addon-manifest.v3.schema.json',
+  );
   assert.equal(addonManifest.schemaVersion, 3);
   assert.equal(addonManifest.apiVersion, 3);
   assert.equal(addonManifest.pluginId, 'antigravity-statusbar');

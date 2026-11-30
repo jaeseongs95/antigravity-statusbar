@@ -248,6 +248,10 @@ export function resolveConfinedRendererTarget(pluginRootDir, relativeEntryPath =
 }
 
 /**
+ * @deprecated Retained only for legacy confinement/teardown contract tests (`TC-ADDON-04`, `TC-P0-08`).
+ * Production `startSidecar()` uses `createSettingsBridgePublisher` exclusively so `runtime/statusbar-renderer.js`
+ * stays 100% static and SHA-256 immutable.
+ *
  * Creates a confined `RendererPublisherPort` instance.
  *
  * @param {{

@@ -1,5 +1,5 @@
 {
-  "$schema": "https://github.com/jaeseongs95/antigravity-addons/schemas/addon-manifest.v3.schema.json",
+  "$schema": "https://github.com/jaeseongs95/extenra/schemas/addon-manifest.v3.schema.json",
   "schemaVersion": 3,
   "apiVersion": 3,
   "pluginId": "antigravity-statusbar",

@@ -40,10 +40,10 @@ npm ci --omit=dev
 npm run install-plugin
 ```
 
-Register `addon-manifest.v3.json` in `antigravity-addons`, approve `trustLevel: "trusted"` (SHA-256 pinning of the immutable `runtime/statusbar-renderer.js`), and optionally rebuild the Remote Web bundle (NEVER pass `--include-settings-snapshots`):
+Register `addon-manifest.v3.json` in [Extenra](https://github.com/jaeseongs95/extenra), approve `trustLevel: "trusted"` (SHA-256 pinning of the immutable `runtime/statusbar-renderer.js`), and optionally rebuild the Remote Web bundle (NEVER pass `--include-settings-snapshots`):
 
 ```bash
-# Run from your antigravity-addons directory
+# Run from your Extenra installation directory
 node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v3.json
 node bin/addon-host.js trust approve antigravity-statusbar
 # Optional: rebuild Remote Web bundle (without --include-settings-snapshots)

@@ -1,44 +1,51 @@
-# Architecture v3.2.0 — Official Antigravity Native Plugin (`AddonManifest.v2` Trusted Inline Statusbar + Remote Web + Headless Native Sidecar)
+# Architecture v3.4 — Official Antigravity Native Plugin (`AddonManifest.v3` API-First Trusted Inline Statusbar + `host.statusbar` Provider + Headless Native Sidecar)
 
 ## 1. Design Principles
 
-1. **Zero Host Mutation, Trusted SHA-256 Immutability & Dual-Profile Support (`antigravity-addons >= 2.3.0`, `v2.5.3+` recommended)**: No `app.asar` patching, no Electron renderer injection, no React Fiber/Redux/Protobuf mutation, no `SetMendelFlagOverrides`, no `hooks.json`. `addon-manifest.v2.json` declares `trustLevel: "trusted"`, `compatibility.hostProfiles: ["antigravity-desktop", "antigravity-remote-web"]`, `uiSlots[0].anchor: "status-bar"`, and `settingsBridge: { fileName: "antigravity-statusbar-runtime.json", maxBytes: 16384 }`.
-   - **Immutable Renderer Script**: `scripts/install-plugin.mjs` writes a 100% static, deterministic, credential-free `runtime/statusbar-renderer.js` (zero `baseUrl`/`token` literals, zero HTML/eval/require AST sinks). The Sidecar never modifies `runtime/statusbar-renderer.js`, preventing `ERR_RENDERER_SHA256_MISMATCH`.
-   - **Desktop `settingsBridge` Runtime Delivery**: On `antigravity-desktop`, `createSettingsBridgePublisher` atomically publishes per-launch `{ schemaVersion, mode: "active", baseUrl, token, updatedAt }` (`0o600`) strictly inside `HOST_DATA_DIR/antigravity-statusbar-runtime.json` and scrubs it to `mode: "standby"` (`baseUrl: null`, `token: null`) on `teardown()`/`teardownSync()`. The renderer subscribes via `addonHost.getSettings()` / `addonHost.onSettingsChange(...)` for zero-reload port/token rotation.
-   - **Remote Web (`antigravity-remote-web`) Browser-Local Configuration**: Rejects `persistence === "packed-initial"` snapshots as defense-in-depth, boots cleanly with zero fetches when unconfigured, mounts into `[data-testid="agent-input-box"]` when present or falls back to host `anchor: "status-bar"` / `#remote-addon-host-slot-dock` (`.agy-remote-dock`), and persists user-entered loopback HTTP or HTTPS endpoint + token strictly in browser `localStorage` via `addonHost.saveSettings(...)`.
+1. **Zero Host Mutation, `AddonManifest.v3` Least-Privilege Trust & Dual-Surface Support ([Extenra](https://github.com/jaeseongs95/extenra) `>= 3.3.2`)**:
+   - No `app.asar` patching, no Electron renderer injection, no React Fiber/Redux/Protobuf mutation, no `SetMendelFlagOverrides`, and no `hooks.json`.
+   - `addon-manifest.v3.json` (`$schema: https://github.com/jaeseongs95/extenra/schemas/addon-manifest.v3.schema.json`) declares `schemaVersion: 3`, `apiVersion: 3`, `trustLevel: "trusted"`, `compatibility.surfaces: ["desktop", "remote-web"]`, `compatibility.minHostVersion: "3.3.2"`, `permissions.net.localLoopback: ["antigravity-sidecar"]`, `permissions.services.provide: [{ name: "host.statusbar", allowedCallers: ["*"] }]`, `uiSlots[0]` (`status-bar`, `shadow: true`, `exclusive: true`), and `settingsBridge: { fileName: "antigravity-statusbar-runtime.json", maxBytes: 16384 }`.
+   - **3-Tier API-First UI (`AddonContextV3`)**:
+     - **Tier 1**: Unified Settings page (`ctx.ui.registerSettingsPage` with `showLocaleSwitch: true` and dynamic `getTitle()`), commands (`ctx.ui.registerCommand`: `open-settings`, `open-global-limits`, `refresh-quota`, `compact-now`), and notifications (`ctx.ui.showToast`).
+     - **Tier 2**: Declarative schema overlays (`src/adapters/antigravity/addon/ui-schemas.mjs`) rendered by Extenra for Context Details popup (`ctx.ui.openPopup`), Global Context Limits modal (`ctx.ui.openModal`, plus in-place Settings subview with `← Back to Settings` to avoid modal-on-modal stacking), and Settings (`autoCompact`, `autoCompactWhileRunning` `segmented` mode selector, editable `/compact` prompt, and attached add-ons). Uses ID-based in-place patching (`handle.update(nextTree, nextState)`) and `OverlayHandle.setTitle()`.
+     - **Tier 3**: Compact Shadow DOM inline statusbar canvas (`ctx.ui.mountCanvas`, `bar-view.mjs`, `styles.mjs`) styled via host `--ag-*` semantic theme tokens (`ctx.theme.getTokenCss()` + `onDidChange`).
+   - **Extenra `v3.3.2+` Centralized Host i18n**: Settings language switching is delegated exclusively to Extenra's top-right header `[ 한국어 | EN ]` toggle (zero duplicate bottom language card). On boot, `ctx.i18n.getLocale()` is strictly authoritative (`hasHostLocaleAuthority`), preventing stale Sidecar `settings.locale` polls from reverting the UI and lazily syncing mismatches back to Sidecar.
+   - **Well-Known `host.statusbar` Delegation Service (`addon-bridge.mjs`)**: Provides `registerItem` / `updateItem` / `removeItem` so peer `AddonManifest.v3` plugins calling `ctx.ui.registerStatusItem(...)` render natively inside the statusbar on Desktop and Remote Web.
+   - **Immutable Static Renderer & Centralized Remote Host Bridge**:
+     - `scripts/build-renderer.mjs` and `scripts/install-plugin.mjs` generate a 100% deterministic, credential-free `runtime/statusbar-renderer.js` for SHA-256 trust pinning.
+     - On Desktop, `createSettingsBridgePublisher` atomically publishes per-launch `{ schemaVersion, mode: "active", baseUrl, token, updatedAt }` (`0o600`) inside `HOST_DATA_DIR/antigravity-statusbar-runtime.json` and scrubs it to `mode: "standby"` on `teardown()` / `teardownSync()`.
+     - On Remote Web, the plugin uses Extenra's Native Host `v3.1.1+` centralized Remote Host Bridge (`ctx.net.fetch` + `ctx.settingsBridge` + `host:remote-bridge-changed`), with zero plugin-owned remote URL/token inputs or browser credential storage.
+
 2. **Strict Vendor Neutrality (Ports & Adapters)**:
-   - `src/core/`: Pure ESM domain models, 4-tier context limit policy (`session > model > default > host`), guarded auto-compaction & auto-resume state machine (with post-checkpoint completion latch and `AUTO_RESUME_FAILED` error surfacing), error codes, port contracts, and application service. Zero Node I/O, zero vendor strings.
-   - `src/ui/`: Self-contained vendor-neutral browser UI modules (`index.html`, `styles.css`, `i18n.mjs`, `bridge/host-bridge.mjs`, `app.js`) retained for unit/UI contract testing (the right-hand `AUX_PANE` tab is disabled in `sidecars/statusbar/sidecar.json` via `has_web_ui: false`). Zero `innerHTML`, zero inline scripts/styles, zero `../core` imports, zero vendor strings.
-   - `src/adapters/storage/`: File-backed `json-settings-store.mjs` with injected `dataDir`, cross-process `proper-lockfile` lock, atomic in-lock delta patches (`sessionLimit`, `modelLimit`, `addonUpsert`, `addonToggle`, `addonRemove`), monotonic timestamps, and `write-file-atomic` persistence.
-   - `src/adapters/antigravity/`: All Antigravity-specific Language Server transport (`ls-transport.mjs`), telemetry mapping (`telemetry-mapper.mjs`), compaction (`compaction-adapter.mjs`), `AddonManifest.v2` inline Shadow DOM renderer bundle (`addon/*.mjs`), UI bridge (`/bridge.js`), and hardened headless Sidecar HTTP server (`sidecar-entry.mjs`).
+   - `src/core/`: Pure ESM domain models, 4-tier context limit policy (`session > model > default > host`), guarded auto-compaction & auto-resume state machine (`resume`/`defer`, 90s cooldown, 20K growth guard, 3-run circuit breaker, completion latch, monotonic `observedProgress` & `snapshotSeq` guards), error codes, port contracts, and application service. Zero Node I/O, zero `process.env`, zero vendor strings.
+   - `src/ui/`: Vendor-neutral browser UI modules retained for `AUX_PANE` contract testing (`has_web_ui: false` in `sidecars/statusbar/sidecar.json`; static asset serving disabled by default in headless `startSidecar()`). Zero `innerHTML`, zero inline scripts/styles, zero `../core` imports, zero vendor strings.
+   - `src/adapters/storage/`: File-backed `json-settings-store.mjs` with injected `dataDir`, cross-process `proper-lockfile` lock, atomic in-lock delta patches (`sessionLimit`, `modelLimit`, `addonUpsert`, `addonToggle`, `addonRemove`), monotonic timestamps, `.corrupt.<ts>` recovery, and `write-file-atomic` (`0o600`, `fsync: true`).
+   - `src/adapters/antigravity/`: Antigravity Language Server Connect RPC transport (`ls-transport.mjs`), telemetry & checkpoint mapping (`telemetry-mapper.mjs`), compaction/command adapter (`compaction-adapter.mjs`), `AddonManifest.v3` inline renderer modules (`addon/*.mjs`), UI bridge (`/bridge.js`), and hardened headless Sidecar HTTP server (`sidecar-entry.mjs`).
 
 ## 2. Data Flow
 
 ```text
-AddonManifest.v2 Static Immutable Renderer (runtime/statusbar-renderer.js, SHA-256 pinned, 0 credentials)
-   ├── Desktop (antigravity-desktop):
-   │     reads live { mode, baseUrl, token } from host settingsBridge (HOST_DATA_DIR/antigravity-statusbar-runtime.json)
-   └── Remote Web (antigravity-remote-web):
-         ignores packed-initial snapshots; reads/saves user endpoint (loopback HTTP or HTTPS) + token via addonHost.saveSettings()
-   │  POST /api/* + X-Statusbar-Token + exact loopback/host Origin (with PNA preflight)
+AddonManifest.v3 Static Immutable Renderer (runtime/statusbar-renderer.js, SHA-256 pinned, 0 credentials)
+   ├── Desktop (surface: "desktop"):
+   │     ctx.settingsBridge (HOST_DATA_DIR/antigravity-statusbar-runtime.json) + ctx.net.fetch (localLoopback)
+   └── Remote Web (surface: "remote-web"):
+         Native Host v3.1.1+ centralized Remote Host Bridge (ctx.settingsBridge + ctx.net.fetch + host:remote-bridge-changed)
+   │  POST /api/* + X-Statusbar-Token + loopback/antigravity.google.com Origin
    ▼
-Headless Sidecar HTTP Server (src/adapters/antigravity/sidecar-entry.mjs, has_web_ui: false, optional STATUSBAR_SIDECAR_PORT)
-   │  Fail-Closed auth, Host/Origin/CSP/path.relative jail, settingsBridge publish & teardownSync()
+Headless Sidecar HTTP Server (src/adapters/antigravity/sidecar-entry.mjs, has_web_ui: false, enableStaticUi: false)
+   │  256-bit ephemeral token, Fail-Closed auth, Host/Origin/CSP/16KB cap, settingsBridge active→standby teardownSync()
    ▼
 Statusbar Service (src/core/app/statusbar-service.mjs)
-   ├── TelemetryPort  ──► ls-transport.mjs (Connect JSON & 5B stream, oversize-only fallback)
-   ├── CompactionPort ──► compaction-adapter.mjs (/compact: RPC-first + spawn fallback; continuation: agentapi-first + RPC fallback)
-   └── SettingsPort   ──► json-settings-store.mjs (proper-lockfile + write-file-atomic delta patches)
+   ├── TelemetryPort  ──► ls-transport.mjs (Connect JSON & 5B stream, 4MiB cap, oversize tail fallback, quota cache/expiry)
+   ├── CompactionPort ──► compaction-adapter.mjs (/compact: 20s RPC-first + spawn fallback; continuation: agentapi-first + RPC fallback)
+   └── SettingsPort   ──► json-settings-store.mjs (proper-lockfile + write-file-atomic in-lock delta patches)
 ```
 
-## 3. Hardening Guarantees (Gate 1 PASS `F1`–`F10`)
+## 3. Hardening Guarantees (`F1`–`F10` & P0/v3.4 Hardening)
 
-- **F1**: Ledger migration records `D-0010` as local ASAR/UserScript removal with `evidence_uri` on all 7 `NOT_DEFECT` transitions.
-- **F2**: Unused `/preload.js` static exception removed; `src/core/i18n/error-codes.mjs` separated from `src/ui/i18n.mjs`.
-- **F3**: Connect 5B stream verifies `status === 200` and `application/connect+json`, checks `len <= 4MB` before buffering, and attaches permanent `'error'` listeners before `destroy()`.
-- **F4**: Post-compaction guard requires `lastCompactedStep >= 0 && afterCompact > 0 && lastCompactedStep >= max(lastMetaStepIndex, lastStepIndex)`; `effectiveLimit = hostMax > 0 ? Math.min(hostMax, custom) : custom`.
-- **F5**: `compactingSessions` mutex is released immediately if both primary RPC and fallback fail; cleared automatically when telemetry confirms completion.
-- **F6**: Fallback uses `spawn` (`shell: false`, `windowsHide: true`, `stdio: ['ignore','pipe','pipe']`, `AbortSignal`), `64KB` bounded stream drain, and `dispose()` PID cleanup.
-- **F7**: Cross-process locking and atomic persistence use user-approved trusted libraries (`proper-lockfile` atomic `mkdir` lock with heartbeat + `write-file-atomic`).
-- **F8–F9**: `Host` validation on both static `GET` and API `POST`, `405` + zero CORS on non-`POST` `/api/*`, `path.relative` + `path.sep` `realpathSync` jail (`%` -> `400`, `\0` -> `400`), and `sessionStorage` token retention across webview reloads after `history.replaceState`.
-- **F10**: `dataDir` injected into `json-settings-store.mjs`; monotonic timestamps prevent same-ms overwrite races.
+- **F1–F2**: Pure domain error codes (`src/core/i18n/error-codes.mjs`) separated from UI localization; zero `/preload.js` static exception; synchronous `attemptToken` compaction mutex.
+- **F3**: Connect 5B stream checks `status === 200`, `application/connect+json`, and `len <= 4MiB` before buffering, with permanent `'error'` listeners before `destroy()`. Tail probes (`total - 40` steps, exponential + binary metadata search) trigger strictly on `RESPONSE_CAP_EXCEEDED`.
+- **F4–F5**: Post-compaction `tokenSourceMetaStep` & monotonic 64-LRU `knownCheckpoints` prevent stale pre-compaction token leaks; `effectiveLimit = hostMax > 0 ? Math.min(hostMax, custom) : custom`; ambiguous `504`/`AbortError` timeouts preserve cooldown and `pendingAutoResume` without duplicate fallback.
+- **F6**: Fallback subprocess uses `spawn` (`shell: false`, `windowsHide: true`, `stdio: ['ignore','pipe','pipe']`, `AbortSignal`), `64KB` bounded stream drain, and `SIGTERM` → `SIGKILL` `dispose()` cleanup.
+- **F7 & F10**: `proper-lockfile` + `write-file-atomic` (`0o600`, `fsync: true`), injected `dataDir`, monotonic timestamps, and bounded LRU caps (`200` sessions, `64` models, `20` custom buttons).
+- **F8–F9**: Loopback `Host` validation (blocking DNS rebinding while permitting loopback proxy ports), `405` + zero CORS on non-`POST` `/api/*`, SHA-256 `timingSafeEqual`, `16KB` body limit (`413` + `Connection: close`), `enableStaticUi: false` in headless production mode, and `path.relative` + `realpathSync` jail when static UI is enabled for testing.

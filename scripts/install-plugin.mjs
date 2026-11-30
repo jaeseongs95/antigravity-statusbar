@@ -256,7 +256,7 @@ export async function installPlugin({
       await copySafe(path.join(repoRoot, rel), path.join(stagingDir, rel));
     }
 
-    // Write deterministic, immutable, credential-free AddonManifest.v2 static renderer bundle
+    // Write deterministic, immutable, credential-free AddonManifest.v3 static renderer bundle
     // inside confined runtime/ so `trustLevel: "trusted"` SHA-256 pinning never drifts at runtime.
     const staticRendererBundle = renderAddonRendererBundle();
     const stagedRendererPath = path.join(stagingDir, DEFAULT_RENDERER_ENTRY);

@@ -483,6 +483,8 @@ export function createBarController({
       remoteBridgeBadgeVariant: remoteBridge.badgeVariant,
       globalSummaryText: buildGlobalLimitsSummary(),
       autoCompact: sharedState.autoCompactEnabled,
+      autoCompactWhileRunning:
+        sharedState.autoCompactWhileRunning === 'defer' ? 'defer' : 'resume',
       compactPrompt: state.settingsDraft.compactPrompt,
       addonsList: getCombinedAddonsForSettings(),
       feedback: state.settingsDraft.feedback,
@@ -752,6 +754,8 @@ export function createBarController({
         const { field, value } = ev;
         if (field === 'autoCompact') {
           handleToggleAutoCompact(Boolean(value));
+        } else if (field === 'autoCompactWhileRunning') {
+          handleSetAutoCompactWhileRunning(value);
         } else if (field === 'compactPrompt') {
           state.settingsDraft.promptDirty = true;
           state.settingsDraft.compactPrompt = String(value ?? '');
@@ -919,6 +923,9 @@ export function createBarController({
     const snap = state.snapshot;
     if (snap && typeof snap.compactPrompt === 'string' && !state.settingsDraft.promptDirty) {
       sharedState.compactPrompt = snap.compactPrompt;
+    }
+    if (snap && (snap.autoCompactWhileRunning === 'resume' || snap.autoCompactWhileRunning === 'defer')) {
+      sharedState.autoCompactWhileRunning = snap.autoCompactWhileRunning;
     }
     syncSettingsDraft(false);
     renderAddons();
@@ -1247,6 +1254,23 @@ export function createBarController({
       setSettingsFeedback(i18n.t().applied, false);
     } catch (err) {
       sharedState.autoCompactEnabled = prev;
+      render();
+      setSettingsFeedback(err?.message || 'Error', true);
+    }
+  }
+
+  async function handleSetAutoCompactWhileRunning(nextMode) {
+    const prev = sharedState.autoCompactWhileRunning === 'defer' ? 'defer' : 'resume';
+    const next = nextMode === 'defer' ? 'defer' : 'resume';
+    if (next === prev) return;
+    sharedState.autoCompactWhileRunning = next;
+    render();
+    try {
+      const updated = await api.post('/api/settings/update', { autoCompactWhileRunning: next });
+      if (typeof onSettingsChanged === 'function') onSettingsChanged(updated);
+      setSettingsFeedback(i18n.t().applied, false);
+    } catch (err) {
+      sharedState.autoCompactWhileRunning = prev;
       render();
       setSettingsFeedback(err?.message || 'Error', true);
     }

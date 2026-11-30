@@ -616,6 +616,7 @@ test('TC-UNIT-04: ui-schemas.mjs builds valid Tier-2 declarative trees (Context 
   const desktopSettings = schemas.buildSettingsPageSpec({
     isRemoteWeb: false,
     autoCompact: true,
+    autoCompactWhileRunning: 'defer',
     compactPrompt: 'abcde',
     addonsList: [
       { id: 'p1', label: 'Plan', source: 'agent', enabled: true, runtime: false, delegated: false },
@@ -625,6 +626,15 @@ test('TC-UNIT-04: ui-schemas.mjs builds valid Tier-2 declarative trees (Context 
   assert.equal(findSchemaNode(desktopSettings.tree, 'set-remote-bridge-sec'), null, 'Desktop settings schema must omit Remote Host Bridge section');
   assert.equal(findSchemaNode(desktopSettings.tree, 'set-remote-url'), null);
   assert.equal(findSchemaNode(desktopSettings.tree, 'set-remote-token'), null);
+  const runningModeNode = findSchemaNode(desktopSettings.tree, 'set-autocompact-mode');
+  assert.equal(runningModeNode?.type, 'segmented');
+  assert.equal(runningModeNode?.field, 'autoCompactWhileRunning');
+  assert.deepEqual(runningModeNode?.visibleWhen, { field: 'autoCompact', eq: true });
+  assert.deepEqual(
+    runningModeNode?.options.map((o) => o.value),
+    ['resume', 'defer'],
+  );
+  assert.equal(desktopSettings.state.autoCompactWhileRunning, 'defer');
   assert.equal(findSchemaNode(desktopSettings.tree, 'set-prompt-count').text, '5 / 1,000');
   assert.equal(findSchemaNode(desktopSettings.tree, 'set-compact-prompt').rows, 4);
   assert.equal(findSchemaNode(desktopSettings.tree, 'set-lang-sec'), null, 'Redundant bottom language section must be omitted (delegated to Extenra v3.3.2+ header toggle)');
@@ -831,6 +841,16 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
   await flush();
   assert.ok(
     sentRequests.some((r) => r.pathname === '/api/settings/update' && r.body.compactPrompt === '핵심만'),
+  );
+
+  // Settings autoCompactWhileRunning segmented switch -> POST /api/settings/update
+  settingsPage.spec.onChange({ field: 'autoCompactWhileRunning', value: 'defer' });
+  await flush();
+  assert.equal(sharedState.autoCompactWhileRunning, 'defer');
+  assert.ok(
+    sentRequests.some(
+      (r) => r.pathname === '/api/settings/update' && r.body?.autoCompactWhileRunning === 'defer',
+    ),
   );
 
   // Opening Global Context Limits from Settings switches in-place (NO nested modal-on-modal) and supports Back
