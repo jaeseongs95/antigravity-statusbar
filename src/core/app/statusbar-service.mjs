@@ -673,7 +673,7 @@ export function createStatusbarService({
         autoCompactDeferred,
         autoResumePending: pendingAutoResume.has(sessionId),
         autoResumeTriggered,
-        compactPrompt: typeof settings.compactPrompt === 'string' ? settings.compactPrompt : '',
+        compactPrompt: '',
         cacheHitPercent: telemetry.cacheHitPercent ?? null,
         cacheReadTokens: telemetry.cacheReadTokens ?? null,
         inputTokens: telemetry.inputTokens ?? null,
@@ -712,7 +712,7 @@ export function createStatusbarService({
         autoCompact: settings.autoCompact !== false,
         autoCompactWhileRunning:
           settings.autoCompactWhileRunning === 'defer' ? 'defer' : 'resume',
-        compactPrompt: typeof settings.compactPrompt === 'string' ? settings.compactPrompt : '',
+        compactPrompt: '',
         customButtons: Array.isArray(settings.customButtons) ? settings.customButtons : [],
         disabledRuntimeAddonIds: Array.isArray(settings.disabledRuntimeAddonIds)
           ? settings.disabledRuntimeAddonIds
@@ -762,7 +762,8 @@ export function createStatusbarService({
       }
 
       if (Object.prototype.hasOwnProperty.call(patch, 'compactPrompt')) {
-        normalizedPatch.compactPrompt = validateCompactPrompt(patch.compactPrompt);
+        validateCompactPrompt(patch.compactPrompt);
+        normalizedPatch.compactPrompt = '';
         hasChange = true;
       }
 
@@ -904,7 +905,7 @@ export function createStatusbarService({
         autoCompact: updated.autoCompact !== false,
         autoCompactWhileRunning:
           updated.autoCompactWhileRunning === 'defer' ? 'defer' : 'resume',
-        compactPrompt: typeof updated.compactPrompt === 'string' ? updated.compactPrompt : '',
+        compactPrompt: '',
         customButtons: Array.isArray(updated.customButtons) ? updated.customButtons : [],
         disabledRuntimeAddonIds: Array.isArray(updated.disabledRuntimeAddonIds)
           ? updated.disabledRuntimeAddonIds
@@ -946,11 +947,8 @@ export function createStatusbarService({
           `Command must be 1-${MAX_BUTTON_COMMAND_LEN} characters.`,
         );
       }
-      if (command === '/compact') {
+      if (command === '/compact' || command.startsWith('/compact ')) {
         return this.requestCompaction(sessionId);
-      }
-      if (command.startsWith('/compact ')) {
-        return this.requestCompaction(sessionId, { prompt: command.slice(9).trim() });
       }
       if (typeof compactionPort.sendCommand !== 'function') {
         throw new DomainError(
@@ -979,8 +977,6 @@ export function createStatusbarService({
     async requestCompaction(rawSessionId, options = {}) {
       const sessionId = validateSessionId(rawSessionId);
       const trigger = options?.trigger === 'auto' ? 'auto' : 'manual';
-      const explicitPrompt =
-        options?.prompt !== undefined ? validateCompactPrompt(options.prompt) : null;
       const now = clock();
       pruneCompactingSessions(now);
 
@@ -1019,17 +1015,6 @@ export function createStatusbarService({
       let baselineCompactedStep = null;
       let baselineUsedTokens = null;
       let baselineStepCount = null;
-      let effectivePrompt = explicitPrompt ?? '';
-      if (explicitPrompt === null) {
-        try {
-          const currentSettings = await settingsPort.read();
-          if (typeof currentSettings?.compactPrompt === 'string') {
-            effectivePrompt = currentSettings.compactPrompt.trim();
-          }
-        } catch {
-          // Non-fatal: fall back to default /compact without custom prompt
-        }
-      }
 
       try {
         const currentTelemetry = await telemetryPort.getSessionTelemetry(sessionId, {
@@ -1066,10 +1051,9 @@ export function createStatusbarService({
       }
 
       try {
-        const result = await compactionPort.compactSession(
-          sessionId,
-          effectivePrompt ? { prompt: effectivePrompt } : undefined,
-        );
+        // Always send pure `/compact` without trailing text so the host executes only
+        // compaction without firing an extra uncached chat reply turn (I-0042).
+        const result = await compactionPort.compactSession(sessionId);
         if (!result || result.accepted !== true) {
           // F2 & F5: Release ONLY this attempt's mutex immediately on failure
           releaseOwnMutex();

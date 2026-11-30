@@ -684,10 +684,8 @@ test('TC-ADDON-06, TC-ADDON-07 & TC-ADDON-08: bundled v3 renderer uses AddonCont
     await flushMicrotasks();
     assert.equal(settingsPage.state.autoCompact, true, 'Failed autoCompact update must roll back');
 
-    settingsPage.spec.onChange({ field: 'compactPrompt', value: '변경된 파일만 요약' });
-    settingsPage.spec.onAction({ actionId: 'save-compact-prompt' });
-    await flushMicrotasks();
-    assert.equal(storedSettings.compactPrompt, '변경된 파일만 요약');
+    assert.ok(findNodeById(settingsPage.tree, 'set-compact-silent-note'), 'Settings must show pure /compact silent note');
+    assert.equal(findNodeById(settingsPage.tree, 'set-compact-prompt'), null, 'Compaction prompt editor must be omitted (I-0042)');
 
     // 5. Manual compact request
     const compactBtn = activeRootRec.rootEl.querySelectorAll('.agy-inline-btn').find((b) => b.textContent === 'compact');

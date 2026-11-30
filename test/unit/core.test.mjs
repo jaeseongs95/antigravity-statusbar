@@ -385,7 +385,7 @@ test('large-session compaction detects completion via significant token drop whe
   assert.equal(snapHostRunning.compaction.method, 'host');
 });
 
-test('compactPrompt validates bounds, persists via updateSettings, and forwards to compactSession', async () => {
+test('I-0042: compactPrompt validates bounds, normalizes to empty, and never forwards trailing text to compactSession', async () => {
   assert.equal(validateCompactPrompt(null), '');
   assert.equal(validateCompactPrompt('  요약해줘  '), '요약해줘');
   assert.throws(
@@ -400,11 +400,11 @@ test('compactPrompt validates bounds, persists via updateSettings, and forwards 
   const settingsState = {
     locale: 'ko',
     autoCompact: true,
-    compactPrompt: '',
+    compactPrompt: 'legacy persisted prompt',
     defaultCustomLimit: null,
     sessions: new Map(),
   };
-  const receivedPrompts = [];
+  const receivedCalls = [];
 
   const service = createStatusbarService({
     clock: () => 7_000_000,
@@ -421,8 +421,8 @@ test('compactPrompt validates bounds, persists via updateSettings, and forwards 
       getQuotaSummary: async () => ({ available: false, groups: [], stale: false, fetchedAt: 0 }),
     },
     compactionPort: {
-      compactSession: async (_sid, opts) => {
-        receivedPrompts.push(opts?.prompt ?? '');
+      compactSession: async (sid, opts) => {
+        receivedCalls.push({ sid, opts });
         return { accepted: true, method: 'rpc' };
       },
     },
@@ -438,8 +438,9 @@ test('compactPrompt validates bounds, persists via updateSettings, and forwards 
   });
 
   const updated = await service.updateSettings({ compactPrompt: '  수정 중인 파일 위주로 요약  ' });
-  assert.equal(updated.compactPrompt, '수정 중인 파일 위주로 요약');
+  assert.equal(updated.compactPrompt, '');
+  assert.equal(settingsState.compactPrompt, '');
 
-  await service.requestCompaction('sess-prompt');
-  assert.deepEqual(receivedPrompts, ['수정 중인 파일 위주로 요약']);
+  await service.requestCompaction('sess-prompt', { prompt: 'ignored trailing text' });
+  assert.deepEqual(receivedCalls, [{ sid: 'sess-prompt', opts: undefined }]);
 });

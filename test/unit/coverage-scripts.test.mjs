@@ -1,0 +1,352 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+import { buildStaticRenderer, parseBuildArgs } from '../../scripts/build-renderer.mjs';
+import { installPlugin, parseArgs, resolveInstallWorkParent } from '../../scripts/install-plugin.mjs';
+import { runAddonCli } from '../../scripts/statusbar-addon.mjs';
+
+const execFileAsync = promisify(execFile);
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const BUILD_SCRIPT = path.join(REPO_ROOT, 'scripts', 'build-renderer.mjs');
+const INSTALL_SCRIPT = path.join(REPO_ROOT, 'scripts', 'install-plugin.mjs');
+const ADDON_CLI_SCRIPT = path.join(REPO_ROOT, 'scripts', 'statusbar-addon.mjs');
+
+async function createMinimalInstallRepo(rootDir) {
+  await fs.mkdir(path.join(rootDir, 'node_modules', 'proper-lockfile'), { recursive: true });
+  await fs.mkdir(path.join(rootDir, 'node_modules', 'write-file-atomic'), { recursive: true });
+  await fs.writeFile(path.join(rootDir, 'plugin.json'), '{"name":"antigravity-statusbar"}\n', 'utf8');
+  await fs.writeFile(path.join(rootDir, 'package.json'), '{"name":"antigravity-statusbar"}\n', 'utf8');
+}
+
+test('COV-SCRIPTS-01: scripts/build-renderer.mjs args, check/write modes, and CLI output', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ag-sb-build-'));
+  try {
+    const outFile = path.join(tmpDir, 'nested', 'statusbar-renderer.js');
+    assert.deepEqual(parseBuildArgs(['--check', '--out', outFile]), {
+      outPath: path.resolve(outFile),
+      check: true,
+    });
+    assert.throws(() => parseBuildArgs(['--out']), /requires a valid output file path/);
+    assert.throws(() => parseBuildArgs(['--out', '--check']), /requires a valid output file path/);
+    assert.throws(() => parseBuildArgs(['--out', 'bad\0path.js']), /requires a valid output file path/);
+
+    const checkRes = await buildStaticRenderer({ outPath: outFile, check: true });
+    assert.equal(checkRes.ok, true);
+    assert.equal(checkRes.check, true);
+    assert.ok(checkRes.bytes > 1000);
+    assert.match(checkRes.sha256, /^[0-9a-f]{64}$/);
+
+    const writeRes = await buildStaticRenderer({ outPath: outFile, check: false });
+    assert.equal(writeRes.ok, true);
+    assert.equal(writeRes.check, false);
+    assert.equal(writeRes.sha256, checkRes.sha256);
+    const written = await fs.readFile(outFile, 'utf8');
+    assert.equal(Buffer.byteLength(written, 'utf8'), writeRes.bytes);
+
+    // Exercise CLI entry branch (`if (isCli)`)
+    const { stdout } = await execFileAsync(process.execPath, [BUILD_SCRIPT, '--check'], {
+      cwd: REPO_ROOT,
+    });
+    const parsed = JSON.parse(stdout);
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.check, true);
+    assert.equal(parsed.sha256, checkRes.sha256);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('COV-SCRIPTS-02: scripts/install-plugin.mjs parseArgs, resolveInstallWorkParent, symlink guards, retries, and CLI', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ag-sb-install-'));
+  const prevPluginsDir = process.env.ANTIGRAVITY_PLUGINS_DIR;
+  try {
+    // 1. parseArgs flags, env default, and rejection cases
+    process.env.ANTIGRAVITY_PLUGINS_DIR = path.join(tmpDir, 'custom-plugins');
+    const envParsed = parseArgs(['--dry-run']);
+    assert.equal(envParsed.dryRun, true);
+    assert.equal(envParsed.destDir, path.resolve(tmpDir, 'custom-plugins', 'antigravity-statusbar'));
+
+    delete process.env.ANTIGRAVITY_PLUGINS_DIR;
+    const defaultParsed = parseArgs([]);
+    assert.equal(defaultParsed.dryRun, false);
+    assert.ok(defaultParsed.destDir.endsWith(path.join('.gemini', 'config', 'plugins', 'antigravity-statusbar')));
+
+    const targetParsed = parseArgs(['--target', path.join(tmpDir, 't1'), '--dry-run']);
+    assert.equal(targetParsed.dryRun, true);
+    assert.equal(targetParsed.destDir, path.resolve(tmpDir, 't1'));
+
+    assert.throws(() => parseArgs(['--target']), /valid destination directory/);
+    assert.throws(() => parseArgs(['--target', '--dry-run']), /valid destination directory/);
+    assert.throws(() => parseArgs(['--target', 'bad\0dir']), /valid destination directory/);
+
+    // 2. resolveInstallWorkParent branches: stat fail, access fail, cross-dev fallback, win32 different root
+    const parentDir = path.join(tmpDir, 'root', 'plugins');
+    await fs.mkdir(parentDir, { recursive: true });
+    const fakeTmp = path.join(tmpDir, 'other-tmp');
+    await fs.mkdir(fakeTmp, { recursive: true });
+
+    const onParentStatFail = await resolveInstallWorkParent(parentDir, {
+      tmpDir: fakeTmp,
+      statFn: async () => {
+        throw new Error('ENOENT');
+      },
+    });
+    assert.equal(onParentStatFail, path.resolve(fakeTmp));
+
+    const onTmpAccessFail = await resolveInstallWorkParent(parentDir, {
+      tmpDir: fakeTmp,
+      statFn: async () => ({ dev: 7 }),
+      accessFn: async (p) => {
+        if (path.resolve(p) === path.resolve(fakeTmp)) throw new Error('EACCES');
+      },
+    });
+    assert.equal(onTmpAccessFail, path.dirname(path.resolve(parentDir)));
+
+    const onAllAccessFail = await resolveInstallWorkParent(parentDir, {
+      tmpDir: fakeTmp,
+      statFn: async () => ({ dev: 7 }),
+      accessFn: async () => {
+        throw new Error('EACCES');
+      },
+    });
+    assert.equal(onAllAccessFail, path.resolve(fakeTmp));
+
+    if (process.platform === 'win32') {
+      const altRoot = path.parse(path.resolve(parentDir)).root.toLowerCase() === 'c:\\' ? 'D:\\tmp-alt' : 'C:\\tmp-alt';
+      const winDiffDrive = await resolveInstallWorkParent(parentDir, {
+        tmpDir: altRoot,
+        statFn: async () => ({ dev: 7 }),
+        accessFn: async () => {},
+      });
+      assert.equal(winDiffDrive, path.dirname(path.resolve(parentDir)));
+    }
+
+    // 3. installPlugin dryRun & missing node_modules fail-closed
+    const emptyRepo = path.join(tmpDir, 'empty-repo');
+    await fs.mkdir(emptyRepo, { recursive: true });
+    await fs.writeFile(path.join(emptyRepo, 'plugin.json'), '{}', 'utf8');
+    const dryRes = await installPlugin({
+      repoRoot: emptyRepo,
+      destDir: path.join(tmpDir, 'dest-dry'),
+      dryRun: true,
+    });
+    assert.equal(dryRes.installed, false);
+    assert.equal(dryRes.dryRun, true);
+    assert.deepEqual(dryRes.entries, ['plugin.json']);
+
+    await assert.rejects(
+      () =>
+        installPlugin({
+          repoRoot: emptyRepo,
+          destDir: path.join(tmpDir, 'dest-missing-deps'),
+        }),
+      /Missing runtime dependency 'proper-lockfile'/,
+    );
+
+    // 4. Minimal valid repo for symlink / non-dir data / retry / non-fallback rename tests
+    const miniRepo = path.join(tmpDir, 'mini-repo');
+    await createMinimalInstallRepo(miniRepo);
+
+    // 4a. Existing data path is a file (not directory) -> rejected
+    const badDataDest = path.join(tmpDir, 'dest-file-data');
+    await fs.mkdir(badDataDest, { recursive: true });
+    await fs.writeFile(path.join(badDataDest, 'data'), 'not-a-dir', 'utf8');
+    await assert.rejects(
+      () => installPlugin({ repoRoot: miniRepo, destDir: badDataDest }),
+      /not a directory/,
+    );
+
+    // 4b. Symlinked destination & symlinked data/ -> rejected (junction works without admin on Windows)
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    const realTarget = path.join(tmpDir, 'real-target');
+    await fs.mkdir(realTarget, { recursive: true });
+
+    const symlinkDest = path.join(tmpDir, 'dest-symlink');
+    await fs.symlink(realTarget, symlinkDest, linkType);
+    await assert.rejects(
+      () => installPlugin({ repoRoot: miniRepo, destDir: symlinkDest }),
+      /Refusing to install over symlink destination/,
+    );
+
+    const symlinkDataDest = path.join(tmpDir, 'dest-symlink-data');
+    await fs.mkdir(symlinkDataDest, { recursive: true });
+    await fs.symlink(realTarget, path.join(symlinkDataDest, 'data'), linkType);
+    await assert.rejects(
+      () => installPlugin({ repoRoot: miniRepo, destDir: symlinkDataDest }),
+      /Refusing to follow symlinked plugin data directory/,
+    );
+
+    // 4c. Retryable EPERM on first rename succeeds on second attempt
+    const retryDest = path.join(tmpDir, 'dest-retry');
+    let renameCalls = 0;
+    const retryRes = await installPlugin({
+      repoRoot: miniRepo,
+      destDir: retryDest,
+      renameFn: async (src, dst) => {
+        renameCalls += 1;
+        if (renameCalls === 1) {
+          const err = new Error('transient lock');
+          err.code = 'EPERM';
+          throw err;
+        }
+        return fs.rename(src, dst);
+      },
+      renameMaxTotalMs: 500,
+    });
+    assert.equal(retryRes.installed, true);
+    assert.equal(retryRes.mode, 'atomic-rename');
+    assert.equal(renameCalls, 2);
+
+    // 4d. Non-fallback rename error (EINVAL) restores backup and rethrows
+    const existingDest = path.join(tmpDir, 'dest-einval');
+    await fs.mkdir(path.join(existingDest, 'data'), { recursive: true });
+    await fs.writeFile(path.join(existingDest, 'data', 'settings.json'), '{"keep":true}', 'utf8');
+    let einvalStep = 0;
+    await assert.rejects(
+      () =>
+        installPlugin({
+          repoRoot: miniRepo,
+          destDir: existingDest,
+          renameFn: async (src, dst) => {
+            einvalStep += 1;
+            if (einvalStep === 2) {
+              const err = new Error('invalid swap');
+              err.code = 'EINVAL';
+              throw err;
+            }
+            return fs.rename(src, dst);
+          },
+          renameMaxTotalMs: 100,
+        }),
+      /invalid swap/,
+    );
+    const restored = await fs.readFile(path.join(existingDest, 'data', 'settings.json'), 'utf8');
+    assert.equal(restored, '{"keep":true}');
+
+    // 4e. Symlink inside source repo -> copySafe refuses
+    const symSrcRepo = path.join(tmpDir, 'sym-src-repo');
+    await createMinimalInstallRepo(symSrcRepo);
+    await fs.symlink(realTarget, path.join(symSrcRepo, 'src'), linkType);
+    await assert.rejects(
+      () => installPlugin({ repoRoot: symSrcRepo, destDir: path.join(tmpDir, 'dest-sym-src') }),
+      /Refusing to copy symlink/,
+    );
+
+    // 5. CLI entry success (`--dry-run`) and error exit (`--target --bad`)
+    const { stdout: cliOut } = await execFileAsync(
+      process.execPath,
+      [INSTALL_SCRIPT, '--dry-run', '--target', path.join(tmpDir, 'cli-dry')],
+      { cwd: REPO_ROOT },
+    );
+    const cliParsed = JSON.parse(cliOut);
+    assert.equal(cliParsed.dryRun, true);
+    assert.equal(cliParsed.installed, false);
+
+    await assert.rejects(
+      () => execFileAsync(process.execPath, [INSTALL_SCRIPT, '--target', '--bad'], { cwd: REPO_ROOT }),
+      (err) => err.code === 1,
+    );
+  } finally {
+    if (prevPluginsDir === undefined) {
+      delete process.env.ANTIGRAVITY_PLUGINS_DIR;
+    } else {
+      process.env.ANTIGRAVITY_PLUGINS_DIR = prevPluginsDir;
+    }
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('COV-SCRIPTS-03: scripts/statusbar-addon.mjs CLI flags, env data-dir, actions, errors, and main entry', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ag-sb-cli-'));
+  const prevEnvDir = process.env.ANTIGRAVITY_PLUGIN_DATA_DIR;
+  try {
+    const dataDir = path.join(tmpDir, 'data');
+
+    // Error paths: invalid / forbidden / unknown / missing-value flags
+    await assert.rejects(() => runAddonCli(['list', '--']), /Invalid flag/);
+    await assert.rejects(() => runAddonCli(['list', '--__proto__', 'x']), /Invalid flag/);
+    await assert.rejects(() => runAddonCli(['list', '--bogus', '1']), /Unknown flag/);
+    await assert.rejects(() => runAddonCli(['list', '--data-dir']), /requires a valid value/);
+    await assert.rejects(() => runAddonCli(['list', '--data-dir', '--id']), /requires a valid value/);
+    await assert.rejects(() => runAddonCli(['list', '--data-dir', '   ']), /non-empty directory path/);
+
+    // Env ANTIGRAVITY_PLUGIN_DATA_DIR valid + null byte rejection
+    process.env.ANTIGRAVITY_PLUGIN_DATA_DIR = dataDir;
+    const envList = await runAddonCli(['list']);
+    assert.equal(envList.ok, true);
+    assert.equal(envList.dataDir, path.resolve(dataDir));
+
+    // add with full flags (`--slot left`, `--order`, `--description`, `--source`, `--enabled 1`)
+    const added = await runAddonCli([
+      'add',
+      '--id',
+      'plan',
+      '--label',
+      'Plan',
+      '--command',
+      '/plan',
+      '--description',
+      'Run planner',
+      '--slot',
+      'left',
+      '--order',
+      '25',
+      '--enabled',
+      '1',
+      '--source',
+      'user',
+    ]);
+    assert.equal(added.ok, true);
+    assert.equal(added.addon.slot, 'left');
+    assert.equal(added.addon.order, 25);
+    assert.equal(added.addon.enabled, true);
+
+    // toggle error cases (missing --enabled, invalid --enabled) and valid false/0 + runtime
+    await assert.rejects(() => runAddonCli(['toggle', '--id', 'plan']), /Flag --enabled requires/);
+    await assert.rejects(
+      () => runAddonCli(['toggle', '--id', 'plan', '--enabled', 'maybe']),
+      /Invalid --enabled value/,
+    );
+    const toggledOff = await runAddonCli(['toggle', '--id', 'plan', '--enabled', '0']);
+    assert.equal(toggledOff.enabled, false);
+    assert.equal(toggledOff.runtime, false);
+
+    const toggledRt = await runAddonCli(['toggle', '--id', 'rt-btn', '--enabled', 'false', '--runtime']);
+    assert.equal(toggledRt.runtime, true);
+    assert.ok(toggledRt.disabledRuntimeAddonIds.includes('rt-btn'));
+
+    // delete alias & unknown action
+    const deleted = await runAddonCli(['delete', '--id', 'plan']);
+    assert.equal(deleted.ok, true);
+    assert.equal(deleted.addons.length, 0);
+    await assert.rejects(() => runAddonCli(['bogus-action']), /Unknown action/);
+
+    // Exercise CLI entry (`if (isMain)`) success and failure exit
+    const { stdout } = await execFileAsync(
+      process.execPath,
+      [ADDON_CLI_SCRIPT, 'list', '--data-dir', dataDir],
+      { cwd: REPO_ROOT },
+    );
+    const cliList = JSON.parse(stdout);
+    assert.equal(cliList.ok, true);
+    assert.equal(cliList.action, 'list');
+
+    await assert.rejects(
+      () => execFileAsync(process.execPath, [ADDON_CLI_SCRIPT, 'bad-action', '--data-dir', dataDir], { cwd: REPO_ROOT }),
+      (err) => err.code === 1,
+    );
+  } finally {
+    if (prevEnvDir === undefined) {
+      delete process.env.ANTIGRAVITY_PLUGIN_DATA_DIR;
+    } else {
+      process.env.ANTIGRAVITY_PLUGIN_DATA_DIR = prevEnvDir;
+    }
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});

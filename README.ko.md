@@ -1,4 +1,4 @@
-# Antigravity Statusbar (v3.4.3)
+# Antigravity Statusbar (v3.4.4)
 
 공식 **Antigravity 네이티브 플러그인 (`AddonManifest.v3` API-First 신뢰 승인 상태바 + `host.statusbar` 제공자 + Native Host `v3.1.1` 중앙 원격 브리지 + 헤드리스 네이티브 Sidecar)** 입니다. 데스크톱 채팅 입력창 아래 및 원격 웹(`antigravity-remote-web`)에서 실시간 컨텍스트 사용량, 서브에이전트 모델 배지, 프롬프트 캐시 적중률, 로컬 시각 기반 5시간·주간 계정 한도, 4단계 컨텍스트 한도(`현재 세션 > 모델별 전역 > 일괄 전역 > 호스트 기본값`), 작업 중단 없는 가드된 자동 압축·자동 재개, 토큰 상세 내역, 원클릭 `/compact`를 제공합니다.
 
@@ -27,7 +27,7 @@
 6. **작업 중단 없는 가드된 자동 압축·자동 재개 (`autoCompactWhileRunning`)**:
    - `'resume'`(기본값): 에이전트가 작업 중(`RUNNING`) 한도에 도달하면 즉시 `/compact`를 실행하고 `IDLE` 안착 즉시 1회성 이어하기 프롬프트를 전송합니다(연속 3회 서킷 브레이커 보호).
    - `'defer'`: 진행 중인 턴이 `IDLE`로 끝날 때까지 압축을 지연(`압축 대기` 배지)한 뒤 압축합니다.
-7. **원클릭 `[ compact ]`, 요약 문구 설정 및 `StatusbarAddon.v1`**: 세션별 뮤텍스, 편집 가능한 `/compact <문구>`, `scripts/statusbar-addon.mjs` 커스텀 버튼 관리 및 `EN` / `KO` 언어 전환.
+7. **원클릭 무응답 `[ compact ]` 및 `StatusbarAddon.v1`**: 세션별 뮤텍스, 순수 `/compact` 전용 전송(요약 후 에이전트가 채팅에 응답하며 미캐시 토큰을 추가 소모하지 않음), `scripts/statusbar-addon.mjs` 커스텀 버튼 관리 및 `EN` / `KO` 언어 전환.
 
 ## 설치 방법
 

@@ -678,7 +678,7 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
     ctrl.setTargetView(viewB);
     await flush();
 
-    // Settings error paths (toggleAddon, removeAddon runtime + persisted error, toggleAutoCompact error, savePrompt error)
+    // Settings error paths (toggleAddon, removeAddon runtime + persisted error, toggleAutoCompact error, autoCompactWhileRunning error)
     ctrl.openSettings();
     failNext = true;
     settingsObj.spec.onAction({ actionId: 'toggle-addon', payload: { id: 'cmd1', enabled: false, runtime: false } });
@@ -691,7 +691,7 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
     settingsObj.spec.onChange({ field: 'autoCompact', value: false });
     await flush();
     failNext = true;
-    settingsObj.spec.onAction({ actionId: 'save-compact-prompt' });
+    settingsObj.spec.onChange({ field: 'autoCompactWhileRunning', value: 'defer' });
     await flush();
 
     // Remote-web controller without getRemoteBridgeState + unreachable snapshot error

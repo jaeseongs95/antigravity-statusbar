@@ -421,7 +421,7 @@ test('TC-UNIT-03: bar-view.mjs renders thresholds (warn/danger/unclamped>100%), 
   assert.equal(fill.classList.contains('warn'), true);
   assert.equal(badge.style.display, 'none');
   assert.equal(view.compactBtn.style.display, '');
-  assert.equal(view.compactBtn.title, '/compact 핵심만');
+  assert.equal(view.compactBtn.title, '/compact');
 
   view.renderSnapshot({
     snap: {
@@ -635,8 +635,9 @@ test('TC-UNIT-04: ui-schemas.mjs builds valid Tier-2 declarative trees (Context 
     ['resume', 'defer'],
   );
   assert.equal(desktopSettings.state.autoCompactWhileRunning, 'defer');
-  assert.equal(findSchemaNode(desktopSettings.tree, 'set-prompt-count').text, '5 / 1,000');
-  assert.equal(findSchemaNode(desktopSettings.tree, 'set-compact-prompt').rows, 4);
+  assert.equal(findSchemaNode(desktopSettings.tree, 'set-prompt-count'), null);
+  assert.equal(findSchemaNode(desktopSettings.tree, 'set-compact-prompt'), null);
+  assert.ok(findSchemaNode(desktopSettings.tree, 'set-compact-silent-note')?.text.includes('/compact'));
   assert.equal(findSchemaNode(desktopSettings.tree, 'set-lang-sec'), null, 'Redundant bottom language section must be omitted (delegated to Extenra v3.3.2+ header toggle)');
   assert.equal(findSchemaNode(desktopSettings.tree, 'set-lang-select'), null, 'Redundant body language control must be omitted');
   assert.equal(findSchemaNode(desktopSettings.tree, 'set-global-actions')?.type, 'row');
@@ -837,7 +838,7 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
     sentRequests.some((r) => r.pathname === '/api/settings/update' && r.body.defaultCustomLimit === null),
   );
 
-  // Open Tier-1 Settings Page & verify Extenra v3.3.2+ header contract (showLocaleSwitch + dynamic getTitle) and compactPrompt save
+  // Open Tier-1 Settings Page & verify Extenra v3.3.2+ header contract (showLocaleSwitch + dynamic getTitle) and silent /compact note
   barView.settingsBtn.click();
   const settingsPage = fakeHost.getSettingsPage();
   assert.equal(settingsPage.openFlag, true);
@@ -848,17 +849,9 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
   assert.equal(settingsPage.spec.getTitle(), 'Statusbar');
   i18n.setLocale('ko');
   assert.equal(settingsPage.spec.getTitle(), '상태바');
-  settingsPage.spec.onChange({ field: 'compactPrompt', value: '핵심만' });
-  settingsPage.spec.onAction({ actionId: 'save-compact-prompt' });
-  await flush();
-  assert.ok(
-    sentRequests.some((r) => r.pathname === '/api/settings/update' && r.body.compactPrompt === '핵심만'),
-  );
-  settingsPage.spec.onAction({ actionId: 'reset-compact-prompt' });
-  await flush();
-  assert.ok(
-    sentRequests.some((r) => r.pathname === '/api/settings/update' && r.body.compactPrompt === ''),
-  );
+  const settingsSchemaJson = JSON.stringify(settingsPage.spec.getSchema());
+  assert.ok(settingsSchemaJson.includes('set-compact-silent-note'));
+  assert.ok(!settingsSchemaJson.includes('set-compact-prompt'));
   settingsPage.spec.onChange({ field: 'autoCompact', value: false });
   await flush();
   assert.ok(

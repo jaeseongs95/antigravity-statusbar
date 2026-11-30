@@ -88,13 +88,9 @@ function parsePersistedState(raw) {
     }
   }
 
-  if (typeof raw.compactPrompt === 'string') {
-    try {
-      state.compactPrompt = validateCompactPrompt(raw.compactPrompt);
-    } catch {
-      state.compactPrompt = '';
-    }
-  }
+  // v3.4.4 (I-0042): Always ignore legacy persisted compactPrompt so pure `/compact` is sent
+  // without triggering an uncached post-compaction PLANNER_RESPONSE turn.
+  state.compactPrompt = '';
 
   if (Array.isArray(raw.customButtons)) {
     try {
@@ -330,7 +326,8 @@ export function createJsonSettingsStore({
         }
 
         if (Object.prototype.hasOwnProperty.call(patch, 'compactPrompt')) {
-          current.compactPrompt = validateCompactPrompt(patch.compactPrompt);
+          validateCompactPrompt(patch.compactPrompt);
+          current.compactPrompt = '';
         }
 
         if (Object.prototype.hasOwnProperty.call(patch, 'customButtons')) {

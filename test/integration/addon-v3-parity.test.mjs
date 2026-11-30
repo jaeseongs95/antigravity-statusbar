@@ -344,8 +344,8 @@ test('TC-V3-PARITY-01 (Desktop): @antigravity-addons/sdk createTestHost({ surfac
       assert.equal(headerTitleEl?.textContent, '상태바');
       assert.equal(headerKoBtn.getAttribute('aria-pressed'), 'true');
     }
-    const compactPromptEl = settingsHandle.getElementById('set-compact-prompt');
-    assert.equal(compactPromptEl?.getAttribute('rows'), '4');
+    assert.equal(settingsHandle.getElementById('set-compact-prompt'), null);
+    assert.ok(settingsHandle.getElementById('set-compact-silent-note'), 'Settings must render pure /compact silent note');
     // Switching to Global Limits inside Settings updates in-place (zero modal-on-modal) and supports Back
     settingsHandle.getElementById('set-open-global-btn')?.click();
     assert.ok(settingsHandle.getElementById('gm-back-settings-btn'), 'Settings must switch in-place to Global Limits with Back button');

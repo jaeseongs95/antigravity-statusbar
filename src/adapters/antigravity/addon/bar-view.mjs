@@ -137,7 +137,6 @@ export function createBarView({ doc, i18n }) {
     remoteBridgeConnected = true,
     compacting,
     hasSession,
-    compactPrompt,
     isSubagent = false,
   }) {
     const tr = i18n.t();
@@ -155,7 +154,7 @@ export function createBarView({ doc, i18n }) {
     compactBtn.disabled = isCompactingNow || !hasSession || !effectiveConfigured;
     compactBtn.style.display = hasCompactionBadge ? 'none' : '';
     setText(compactBtn, isCompactingNow && !hasCompactionBadge ? tr.compacting : tr.compact);
-    compactBtn.title = compactPrompt ? `/compact ${compactPrompt}` : '/compact';
+    compactBtn.title = '/compact';
     settingsBtn.setAttribute('aria-label', tr.settingsTitle);
 
     const rawModelName = typeof snap?.modelName === 'string' ? snap.modelName.trim() : '';
