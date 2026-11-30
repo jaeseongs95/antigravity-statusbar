@@ -854,6 +854,26 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
   assert.ok(
     sentRequests.some((r) => r.pathname === '/api/settings/update' && r.body.compactPrompt === '핵심만'),
   );
+  settingsPage.spec.onAction({ actionId: 'reset-compact-prompt' });
+  await flush();
+  assert.ok(
+    sentRequests.some((r) => r.pathname === '/api/settings/update' && r.body.compactPrompt === ''),
+  );
+  settingsPage.spec.onChange({ field: 'autoCompact', value: false });
+  await flush();
+  assert.ok(
+    sentRequests.some((r) => r.pathname === '/api/settings/update' && r.body.autoCompact === false),
+  );
+  settingsPage.spec.onAction({
+    actionId: 'toggle-addon',
+    payload: { id: 'p1', enabled: false, runtime: false },
+  });
+  await flush();
+  settingsPage.spec.onAction({
+    actionId: 'remove-addon',
+    payload: { id: 'p1', runtime: false },
+  });
+  await flush();
 
   // Settings autoCompactWhileRunning segmented switch -> optimistic render MUST NOT be clobbered by stale snapshot (F1) + POST + rollback on API failure
   settingsPage.spec.onChange({ field: 'autoCompactWhileRunning', value: 'defer' });
@@ -880,8 +900,31 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
   assert.equal(fakeHost.getModal(), null, 'Must NOT open a nested second modal over Settings');
   assert.equal(settingsPage.tree.id, 'gm-root');
   assert.ok(findSchemaNode(settingsPage.tree, 'gm-back-settings-btn'));
+  settingsPage.spec.onAction({ actionId: 'reset-default-limit' });
+  await flush();
+  settingsPage.spec.onAction({
+    actionId: 'remove-model-limit',
+    payload: { model: 'Gemini 4 Neon (High)' },
+  });
+  await flush();
   settingsPage.spec.onAction({ actionId: 'back-to-settings' });
   assert.equal(settingsPage.tree.id, 'set-root');
+
+  // Successful compact click triggers POST /api/compact, success toast, and follow-up snapshot refresh
+  compactError = null;
+  barView.compactBtn.click();
+  await flush();
+  while (snapshotDeferred.length > 0) {
+    snapshotDeferred.shift().resolve({
+      sessionId: 'sess-1',
+      usedTokens: 40000,
+      effectiveLimit: 256000,
+      maxContextTokens: 512000,
+      usagePercent: 15.6,
+    });
+    await flush();
+  }
+  assert.ok(fakeHost.toasts.some((t) => t.variant === 'success' && t.message === i18n.t().compactSent));
 
   // COMPACTION_IN_PROGRESS emits danger toast WITHOUT duplicate inline status note when host toast is available
   compactError = { code: 'COMPACTION_IN_PROGRESS', message: 'busy' };

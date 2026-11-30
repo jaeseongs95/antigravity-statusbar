@@ -511,7 +511,7 @@ export function createStatusbarApp({
     clearInterval(quotaTimer);
     if (state.disposed || doc.hidden) return;
     quotaTimer = setInterval(() => {
-      refreshQuota();
+      void refreshQuota();
     }, QUOTA_POLL_MS);
   }
 
@@ -607,7 +607,7 @@ export function createStatusbarApp({
         let limit = null;
         if (rawStr !== '') {
           const normalizedStr = rawStr.replace(/[\s,]/g, '');
-          const parsed = /^\d+$/.test(normalizedStr) ? Number(normalizedStr) : NaN;
+          const parsed = /^\d+$/.test(normalizedStr) ? Number(normalizedStr) : Number.NaN;
           if (!Number.isSafeInteger(parsed) || parsed < 32_000 || parsed > 980_000) {
             setTextIfChanged(el.limitFeedback, t.limitInvalid);
             el.limitFeedback.classList.remove('hidden');
@@ -696,8 +696,8 @@ export function createStatusbarApp({
           clearTimeout(pollTimer);
           clearInterval(quotaTimer);
         } else {
-          refreshSessions().then(() => scheduleNextPoll());
-          refreshQuota();
+          void refreshSessions().then(() => scheduleNextPoll());
+          void refreshQuota();
           startQuotaTimer();
         }
       },
@@ -759,5 +759,5 @@ export function createStatusbarApp({
 // Auto-bootstrap when running inside a real browser document
 if (typeof document !== 'undefined' && document.getElementById('app')) {
   const app = createStatusbarApp({ doc: document, win: window });
-  app.start();
+  void app.start();
 }

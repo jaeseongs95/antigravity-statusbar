@@ -14,7 +14,7 @@ export function toNonNegativeIntOrNull(value) {
   if (typeof value === 'string' && value.trim() === '') {
     return null;
   }
-  const num = typeof value === 'number' ? value : typeof value === 'string' ? Number(value.trim()) : NaN;
+  const num = typeof value === 'number' ? value : typeof value === 'string' ? Number(value.trim()) : Number.NaN;
   if (!Number.isFinite(num) || num < 0) {
     return null;
   }

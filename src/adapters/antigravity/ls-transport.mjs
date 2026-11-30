@@ -120,6 +120,21 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
     return headers;
   }
 
+  function buildRpcRequestOptions(method, contentType, bodyLength) {
+    const reqOptions = {
+      protocol: endpoint.protocol,
+      hostname: endpoint.hostname,
+      port: endpoint.port,
+      method: 'POST',
+      path: `/exa.language_server_pb.LanguageServerService/${method}`,
+      headers: buildHeaders(contentType, bodyLength),
+    };
+    if (endpoint.protocol === 'https:') {
+      reqOptions.rejectUnauthorized = true;
+    }
+    return reqOptions;
+  }
+
   /**
    * Executes a unary Connect JSON RPC call (no redirects, HTTPS rejectUnauthorized: true, 4MB cap).
    *
@@ -130,7 +145,6 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
   function callUnaryRpc(method, payload = {}, opts = {}) {
     const timeoutMs = opts.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
     const bodyBuf = Buffer.from(JSON.stringify(payload), 'utf8');
-    const rpcPath = `/exa.language_server_pb.LanguageServerService/${method}`;
 
     return new Promise((resolve, reject) => {
       let settled = false;
@@ -142,17 +156,7 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
         else resolve(value);
       };
 
-      const reqOptions = {
-        protocol: endpoint.protocol,
-        hostname: endpoint.hostname,
-        port: endpoint.port,
-        method: 'POST',
-        path: rpcPath,
-        headers: buildHeaders('application/json', bodyBuf.length),
-      };
-      if (endpoint.protocol === 'https:') {
-        reqOptions.rejectUnauthorized = true;
-      }
+      const reqOptions = buildRpcRequestOptions(method, 'application/json', bodyBuf.length);
 
       const req = transportModule.request(reqOptions, (res) => {
         const status = res.statusCode ?? 0;
@@ -273,7 +277,6 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
   function readFirstStreamFrame(method, payload = {}, opts = {}) {
     const timeoutMs = opts.timeoutMs ?? DEFAULT_STREAM_TIMEOUT_MS;
     const bodyBuf = encodeConnectFrame(payload);
-    const rpcPath = `/exa.language_server_pb.LanguageServerService/${method}`;
 
     return new Promise((resolve, reject) => {
       let settled = false;
@@ -285,17 +288,7 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
         else resolve(value);
       };
 
-      const reqOptions = {
-        protocol: endpoint.protocol,
-        hostname: endpoint.hostname,
-        port: endpoint.port,
-        method: 'POST',
-        path: rpcPath,
-        headers: buildHeaders('application/connect+json', bodyBuf.length),
-      };
-      if (endpoint.protocol === 'https:') {
-        reqOptions.rejectUnauthorized = true;
-      }
+      const reqOptions = buildRpcRequestOptions(method, 'application/connect+json', bodyBuf.length);
 
       const req = transportModule.request(reqOptions, (res) => {
         // F3: Attach permanent error listener immediately to prevent ERR_STREAM_PREMATURE_CLOSE crash

@@ -260,8 +260,8 @@ export function startAddonStatusbar({
       try {
         const changed = api.configure({ baseUrl: data.baseUrl, token: data.token });
         if (changed && triggerPoll && canPollSidecar()) {
-          pollQuotaAndSettings();
-          pollSessionsAndSnapshots();
+          void pollQuotaAndSettings();
+          void pollSessionsAndSnapshots();
         }
       } catch {}
     } else if (data.mode === 'standby' && !hasStaticInitialConnection) {
@@ -296,8 +296,8 @@ export function startAddonStatusbar({
         controller.resetConnectionState();
       }
       if (canPollSidecar()) {
-        pollQuotaAndSettings();
-        pollSessionsAndSnapshots();
+        void pollQuotaAndSettings();
+        void pollSessionsAndSnapshots();
       } else {
         controller.render();
       }
@@ -567,7 +567,7 @@ export function startAddonStatusbar({
       now - lastExpiredQuotaRetryAt >= QUOTA_EXPIRED_RETRY_MS
     ) {
       lastExpiredQuotaRetryAt = now;
-      refreshQuotaNow({ forceRefresh: true });
+      void refreshQuotaNow({ forceRefresh: true });
     }
     const snapshotPromise = controller.refreshSnapshot();
     const sessionsPromise = api
@@ -668,11 +668,11 @@ export function startAddonStatusbar({
     if (doc && doc.hidden === true) return;
     const now = Date.now();
     if (now - lastQuotaRefreshAt < QUOTA_FOCUS_THROTTLE_MS) return;
-    refreshQuotaNow({ forceRefresh: true });
+    void refreshQuotaNow({ forceRefresh: true });
   };
   const onQuotaClick = () => {
     if (disposed || !canPollSidecar()) return;
-    refreshQuotaNow({ forceRefresh: true });
+    void refreshQuotaNow({ forceRefresh: true });
   };
 
   function bindManaged(target, type, listener) {
@@ -762,7 +762,7 @@ export function startAddonStatusbar({
         label: `${i18n.t().settingsTitle}: ${i18n.t().reloadNow}`,
         run() {
           if (!disposed && canPollSidecar()) {
-            refreshQuotaNow({ forceRefresh: true });
+            void refreshQuotaNow({ forceRefresh: true });
           }
         },
       },
@@ -910,8 +910,8 @@ export function startAddonStatusbar({
 
   mountToActiveBox();
   if (canPollSidecar()) {
-    pollQuotaAndSettings();
-    pollSessionsAndSnapshots();
+    void pollQuotaAndSettings();
+    void pollSessionsAndSnapshots();
   } else {
     controller.render();
   }
