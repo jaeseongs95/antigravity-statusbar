@@ -43,19 +43,22 @@ function createMockDom() {
       this._el = el;
       this._set = new Set();
     }
+    _syncFromString(v) {
+      this._set = new Set(String(v || '').split(/\s+/).filter(Boolean));
+    }
+    _toString() {
+      return Array.from(this._set).join(' ');
+    }
     add(...cls) {
       for (const c of cls) this._set.add(c);
-      this._el.className = Array.from(this._set).join(' ');
     }
     remove(...cls) {
       for (const c of cls) this._set.delete(c);
-      this._el.className = Array.from(this._set).join(' ');
     }
     toggle(c, force) {
       const next = force === undefined ? !this._set.has(c) : Boolean(force);
       if (next) this._set.add(c);
       else this._set.delete(c);
-      this._el.className = Array.from(this._set).join(' ');
       return next;
     }
     contains(c) {
@@ -73,15 +76,29 @@ function createMockDom() {
       this.childNodes = [];
       this.attributes = new Map();
       this.style = {};
-      this.className = '';
       this.classList = new MockClassList(this);
-      this.textContent = '';
+      this._text = '';
       this.value = '';
       this.disabled = false;
       this.offsetParent = {};
       this.isConnected = true;
       this.listeners = new Map();
       this.validity = { badInput: false };
+    }
+    get textContent() {
+      return this.childNodes.length === 0
+        ? this._text
+        : this.childNodes.map((c) => c.textContent).join('');
+    }
+    set textContent(v) {
+      this.childNodes = [];
+      this._text = String(v ?? '');
+    }
+    get className() {
+      return this.classList._toString();
+    }
+    set className(v) {
+      this.classList._syncFromString(v);
     }
     get firstChild() {
       return this.childNodes[0] || null;
@@ -367,18 +384,7 @@ test('COV-PORTS-HOST: ports assertions, addon-host-adapter, api-client, addon-br
     netFetchImpl: null,
     fetchImpl: null,
   });
-  // Temporarily hide global fetch to cover ERR_NET_UNAVAILABLE
-  const origFetch = globalThis.fetch;
-  globalThis.fetch = undefined;
-  try {
-    const noFetchClient = createSidecarApiClient({
-      baseUrl: 'http://127.0.0.1:8080',
-      token: 'x'.repeat(20),
-    });
-    await assert.rejects(() => noFetchClient.post('/api/x', {}), (e) => e.code === 'ERR_NET_UNAVAILABLE');
-  } finally {
-    globalThis.fetch = origFetch;
-  }
+  await assert.rejects(() => noNetApi.post('/api/x', {}), (e) => e.code === 'ERR_NET_UNAVAILABLE');
   assert.equal(noNetApi.clearConnection(), true);
 
   // postViaNetBroker pre-aborted, post-aborted, invalid JSON, 500 error
@@ -472,18 +478,69 @@ test('COV-PORTS-HOST: ports assertions, addon-host-adapter, api-client, addon-br
 test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller modal/settings/error paths', async () => {
   const { doc, El } = createMockDom();
   const i18n = createInlineI18n('ko');
+  const tr = i18n.t();
   const barView = createBarView({ doc, i18n });
+  const fillEl = barView.barEl.querySelector('.agy-inline-bar-fill');
+  const badgeEl = barView.barEl.querySelector('.agy-inline-badge');
+  const findNode = (node, id) => {
+    if (!node || typeof node !== 'object') return null;
+    if (node.id === id) return node;
+    for (const ch of node.children || []) {
+      const hit = findNode(ch, id);
+      if (hit) return hit;
+    }
+    return null;
+  };
 
-  // Exercise all bar-view badge branches & quota model matching / 5h tie-break
-  for (const snap of [
-    { usedTokens: 95000, effectiveLimit: 100000, usagePercent: 95, autoResumePending: true, cache: { hitRatePercent: 55 } },
-    { usedTokens: 80000, effectiveLimit: 100000, usagePercent: 80, autoCompactTriggered: true },
-    { usedTokens: 76000, effectiveLimit: 100000, usagePercent: 76, compaction: { inProgress: true } },
-    { usedTokens: 76000, effectiveLimit: 100000, usagePercent: 76, autoCompactDeferred: true },
-    { usedTokens: 100000, effectiveLimit: 100000, usagePercent: 100, isSoftLimitExceeded: true },
-  ]) {
-    barView.renderSnapshot({ snap, connected: true, configured: true, hasSession: true });
+  // Exercise & assert ALL bar-view badge precedence branches, bar fill classes, cache %, and compact button hiding
+  const badgeCases = [
+    {
+      snap: { usedTokens: 95000, effectiveLimit: 100000, usagePercent: 95, autoResumePending: true, cache: { hitRatePercent: 55 } },
+      expectedBadge: tr.autoResuming,
+      expectedFillClass: 'danger',
+      expectedCache: `${tr.cache} 55%`,
+      expectCompactHidden: true,
+    },
+    {
+      snap: { usedTokens: 80000, effectiveLimit: 100000, usagePercent: 80, autoCompactTriggered: true },
+      expectedBadge: tr.autoCompacting,
+      expectedFillClass: 'warn',
+      expectedCache: `${tr.cache} --`,
+      expectCompactHidden: true,
+    },
+    {
+      snap: { usedTokens: 76000, effectiveLimit: 100000, usagePercent: 76, compaction: { inProgress: true } },
+      expectedBadge: tr.compactingBadge,
+      expectedFillClass: 'warn',
+      expectedCache: `${tr.cache} --`,
+      expectCompactHidden: true,
+    },
+    {
+      snap: { usedTokens: 76000, effectiveLimit: 100000, usagePercent: 76, autoCompactDeferred: true },
+      expectedBadge: tr.autoCompactDeferred,
+      expectedFillClass: 'warn',
+      expectedCache: `${tr.cache} --`,
+      expectCompactHidden: false,
+    },
+    {
+      snap: { usedTokens: 100000, effectiveLimit: 100000, usagePercent: 100, exceededSoftLimit: true },
+      expectedBadge: tr.softLimit,
+      expectedFillClass: 'danger',
+      expectedCache: `${tr.cache} --`,
+      expectCompactHidden: false,
+    },
+  ];
+  for (const tc of badgeCases) {
+    barView.renderSnapshot({ snap: tc.snap, connected: true, configured: true, hasSession: true });
+    assert.equal(badgeEl.style.display, '', `Expected visible badge for ${tc.expectedBadge}`);
+    assert.equal(badgeEl.textContent, tc.expectedBadge);
+    assert.equal(fillEl.classList.contains(tc.expectedFillClass), true);
+    assert.equal(barView.barEl.querySelectorAll('.agy-inline-metric')[0].textContent, tc.expectedCache);
+    assert.equal(barView.compactBtn.style.display, tc.expectCompactHidden ? 'none' : '');
   }
+
+  // Quota model matching (Claude 3P over Other) & 5h earliest-reset tie-breaker
+  const expectedEarlierHHMM = i18n.formatLocalTimeHHMM('2026-11-30T14:00:00Z');
   barView.renderQuota(
     {
       available: true,
@@ -502,40 +559,99 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
     },
     'Claude Sonnet 4',
   );
+  assert.equal(barView.quota5hEl.textContent, `${tr.quota5h} 50% (${expectedEarlierHHMM})`);
+  assert.equal(barView.quotaEl.textContent, `${tr.quotaWeekly} 80%`);
+  assert.equal(barView.quotaEl.style.display, '');
+  assert.ok(barView.quota5hEl.title.includes('Claude 3P'));
+
   barView.renderQuota(
     { available: true, groups: [{ label: 'Unmatched', buckets: [{ window: '5h', remainingPercent: 70 }] }] },
     'UnknownModel',
   );
+  assert.equal(barView.quota5hEl.textContent, `${tr.quota5h} 70%`);
+  assert.equal(barView.quotaEl.style.display, 'none');
 
-  // Full bar-controller modal, popup, settings, custom commands, and API error coverage
+  // Full bar-controller modal, popup, settings, custom commands, and API error rollback coverage
   let popupObj = null;
   let modalObj = null;
   let settingsObj = null;
+  let modalOpenCount = 0;
+  let modalUpdateCount = 0;
+  const toasts = [];
   const hostPort = {
     surface: 'desktop',
     capabilities: { hasLocalLoopback: true, hasRemoteHostBridge: false },
-    showToast() {},
+    showToast(t) {
+      toasts.push(t);
+    },
     openPopup(opts) {
-      popupObj = { opts, state: opts.state, update(u) { this.state = u.state || this.state; }, close() { opts.onClose?.(); } };
+      popupObj = {
+        opts,
+        tree: opts.tree,
+        state: { ...(opts.state || {}) },
+        update(nextTree, nextState) {
+          if (nextTree) this.tree = nextTree;
+          if (nextState) this.state = { ...nextState };
+        },
+        close() {
+          popupObj = null;
+          opts.onClose?.();
+        },
+      };
       return popupObj;
     },
     openModal(opts) {
-      modalObj = { opts, state: opts.state, update(u) { this.state = u.state || this.state; }, close() { opts.onClose?.(); } };
+      modalOpenCount += 1;
+      modalObj = {
+        opts,
+        tree: opts.tree,
+        state: { ...(opts.state || {}) },
+        update(nextTree, nextState) {
+          modalUpdateCount += 1;
+          if (nextTree) this.tree = nextTree;
+          if (nextState) this.state = { ...nextState };
+        },
+        close() {
+          modalObj = null;
+          opts.onClose?.();
+        },
+      };
       return modalObj;
     },
     registerSettingsPage(spec) {
-      settingsObj = { spec, open() {}, update() {}, close() { spec.onClose?.(); } };
+      settingsObj = {
+        spec,
+        opened: false,
+        tree: spec.schema,
+        state: { ...(spec.state || {}) },
+        open() {
+          this.opened = true;
+          this.tree = spec.getSchema ? spec.getSchema() : spec.schema;
+          this.state = spec.getState ? spec.getState() : { ...(spec.state || {}) };
+          return this;
+        },
+        update(nextTree, nextState) {
+          if (nextTree) this.tree = nextTree;
+          if (nextState) this.state = { ...nextState };
+        },
+        close() {
+          this.opened = false;
+          spec.onClose?.();
+        },
+      };
       return settingsObj;
     },
   };
 
   let failNext = false;
   let mismatchNextSnap = false;
+  const apiCalls = [];
   const api = {
     isConnected: () => true,
     isConfigured: () => true,
     abortAll() {},
     async post(pathname, body) {
+      apiCalls.push({ pathname, body });
       if (failNext) {
         failNext = false;
         throw new Error('simulated api fail');
@@ -544,21 +660,20 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
         return {
           sessionId: mismatchNextSnap ? 'other-session' : body.sessionId,
           modelName: 'Gemini 4 Neon',
-          usedTokens: 50000,
+          usedTokens: body.sessionId === 'sess-b' ? 88000 : 50000,
           effectiveLimit: 128000,
           maxContextTokens: 256000,
-          usagePercent: 39,
+          usagePercent: body.sessionId === 'sess-b' ? 68.75 : 39,
           compaction: { inProgress: false, lastError: { at: Date.now(), code: 'ERR', message: 'auto err' } },
         };
       }
-      return { defaultCustomLimit: body.defaultCustomLimit ?? null, compactPrompt: body.compactPrompt ?? '' };
+      return { defaultCustomLimit: body.defaultCustomLimit ?? null, compactPrompt: '' };
     },
   };
 
   const sharedState = {
     autoCompactEnabled: true,
     autoCompactWhileRunning: 'resume',
-    compactPrompt: '',
     defaultCustomLimit: 128000,
     modelLimits: [{ model: 'Gemini 4 Neon', limit: 200000 }],
     sessionLimits: new Map([['sess-a', 128000]]),
@@ -586,7 +701,7 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
   });
 
   try {
-    // Descendant cascade walk: single & ambiguous
+    // Descendant cascade walk: single resolves sess-a and fetches snapshot + surfaces auto-compact lastError toast
     const convView = new El('div', doc);
     convView.setAttribute('data-testid', 'conversation-view');
     const childCarrier = new El('div', doc);
@@ -594,6 +709,9 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
     convView.appendChild(childCarrier);
     ctrl.setTargetView(convView);
     await flush();
+    assert.ok(apiCalls.some((c) => c.pathname === '/api/snapshot' && c.body?.sessionId === 'sess-a'));
+    assert.ok(barView.ctxBtn.textContent.includes('50.0K'));
+    assert.ok(toasts.some((t) => t.variant === 'danger' && t.message.includes('auto err')));
 
     // Click persisted custom command button (success + fail) and runtime button
     const addonBtns = barView.barEl
@@ -602,99 +720,189 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
     for (const b of addonBtns) b.click();
     await flush();
     assert.equal(rtClicked, true);
+    assert.ok(
+      apiCalls.some((c) => c.pathname === '/api/command' && c.body?.sessionId === 'sess-a' && c.body?.command === '/do'),
+      'Persisted addon click must dispatch POST /api/command',
+    );
+    const toastsBeforeCmdErr = toasts.length;
     failNext = true;
     const persistedBtn = addonBtns.find((b) => b.textContent.includes('Cmd1'));
-    if (persistedBtn) persistedBtn.click();
+    assert.ok(persistedBtn, 'Expected Cmd1 persisted addon button in statusbar');
+    persistedBtn.click();
     await flush();
+    assert.ok(
+      toasts.slice(toastsBeforeCmdErr).some((t) => t.variant === 'danger' && t.message === `Cmd1: ${tr.cmdFail}`),
+      'Failed custom command must surface danger toast with localized failure message',
+    );
 
-    // Ambiguous second carrier clears sessionId
+    // Ambiguous second carrier clears sessionId and issues zero /api/snapshot calls
+    const snapCountBeforeAmbig = apiCalls.filter((c) => c.pathname === '/api/snapshot').length;
     const childCarrier2 = new El('div', doc);
     childCarrier2.setAttribute('data-cascade-id', 'sess-b');
     convView.appendChild(childCarrier2);
     ctrl.setTargetView(new El('div', doc));
     ctrl.setTargetView(convView);
     await flush();
+    assert.equal(
+      apiCalls.filter((c) => c.pathname === '/api/snapshot').length,
+      snapCountBeforeAmbig,
+      'Ambiguous multiple data-cascade-id descendants must fail closed without polling',
+    );
     convView.removeChild(childCarrier2);
 
-    // Switch back to sess-a, test snapshot mismatch guard & session switch
+    // Switch back to sess-a, verify snapshot mismatch guard discards wrong sessionId
     mismatchNextSnap = true;
     ctrl.setTargetView(new El('div', doc));
     ctrl.setTargetView(convView);
     await flush();
+    assert.equal(barView.ctxBtn.textContent.includes('50.0K'), false, 'Mismatched session snapshot must be discarded');
     mismatchNextSnap = false;
     await ctrl.refreshSnapshot();
+    assert.ok(barView.ctxBtn.textContent.includes('50.0K'));
 
-    // Context popup preset change, masked-by-session feedback, API error, open-global-limits, open-settings
+    // Context popup preset change, masked-by-session feedback, API error, open-settings
     ctrl.openContextPopup(barView.ctxBtn);
+    assert.ok(popupObj);
     popupObj.opts.onChange({ field: 'preset', value: '200000' });
+    assert.equal(popupObj.state.customLimit, '200000');
     popupObj.opts.onChange({ field: 'scope', value: 'default' });
     popupObj.opts.onChange({ field: 'customLimit', value: '200000' });
     popupObj.opts.onAction({ actionId: 'apply-limit' });
     await flush();
+    assert.ok(apiCalls.some((c) => c.pathname === '/api/settings/update' && c.body?.defaultCustomLimit === 200000));
+    assert.equal(popupObj.state.hasFeedback, true);
+    assert.equal(
+      findNode(popupObj.tree, 'ctx-feedback')?.text,
+      i18n.formatTemplate(tr.appliedMaskedBySession, {
+        val: i18n.formatTokens(200000),
+        sessionVal: i18n.formatTokens(128000),
+      }),
+    );
+
     failNext = true;
     popupObj.opts.onAction({ actionId: 'apply-limit' });
     await flush();
+    assert.equal(popupObj.state.hasFeedback, true);
+    assert.equal(findNode(popupObj.tree, 'ctx-feedback')?.variant, 'danger');
+    assert.ok(findNode(popupObj.tree, 'ctx-feedback')?.text.includes('simulated api fail'));
     popupObj.opts.onAction({ actionId: 'open-settings' });
+    assert.equal(popupObj, null, 'open-settings action must close context popup');
+    assert.equal(settingsObj.opened, true, 'open-settings action must open unified settings page');
 
-    // Standalone Global Limit modal: all field changes, invalid inputs, API errors
+    // Standalone Global Limit modal: single-instance update, invalid input rejection, API errors
     ctrl.openGlobalLimits();
+    const updatesBeforeSecondOpen = modalUpdateCount;
     ctrl.openGlobalLimits(); // already open -> update in place
+    assert.equal(modalOpenCount, 1);
+    assert.equal(modalUpdateCount, updatesBeforeSecondOpen + 1);
+
     modalObj.opts.onChange({ field: 'defaultPreset', value: '128000' });
+    assert.equal(modalObj.state.defaultLimitInput, '128000');
+    const updatesBeforeBadDef = apiCalls.filter((c) => c.pathname === '/api/settings/update').length;
     modalObj.opts.onChange({ field: 'defaultLimitInput', value: 'bad' });
     modalObj.opts.onAction({ actionId: 'save-default-limit' });
+    assert.equal(apiCalls.filter((c) => c.pathname === '/api/settings/update').length, updatesBeforeBadDef);
+    assert.equal(findNode(modalObj.tree, 'gm-feedback')?.variant, 'danger');
+
     modalObj.opts.onChange({ field: 'defaultLimitInput', value: '200000' });
     failNext = true;
     modalObj.opts.onAction({ actionId: 'save-default-limit' });
     await flush();
+    assert.equal(findNode(modalObj.tree, 'gm-feedback')?.variant, 'danger');
+    assert.ok(findNode(modalObj.tree, 'gm-feedback')?.text.includes('simulated api fail'));
+
     modalObj.opts.onAction({ actionId: 'use-current-model' });
+    assert.equal(modalObj.state.modelNameInput, 'Gemini 4 Neon');
+
+    const updatesBeforeBadModel = apiCalls.filter((c) => c.pathname === '/api/settings/update').length;
     modalObj.opts.onChange({ field: 'modelNameInput', value: '' });
     modalObj.opts.onAction({ actionId: 'save-model-limit' });
+    assert.equal(findNode(modalObj.tree, 'gm-feedback')?.variant, 'danger');
     modalObj.opts.onChange({ field: 'modelNameInput', value: 'Gemini 4 Neon' });
     modalObj.opts.onChange({ field: 'modelLimitInput', value: '100' });
     modalObj.opts.onAction({ actionId: 'save-model-limit' });
+    assert.equal(apiCalls.filter((c) => c.pathname === '/api/settings/update').length, updatesBeforeBadModel);
+    assert.equal(findNode(modalObj.tree, 'gm-feedback')?.variant, 'danger');
+
     modalObj.opts.onChange({ field: 'modelPreset', value: '256000' });
+    assert.equal(modalObj.state.modelLimitInput, '256000');
     failNext = true;
     modalObj.opts.onAction({ actionId: 'save-model-limit' });
     await flush();
+    assert.equal(findNode(modalObj.tree, 'gm-feedback')?.variant, 'danger');
+    assert.ok(findNode(modalObj.tree, 'gm-feedback')?.text.includes('simulated api fail'));
+
     modalObj.opts.onAction({ actionId: 'edit-model-limit', payload: { model: 'Gemini 4 Neon', limit: 200000 } });
+    assert.equal(modalObj.state.modelNameInput, 'Gemini 4 Neon');
+    assert.equal(modalObj.state.modelLimitInput, '200000');
+
     failNext = true;
     modalObj.opts.onAction({ actionId: 'clear-session-limit' });
     await flush();
+    assert.equal(findNode(modalObj.tree, 'gm-feedback')?.variant, 'danger');
+    assert.ok(findNode(modalObj.tree, 'gm-feedback')?.text.includes('simulated api fail'));
 
     // Settings subview global-limits onChange forwarding + clear-session-limit with no active session
     settingsObj.spec.onAction({ actionId: 'open-global-limits' });
+    assert.equal(settingsObj.tree.id, 'gm-root');
     settingsObj.spec.onChange({ field: 'defaultPreset', value: '256000' });
+    assert.equal(settingsObj.state.defaultLimitInput, '256000');
+    const updatesBeforeClearNoSess = apiCalls.filter((c) => c.pathname === '/api/settings/update').length;
     ctrl.setTargetView(new El('div', doc));
     settingsObj.spec.onAction({ actionId: 'clear-session-limit' });
     await flush();
+    assert.equal(apiCalls.filter((c) => c.pathname === '/api/settings/update').length, updatesBeforeClearNoSess);
+    assert.equal(findNode(settingsObj.tree, 'gm-feedback')?.variant, 'danger');
 
-    // Session switch from sess-a -> sess-b covers sessionChanged reset path
+    // Session switch from sess-a -> sess-b covers sessionChanged reset path and fetches sess-b
     const viewA = new El('div', doc);
     viewA.setAttribute('data-cascade-id', 'sess-a');
     const viewB = new El('div', doc);
     viewB.setAttribute('data-cascade-id', 'sess-b');
     ctrl.setTargetView(viewA);
     await flush();
+    assert.ok(barView.ctxBtn.textContent.includes('50.0K'));
     ctrl.setTargetView(viewB);
     await flush();
+    assert.ok(apiCalls.some((c) => c.pathname === '/api/snapshot' && c.body?.sessionId === 'sess-b'));
+    assert.ok(barView.ctxBtn.textContent.includes('88.0K'));
 
-    // Settings error paths (toggleAddon, removeAddon runtime + persisted error, toggleAutoCompact error, autoCompactWhileRunning error)
+    // Settings error rollbacks (toggleAddon, removeAddon runtime + persisted error, toggleAutoCompact error, autoCompactWhileRunning error)
     ctrl.openSettings();
     failNext = true;
     settingsObj.spec.onAction({ actionId: 'toggle-addon', payload: { id: 'cmd1', enabled: false, runtime: false } });
     await flush();
+    assert.equal(settingsObj.state.hasFeedback, true);
+    assert.equal(findNode(settingsObj.tree, 'set-feedback')?.variant, 'danger');
+
+    assert.ok(addons.list().some((a) => a.id === 'rt1'));
     settingsObj.spec.onAction({ actionId: 'remove-addon', payload: { id: 'rt1', runtime: true } });
+    assert.equal(addons.list().some((a) => a.id === 'rt1'), false, 'Runtime addon must be removed immediately');
+
     failNext = true;
     settingsObj.spec.onAction({ actionId: 'remove-addon', payload: { id: 'cmd1', runtime: false } });
     await flush();
+    assert.ok(addons.list().some((a) => a.id === 'cmd1'), 'Failed persisted removal must retain addon');
+    assert.equal(findNode(settingsObj.tree, 'set-feedback')?.variant, 'danger');
+
+    sharedState.autoCompactEnabled = true;
     failNext = true;
     settingsObj.spec.onChange({ field: 'autoCompact', value: false });
     await flush();
+    assert.equal(sharedState.autoCompactEnabled, true, 'Failed autoCompact toggle must roll back');
+    assert.equal(settingsObj.state.autoCompact, true);
+    assert.equal(findNode(settingsObj.tree, 'set-feedback')?.variant, 'danger');
+
+    sharedState.autoCompactWhileRunning = 'resume';
     failNext = true;
     settingsObj.spec.onChange({ field: 'autoCompactWhileRunning', value: 'defer' });
     await flush();
+    assert.equal(sharedState.autoCompactWhileRunning, 'resume', 'Failed autoCompactWhileRunning change must roll back');
+    assert.equal(settingsObj.state.autoCompactWhileRunning, 'resume');
+    assert.equal(findNode(settingsObj.tree, 'set-feedback')?.variant, 'danger');
 
     // Remote-web controller without getRemoteBridgeState + unreachable snapshot error
+    const remoteBarView = createBarView({ doc, i18n });
     const remoteCtrl = createBarController({
       api: {
         isConnected: () => false,
@@ -706,7 +914,7 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
       },
       i18n,
       addons,
-      barView: createBarView({ doc, i18n }),
+      barView: remoteBarView,
       uiSchemas: createDeclarativeUiSchemas({ i18n }),
       hostPort: { ...hostPort, surface: 'remote-web', capabilities: { hasRemoteHostBridge: true } },
       sharedState: { ...sharedState, fallbackSessionId: 'rem-1' },
@@ -716,6 +924,9 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
       await remoteCtrl.refreshSnapshot();
       remoteCtrl.openSettings();
       remoteCtrl.render();
+      assert.equal(settingsObj.opened, true);
+      assert.equal(findNode(settingsObj.tree, 'set-remote-bridge-badge')?.text, tr.remoteBridgeBadgeStandby);
+      assert.ok(remoteBarView.ctxBtn.textContent.includes('연결') || remoteBarView.ctxBtn.textContent.includes('재연결'));
     } finally {
       remoteCtrl.destroy();
     }
@@ -743,6 +954,9 @@ test('COV-BOOTSTRAP: startAddonStatusbar DOM resolution, events, commands, Mutat
   const registeredCommands = new Map();
   let bridgeChangeCb = null;
   let settingsBridgeCb = null;
+  let mountSlotCalls = 0;
+  let settingsOpenedCount = 0;
+  let modalOpenedCount = 0;
   const hostPort = {
     pluginId: 'antigravity-statusbar',
     surface: 'desktop',
@@ -752,11 +966,28 @@ test('COV-BOOTSTRAP: startAddonStatusbar DOM resolution, events, commands, Mutat
     hostI18n: { getLocale: () => 'en-US', onDidChange: (cb) => { cb('ko-KR'); return () => {}; } },
     events: { on: (ev, cb) => { if (ev === 'host:remote-bridge-changed') bridgeChangeCb = cb; return () => {}; } },
     services: { provide: () => () => {} },
-    mountSlot: () => slotEl,
+    mountSlot() {
+      mountSlotCalls += 1;
+      return slotEl;
+    },
     unmountSlot() {},
     injectStyle() {},
     removeStyle() {},
     onDispose() {},
+    openModal() {
+      modalOpenedCount += 1;
+      return { update() {}, close() {} };
+    },
+    registerSettingsPage() {
+      return {
+        open() {
+          settingsOpenedCount += 1;
+          return this;
+        },
+        update() {},
+        close() {},
+      };
+    },
     registerCommand(id, spec) {
       registeredCommands.set(id, spec);
       return () => {};
@@ -766,143 +997,257 @@ test('COV-BOOTSTRAP: startAddonStatusbar DOM resolution, events, commands, Mutat
   };
 
   let observerCb = null;
-  const OrigMO = globalThis.MutationObserver;
-  globalThis.MutationObserver = class MockMO {
+  let observerDisconnectCount = 0;
+  class MockMO {
     constructor(cb) {
       observerCb = cb;
     }
     observe() {}
-    disconnect() {}
+    disconnect() {
+      observerDisconnectCount += 1;
+    }
+  }
+
+  const netCalls = [];
+  const i18n = createInlineI18n('ko');
+  const api = createSidecarApiClient({
+    baseUrl: 'http://127.0.0.1:19999',
+    token: 't'.repeat(24),
+    netFetchImpl: async (url, init) => {
+      const pathname = new URL(url).pathname;
+      const body = init?.body ? JSON.parse(init.body) : {};
+      netCalls.push({ pathname, body });
+      if (pathname === '/api/snapshot') {
+        return {
+          ok: true,
+          status: 200,
+          bodyText: JSON.stringify({
+            sessionId: body.sessionId,
+            usedTokens: 12000,
+            effectiveLimit: 128000,
+            maxContextTokens: 256000,
+            usagePercent: 9.4,
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        bodyText: JSON.stringify({
+          sessions: [{ sessionId: 'sess-boot' }],
+          available: false,
+          groups: [],
+          accepted: true,
+        }),
+      };
+    },
+  });
+  const addons = createAddonRegistry({ api, onChange() {} });
+  const win = {
+    MutationObserver: MockMO,
+    addEventListener() {},
+    removeEventListener() {},
+    location: { reload() {} },
   };
 
+  const rt = startAddonStatusbar({
+    hostPort,
+    api,
+    i18n,
+    addons,
+    createBarViewFn: createBarView,
+    createDeclarativeUiSchemasFn: createDeclarativeUiSchemas,
+    createBarControllerFn: createBarController,
+    doc,
+    win,
+    cssText: '.x{}',
+    pollConfig: { domDebounceMs: 10, normalPollMs: 60_000, quotaPollMs: 60_000 },
+  });
   try {
-    const i18n = createInlineI18n('ko');
-    const api = createSidecarApiClient({
-      baseUrl: 'http://127.0.0.1:19999',
-      token: 't'.repeat(24),
-      netFetchImpl: async () => ({ ok: true, status: 200, bodyText: JSON.stringify({ sessions: [{ sessionId: 'sess-boot' }], available: false, groups: [] }) }),
-    });
-    const addons = createAddonRegistry({ api, onChange() {} });
-    const win = {
-      addEventListener() {},
-      removeEventListener() {},
-      location: { reload() {} },
-    };
+    await flush();
+    assert.ok(mountSlotCalls >= 1, 'Bootstrap must mount statusbar into host slot');
+    assert.ok(slotEl.querySelector('.agy-inline-statusbar'), 'Mounted slot must contain statusbar DOM');
+    assert.equal(i18n.getLocale(), 'ko', 'hostI18n.onDidChange("ko-KR") must sync locale to ko');
 
-    const rt = startAddonStatusbar({
-      hostPort,
-      api,
-      i18n,
-      addons,
-      createBarViewFn: createBarView,
-      createDeclarativeUiSchemasFn: createDeclarativeUiSchemas,
-      createBarControllerFn: createBarController,
-      doc,
-      win,
-      cssText: '.x{}',
-    });
-    try {
-      await flush();
+    // Pointerdown & focusin & hidden box fallback
+    const mountsBeforePointer = mountSlotCalls;
+    doc.dispatchEvent({ type: 'pointerdown', target: box });
+    doc.dispatchEvent({ type: 'pointerdown', target: carrier });
+    assert.ok(mountSlotCalls >= mountsBeforePointer);
 
-      // Pointerdown & focusin & MutationObserver & Tier-1 commands & standby settingsBridge
-      doc.dispatchEvent({ type: 'pointerdown', target: box });
-      doc.dispatchEvent({ type: 'pointerdown', target: carrier });
-      // Hidden preferred box resets preferredBoxEl; hidden-only box falls back cleanly
-      box.offsetParent = null;
-      rt.mountToActiveBox();
-      box.offsetParent = {};
-      doc.dispatchEvent({ type: 'focusin', target: box });
-      doc.dispatchEvent({ type: 'visibilitychange' });
-      if (observerCb) {
-        observerCb([{ type: 'childList', target: pane, addedNodes: [slotEl], removedNodes: [] }]);
-        observerCb([{ type: 'childList', target: slotEl, addedNodes: [], removedNodes: [] }]);
-        observerCb([{ type: 'attributes', attributeName: 'data-cascade-id', target: carrier, addedNodes: [], removedNodes: [] }]);
-        observerCb([{ type: 'childList', target: pane, addedNodes: [carrier], removedNodes: [] }]);
-      }
-      // Ambiguous second carrier inside conv -> null descendant carrier fallback
-      const carrier2 = new El('div', doc);
-      carrier2.setAttribute('data-cascade-id', 'sess-other');
-      conv.appendChild(carrier2);
-      rt.mountToActiveBox();
-      conv.removeChild(carrier2);
-      for (const cmd of registeredCommands.values()) {
-        cmd.run();
-      }
-      if (settingsBridgeCb) {
-        settingsBridgeCb({ status: 'ok', data: { mode: 'standby' } });
-      }
-    } finally {
-      rt.dispose();
+    box.offsetParent = null;
+    rt.mountToActiveBox();
+    assert.ok(slotEl.querySelector('.agy-inline-statusbar'), 'Hidden-only box fallback must keep statusbar mounted');
+    box.offsetParent = {};
+    doc.dispatchEvent({ type: 'focusin', target: box });
+    doc.dispatchEvent({ type: 'visibilitychange' });
+
+    // MutationObserver ignores own mutations inside slotEl, but reacts to external data-cascade-id & childList
+    assert.equal(typeof observerCb, 'function');
+    const snapsBeforeOwnMut = netCalls.filter((c) => c.pathname === '/api/snapshot').length;
+    observerCb([{ type: 'childList', target: pane, addedNodes: [slotEl], removedNodes: [] }]);
+    observerCb([{ type: 'childList', target: slotEl, addedNodes: [], removedNodes: [] }]);
+    await flush();
+    assert.equal(
+      netCalls.filter((c) => c.pathname === '/api/snapshot').length,
+      snapsBeforeOwnMut,
+      'Own statusbar mutations must NOT trigger extra snapshot polls',
+    );
+
+    observerCb([{ type: 'attributes', attributeName: 'data-cascade-id', target: carrier, addedNodes: [], removedNodes: [] }]);
+    await flush();
+    assert.ok(
+      netCalls.filter((c) => c.pathname === '/api/snapshot').length > snapsBeforeOwnMut,
+      'External data-cascade-id attribute mutation must trigger immediate snapshot refresh',
+    );
+
+    const snapsBeforeExternalChild = netCalls.filter((c) => c.pathname === '/api/snapshot').length;
+    observerCb([{ type: 'childList', target: pane, addedNodes: [carrier], removedNodes: [] }]);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.ok(
+      netCalls.filter((c) => c.pathname === '/api/snapshot').length > snapsBeforeExternalChild,
+      'External childList mutation must trigger debounced activity refresh',
+    );
+
+    // Ambiguous second carrier inside conv -> fails closed (does NOT poll sess-other)
+    const carrier2 = new El('div', doc);
+    carrier2.setAttribute('data-cascade-id', 'sess-other');
+    conv.appendChild(carrier2);
+    rt.mountToActiveBox();
+    await flush();
+    assert.equal(
+      netCalls.some((c) => c.pathname === '/api/snapshot' && c.body?.sessionId === 'sess-other'),
+      false,
+      'Ambiguous second data-cascade-id descendant must not be polled',
+    );
+    conv.removeChild(carrier2);
+    rt.mountToActiveBox();
+    await flush();
+
+    // All 4 Tier-1 commands must invoke their respective actions
+    assert.deepEqual(
+      Array.from(registeredCommands.keys()).sort(),
+      ['compact-now', 'open-global-limits', 'open-settings', 'refresh-quota'],
+    );
+    const quotaBeforeCmd = netCalls.filter((c) => c.pathname === '/api/quota' && c.body?.forceRefresh === true).length;
+    const compactBeforeCmd = netCalls.filter((c) => c.pathname === '/api/compact').length;
+    for (const cmd of registeredCommands.values()) {
+      cmd.run();
     }
+    await flush();
+    assert.ok(settingsOpenedCount >= 1, 'open-settings command must open settings');
+    assert.ok(modalOpenedCount >= 1, 'open-global-limits command must open global limits modal');
+    assert.equal(
+      netCalls.filter((c) => c.pathname === '/api/quota' && c.body?.forceRefresh === true).length,
+      quotaBeforeCmd + 1,
+      'refresh-quota command must send POST /api/quota { forceRefresh: true }',
+    );
+    assert.equal(
+      netCalls.filter((c) => c.pathname === '/api/compact').length,
+      compactBeforeCmd + 1,
+      'compact-now command must dispatch POST /api/compact',
+    );
 
-    // Remote-web handleRemoteBridgeChanged branches (connected without config, then disconnected)
-    const remoteRt = startAddonStatusbar({
-      hostPort: {
-        ...hostPort,
-        surface: 'remote-web',
-        capabilities: { hasLocalLoopback: false, hasRemoteHostBridge: false },
-        getSettings: () => ({ status: 'ok', data: { mode: 'standby' } }),
+    // Standby settingsBridge payload clears live Sidecar connection
+    assert.equal(api.isConfigured(), true);
+    assert.equal(typeof settingsBridgeCb, 'function');
+    settingsBridgeCb({ status: 'ok', data: { mode: 'standby' } });
+    assert.equal(api.isConfigured(), false, 'Standby settingsBridge update must clear Sidecar credentials');
+  } finally {
+    rt.dispose();
+  }
+  assert.ok(observerDisconnectCount >= 1, 'dispose() must disconnect MutationObserver');
+
+  // Remote-web handleRemoteBridgeChanged branches (connected without config -> standby, then disconnected -> setup needed)
+  const remoteSlotEl = new El('div', doc);
+  const remoteI18n = createInlineI18n('ko');
+  const remoteRt = startAddonStatusbar({
+    hostPort: {
+      ...hostPort,
+      surface: 'remote-web',
+      capabilities: { hasLocalLoopback: false, hasRemoteHostBridge: false },
+      mountSlot: () => remoteSlotEl,
+      getSettings: () => ({ status: 'ok', data: { mode: 'standby' } }),
+    },
+    api: createSidecarApiClient({ netFetchImpl: async () => ({ ok: true, status: 200, bodyText: '{}' }) }),
+    i18n: remoteI18n,
+    addons: createAddonRegistry({ api, onChange() {} }),
+    createBarViewFn: createBarView,
+    createDeclarativeUiSchemasFn: createDeclarativeUiSchemas,
+    createBarControllerFn: createBarController,
+    doc,
+    win,
+    cssText: '.r{}',
+  });
+  try {
+    assert.equal(typeof bridgeChangeCb, 'function');
+    const remoteCtxBtn = remoteSlotEl.querySelector('.agy-inline-metric-btn');
+    assert.ok(remoteCtxBtn);
+    bridgeChangeCb({ connected: true, baseUrl: 'http://127.0.0.1:19999' });
+    assert.equal(remoteCtxBtn.textContent, remoteI18n.t().standby);
+    bridgeChangeCb({ connected: false });
+    assert.equal(remoteCtxBtn.textContent, remoteI18n.t().remoteSetupNeeded);
+  } finally {
+    remoteRt.dispose();
+  }
+
+  // startStandbyStatusbar: remote-web no-op + desktop full lifecycle
+  const remoteStandby = startStandbyStatusbar({
+    hostPort: { ...hostPort, surface: 'remote-web' },
+    i18n: createInlineI18n('ko'),
+    doc,
+    win,
+  });
+  assert.equal(remoteStandby.mountIfFound(), false);
+  remoteStandby.dispose();
+
+  let reloaded = false;
+  let standbyI18nCb = null;
+  let standbyMountCalls = 0;
+  const standbySlotEl = new El('div', doc);
+  const standbyI18n = createInlineI18n('ko');
+  const desktopStandby = startStandbyStatusbar({
+    hostPort: {
+      ...hostPort,
+      slotId: '',
+      mountSlot() {
+        standbyMountCalls += 1;
+        return standbySlotEl;
       },
-      api: createSidecarApiClient({ netFetchImpl: async () => ({ ok: true, status: 200, bodyText: '{}' }) }),
-      i18n: createInlineI18n('ko'),
-      addons: createAddonRegistry({ api, onChange() {} }),
-      createBarViewFn: createBarView,
-      createDeclarativeUiSchemasFn: createDeclarativeUiSchemas,
-      createBarControllerFn: createBarController,
-      doc,
-      win,
-      cssText: '.r{}',
-    });
-    try {
-      assert.equal(typeof bridgeChangeCb, 'function');
-      bridgeChangeCb({ connected: true, baseUrl: 'http://127.0.0.1:19999' });
-      bridgeChangeCb({ connected: false });
-    } finally {
-      remoteRt.dispose();
-    }
-
-    // startStandbyStatusbar: remote-web no-op + desktop full lifecycle
-    const remoteStandby = startStandbyStatusbar({
-      hostPort: { ...hostPort, surface: 'remote-web' },
-      i18n: createInlineI18n('ko'),
-      doc,
-      win,
-    });
-    assert.equal(remoteStandby.mountIfFound(), false);
-    remoteStandby.dispose();
-
-    let reloaded = false;
-    let standbyI18nCb = null;
-    const desktopStandby = startStandbyStatusbar({
-      hostPort: {
-        ...hostPort,
-        slotId: '',
-        hostI18n: {
-          getLocale: () => 'en-US',
-          onDidChange: (cb) => {
-            standbyI18nCb = cb;
-            return () => {};
-          },
+      hostI18n: {
+        getLocale: () => 'en-US',
+        onDidChange: (cb) => {
+          standbyI18nCb = cb;
+          return () => {};
         },
       },
-      i18n: createInlineI18n('ko'),
-      doc,
-      win: { location: { reload() { reloaded = true; } } },
-      cssText: '.s{}',
-    });
-    assert.equal(desktopStandby.mountIfFound(), true);
-    standbyI18nCb?.('ko-KR');
-    standbyI18nCb?.('en-US');
-    standbyI18nCb?.('fr-FR');
-    const reloadBtn = slotEl.querySelector('.agy-inline-btn');
-    reloadBtn?.click();
-    assert.equal(reloaded, true);
-    slotEl.isConnected = false;
-    observerCb?.([]);
-    desktopStandby.dispose();
-  } finally {
-    globalThis.MutationObserver = OrigMO;
-  }
+    },
+    i18n: standbyI18n,
+    doc,
+    win: { MutationObserver: MockMO, location: { reload() { reloaded = true; } } },
+    cssText: '.s{}',
+  });
+  assert.equal(desktopStandby.mountIfFound(), true);
+  const standbyMsg = standbySlotEl.querySelector('.agy-inline-metric');
+  const reloadBtn = standbySlotEl.querySelector('.agy-inline-btn');
+  assert.equal(standbyI18n.getLocale(), 'en');
+  standbyI18nCb?.('ko-KR');
+  assert.equal(standbyI18n.getLocale(), 'ko');
+  assert.equal(standbyMsg.textContent, standbyI18n.t().standby);
+  assert.equal(reloadBtn.textContent, standbyI18n.t().reloadNow);
+  standbyI18nCb?.('en-US');
+  assert.equal(standbyI18n.getLocale(), 'en');
+  assert.equal(standbyMsg.textContent, standbyI18n.t().standby);
+  standbyI18nCb?.('fr-FR');
+  assert.equal(standbyI18n.getLocale(), 'en', 'Unsupported locale must be ignored');
+  reloadBtn?.click();
+  assert.equal(reloaded, true);
+
+  const mountsBeforeReconnect = standbyMountCalls;
+  standbySlotEl.isConnected = false;
+  observerCb?.([]);
+  assert.equal(standbyMountCalls, mountsBeforeReconnect + 1, 'Disconnected standby slot must trigger remount via observer');
+  desktopStandby.dispose();
 });
 
 test('COV-UI-APP: src/ui/app.js compaction, error, empty-sessions, burst, and visibilitychange branches', async () => {
@@ -972,6 +1317,8 @@ test('COV-UI-APP: src/ui/app.js compaction, error, empty-sessions, burst, and vi
   let failUpdate = false;
   let compactErr = null;
   let quotaCalls = 0;
+  const updateCalls = [];
+  let compactCalls = 0;
 
   const bridge = {
     async getSettings() {
@@ -990,11 +1337,13 @@ test('COV-UI-APP: src/ui/app.js compaction, error, empty-sessions, burst, and vi
       if (failQuota) throw new Error('quota err');
       return { available: true, stale: true, groups: [{ label: 'G', buckets: [{ window: '5h', remainingPercent: 50, resetTime: '' }] }] };
     },
-    async updateSettings() {
+    async updateSettings(patch) {
+      updateCalls.push(patch);
       if (failUpdate) throw new Error('upd err');
       return { defaultCustomLimit: 200000 };
     },
     async requestCompaction() {
+      compactCalls += 1;
       if (compactErr) throw compactErr;
       return { accepted: true };
     },
@@ -1010,10 +1359,14 @@ test('COV-UI-APP: src/ui/app.js compaction, error, empty-sessions, burst, and vi
     snapResp = { sessionId: 's1', usedTokens: 5000, effectiveLimit: 100000, usagePercent: 5, compaction: { inProgress: false, status: 'completed' } };
     await app.refreshSnapshot('s1');
     assert.equal(app.state.burstUntil, 0);
+    assert.equal(app.state.snapshot.sessionId, 's1');
+    assert.equal(app.state.snapshot.usedTokens, 5000);
 
-    // Mismatched sessionId ignored + snapshot error -> Offline
-    snapResp = { sessionId: 'wrong-id' };
+    // Mismatched sessionId ignored (does NOT overwrite valid snapshot) + snapshot error -> Offline
+    snapResp = { sessionId: 'wrong-id', usedTokens: 99999 };
     await app.refreshSnapshot('s1');
+    assert.equal(app.state.snapshot.sessionId, 's1', 'Mismatched snapshot must not overwrite current session snapshot');
+    assert.equal(app.state.snapshot.usedTokens, 5000);
     failSnap = true;
     await app.refreshSnapshot('s1');
     assert.equal(app.state.connected, false);
@@ -1034,45 +1387,79 @@ test('COV-UI-APP: src/ui/app.js compaction, error, empty-sessions, burst, and vi
     failList = false;
     sessionsResp = { sessions: [{ sessionId: 's1', title: 'S1' }] };
     await app.refreshSessions();
+    assert.equal(app.state.selectedSessionId, 's1');
 
-    // Quota error non-fatal
+    // Quota error non-fatal (keeps connected true)
     failQuota = true;
     await app.refreshQuota();
+    assert.equal(app.state.connected, true);
     failQuota = false;
 
     // UI interactions: detail toggle, locale fail fallback, preset/input sync, invalid limit, default save, compact success & error
-    doc.getElementById('btn-context-detail').click();
+    const detailPanel = doc.getElementById('context-detail-panel');
+    const detailBtn = doc.getElementById('btn-context-detail');
+    detailPanel.classList.add('hidden');
+    detailBtn.click();
+    assert.equal(detailPanel.classList.contains('hidden'), false, 'Clicking detail button must unhide breakdown panel');
+    assert.equal(detailBtn.getAttribute('aria-expanded'), 'true');
+
+    const localeBefore = app.state.locale;
     failUpdate = true;
     doc.getElementById('btn-locale').click();
     await flush();
+    assert.notEqual(app.state.locale, localeBefore, 'Locale UI toggle must still apply locally even if updateSettings fails');
+    assert.equal(doc.getElementById('panel-title').textContent, getStrings(app.state.locale).title);
     failUpdate = false;
 
     const presetSel = doc.getElementById('limit-preset-select');
     const customIn = doc.getElementById('limit-custom-input');
+    const limitFeedback = doc.getElementById('limit-feedback');
     presetSel.value = '128000';
     presetSel.dispatchEvent('change');
     assert.equal(customIn.value, '128000');
     customIn.dispatchEvent('input');
 
+    const updatesBeforeInvalid = updateCalls.length;
     customIn.validity.badInput = true;
     doc.getElementById('btn-apply-limit').click();
     await flush();
+    assert.equal(updateCalls.length, updatesBeforeInvalid, 'badInput must be rejected without calling updateSettings');
+    assert.equal(limitFeedback.classList.contains('hidden'), false);
+    assert.equal(limitFeedback.textContent, getStrings(app.state.locale).limitInvalid);
+
     customIn.validity.badInput = false;
     customIn.value = 'abc';
     doc.getElementById('btn-apply-limit').click();
     await flush();
+    assert.equal(updateCalls.length, updatesBeforeInvalid, 'Non-numeric limit input must be rejected without calling updateSettings');
+    assert.equal(limitFeedback.textContent, getStrings(app.state.locale).limitInvalid);
 
     doc.getElementById('limit-scope-select').value = 'default';
     customIn.value = '200000';
     doc.getElementById('btn-apply-limit').click();
     await flush();
+    assert.deepEqual(updateCalls.at(-1), { defaultCustomLimit: 200000 });
+    assert.equal(limitFeedback.textContent, getStrings(app.state.locale).limitSaved);
 
-    // Compact success + error
+    // Compact success (enters burst polling + shows accepted status while running) + COMPACTION_IN_PROGRESS error
+    const compactStatusEl = doc.getElementById('compact-status');
+    snapResp = { sessionId: 's1', usedTokens: 5000, effectiveLimit: 100000, usagePercent: 5, compaction: { inProgress: true, status: 'running' } };
     doc.getElementById('btn-compact').click();
     await flush();
+    assert.equal(compactCalls, 1);
+    assert.ok(app.state.burstUntil > Date.now(), 'Accepted compaction must enter burst polling');
+    assert.equal(compactStatusEl.classList.contains('hidden'), false);
+    assert.equal(compactStatusEl.textContent, getStrings(app.state.locale).compactAccepted);
+
+    snapResp = { sessionId: 's1', usedTokens: 5000, effectiveLimit: 100000, usagePercent: 5, compaction: { inProgress: false, status: 'idle' } };
+    await app.refreshSnapshot('s1');
     compactErr = Object.assign(new Error('busy'), { code: 'COMPACTION_IN_PROGRESS' });
     doc.getElementById('btn-compact').click();
     await flush();
+    assert.equal(compactCalls, 2);
+    assert.equal(compactStatusEl.classList.contains('hidden'), false);
+    assert.equal(compactStatusEl.textContent, getStrings(app.state.locale).compactInProgress);
+    assert.equal(doc.getElementById('btn-compact').disabled, false);
 
     // Visibility hidden -> visible triggers refreshSessions & refreshQuota
     const prevQuota = quotaCalls;

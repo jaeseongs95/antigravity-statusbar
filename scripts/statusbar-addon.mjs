@@ -74,15 +74,15 @@ function parseStrictEnabled(raw, defaultValue = null) {
   throw new Error(`Invalid --enabled value "${raw}". Expected true, false, 1, or 0.`);
 }
 
-function resolveDefaultDataDir(explicitDir) {
+function resolveDefaultDataDir(explicitDir, env = process.env) {
   if (explicitDir !== undefined) {
     if (typeof explicitDir !== 'string' || !explicitDir.trim() || explicitDir.includes('\0')) {
       throw new Error('Flag --data-dir requires a valid non-empty directory path.');
     }
     return path.resolve(explicitDir);
   }
-  if (process.env.ANTIGRAVITY_PLUGIN_DATA_DIR) {
-    const envDir = process.env.ANTIGRAVITY_PLUGIN_DATA_DIR;
+  if (env && env.ANTIGRAVITY_PLUGIN_DATA_DIR) {
+    const envDir = env.ANTIGRAVITY_PLUGIN_DATA_DIR;
     if (envDir.includes('\0')) {
       throw new Error('ANTIGRAVITY_PLUGIN_DATA_DIR cannot contain null bytes.');
     }
@@ -91,9 +91,9 @@ function resolveDefaultDataDir(explicitDir) {
   return path.join(os.homedir(), '.gemini', 'config', 'plugins', 'antigravity-statusbar', 'data');
 }
 
-export async function runAddonCli(argv) {
+export async function runAddonCli(argv, { env = process.env } = {}) {
   const { action, flags } = parseCliArgs(argv);
-  const dataDir = resolveDefaultDataDir(flags['data-dir']);
+  const dataDir = resolveDefaultDataDir(flags['data-dir'], env);
   const store = createJsonSettingsStore({ dataDir });
 
   if (action === 'list') {

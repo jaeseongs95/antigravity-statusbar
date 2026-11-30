@@ -571,7 +571,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
                 active = openOverlay('settings', {
                   title: typeof spec.getTitle === 'function' ? spec.getTitle() : spec.title,
                   getTitle: spec.getTitle,
-                  showLocaleSwitch: spec.showLocaleSwitch !== false,
+                  showLocaleSwitch: spec.showLocaleSwitch === true,
                   tree: spec.getSchema ? spec.getSchema() : spec.schema,
                   state: spec.getState ? spec.getState() : spec.state,
                   onChange: spec.onChange,
@@ -749,12 +749,57 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
       return { hhmm5h: fmtHHMM('2026-11-23T14:00:00Z'), dt5h: fmtDT('2026-11-23T14:00:00Z'), dtWeekly: fmtDT('2026-11-30T00:00:00Z') };
     })()`);
     await waitFor(`window.__e2eShadows.root.textContent.includes('5시간 한도 85% (${expectedBrowserQuota.hhmm5h})')`);
+    const quotaTooltips = await evalExpr(`(() => {
+      const metrics = Array.from(window.__e2eShadows.root.querySelectorAll('.agy-inline-metric'));
+      return {
+        fiveHourTitle: metrics[metrics.length - 2]?.title || '',
+        weeklyTitle: metrics[metrics.length - 1]?.title || '',
+      };
+    })()`);
+    assert.ok(
+      quotaTooltips.fiveHourTitle.includes(expectedBrowserQuota.dt5h),
+      `Expected 5h quota tooltip to include localized dt5h (${expectedBrowserQuota.dt5h}), got: ${quotaTooltips.fiveHourTitle}`,
+    );
+    assert.ok(
+      quotaTooltips.fiveHourTitle.includes(expectedBrowserQuota.dtWeekly),
+      `Expected 5h quota tooltip to include localized dtWeekly (${expectedBrowserQuota.dtWeekly}), got: ${quotaTooltips.fiveHourTitle}`,
+    );
+    assert.equal(quotaTooltips.weeklyTitle, quotaTooltips.fiveHourTitle);
     await evalExpr(`(() => {
       const metrics = Array.from(window.__e2eShadows.root.querySelectorAll('.agy-inline-metric'));
       metrics[metrics.length - 2].click();
     })()`);
     await new Promise((r) => setTimeout(r, 250));
     assert.ok(quotaRequests.some((req) => req && req.forceRefresh === true));
+
+    // 2b. window.statusbarAddons is defined non-writable (cannot be clobbered by page scripts)
+    const addonsGlobalCheck = await evalExpr(`(() => {
+      const desc = Object.getOwnPropertyDescriptor(window, 'statusbarAddons');
+      const before = window.statusbarAddons;
+      let strictThrow = false;
+      try {
+        (() => {
+          'use strict';
+          window.statusbarAddons = null;
+        })();
+      } catch {
+        strictThrow = true;
+      }
+      return {
+        exists: Boolean(before && typeof before.register === 'function'),
+        writable: desc ? desc.writable : null,
+        enumerable: desc ? desc.enumerable : null,
+        strictThrow,
+        unchanged: window.statusbarAddons === before,
+      };
+    })()`);
+    assert.deepEqual(addonsGlobalCheck, {
+      exists: true,
+      writable: false,
+      enumerable: true,
+      strictThrow: true,
+      unchanged: true,
+    });
 
     // 3. host.statusbar delegation renders peer plugin button in Shadow DOM
     const peerDelegatedOk = await evalExpr(`(() => {

@@ -693,8 +693,14 @@ export function startAddonStatusbar({
   if (barView.quota5hEl) bindManaged(barView.quota5hEl, 'click', onQuotaClick);
   if (barView.quotaEl) bindManaged(barView.quotaEl, 'click', onQuotaClick);
 
-  if (typeof MutationObserver !== 'undefined' && doc.body) {
-    observer = new MutationObserver((mutations) => {
+  const MutationObserverCtor =
+    win && typeof win.MutationObserver === 'function'
+      ? win.MutationObserver
+      : typeof MutationObserver !== 'undefined'
+        ? MutationObserver
+        : null;
+  if (MutationObserverCtor && doc.body) {
+    observer = new MutationObserverCtor((mutations) => {
       if (disposed) return;
       let sawCascadeAttr = false;
       let sawExternalChange = false;
@@ -1030,8 +1036,14 @@ export function startStandbyStatusbar({
     return true;
   }
 
-  if (typeof MutationObserver !== 'undefined' && doc.body) {
-    observer = new MutationObserver(() => {
+  const StandbyMutationObserverCtor =
+    win && typeof win.MutationObserver === 'function'
+      ? win.MutationObserver
+      : typeof MutationObserver !== 'undefined'
+        ? MutationObserver
+        : null;
+  if (StandbyMutationObserverCtor && doc.body) {
+    observer = new StandbyMutationObserverCtor(() => {
       if (disposed) return;
       const connected = Boolean(
         currentSlotEl &&

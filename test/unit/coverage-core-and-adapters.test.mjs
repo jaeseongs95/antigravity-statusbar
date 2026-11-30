@@ -364,11 +364,33 @@ test('COV-COMPACTION: compaction-adapter edge paths, 64KB truncation, sendComman
       },
       agentApiExePath: null,
     });
+    const expectedPureCompactItems = [
+      {
+        item: {
+          slashCommand: {
+            info: {
+              name: 'compact',
+              type: 'SLASH_COMMAND_TYPE_SYSTEM',
+              icon: 'collapse_all',
+            },
+          },
+        },
+      },
+    ];
     assert.equal((await rpcAdapter.sendCommand('s1', '/compact')).accepted, true);
     assert.equal((await rpcAdapter.sendCommand('s1', '/compact keep summary')).accepted, true);
     assert.equal((await rpcAdapter.compactSession('timeout-504')).ambiguous, true);
     assert.equal((await rpcAdapter.compactSession('timeout-abort')).ambiguous, true);
     assert.equal((await rpcAdapter.sendCommand('timeout-msg', '/status')).ambiguous, true);
+    assert.equal(rpcCalls.length, 5);
+    assert.equal(rpcCalls[0].method, 'SendUserCascadeMessage');
+    assert.deepEqual(rpcCalls[0].payload.items, expectedPureCompactItems);
+    assert.equal(rpcCalls[1].method, 'SendUserCascadeMessage');
+    assert.deepEqual(rpcCalls[1].payload.items, expectedPureCompactItems);
+    assert.equal('text' in rpcCalls[1].payload.items[0].item, false);
+    assert.equal(rpcCalls[2].payload.cascadeId, 'timeout-504');
+    assert.equal(rpcCalls[3].payload.cascadeId, 'timeout-abort');
+    assert.deepEqual(rpcCalls[4].payload.items, [{ text: '/status' }]);
 
     // 4. dispose() edge branches (dead child, SIGTERM throws, SIGKILL escalation, SIGKILL throws) + disposeSync()
     const liveChildren = [];
@@ -379,47 +401,72 @@ test('COV-COMPACTION: compaction-adapter edge paths, 64KB truncation, sendComman
         },
       },
       agentApiExePath: fakeExe,
-      fallbackTimeoutMs: 60_000,
+      fallbackTimeoutMs: 5_000,
       spawnFn(_exe, args) {
         const sid = args[2];
+        const signals = [];
         let child;
         if (sid === 'dead') {
-          child = makeFakeChild({ exitCode: 0 });
+          child = makeFakeChild({
+            exitCode: 0,
+            killImpl(sig) {
+              signals.push(sig);
+              return true;
+            },
+          });
         } else if (sid === 'term-throws') {
           child = makeFakeChild({
-            killImpl() {
+            killImpl(sig) {
+              signals.push(sig);
               throw new Error('ESRCH');
             },
           });
         } else if (sid === 'sigkill-throws') {
           child = makeFakeChild({
             killImpl(sig) {
+              signals.push(sig);
               if (sig === 'SIGKILL') throw new Error('EPERM');
               return true;
             },
           });
         } else {
-          child = makeFakeChild({ killImpl: () => true });
+          child = makeFakeChild({
+            killImpl(sig) {
+              signals.push(sig);
+              return true;
+            },
+          });
         }
-        liveChildren.push(child);
+        liveChildren.push({ sid, child, signals });
         return child;
       },
     });
-    void disposeAdapter.compactSession('dead');
-    void disposeAdapter.compactSession('term-throws');
-    void disposeAdapter.compactSession('sigkill-throws');
-    void disposeAdapter.compactSession('stubborn');
-    await new Promise((r) => setImmediate(r));
-    assert.equal(disposeAdapter.activeChildCount, 4);
-    await disposeAdapter.dispose({ graceMs: 15 });
-    assert.equal(disposeAdapter.activeChildCount, 0);
+    try {
+      void disposeAdapter.compactSession('dead');
+      void disposeAdapter.compactSession('term-throws');
+      void disposeAdapter.compactSession('sigkill-throws');
+      void disposeAdapter.compactSession('stubborn');
+      await new Promise((r) => setImmediate(r));
+      assert.equal(disposeAdapter.activeChildCount, 4);
+      await disposeAdapter.dispose({ graceMs: 15 });
+      assert.equal(disposeAdapter.activeChildCount, 0);
+      assert.equal(liveChildren.length, 4);
+      assert.deepEqual(liveChildren[0].signals, [], 'Already-exited child must not receive kill signals');
+      assert.deepEqual(liveChildren[1].signals, ['SIGTERM'], 'SIGTERM ESRCH must resolve immediately without sending SIGKILL');
+      assert.deepEqual(liveChildren[2].signals, ['SIGTERM', 'SIGKILL'], 'sigkill-throws child must receive SIGTERM then SIGKILL');
+      assert.deepEqual(liveChildren[3].signals, ['SIGTERM', 'SIGKILL'], 'stubborn child must escalate from SIGTERM to SIGKILL');
 
-    // disposeSync with live child whose kill throws
-    void disposeAdapter.compactSession('term-throws');
-    await new Promise((r) => setImmediate(r));
-    assert.equal(disposeAdapter.activeChildCount, 1);
-    disposeAdapter.disposeSync();
-    assert.equal(disposeAdapter.activeChildCount, 0);
+      // disposeSync with live child whose kill throws
+      void disposeAdapter.compactSession('term-throws');
+      await new Promise((r) => setImmediate(r));
+      assert.equal(disposeAdapter.activeChildCount, 1);
+      disposeAdapter.disposeSync();
+      assert.equal(disposeAdapter.activeChildCount, 0);
+      assert.equal(liveChildren.length, 5);
+      assert.deepEqual(liveChildren[4].signals, ['SIGKILL'], 'disposeSync must escalate immediately with SIGKILL');
+    } finally {
+      disposeAdapter.disposeSync();
+    }
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
@@ -627,17 +674,28 @@ test('COV-TRANSPORT: ls-transport unary, stream, oversize tail search, steps, an
     await assert.rejects(() => deadTransport.readFirstStreamFrame('Any'), (e) => e.httpStatus === 502);
 
     // getTailGeneratorMetadata: fast path, LRU > 64 eviction, cachedBase fallback, exponential + binary search
+    const recordedMetaOffsets = [];
+    const twentyFiveMetaItems = Array.from({ length: 25 }, () => ({
+      chatModel: { model: 'g4', usage: { inputTokens: 100 } },
+    }));
     metaHandler = (body, res) => {
+      recordedMetaOffsets.push({ cascadeId: body.cascadeId, offset: body.generatorMetadataOffset });
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(
-        JSON.stringify({
-          generatorMetadata: [{ chatModel: { model: 'g4', usage: { inputTokens: 100 } } }],
-        }),
-      );
+      res.end(JSON.stringify({ generatorMetadata: twentyFiveMetaItems }));
     };
     for (let i = 0; i < 66; i += 1) {
       await transport.getTailGeneratorMetadata(`lru-${i}`, null);
     }
+    // Verify 64-entry LRU eviction: lru-0 was evicted (re-probes from offset 0), while lru-65 is cached (starts at base-20 = 5)
+    recordedMetaOffsets.length = 0;
+    await transport.getTailGeneratorMetadata('lru-0', null);
+    assert.equal(recordedMetaOffsets[0].cascadeId, 'lru-0');
+    assert.equal(recordedMetaOffsets[0].offset, 0, 'Evicted session lru-0 must restart from offset 0');
+
+    recordedMetaOffsets.length = 0;
+    await transport.getTailGeneratorMetadata('lru-65', null);
+    assert.equal(recordedMetaOffsets[0].cascadeId, 'lru-65');
+    assert.equal(recordedMetaOffsets[0].offset, 5, 'Retained session lru-65 must start from cached base - 20');
 
     // Explicit base returns empty when all offsets return []
     metaHandler = (_body, res) => {
@@ -875,6 +933,8 @@ test('COV-SIDECAR: sidecar-entry static path edge cases, HEAD/405/400/malformed 
       res.end('{}');
     });
     const dataDir = await createTempDir('agy-cov-data-');
+    let publishCalls = 0;
+    let teardownCalls = 0;
     try {
       const started = await startSidecar(
         {
@@ -887,17 +947,39 @@ test('COV-SIDECAR: sidecar-entry static path edge cases, HEAD/405/400/malformed 
           watchStdin: false,
           rendererPublisher: {
             async publish() {
+              publishCalls += 1;
               throw new Error('readonly dir');
             },
             async teardown() {
+              teardownCalls += 1;
               throw new Error('teardown warn');
             },
             teardownSync() {},
           },
         },
       );
-      await started.stop();
-      await started.stop(); // idempotent
+      try {
+        assert.equal(publishCalls, 1, 'startSidecar must invoke rendererPublisher.publish even if it fails non-fatally');
+        assert.ok(Number.isInteger(started.port) && started.port > 0);
+        assert.equal(started.url, `http://127.0.0.1:${started.port}`);
+        await started.stop();
+        assert.equal(teardownCalls, 1, 'First stop() must invoke rendererPublisher.teardown once');
+        await assert.rejects(
+          () =>
+            sendRawHttp({
+              port: started.port,
+              method: 'GET',
+              reqPath: '/',
+              headers: { host: `127.0.0.1:${started.port}` },
+            }),
+          /ECONNREFUSED|socket hang up|ECONNRESET/,
+          'HTTP server must be closed after first stop()',
+        );
+        await started.stop(); // idempotent second call
+        assert.equal(teardownCalls, 1, 'Second stop() must be idempotent and not call teardown again');
+      } finally {
+        await started.stop();
+      }
     } finally {
       await lsMock.close();
       await fs.rm(dataDir, { recursive: true, force: true });
@@ -1020,11 +1102,21 @@ test('COV-SERVICE: statusbar-service settings patches, addons, runCustomCommand,
   assert.equal(sUpd.autoCompact, false);
   assert.equal(sUpd.autoCompactWhileRunning, 'defer');
 
-  await service.upsertAddon({ id: 'c2', label: 'Two', command: '/two' });
-  await service.setAddonEnabled('c2', false, false);
-  await service.removeAddon('c2');
-  await service.updateSettings({ addonRemove: 'c1' });
-  await service.updateSettings({ autoCompact: true });
+  const afterUpsert = await service.upsertAddon({ id: 'c2', label: 'Two', command: '/two' });
+  assert.ok(afterUpsert.customButtons.some((b) => b.id === 'c2' && b.command === '/two' && b.enabled === true));
+
+  const afterToggle = await service.setAddonEnabled('c2', false, false);
+  assert.equal(afterToggle.customButtons.find((b) => b.id === 'c2')?.enabled, false);
+
+  const afterRemoveC2 = await service.removeAddon('c2');
+  assert.equal(afterRemoveC2.customButtons.some((b) => b.id === 'c2'), false);
+  assert.equal(afterRemoveC2.customButtons.some((b) => b.id === 'c1'), true);
+
+  const afterRemoveC1 = await service.updateSettings({ addonRemove: 'c1' });
+  assert.deepEqual(afterRemoveC1.customButtons, []);
+
+  const afterReenableAuto = await service.updateSettings({ autoCompact: true });
+  assert.equal(afterReenableAuto.autoCompact, true);
 
   // runCustomCommand branches
   await assert.rejects(
@@ -1133,6 +1225,9 @@ test('COV-SERVICE: statusbar-service settings patches, addons, runCustomCommand,
   });
   const swept = await service.sweepActiveSessions();
   assert.ok(swept.checked >= 2);
+  const resAfterSweep = await service.getSessionSnapshot('s-res');
+  assert.ok(resAfterSweep.compaction.lastError, 'Failed auto-resume must record compaction.lastError');
+  assert.match(resAfterSweep.compaction.lastError.message, /resume boom/);
 });
 
 test('COV-TELEMETRY-MAPPER: custom token labels, normalizeResetTime, quota fallbacks, and adapter LRU eviction', async () => {
@@ -1186,9 +1281,13 @@ test('COV-TELEMETRY-MAPPER: custom token labels, normalizeResetTime, quota fallb
   assert.equal(q.groups[1].label, 'Quota');
   assert.equal(q.groups[1].buckets[0].window, 'unknown');
 
-  // Exercise oversizedStreamUntil & knownCheckpoints > 64 LRU eviction
+  // Exercise & assert oversizedStreamUntil & knownCheckpoints > 64 LRU eviction
+  const streamCallCounts = new Map();
+  let returnTailCheckpoint = true;
   const adapter = createAntigravityTelemetryAdapter({
-    async readFirstStreamFrame() {
+    async readFirstStreamFrame(_method, payload) {
+      const sid = payload.conversationId;
+      streamCallCounts.set(sid, (streamCallCounts.get(sid) || 0) + 1);
       throw new Error('frame length exceeds 4MB cap');
     },
     async callUnaryRpc() {
@@ -1202,6 +1301,9 @@ test('COV-TELEMETRY-MAPPER: custom token labels, normalizeResetTime, quota fallb
       return [];
     },
     async getTailTrajectorySteps() {
+      if (!returnTailCheckpoint) {
+        return { stepOffset: 0, steps: [] };
+      }
       return {
         stepOffset: 8,
         steps: [
@@ -1220,6 +1322,16 @@ test('COV-TELEMETRY-MAPPER: custom token labels, normalizeResetTime, quota fallb
   for (let i = 0; i < 66; i += 1) {
     const res = await adapter.getSessionTelemetry(`ov-${i}`);
     assert.equal(res.sessionId, `ov-${i}`);
+    assert.equal(res.lastCompactedStep, 8);
   }
+  // 1. oversizedStreamUntil eviction: ov-65 is cached (skips stream call), ov-0 was evicted (re-attempts stream)
+  returnTailCheckpoint = false;
+  const retainedRes = await adapter.getSessionTelemetry('ov-65');
+  assert.equal(streamCallCounts.get('ov-65'), 1, 'Retained oversized session ov-65 must skip StreamAgentStateUpdates');
+  assert.equal(retainedRes.lastCompactedStep, 8, 'Retained session ov-65 must preserve knownCheckpoint=8');
+
+  const evictedRes = await adapter.getSessionTelemetry('ov-0');
+  assert.equal(streamCallCounts.get('ov-0'), 2, 'Evicted session ov-0 must re-attempt StreamAgentStateUpdates after LRU eviction');
+  assert.equal(evictedRes.lastCompactedStep, null, 'Evicted session ov-0 must no longer retain knownCheckpoint after LRU eviction');
 });
 

@@ -1038,10 +1038,17 @@ test('TC-P0-08 (ISS-08): runtime-publisher teardownSync atomically revokes token
 test('TC-P0-09 (ISS-09 & ISS-01): AUX_PANE syncLimitInputs does not leak model limit into session input, and index.html avoids type=number', async () => {
   const indexHtmlPath = path.resolve(REPO_ROOT, 'src/ui/index.html');
   const html = await fs.readFile(indexHtmlPath, 'utf8');
+  const limitInputMatch = html.match(/<input\b[^>]*\bid=["']limit-custom-input["'][^>]*>/i);
+  assert.ok(limitInputMatch, 'src/ui/index.html must contain <input id="limit-custom-input">');
   assert.equal(
-    /id="limit-custom-input"[^>]*type="number"/.test(html),
+    /\btype\s*=\s*["']number["']/i.test(limitInputMatch[0]),
     false,
-    'src/ui/index.html limit-custom-input must not use type="number"',
+    'src/ui/index.html limit-custom-input must not use type="number" regardless of attribute order',
+  );
+  assert.match(
+    limitInputMatch[0],
+    /\btype\s*=\s*["']text["']/i,
+    'src/ui/index.html limit-custom-input must explicitly use type="text"',
   );
 
   const ids = [

@@ -862,11 +862,25 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
     payload: { id: 'p1', enabled: false, runtime: false },
   });
   await flush();
+  assert.ok(
+    sentRequests.some(
+      (r) =>
+        r.pathname === '/api/addons/toggle' &&
+        r.body?.id === 'p1' &&
+        r.body?.enabled === false &&
+        r.body?.runtime === false,
+    ),
+    'toggle-addon must POST /api/addons/toggle with exact payload',
+  );
   settingsPage.spec.onAction({
     actionId: 'remove-addon',
     payload: { id: 'p1', runtime: false },
   });
   await flush();
+  assert.ok(
+    sentRequests.some((r) => r.pathname === '/api/addons/remove' && r.body?.id === 'p1'),
+    'remove-addon must POST /api/addons/remove with exact payload',
+  );
 
   // Settings autoCompactWhileRunning segmented switch -> optimistic render MUST NOT be clobbered by stale snapshot (F1) + POST + rollback on API failure
   settingsPage.spec.onChange({ field: 'autoCompactWhileRunning', value: 'defer' });
@@ -893,13 +907,33 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
   assert.equal(fakeHost.getModal(), null, 'Must NOT open a nested second modal over Settings');
   assert.equal(settingsPage.tree.id, 'gm-root');
   assert.ok(findSchemaNode(settingsPage.tree, 'gm-back-settings-btn'));
+  settingsUpdateError = null;
+  const reqCountBeforeGlobalReset = sentRequests.length;
   settingsPage.spec.onAction({ actionId: 'reset-default-limit' });
   await flush();
+  assert.ok(
+    sentRequests
+      .slice(reqCountBeforeGlobalReset)
+      .some((r) => r.pathname === '/api/settings/update' && r.body?.defaultCustomLimit === null),
+    'reset-default-limit must POST /api/settings/update with { defaultCustomLimit: null }',
+  );
+  const reqCountBeforeModelRemove = sentRequests.length;
   settingsPage.spec.onAction({
     actionId: 'remove-model-limit',
     payload: { model: 'Gemini 4 Neon (High)' },
   });
   await flush();
+  assert.ok(
+    sentRequests
+      .slice(reqCountBeforeModelRemove)
+      .some(
+        (r) =>
+          r.pathname === '/api/settings/update' &&
+          r.body?.modelLimit?.model === 'Gemini 4 Neon (High)' &&
+          r.body?.modelLimit?.limit === null,
+      ),
+    'remove-model-limit must POST /api/settings/update with { modelLimit: { model, limit: null } }',
+  );
   settingsPage.spec.onAction({ actionId: 'back-to-settings' });
   assert.equal(settingsPage.tree.id, 'set-root');
 

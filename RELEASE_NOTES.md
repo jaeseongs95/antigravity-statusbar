@@ -1,3 +1,63 @@
+# Release Notes — `v3.4.5` (2026-11-30)
+
+> **Document Policy / 문서 작성 기준**
+> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
+> - Maintain a formal, objective technical tone throughout both editions.
+
+---
+
+## [English] `v3.4.5` Release Notes
+
+### 1. Summary
+`antigravity-statusbar` `v3.4.5` resolves all 7 blocking and 4 non-blocking Rule 7 test-quality audit findings (`ANTIGRAVITY_STATUSBAR-I-0043`): enabling real `@extenra/sdk` parity tests (`REQUIRE_ADDONS_SDK=1`) unconditionally on 2-OS GitHub Actions CI, adding full HTTP auth/Origin/validation/persistence tests for `POST /api/addons/{upsert,toggle,remove}`, hardening null-byte (`%00`) and `ALLOWED_ORIGIN_RE` downgrade/spoofing security tests, strengthening every unit/coverage/regression/E2E assertion to be mutation-killing with zero `globalThis` mutations or platform skips, and eliminating E2E harness masking of `showLocaleSwitch`.
+
+### 2. Key Changes
+- **CI `@extenra/sdk` Parity Execution (`I-0043` #3)**:
+  - `.github/workflows/ci.yml`: Checks out sibling `jaeseongs95/extenra@v3.3.9` alongside `antigravity-statusbar` and runs `npm run test:integration` with `REQUIRE_ADDONS_SDK: '1'` across both `ubuntu-latest` and `windows-latest` (**0 skipped tests on CI**).
+  - `test/integration/addon-v3-parity.test.mjs`: Removed the conditional `if (typeof host.setLocale === 'function')` bypass; now asserts `typeof host.setLocale === 'function'` and verifies `host.setLocale('en' -> 'ko')` unconditionally.
+- **Sidecar State-Mutating Addon API & Security Hardening Tests (`I-0043` #5, #7)**:
+  - `test/security/sidecar-security.test.mjs`: Added full HTTP integration & security test coverage for `POST /api/addons/upsert`, `POST /api/addons/toggle` (persisted + runtime), and `POST /api/addons/remove` (405/403/401/400 rejection + atomic persistence verified via `/api/settings/get`), HTTP null-byte (`%00`) blocking tests (`/index.html%00.js`, `/%00` → `400`), and `ALLOWED_ORIGIN_RE` HTTP downgrade (`http://app.antigravity.google.com`) + domain-spoofing + invalid-port rejection tests on both `OPTIONS` and `POST`.
+- **Real-Browser E2E & Regression Oracle Hardening (`I-0043` #4, #6)**:
+  - `test/ui/addon-browser-e2e.test.mjs`: Replaced `showLocaleSwitch: spec.showLocaleSwitch !== false` with strict `spec.showLocaleSwitch === true`, asserted localized `dt5h` and `dtWeekly` quota tooltips, and verified non-writable `window.statusbarAddons` in Headless Chromium.
+  - `test/integration/antigravity-adapter.test.mjs` & `test/unit/core.test.mjs`: Asserted exact `deepEqual` of `slashCommand: compact` items (and zero `'text'` property) for `sendCommand('/compact ...')`, and verified `requestCompaction` drops legacy persisted `compactPrompt` *before* `updateSettings` clears it.
+- **Mutation-Killing Coverage & Clean Dependency Injection (`I-0043` #1, #2, Non-Blocking #1–#4)**:
+  - `test/unit/coverage-addon-and-ui.test.mjs` & `test/unit/coverage-core-and-adapters.test.mjs`: Added concrete assertions for all `bar-view` badge/quota branches, `bar-controller` popups/modals/error rollbacks, `bootstrap` MutationObserver/Tier-1 commands/bridge transitions, `src/ui/app.js` invalid-input/locale/compaction branches, `compaction-adapter` RPC payloads & child kill escalation signals, `ls-transport` and `telemetry-mapper` 64-entry LRU evictions, `startSidecar` `stop()` idempotency, and `statusbar-service` addon mutations & auto-resume `lastError` recording.
+  - `src/adapters/antigravity/addon/api-client.mjs`, `bootstrap.mjs`, `scripts/install-plugin.mjs`, `scripts/statusbar-addon.mjs`: Added clean DI hooks (`fetchImpl: null`, `win.MutationObserver`, `platform`, `env`) to eliminate `globalThis` mutations and platform-conditional skips, plus verified `ANTIGRAVITY_PLUGIN_DATA_DIR` null-byte rejection, attribute-order-independent HTML input check, `TC-BVA-05` `defer` mode check, and `TC-UNIT-05` 4 action payloads.
+
+### 3. Verification
+- `REQUIRE_ADDONS_SDK=1 npm test`: **128 / 128 PASS** (`0` fail, `0` skip) across all 19 test files (`all files` Line **97.92%**, Branch **87.50%**).
+- Local SonarQube scan (`https://sonar.jaeseong.dev/dashboard?id=antigravity-statusbar`): **QUALITY GATE PASSED** — `0 files ignored`, **95.6% Coverage** (Line **97.9%**, Branch **87.5%**), **0.0% Duplication**, **0 Open Issues**, **A/A/A/A**.
+- `node scripts/build-renderer.mjs --check`: **PASS** (`149,841` bytes, SHA-256 `8175fe9a0af779b98f64aa67517f41682cf68e069feec2acc9a8571108c74ba1`).
+- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.5"`, `minHostVersion: "3.3.2"`).
+
+---
+
+## [한국어] `v3.4.5` 릴리즈 노트
+
+### 1. 요약
+`antigravity-statusbar` `v3.4.5`는 Rule 7 테스트 코드 목적 적합성 독립 감사에서 도출된 blocking 7건 및 non-blocking 4건 전건(`ANTIGRAVITY_STATUSBAR-I-0043`)을 시정한 품질·검증 강화 릴리즈입니다. 2-OS GitHub Actions CI에서 `@extenra/sdk` 실패리티 테스트(`REQUIRE_ADDONS_SDK=1`)가 스킵 없이 100% 실행되도록 구성하고, 상태 변경 HTTP API 3종(`POST /api/addons/{upsert,toggle,remove}`)·널바이트(`%00`) 차단·`Origin` 다운그레이드/스푸핑 보안 테스트·커버리지/회귀/브라우저 E2E 단언을 전면 보강했습니다.
+
+### 2. 주요 변경 사항
+- **2-OS CI `@extenra/sdk` 실패리티 테스트 활성화 (`I-0043` #3)**:
+  - `.github/workflows/ci.yml`: `jaeseongs95/extenra@v3.3.9`를 형제 경로로 체크아웃하고 `REQUIRE_ADDONS_SDK: '1'`로 `npm run test:integration`을 실행해 `ubuntu-latest`·`windows-latest` 모두에서 패리티 테스트 3건이 **0 스킵**으로 통과하도록 강제했습니다.
+  - `test/integration/addon-v3-parity.test.mjs`: `if (typeof host.setLocale === 'function')` 조건부 우회를 제거하고 `host.setLocale('en' → 'ko')` 동기화를 무조건 단언합니다.
+- **상태 변경 애드온 HTTP API 및 보안 테스트 확충 (`I-0043` #5, #7)**:
+  - `test/security/sidecar-security.test.mjs`: `POST /api/addons/upsert`, `/toggle`(영속·런타임), `/remove` 3종의 인증·Origin·메서드·입력 검증(405/403/401/400) 및 원자적 영속화를 검증하고, `%00` 널바이트 HTTP 차단(`400`)과 `ALLOWED_ORIGIN_RE` HTTP 다운그레이드(`http://app.antigravity.google.com`)·도메인 스푸핑·비정상 포트 거부(`403`)를 전수 검증했습니다.
+- **실브라우저 E2E 및 `I-0042` 회귀 오라클 강화 (`I-0043` #4, #6)**:
+  - `test/ui/addon-browser-e2e.test.mjs`: 하네스 `showLocaleSwitch` 판정을 `spec.showLocaleSwitch === true`로 엄격화하고, `dt5h`/`dtWeekly` 툴팁 문자열과 `window.statusbarAddons` 비가변(`writable: false`) 속성을 실제 Headless Chromium에서 검증했습니다.
+  - `test/integration/antigravity-adapter.test.mjs`, `test/unit/core.test.mjs`: `sendCommand('/compact ...')`가 순수 `slashCommand: compact` 단일 항목(`text` 속성 부재)만 전송함을 `deepEqual`로 검증하고, `updateSettings` 호출 전 레거시 `compactPrompt`가 저장된 상태에서도 `requestCompaction`이 프롬프트를 전달하지 않음을 검증했습니다.
+- **커버리지 테스트 단언 강화 및 깔끔한 DI 정리 (`I-0043` #1, #2, Non-Blocking #1–#4)**:
+  - `test/unit/coverage-addon-and-ui.test.mjs`, `test/unit/coverage-core-and-adapters.test.mjs`: 배지·오류 롤백·MutationObserver·Tier-1 명령·브리지 전환·`src/ui/app.js` 입력/로케일/컴팩션 분기·RPC/자식 시그널 스파이·64개 LRU 축출(`ls-transport` 및 `telemetry-mapper`)·`startSidecar.stop()` 멱등성·애드온 5종 변경 및 자동 재개 `lastError` 기록까지 전 분기에 변이 검출 단언을 추가했습니다.
+  - `api-client.mjs`, `bootstrap.mjs`, `install-plugin.mjs`, `statusbar-addon.mjs`에 깔끔한 DI 인자를 도입해 `globalThis` 직접 변이와 `win32` 조건부 스킵을 전면 제거하고, `ANTIGRAVITY_PLUGIN_DATA_DIR` 널바이트 거부·속성 순서 무관 HTML 검사·`TC-BVA-05` `defer` 모드·`TC-UNIT-05` 4개 액션 페이로드를 모두 검증했습니다.
+
+### 3. 검증 결과
+- `REQUIRE_ADDONS_SDK=1 npm test`: **128 / 128 PASS** (`0` fail, `0` skip, `all files` Line **97.92%**, Branch **87.50%**).
+- 로컬 SonarQube 스캔 (`https://sonar.jaeseong.dev/dashboard?id=antigravity-statusbar`): **QUALITY GATE PASSED** — 제외 파일 **0건**, 커버리지 **95.6%** (Line **97.9%**, Branch **87.5%**), 코드 중복 **0.0%**, 오픈 이슈 **0건**, **A/A/A/A**.
+- `node scripts/build-renderer.mjs --check`: **PASS** (`149,841` bytes, SHA-256 `8175fe9a0af779b98f64aa67517f41682cf68e069feec2acc9a8571108c74ba1`).
+- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.5"`, `minHostVersion: "3.3.2"`).
+
+---
+
 # Release Notes — `v3.4.4` (2026-11-30)
 
 > **Document Policy / 문서 작성 기준**

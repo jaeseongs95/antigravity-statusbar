@@ -16,9 +16,23 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         node: ['20']
 
+    defaults:
+      run:
+        working-directory: antigravity-statusbar
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          path: antigravity-statusbar
+
+      - name: Checkout @extenra/sdk sibling repository (v3.3.9)
+        uses: actions/checkout@v4
+        with:
+          repository: jaeseongs95/extenra
+          ref: v3.3.9
+          path: extenra
+          fetch-depth: 1
 
       - name: Setup Node.js ${{ matrix.node }}
         uses: actions/setup-node@v4
@@ -38,6 +52,8 @@ jobs:
         run: npm run test:unit
 
       - name: Run integration & concurrency tests
+        env:
+          REQUIRE_ADDONS_SDK: '1'
         run: npm run test:integration
 
       - name: Run sidecar security tests
