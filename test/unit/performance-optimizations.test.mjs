@@ -271,7 +271,9 @@ test('TC-PERF-04 (v3.5.0): addon-bridge O(1) getVersion(), bar-view snapshot/quo
   assert.equal(addons.getVersion(), 1);
   const handle = addons.statusbarService.registerItem({ pluginId: 'p1', id: 'i1', label: 'L1' });
   assert.equal(addons.getVersion(), 2);
-  addons.statusbarService.updateItem('p1', 'i1', { badge: '9' });
+  assert.equal(addons.statusbarService.updateItem('p1', 'i1', { badge: '9' }), false);
+  assert.equal(addons.getVersion(), 2);
+  handle.update({ badge: '9' });
   assert.equal(addons.getVersion(), 3);
   handle.dispose();
   assert.equal(addons.getVersion(), 4);

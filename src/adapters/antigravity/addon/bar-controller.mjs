@@ -916,7 +916,7 @@ export function createBarController({
       onPersistedClick: handleCustomCommand,
       onRuntimeClick(rtDef) {
         try {
-          rtDef.onClick({ sessionId: getSessionId() });
+          rtDef.onClick(Object.freeze({ id: rtDef.id }));
         } catch {}
       },
     });

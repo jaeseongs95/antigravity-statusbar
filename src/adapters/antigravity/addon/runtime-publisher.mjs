@@ -43,9 +43,9 @@ const WINDOWS_DOS_DEVICE_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
  * @param {string} fileName
  * @returns {string}
  */
-function lstatSyncOrNull(targetPath) {
+function lstatSyncOrNull(targetPath, fsApi = fs) {
   try {
-    return fs.lstatSync(targetPath);
+    return fsApi.lstatSync(targetPath);
   } catch (err) {
     if (err && err.code === 'ENOENT') {
       return null;
@@ -57,6 +57,7 @@ function lstatSyncOrNull(targetPath) {
 export function resolveConfinedSettingsBridgeTarget(
   hostDataDir,
   fileName = DEFAULT_SETTINGS_BRIDGE_FILE,
+  fsApi = fs,
 ) {
   if (typeof hostDataDir !== 'string' || !hostDataDir.trim() || hostDataDir.includes('\0')) {
     throw new Error('ERR_INVALID_HOST_DATA_DIR');
@@ -81,7 +82,7 @@ export function resolveConfinedSettingsBridgeTarget(
   }
 
   const resolvedBase = path.resolve(hostDataDir);
-  const baseLstat = lstatSyncOrNull(resolvedBase);
+  const baseLstat = lstatSyncOrNull(resolvedBase, fsApi);
   if (baseLstat) {
     if (baseLstat.isSymbolicLink()) {
       throw new Error('ERR_SYMLINK_FORBIDDEN');
@@ -89,12 +90,12 @@ export function resolveConfinedSettingsBridgeTarget(
     if (!baseLstat.isDirectory()) {
       throw new Error('ERR_INVALID_HOST_DATA_DIR');
     }
-    const realBase = fs.realpathSync(resolvedBase);
+    const realBase = fsApi.realpathSync(resolvedBase);
     const targetPath = path.resolve(realBase, fileName);
     if (path.dirname(targetPath) !== realBase) {
       throw new Error('ERR_SETTINGS_BRIDGE_ESCAPES_HOST_DATA_DIR');
     }
-    const targetLstat = lstatSyncOrNull(targetPath);
+    const targetLstat = lstatSyncOrNull(targetPath, fsApi);
     if (targetLstat) {
       if (targetLstat.isSymbolicLink()) {
         throw new Error('ERR_SYMLINK_FORBIDDEN');
@@ -102,7 +103,7 @@ export function resolveConfinedSettingsBridgeTarget(
       if (!targetLstat.isFile()) {
         throw new Error('ERR_INVALID_SETTINGS_BRIDGE_FILE');
       }
-      const realTarget = fs.realpathSync(targetPath);
+      const realTarget = fsApi.realpathSync(targetPath);
       if (path.dirname(realTarget) !== realBase) {
         throw new Error('ERR_SETTINGS_BRIDGE_ESCAPES_HOST_DATA_DIR');
       }
@@ -207,7 +208,11 @@ export function createSettingsBridgePublisher({
  * @param {string} relativeEntryPath
  * @returns {string}
  */
-export function resolveConfinedRendererTarget(pluginRootDir, relativeEntryPath = DEFAULT_RENDERER_ENTRY) {
+export function resolveConfinedRendererTarget(
+  pluginRootDir,
+  relativeEntryPath = DEFAULT_RENDERER_ENTRY,
+  fsApi = fs,
+) {
   if (typeof pluginRootDir !== 'string' || !pluginRootDir.trim()) {
     throw new Error('ERR_INVALID_PLUGIN_ROOT_DIR');
   }
@@ -227,10 +232,17 @@ export function resolveConfinedRendererTarget(pluginRootDir, relativeEntryPath =
   }
 
   const rootResolved = path.resolve(pluginRootDir);
-  if (!fs.existsSync(rootResolved) || !fs.statSync(rootResolved).isDirectory()) {
+  const rootLstat = lstatSyncOrNull(rootResolved, fsApi);
+  if (!rootLstat) {
     throw new Error('ERR_PLUGIN_ROOT_NOT_FOUND');
   }
-  const realRoot = fs.realpathSync(rootResolved);
+  if (rootLstat.isSymbolicLink()) {
+    throw new Error('ERR_SYMLINK_FORBIDDEN');
+  }
+  if (!rootLstat.isDirectory()) {
+    throw new Error('ERR_PLUGIN_ROOT_NOT_FOUND');
+  }
+  const realRoot = fsApi.realpathSync(rootResolved);
   const candidateTarget = path.resolve(realRoot, normalizedRel);
   const relCheck = path.relative(realRoot, candidateTarget);
   if (!relCheck || relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
@@ -242,12 +254,12 @@ export function resolveConfinedRendererTarget(pluginRootDir, relativeEntryPath =
   let cursor = realRoot;
   for (let i = 0; i < segments.length; i += 1) {
     cursor = path.join(cursor, segments[i]);
-    const lstat = lstatSyncOrNull(cursor);
+    const lstat = lstatSyncOrNull(cursor, fsApi);
     if (lstat) {
       if (lstat.isSymbolicLink()) {
         throw new Error('ERR_SYMLINK_FORBIDDEN');
       }
-      const realCursor = fs.realpathSync(cursor);
+      const realCursor = fsApi.realpathSync(cursor);
       const cursorRel = path.relative(realRoot, realCursor);
       if (!cursorRel || cursorRel.startsWith('..') || path.isAbsolute(cursorRel)) {
         throw new Error('ERR_RENDERER_ENTRY_ESCAPES_PLUGIN_ROOT');

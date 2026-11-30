@@ -1173,9 +1173,18 @@ test('TC-UNIT-06: bootstrap.mjs picks visible input box, provides host.statusbar
 
   await flush(30);
   assert.equal(slotEl.parentNode, bVis);
-  assert.equal(win.statusbarAddons, addons.publicApi);
+  assert.equal('statusbarAddons' in win, false, 'W6-01/W6-02: must never expose window.statusbarAddons global');
   assert.ok(fakeHost.services.has('host.statusbar'), 'Must provide host.statusbar service');
   assert.deepEqual(fakeHost.services.get('host.statusbar').opts, { allowedCallers: [] });
+  const brokerSvc = fakeHost.services.get('host.statusbar').impl;
+  const brokerHandle = brokerSvc.registerItem({ pluginId: 'host-peer', id: 'p1', label: 'Init' });
+  assert.equal('ownerToken' in brokerHandle, false, 'Host broker must not expose internal ownerToken');
+  assert.equal(brokerSvc.updateItem('host-peer', 'p1', { label: 'Updated' }), true);
+  assert.equal(brokerSvc.updateItem('host-peer', 'missing', { label: 'Noop' }), false);
+  assert.equal(brokerSvc.updateItem('host-peer', 'p1', { label: 'WrongToken' }, Symbol('wrong')), false);
+  assert.equal(brokerSvc.removeItem('host-peer', 'p1'), false);
+  brokerHandle.dispose();
+  assert.equal(brokerSvc.updateItem('host-peer', 'p1', { label: 'AfterDispose' }), false);
   assert.equal(fakeHost.commands.has('open-settings'), true);
   assert.equal(fakeHost.commands.has('compact-now'), true);
   assert.equal(localeListeners.size, 1, 'Must subscribe to hostPort.hostI18n.onDidChange');

@@ -318,7 +318,7 @@ export function setupStatusbarV3(
     win = typeof window !== 'undefined' ? window : null,
     baseUrl = null,
     token = null,
-    fetchImpl = undefined,
+    fetchImpl = null,
     pollConfig = {},
   } = {},
 ) {
@@ -430,6 +430,7 @@ export function renderAddonRendererBundle(opts = {}) {
       '    baseUrl: hasStaticInitialConnection ? cfg.baseUrl : null,',
       '    token: hasStaticInitialConnection ? cfg.token : null,',
       '    netFetchImpl,',
+      '    fetchImpl: null,',
       '  }));',
       "  const i18n = createInlineI18n('ko');",
       '  let runtimeRef = null;',

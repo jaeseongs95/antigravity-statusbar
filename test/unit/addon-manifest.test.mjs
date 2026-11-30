@@ -62,7 +62,7 @@ test('TC-ADDON-01: addon-manifest.v3.json conforms strictly to AddonManifest.v3 
   assert.equal(manifest.pluginId, 'antigravity-statusbar');
   assert.equal(manifest.displayName, 'Antigravity Statusbar');
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
-  assert.equal(manifest.version, '3.5.1');
+  assert.equal(manifest.version, '3.5.2');
   assert.equal(manifest.trustLevel, 'trusted');
   assert.deepEqual(manifest.settingsBridge, {
     fileName: DEFAULT_SETTINGS_BRIDGE_FILE,
@@ -531,7 +531,20 @@ test('TC-ADDON-05: i18n.mjs, api-client.mjs (ctx.net.fetch + fetchImpl), and add
   assert.equal(sorted.right.length, 1);
   assert.equal(sorted.right[0].badge, 'KO');
 
-  registry.statusbarService.updateItem('peer-translator', 'mode', { label: '번역:DeepL', badge: 'EN' });
+  assert.equal(
+    registry.statusbarService.updateItem('peer-translator', 'mode', { label: 'Spoofed' }),
+    false,
+    'W6-03: updateItem without ownerToken must fail closed',
+  );
+  assert.equal(
+    registry.statusbarService.updateItem(
+      'peer-translator',
+      'mode',
+      { label: '번역:DeepL', badge: 'EN' },
+      itemHandle.ownerToken,
+    ),
+    true,
+  );
   sorted = registry.getSortedDelegatedItems();
   assert.equal(sorted.right[0].label, '번역:DeepL');
   assert.equal(sorted.right[0].badge, 'EN');

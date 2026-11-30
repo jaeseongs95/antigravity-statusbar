@@ -3,10 +3,10 @@
  *
  * - Provides the `host.statusbar` well-known service (`registerItem`, `updateItem`, `removeItem`)
  *   so other v3 plugins calling `ctx.ui.registerStatusItem(...)` render natively on this statusbar.
- * - Enforces strict identifier validation (forbidding `:` and prototype keys), bounded item caps,
- *   and per-registration unforgeable Symbol ownership handles/tokens (SEC-02).
- * - Exposes a frozen, capability-free `publicApi` (`window.statusbarAddons`) without `setEnabled`
- *   so World 998 scripts cannot mutate persisted `settings.json` via Sidecar `POST /api/addons/toggle`.
+ * - Enforces strict identifier validation (forbidding `:` and prototype keys), bounded item/field caps,
+ *   and per-registration unforgeable Symbol ownership handles/tokens on register, update, and remove (SEC-02).
+ * - Never exposes an unauthenticated World 998 `window.statusbarAddons` global; peer plugins must
+ *   use Extenra's capability-gated `ctx.ui.registerStatusItem(...)` broker.
  */
 
 export function createAddonRegistry({ api, onChange }) {
@@ -73,10 +73,13 @@ export function createAddonRegistry({ api, onChange }) {
     runtimeButtons.set(id, {
       id,
       label: label.slice(0, 24),
-      title: typeof def.title === 'string' ? def.title : '',
+      title: typeof def.title === 'string' ? def.title.slice(0, 200) : '',
       description: typeof def.description === 'string' ? def.description.slice(0, 120) : '',
       order: typeof def.order === 'number' && Number.isFinite(def.order) ? def.order : 100,
-      source: typeof def.source === 'string' && def.source.trim() ? def.source.trim() : 'plugin',
+      source:
+        typeof def.source === 'string' && def.source.trim()
+          ? def.source.trim().slice(0, 32)
+          : 'plugin',
       onClick: def.onClick,
       ownerToken,
     });
@@ -167,7 +170,7 @@ export function createAddonRegistry({ api, onChange }) {
     const key = `${cleanPluginId}:${cleanId}`;
     const existing = delegatedItems.get(key);
     if (!existing || !patch || typeof patch !== 'object') return false;
-    if (ownerToken !== undefined && existing.ownerToken !== ownerToken) return false;
+    if (!ownerToken || existing.ownerToken !== ownerToken) return false;
     if (patch.label !== undefined) existing.label = String(patch.label || existing.id).slice(0, 48);
     if (patch.icon !== undefined) existing.icon = typeof patch.icon === 'string' ? patch.icon.slice(0, 8) : '';
     if (patch.tooltip !== undefined) existing.tooltip = typeof patch.tooltip === 'string' ? patch.tooltip.slice(0, 200) : '';
@@ -306,13 +309,6 @@ export function createAddonRegistry({ api, onChange }) {
     removeItem: removeDelegatedItem,
   });
 
-  const publicApi = Object.freeze({
-    version: '1.0.0',
-    register,
-    unregister,
-    list,
-  });
-
   return Object.freeze({
     register,
     unregister,
@@ -327,6 +323,5 @@ export function createAddonRegistry({ api, onChange }) {
     statusbarService,
     clear,
     getVersion,
-    publicApi,
   });
 }
