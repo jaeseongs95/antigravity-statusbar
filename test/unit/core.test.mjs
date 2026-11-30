@@ -437,10 +437,13 @@ test('I-0042: compactPrompt validates bounds, normalizes to empty, and never for
     },
   });
 
+  // Call requestCompaction BEFORE updateSettings while legacy compactPrompt is still persisted on disk
+  assert.equal(settingsState.compactPrompt, 'legacy persisted prompt');
+  await service.requestCompaction('sess-prompt', { prompt: 'ignored trailing text' });
+  assert.deepEqual(receivedCalls, [{ sid: 'sess-prompt', opts: undefined }]);
+
+  // Subsequent updateSettings normalizes any incoming compactPrompt to ''
   const updated = await service.updateSettings({ compactPrompt: '  수정 중인 파일 위주로 요약  ' });
   assert.equal(updated.compactPrompt, '');
   assert.equal(settingsState.compactPrompt, '');
-
-  await service.requestCompaction('sess-prompt', { prompt: 'ignored trailing text' });
-  assert.deepEqual(receivedCalls, [{ sid: 'sess-prompt', opts: undefined }]);
 });

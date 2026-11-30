@@ -259,19 +259,37 @@ test('I-0042: compaction-adapter always sends pure /compact with zero trailing t
     },
   });
 
+  const expectedPureCompactItems = [
+    {
+      item: {
+        slashCommand: {
+          info: {
+            name: 'compact',
+            type: 'SLASH_COMMAND_TYPE_SYSTEM',
+            icon: 'collapse_all',
+          },
+        },
+      },
+    },
+  ];
+
   // 1. Primary RPC strips any trailing prompt text and sends ONLY slashCommand: compact
   const res1 = await adapter.compactSession('sess-p', { prompt: '핵심 결정사항만 유지해줘' });
   assert.equal(res1.accepted, true);
   assert.equal(rpcCalls.length, 1);
   assert.equal(rpcCalls[0].method, 'SendUserCascadeMessage');
-  assert.equal(rpcCalls[0].payload.items.length, 1);
-  assert.equal(rpcCalls[0].payload.items[0].item.slashCommand.info.name, 'compact');
+  assert.equal(rpcCalls[0].payload.cascadeId, 'sess-p');
+  assert.deepEqual(rpcCalls[0].payload.items, expectedPureCompactItems);
+  assert.equal('text' in rpcCalls[0].payload.items[0].item, false);
 
-  // 2. sendCommand('/compact extra text') also delegates to pure /compact
+  // 2. sendCommand('/compact extra text') also delegates to pure /compact slashCommand (never raw { text })
   const resCmd = await adapter.sendCommand('sess-p', '/compact trailing text must be dropped');
   assert.equal(resCmd.accepted, true);
   assert.equal(rpcCalls.length, 2);
-  assert.equal(rpcCalls[1].payload.items.length, 1);
+  assert.equal(rpcCalls[1].method, 'SendUserCascadeMessage');
+  assert.equal(rpcCalls[1].payload.cascadeId, 'sess-p');
+  assert.deepEqual(rpcCalls[1].payload.items, expectedPureCompactItems);
+  assert.equal('text' in rpcCalls[1].payload.items[0].item, false);
 
   // 3. Fallback spawn receives strictly `/compact` with zero trailing text
   rpcShouldFail = true;
@@ -876,14 +894,14 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
     const preserved = await fs.readFile(path.join(dataDir, 'settings.json'), 'utf8');
     assert.equal(preserved, '{"locale":"ko"}');
     const manifest = JSON.parse(await fs.readFile(path.join(destDir, 'plugin.json'), 'utf8'));
-    assert.equal(manifest.version, '3.4.4');
+    assert.equal(manifest.version, '3.4.5');
     const addonManifest = JSON.parse(
       await fs.readFile(path.join(destDir, 'addon-manifest.v3.json'), 'utf8'),
     );
     assert.equal(addonManifest.schemaVersion, 3);
     assert.equal(addonManifest.apiVersion, 3);
     assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-    assert.equal(addonManifest.version, '3.4.4');
+    assert.equal(addonManifest.version, '3.4.5');
     assert.equal(addonManifest.trustLevel, 'trusted');
     assert.deepEqual(addonManifest.compatibility.surfaces, ['desktop', 'remote-web']);
     assert.deepEqual(addonManifest.compatibility.hostProfiles, [

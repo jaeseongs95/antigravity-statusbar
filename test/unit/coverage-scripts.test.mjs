@@ -117,15 +117,14 @@ test('COV-SCRIPTS-02: scripts/install-plugin.mjs parseArgs, resolveInstallWorkPa
     });
     assert.equal(onAllAccessFail, path.resolve(fakeTmp));
 
-    if (process.platform === 'win32') {
-      const altRoot = path.parse(path.resolve(parentDir)).root.toLowerCase() === 'c:\\' ? 'D:\\tmp-alt' : 'C:\\tmp-alt';
-      const winDiffDrive = await resolveInstallWorkParent(parentDir, {
-        tmpDir: altRoot,
-        statFn: async () => ({ dev: 7 }),
-        accessFn: async () => {},
-      });
-      assert.equal(winDiffDrive, path.dirname(path.resolve(parentDir)));
-    }
+    // Cross-drive Windows fallback verified unconditionally across all OSes via injected platform
+    const winDiffDrive = await resolveInstallWorkParent('C:\\Users\\test\\plugins', {
+      tmpDir: 'D:\\tmp-alt',
+      statFn: async () => ({ dev: 7 }),
+      accessFn: async () => {},
+      platform: 'win32',
+    });
+    assert.equal(winDiffDrive, 'C:\\Users\\test');
 
     // 3. installPlugin dryRun & missing node_modules fail-closed
     const emptyRepo = path.join(tmpDir, 'empty-repo');
@@ -281,6 +280,10 @@ test('COV-SCRIPTS-03: scripts/statusbar-addon.mjs CLI flags, env data-dir, actio
     const envList = await runAddonCli(['list']);
     assert.equal(envList.ok, true);
     assert.equal(envList.dataDir, path.resolve(dataDir));
+    await assert.rejects(
+      () => runAddonCli(['list'], { env: { ANTIGRAVITY_PLUGIN_DATA_DIR: 'bad\0dir' } }),
+      /cannot contain null bytes/,
+    );
 
     // add with full flags (`--slot left`, `--order`, `--description`, `--source`, `--enabled 1`)
     const added = await runAddonCli([

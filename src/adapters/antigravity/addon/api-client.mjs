@@ -45,7 +45,14 @@ export function createSidecarApiClient({
   let normalizedBaseUrl = '';
   let sealedToken = '';
   const doNetFetch = typeof netFetchImpl === 'function' ? netFetchImpl : null;
-  const doFetch = typeof fetchImpl === 'function' ? fetchImpl : typeof fetch === 'function' ? fetch : null;
+  const doFetch =
+    fetchImpl === null
+      ? null
+      : typeof fetchImpl === 'function'
+        ? fetchImpl
+        : typeof fetch === 'function'
+          ? fetch
+          : null;
   const activeControllers = new Set();
   let connected = false;
 

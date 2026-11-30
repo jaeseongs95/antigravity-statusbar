@@ -35,17 +35,17 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function isSameOrSubpath(candidate, parent) {
-  const rel = path.relative(path.resolve(parent), path.resolve(candidate));
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+function isSameOrSubpath(candidate, parent, pathApi = path) {
+  const rel = pathApi.relative(pathApi.resolve(parent), pathApi.resolve(candidate));
+  return rel === '' || (!rel.startsWith('..') && !pathApi.isAbsolute(rel));
 }
 
-function isSameFilesystem(statA, pathA, statB, pathB) {
+function isSameFilesystem(statA, pathA, statB, pathB, platform = process.platform, pathApi = path) {
   if (!statA || !statB) return false;
   if (statA.dev !== statB.dev) return false;
-  if (process.platform === 'win32') {
-    const rootA = path.parse(path.resolve(pathA)).root.toLowerCase();
-    const rootB = path.parse(path.resolve(pathB)).root.toLowerCase();
+  if (platform === 'win32') {
+    const rootA = pathApi.parse(pathApi.resolve(pathA)).root.toLowerCase();
+    const rootB = pathApi.parse(pathApi.resolve(pathB)).root.toLowerCase();
     if (rootA && rootB && rootA !== rootB) {
       return false;
     }
@@ -64,10 +64,11 @@ function isSameFilesystem(statA, pathA, statB, pathB) {
  */
 export async function resolveInstallWorkParent(
   parentDir,
-  { tmpDir = os.tmpdir(), statFn = fs.stat, accessFn = fs.access } = {},
+  { tmpDir = os.tmpdir(), statFn = fs.stat, accessFn = fs.access, platform = process.platform } = {},
 ) {
-  const resolvedParent = path.resolve(parentDir);
-  const resolvedTmp = path.resolve(tmpDir);
+  const pathApi = platform === 'win32' ? path.win32 : path;
+  const resolvedParent = pathApi.resolve(parentDir);
+  const resolvedTmp = pathApi.resolve(tmpDir);
 
   let parentStat = null;
   try {
@@ -76,10 +77,10 @@ export async function resolveInstallWorkParent(
     parentStat = null;
   }
 
-  if (!isSameOrSubpath(resolvedTmp, resolvedParent)) {
+  if (!isSameOrSubpath(resolvedTmp, resolvedParent, pathApi)) {
     try {
       const tmpStat = await statFn(resolvedTmp);
-      if (isSameFilesystem(tmpStat, resolvedTmp, parentStat, resolvedParent)) {
+      if (isSameFilesystem(tmpStat, resolvedTmp, parentStat, resolvedParent, platform, pathApi)) {
         await accessFn(resolvedTmp, fsConstants.W_OK);
         return resolvedTmp;
       }
@@ -88,11 +89,15 @@ export async function resolveInstallWorkParent(
     }
   }
 
-  const grandParent = path.dirname(resolvedParent);
-  if (grandParent && grandParent !== resolvedParent && !isSameOrSubpath(grandParent, resolvedParent)) {
+  const grandParent = pathApi.dirname(resolvedParent);
+  if (
+    grandParent &&
+    grandParent !== resolvedParent &&
+    !isSameOrSubpath(grandParent, resolvedParent, pathApi)
+  ) {
     try {
       const grandStat = await statFn(grandParent);
-      if (isSameFilesystem(grandStat, grandParent, parentStat, resolvedParent)) {
+      if (isSameFilesystem(grandStat, grandParent, parentStat, resolvedParent, platform, pathApi)) {
         await accessFn(grandParent, fsConstants.W_OK);
         return grandParent;
       }

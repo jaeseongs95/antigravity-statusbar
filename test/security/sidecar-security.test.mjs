@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 import {
@@ -8,6 +11,8 @@ import {
   renderAddonStaticBundle,
 } from '../../src/adapters/antigravity/addon/bundle-builder.mjs';
 import { createSidecarServer } from '../../src/adapters/antigravity/sidecar-entry.mjs';
+import { createJsonSettingsStore } from '../../src/adapters/storage/json-settings-store.mjs';
+import { createStatusbarService } from '../../src/core/app/statusbar-service.mjs';
 
 const TEST_TOKEN = 'statusbar-test-token-32-chars-ok';
 
@@ -145,6 +150,22 @@ test('sidecar HTTP security: Host check on GET & POST, POST-only API w/ 405 & ze
     });
     assert.equal(malformedPctRes.status, 400);
 
+    const nullByteEncodedRes = await rawHttpRequest({
+      port,
+      method: 'GET',
+      path: '/index.html%00.js',
+      headers: { host: validHost },
+    });
+    assert.equal(nullByteEncodedRes.status, 400);
+
+    const nullByteRootRes = await rawHttpRequest({
+      port,
+      method: 'GET',
+      path: '/%00',
+      headers: { host: validHost },
+    });
+    assert.equal(nullByteRootRes.status, 400);
+
     // 5. Non-POST/OPTIONS on /api/* -> 405 Method Not Allowed & ZERO CORS headers (F8-F9)
     for (const m of ['GET', 'PUT', 'DELETE']) {
       const nonPost = await rawHttpRequest({
@@ -158,15 +179,31 @@ test('sidecar HTTP security: Host check on GET & POST, POST-only API w/ 405 & ze
       assert.equal(nonPost.headers['access-control-allow-methods'], undefined);
     }
 
-    // 5b. OPTIONS preflight: allowed ONLY for loopback Origin; foreign/missing -> 403 & ZERO CORS
-    const badPreflight = await rawHttpRequest({
-      port,
-      method: 'OPTIONS',
-      path: '/api/sessions',
-      headers: { host: validHost, origin: 'https://evil.example' },
-    });
-    assert.equal(badPreflight.status, 403);
-    assert.equal(badPreflight.headers['access-control-allow-origin'], undefined);
+    // 5b. OPTIONS preflight: allowed ONLY for loopback or HTTPS antigravity.google.com Origin;
+    // foreign, HTTP downgrade, domain spoofing, or invalid port -> 403 & ZERO CORS
+    const forbiddenOrigins = [
+      'https://evil.example',
+      'http://app.antigravity.google.com',
+      'http://antigravity.google.com',
+      'https://app.antigravity.google.com.evil.com',
+      'https://evil-antigravity.google.com',
+      'https://notantigravity.google.com',
+      'http://127.0.0.1.evil.com',
+      'http://localhost.evil.com',
+      'http://127.0.0.1:0',
+      'http://127.0.0.1:65536',
+      'http://127.0.0.1:00080',
+    ];
+    for (const badOrigin of forbiddenOrigins) {
+      const badPreflight = await rawHttpRequest({
+        port,
+        method: 'OPTIONS',
+        path: '/api/sessions',
+        headers: { host: validHost, origin: badOrigin },
+      });
+      assert.equal(badPreflight.status, 403, `Expected 403 preflight for forbidden origin ${badOrigin}`);
+      assert.equal(badPreflight.headers['access-control-allow-origin'], undefined);
+    }
 
     const loopbackCrossPortOrigin = 'http://localhost:54321';
     const okPreflight = await rawHttpRequest({
@@ -189,8 +226,8 @@ test('sidecar HTTP security: Host check on GET & POST, POST-only API w/ 405 & ze
     assert.equal(httpsPreflight.status, 204);
     assert.equal(httpsPreflight.headers['access-control-allow-origin'], 'https://app.antigravity.google.com');
 
-    // 6. Missing or null or foreign Origin on API POST -> 403
-    for (const badOrigin of [undefined, 'null', 'https://evil.example']) {
+    // 6. Missing, null, foreign, HTTP-downgraded, or spoofed Origin on API POST -> 403
+    for (const badOrigin of [undefined, 'null', ...forbiddenOrigins]) {
       const headers = {
         host: validHost,
         'x-statusbar-token': TEST_TOKEN,
@@ -204,7 +241,8 @@ test('sidecar HTTP security: Host check on GET & POST, POST-only API w/ 405 & ze
         headers,
         body: '{}',
       });
-      assert.equal(res.status, 403);
+      assert.equal(res.status, 403, `Expected 403 POST for forbidden origin ${String(badOrigin)}`);
+      assert.equal(res.headers['access-control-allow-origin'], undefined);
     }
 
     // 7. Wrong token -> 401
@@ -373,4 +411,145 @@ test('v3.2.0 static renderer bundle is deterministic, credential-free, AST-safe,
   assert.equal(stub.includes('http://127.0.0.1'), false);
   assert.ok(stub.includes('antigravity-statusbar.root'));
   assert.ok(stub.includes('startStandbyStatusbar'));
+});
+
+test('POST /api/addons/upsert, /toggle, /remove enforce auth, Origin, method, validation, and atomic persistence', async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'statusbar-addons-http-'));
+  const settingsStore = createJsonSettingsStore({ dataDir });
+  const service = createStatusbarService({
+    telemetryPort: {
+      listSessions: async () => [],
+      getSessionTelemetry: async () => null,
+      getQuotaSummary: async () => ({ available: false, groups: [], stale: false, fetchedAt: 0 }),
+    },
+    compactionPort: {
+      compactSession: async () => ({ accepted: true, method: 'rpc' }),
+    },
+    settingsPort: settingsStore,
+  });
+  const sidecar = createSidecarServer({
+    token: TEST_TOKEN,
+    service,
+    enableStaticUi: false,
+  });
+  const { port } = await sidecar.listen();
+  const validHost = `127.0.0.1:${port}`;
+  const validOrigin = `http://127.0.0.1:${port}`;
+
+  const postApi = (reqPath, body, { token = TEST_TOKEN, origin = validOrigin, method = 'POST' } = {}) => {
+    const headers = {
+      host: validHost,
+      'content-type': 'application/json',
+    };
+    if (origin !== undefined) headers.origin = origin;
+    if (token !== undefined) headers['x-statusbar-token'] = token;
+    return rawHttpRequest({
+      port,
+      method,
+      path: reqPath,
+      headers,
+      body: method === 'POST' ? JSON.stringify(body) : null,
+    });
+  };
+
+  try {
+    // 1. Security gates on all 3 state-mutating addon endpoints: 405 non-POST, 403 bad Origin, 401 bad token
+    for (const ep of ['/api/addons/upsert', '/api/addons/toggle', '/api/addons/remove']) {
+      const getRes = await postApi(ep, null, { method: 'GET' });
+      assert.equal(getRes.status, 405, `GET ${ep} must return 405`);
+      const badOriginRes = await postApi(ep, {}, { origin: 'http://app.antigravity.google.com' });
+      assert.equal(badOriginRes.status, 403, `Downgraded origin on ${ep} must return 403`);
+      const badTokenRes = await postApi(ep, {}, { token: 'wrong-token-of-sufficient-length-999' });
+      assert.equal(badTokenRes.status, 401, `Wrong token on ${ep} must return 401`);
+    }
+
+    // 2. Validation rejection (400 INVALID_SETTINGS_PATCH) on malformed payloads
+    const badUpsert = await postApi('/api/addons/upsert', { id: 'bad id!', label: 'X', command: '/x' });
+    assert.equal(badUpsert.status, 400);
+    assert.equal(JSON.parse(badUpsert.body).error.code, 'INVALID_SETTINGS_PATCH');
+
+    const badToggle = await postApi('/api/addons/toggle', { id: '', enabled: true, runtime: false });
+    assert.equal(badToggle.status, 400);
+    assert.equal(JSON.parse(badToggle.body).error.code, 'INVALID_SETTINGS_PATCH');
+
+    const badRemove = await postApi('/api/addons/remove', { id: 'bad id!' });
+    assert.equal(badRemove.status, 400);
+    assert.equal(JSON.parse(badRemove.body).error.code, 'INVALID_SETTINGS_PATCH');
+
+    // 3. Valid POST /api/addons/upsert persists new addon and updates existing addon
+    const upsert1 = await postApi('/api/addons/upsert', {
+      id: 'plan-btn',
+      label: 'Plan',
+      command: '/plan',
+      description: 'Run planner',
+      slot: 'left',
+      order: 10,
+      enabled: true,
+    });
+    assert.equal(upsert1.status, 200);
+    const upsert1Body = JSON.parse(upsert1.body);
+    assert.equal(upsert1Body.customButtons.length, 1);
+    assert.equal(upsert1Body.customButtons[0].id, 'plan-btn');
+    assert.equal(upsert1Body.customButtons[0].command, '/plan');
+    assert.equal(upsert1Body.customButtons[0].enabled, true);
+
+    const upsert2 = await postApi('/api/addons/upsert', {
+      id: 'plan-btn',
+      label: 'Plan Updated',
+      command: '/plan-v2',
+      slot: 'right',
+      order: 20,
+      enabled: true,
+    });
+    assert.equal(upsert2.status, 200);
+    const upsert2Body = JSON.parse(upsert2.body);
+    assert.equal(upsert2Body.customButtons.length, 1);
+    assert.equal(upsert2Body.customButtons[0].label, 'Plan Updated');
+    assert.equal(upsert2Body.customButtons[0].command, '/plan-v2');
+
+    // 4. Valid POST /api/addons/toggle flips persisted addon AND toggles runtime disabledRuntimeAddonIds
+    const togglePersisted = await postApi('/api/addons/toggle', {
+      id: 'plan-btn',
+      enabled: false,
+      runtime: false,
+    });
+    assert.equal(togglePersisted.status, 200);
+    assert.equal(JSON.parse(togglePersisted.body).customButtons[0].enabled, false);
+
+    const toggleRuntimeOff = await postApi('/api/addons/toggle', {
+      id: 'ext-rt',
+      enabled: false,
+      runtime: true,
+    });
+    assert.equal(toggleRuntimeOff.status, 200);
+    assert.deepEqual(JSON.parse(toggleRuntimeOff.body).disabledRuntimeAddonIds, ['ext-rt']);
+
+    const toggleRuntimeOn = await postApi('/api/addons/toggle', {
+      id: 'ext-rt',
+      enabled: true,
+      runtime: true,
+    });
+    assert.equal(toggleRuntimeOn.status, 200);
+    assert.deepEqual(JSON.parse(toggleRuntimeOn.body).disabledRuntimeAddonIds, []);
+
+    // Verify persisted state via POST /api/settings/get
+    const settingsBeforeRemove = await postApi('/api/settings/get', {});
+    assert.equal(settingsBeforeRemove.status, 200);
+    const settingsJson = JSON.parse(settingsBeforeRemove.body);
+    assert.equal(settingsJson.customButtons.length, 1);
+    assert.equal(settingsJson.customButtons[0].id, 'plan-btn');
+    assert.equal(settingsJson.customButtons[0].enabled, false);
+
+    // 5. Valid POST /api/addons/remove deletes addon from persisted store
+    const removeRes = await postApi('/api/addons/remove', { id: 'plan-btn' });
+    assert.equal(removeRes.status, 200);
+    assert.deepEqual(JSON.parse(removeRes.body).customButtons, []);
+
+    const settingsAfterRemove = await postApi('/api/settings/get', {});
+    assert.equal(settingsAfterRemove.status, 200);
+    assert.deepEqual(JSON.parse(settingsAfterRemove.body).customButtons, []);
+  } finally {
+    await sidecar.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
 });

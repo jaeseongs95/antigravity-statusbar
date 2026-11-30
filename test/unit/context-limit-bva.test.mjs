@@ -372,7 +372,7 @@ test('TC-BVA-04: pruneSessionOverrides & json-settings-store 199/200/201 LRU evi
   }
 });
 
-test('TC-BVA-05: statusbar-service.mjs auto-compact boundary (limit-1 vs limit vs limit+1, host default non-trigger, RUNNING deferral)', async () => {
+test('TC-BVA-05: statusbar-service.mjs auto-compact boundary (limit-1 vs limit, RUNNING immediate trigger without double-fire, defer mode deferral, host default non-trigger)', async () => {
   let now = 1_000_000;
   let telemetryState = {
     sessionId: 'sess-bva',
@@ -458,6 +458,17 @@ test('TC-BVA-05: statusbar-service.mjs auto-compact boundary (limit-1 vs limit v
   assert.equal(snapHost.limitSource, 'host');
   assert.equal(snapHost.isCustomLimitActive, false);
   assert.equal(snapHost.autoCompactTriggered, false);
+  assert.equal(compactCalls.length, 1);
+
+  // In 'defer' mode, hitting exact custom limit while RUNNING defers auto-compact until IDLE
+  stored.autoCompactWhileRunning = 'defer';
+  await service.updateSettings({ sessionLimit: { sessionId: 'sess-bva', limit: 32_000 } });
+  now += 200_000;
+  telemetryState = { ...telemetryState, usedTokens: 32_000, status: 'CASCADE_RUN_STATUS_RUNNING', stepCount: 25 };
+  const snapDeferred = await service.getSessionSnapshot('sess-bva');
+  assert.equal(snapDeferred.autoCompactDeferred, true);
+  assert.equal(snapDeferred.autoCompactTriggered, false);
+  await flush();
   assert.equal(compactCalls.length, 1);
 });
 

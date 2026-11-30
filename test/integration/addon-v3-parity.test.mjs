@@ -334,16 +334,17 @@ test('TC-V3-PARITY-01 (Desktop): @antigravity-addons/sdk createTestHost({ surfac
     assert.equal(headerEnBtn.getAttribute('aria-pressed'), 'false');
 
     // External host.setLocale('en' -> 'ko') broadcast (e.g. from Addon Manager) stays synchronized
-    if (typeof host.setLocale === 'function') {
-      host.setLocale('en');
-      assert.equal(mountedApp.i18n.getLocale(), 'en');
-      assert.equal(headerTitleEl?.textContent, 'Statusbar');
-      assert.equal(headerEnBtn.getAttribute('aria-pressed'), 'true');
-      host.setLocale('ko');
-      assert.equal(mountedApp.i18n.getLocale(), 'ko');
-      assert.equal(headerTitleEl?.textContent, '상태바');
-      assert.equal(headerKoBtn.getAttribute('aria-pressed'), 'true');
-    }
+    assert.equal(typeof host.setLocale, 'function', '@extenra/sdk test host must expose setLocale()');
+    host.setLocale('en');
+    assert.equal(mountedApp.i18n.getLocale(), 'en');
+    assert.equal(headerTitleEl?.textContent, 'Statusbar');
+    assert.equal(headerEnBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(headerKoBtn.getAttribute('aria-pressed'), 'false');
+    host.setLocale('ko');
+    assert.equal(mountedApp.i18n.getLocale(), 'ko');
+    assert.equal(headerTitleEl?.textContent, '상태바');
+    assert.equal(headerKoBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(headerEnBtn.getAttribute('aria-pressed'), 'false');
     assert.equal(settingsHandle.getElementById('set-compact-prompt'), null);
     assert.ok(settingsHandle.getElementById('set-compact-silent-note'), 'Settings must render pure /compact silent note');
     // Switching to Global Limits inside Settings updates in-place (zero modal-on-modal) and supports Back
