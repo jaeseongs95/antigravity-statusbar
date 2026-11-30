@@ -1,12 +1,12 @@
-# Antigravity Statusbar (v3.4.1)
+# Antigravity Statusbar (v3.4.2)
 
 Official **Antigravity Native Plugin (`AddonManifest.v3` API-First Trusted Statusbar + `host.statusbar` Provider + Native Host `v3.1.1` Remote Bridge + Headless Native Sidecar)** for monitoring real-time session context usage, prompt cache hit rate, localized 5h & weekly account quota, subagent model display, 4-tier soft context limits (`session > model > default > host`), guarded auto-compaction with auto-resume, token breakdown, and one-click `/compact`.
 
 [한국어 문서 (README.ko.md)](./README.ko.md)
 
-## Why v3.4.1 (`AddonManifest.v3` API-First + Extenra `v3.3.2+` Header Locale Switch & Dynamic Titles)
+## Why v3.4.2 (`AddonManifest.v3` API-First + Extenra `v3.3.2+` Header Locale Switch & Hardened Headless Sidecar)
 
-**v3.4.1** targets [Extenra](https://github.com/jaeseongs95/extenra) (formerly `antigravity-addons`) **`>= 3.3.2`** (`AddonManifest.v3` + `AddonContextV3`, verified on Extenra `v3.3.3`) with least-privilege `trustLevel: "trusted"`, delegating language switching to Extenra's host-owned Settings header `[ 한국어 | EN ]` toggle (`showLocaleSwitch: true`, `getTitle()`, `OverlayHandle.setTitle()`) with host-authoritative `ctx.i18n` synchronization across Desktop and Remote Web:
+**v3.4.2** targets [Extenra](https://github.com/jaeseongs95/extenra) **`>= 3.3.2`** (`AddonManifest.v3` + `AddonContextV3`, verified on Extenra `v3.3.4`) with least-privilege `trustLevel: "trusted"`, delegating language switching to Extenra's host-owned Settings header `[ 한국어 | EN ]` toggle (`showLocaleSwitch: true`, `getTitle()`, `OverlayHandle.setTitle()`), exposing `autoCompactWhileRunning` (`Compact & auto-resume` / `Wait until idle`) in Settings, disabling static UI serving by default in headless Sidecar mode, and enforcing strict exact-port loopback `Host` header validation:
 
 - **3-Tier API-First UI (Zero Manual Overlay DOM)**:
   - **Tier 1**: Unified Settings page (`ctx.ui.registerSettingsPage` — rendered inline inside Desktop Settings and in Remote Web), commands (`ctx.ui.registerCommand`), and notifications (`ctx.ui.showToast`).

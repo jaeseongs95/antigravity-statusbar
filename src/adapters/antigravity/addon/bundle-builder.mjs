@@ -2,9 +2,9 @@
  * Deterministic renderer script assembler & direct ESM setup entrypoint for AddonManifest.v3 (SRP).
  *
  * Composes the SOLID DIP factory modules into:
- * 1. `setupStatusbarV3(ctx, opts)` — direct ESM entrypoint for `@antigravity-addons/sdk` parity tests.
+ * 1. `setupStatusbarV3(ctx, opts)` — direct ESM entrypoint for `@extenra/sdk` parity tests.
  * 2. `renderAddonRendererBundle(opts)` — deterministic self-contained script body executed by
- *    `antigravity-addons` v3.0.0+ in Isolated World 998 (`(function(addonHost){ ... })(ctx)`).
+ *    Extenra (`>= 3.3.2`) in Isolated World 998 (`(function(addonHost){ ... })(ctx)`).
  *
  * Security Invariants:
  * - Zero manual popover/modal slots (only `antigravity-statusbar.root` for the Tier-3 inline bar).

@@ -924,9 +924,6 @@ export function createBarController({
     if (snap && typeof snap.compactPrompt === 'string' && !state.settingsDraft.promptDirty) {
       sharedState.compactPrompt = snap.compactPrompt;
     }
-    if (snap && (snap.autoCompactWhileRunning === 'resume' || snap.autoCompactWhileRunning === 'defer')) {
-      sharedState.autoCompactWhileRunning = snap.autoCompactWhileRunning;
-    }
     syncSettingsDraft(false);
     renderAddons();
 
@@ -1267,6 +1264,9 @@ export function createBarController({
     render();
     try {
       const updated = await api.post('/api/settings/update', { autoCompactWhileRunning: next });
+      if (state.snapshot && typeof state.snapshot === 'object') {
+        state.snapshot.autoCompactWhileRunning = next;
+      }
       if (typeof onSettingsChanged === 'function') onSettingsChanged(updated);
       setSettingsFeedback(i18n.t().applied, false);
     } catch (err) {

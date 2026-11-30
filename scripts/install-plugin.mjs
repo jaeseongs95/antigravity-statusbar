@@ -330,6 +330,8 @@ export async function installPlugin({
       for (const rel of plannedFiles) {
         await copySafe(path.join(repoRoot, rel), path.join(destDir, rel));
       }
+      // Remove obsolete legacy v2 manifest when upgrading in-place on Windows
+      await fs.rm(path.join(destDir, 'addon-manifest.v2.json'), { force: true }).catch(() => {});
       // v3.2.0 (trusted): Always atomically write the deterministic static credential-free
       // renderer bundle on install/upgrade after verifying target is not a symlink.
       const fallbackRendererPath = resolveConfinedRendererTarget(destDir, DEFAULT_RENDERER_ENTRY);

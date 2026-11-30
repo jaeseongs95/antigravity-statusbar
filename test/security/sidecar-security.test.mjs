@@ -68,11 +68,20 @@ test('sidecar HTTP security: Host check on GET & POST, POST-only API w/ 405 & ze
   const validOrigin = `http://127.0.0.1:${port}`;
 
   try {
-    // 1. Static GET with evil/malformed Host header -> 403 (F8-F9), loopback proxy Host -> 200
+    // 1. Static GET with evil/malformed/mismatched-port/portless Host headers -> 403 (F8-F9, I-0039)
+    const wrongPort = port === 9999 ? 9998 : 9999;
+    const wrongProxyPort = port === 54321 ? 54322 : 54321;
     for (const badHost of [
       'evil.attacker.example:80',
       '127.0.0.1.evil.com:80',
       'localhost.evil.com:80',
+      `127.0.0.1:${wrongPort}`,
+      `localhost:${wrongProxyPort}`,
+      'localhost',
+      '[::1]',
+      '127.0.0.1',
+      '127.0.0.1:00080',
+      `127.0.0.1:0${port}`,
       'localhost:0',
       '127.0.0.1:65536',
       '[::1]:0',
@@ -86,13 +95,15 @@ test('sidecar HTTP security: Host check on GET & POST, POST-only API w/ 405 & ze
       });
       assert.equal(badHostStatic.status, 403, `Expected 403 for Host ${badHost}`);
     }
-    const proxyHostStatic = await rawHttpRequest({
-      port,
-      method: 'GET',
-      path: '/',
-      headers: { host: 'localhost:54321' },
-    });
-    assert.equal(proxyHostStatic.status, 200);
+    for (const okHost of [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]) {
+      const okHostStatic = await rawHttpRequest({
+        port,
+        method: 'GET',
+        path: '/',
+        headers: { host: okHost },
+      });
+      assert.equal(okHostStatic.status, 200, `Expected 200 for exact boundPort Host ${okHost}`);
+    }
 
     // 2. Static GET / returns index.html with strict CSP (including vscode-file:), Referrer-Policy, Cache-Control, nosniff
     const indexRes = await rawHttpRequest({

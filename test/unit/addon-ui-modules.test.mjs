@@ -695,6 +695,7 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
 
   const snapshotDeferred = [];
   let compactError = null;
+  let settingsUpdateError = null;
   const sentRequests = [];
   const api = {
     isConnected: () => true,
@@ -715,9 +716,15 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
         throw e;
       }
       if (pathname === '/api/settings/update') {
+        if (settingsUpdateError) {
+          const errToThrow = settingsUpdateError;
+          settingsUpdateError = null;
+          throw errToThrow;
+        }
         return {
           locale: body.locale || 'ko',
           autoCompact: body.autoCompact ?? true,
+          autoCompactWhileRunning: body.autoCompactWhileRunning || sharedState.autoCompactWhileRunning || 'resume',
           compactPrompt: body.compactPrompt ?? '',
           defaultCustomLimit: body.defaultCustomLimit ?? null,
           sessions: body.sessionLimit?.limit
@@ -733,6 +740,7 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
 
   const sharedState = {
     autoCompactEnabled: true,
+    autoCompactWhileRunning: 'resume',
     compactPrompt: 'initial',
     defaultCustomLimit: 128000,
     modelLimits: [],
@@ -753,6 +761,9 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
     onSettingsChanged(updated) {
       if (typeof updated.compactPrompt === 'string') sharedState.compactPrompt = updated.compactPrompt;
       if (updated.defaultCustomLimit !== undefined) sharedState.defaultCustomLimit = updated.defaultCustomLimit;
+      if (updated.autoCompactWhileRunning === 'resume' || updated.autoCompactWhileRunning === 'defer') {
+        sharedState.autoCompactWhileRunning = updated.autoCompactWhileRunning;
+      }
     },
     onBurstRequested() {},
   });
@@ -771,6 +782,7 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
     effectiveLimit: 256000,
     maxContextTokens: 512000,
     usagePercent: 19.5,
+    autoCompactWhileRunning: 'resume',
   });
   await flush();
   assert.equal(snapshotDeferred.length, 1);
@@ -843,15 +855,25 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
     sentRequests.some((r) => r.pathname === '/api/settings/update' && r.body.compactPrompt === '핵심만'),
   );
 
-  // Settings autoCompactWhileRunning segmented switch -> POST /api/settings/update
+  // Settings autoCompactWhileRunning segmented switch -> optimistic render MUST NOT be clobbered by stale snapshot (F1) + POST + rollback on API failure
   settingsPage.spec.onChange({ field: 'autoCompactWhileRunning', value: 'defer' });
+  assert.equal(sharedState.autoCompactWhileRunning, 'defer', 'Optimistic update must survive synchronous render() while snapshot holds old mode');
+  assert.equal(settingsPage.state.autoCompactWhileRunning, 'defer');
   await flush();
   assert.equal(sharedState.autoCompactWhileRunning, 'defer');
+  assert.equal(settingsPage.state.autoCompactWhileRunning, 'defer');
   assert.ok(
     sentRequests.some(
       (r) => r.pathname === '/api/settings/update' && r.body?.autoCompactWhileRunning === 'defer',
     ),
   );
+  // API error rollback: failed switch back to 'resume' restores 'defer' and sets error feedback
+  settingsUpdateError = new Error('Simulated settings save error');
+  settingsPage.spec.onChange({ field: 'autoCompactWhileRunning', value: 'resume' });
+  await flush();
+  assert.equal(sharedState.autoCompactWhileRunning, 'defer', 'Failed autoCompactWhileRunning update must roll back to previous mode');
+  assert.equal(settingsPage.state.autoCompactWhileRunning, 'defer');
+  assert.equal(settingsPage.state.hasFeedback, true);
 
   // Opening Global Context Limits from Settings switches in-place (NO nested modal-on-modal) and supports Back
   settingsPage.spec.onAction({ actionId: 'open-global-limits' });
