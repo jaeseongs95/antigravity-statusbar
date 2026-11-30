@@ -898,14 +898,14 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
     const preserved = await fs.readFile(path.join(dataDir, 'settings.json'), 'utf8');
     assert.equal(preserved, '{"locale":"ko"}');
     const manifest = JSON.parse(await fs.readFile(path.join(destDir, 'plugin.json'), 'utf8'));
-    assert.equal(manifest.version, '3.5.3');
+    assert.equal(manifest.version, '3.5.4');
     const addonManifest = JSON.parse(
       await fs.readFile(path.join(destDir, 'addon-manifest.v3.json'), 'utf8'),
     );
     assert.equal(addonManifest.schemaVersion, 3);
     assert.equal(addonManifest.apiVersion, 3);
     assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-    assert.equal(addonManifest.version, '3.5.3');
+    assert.equal(addonManifest.version, '3.5.4');
     assert.equal(addonManifest.trustLevel, 'trusted');
     assert.deepEqual(addonManifest.compatibility.surfaces, ['desktop', 'remote-web']);
     assert.deepEqual(addonManifest.compatibility.hostProfiles, [
@@ -1009,7 +1009,7 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
   }
 });
 
-test('TC-ADDON-11 (v3.2.0 / v3.5.3): resolvePreferredSidecarPort defaults to 18910, honors explicit 0 and [1024, 65535] precedence, and startSidecar falls back to ephemeral port on EADDRINUSE', async () => {
+test('TC-ADDON-11 (v3.2.0 / v3.5.4): resolvePreferredSidecarPort defaults to 18910, ignores host-injected ephemeral ANTIGRAVITY_SIDECAR_WEB_PORT, honors explicit STATUSBAR_SIDECAR_PORT, and falls back on EADDRINUSE', async () => {
   assert.equal(resolvePreferredSidecarPort({}), 18910);
   assert.equal(resolvePreferredSidecarPort({ STATUSBAR_SIDECAR_PORT: '0' }), 0);
   assert.equal(resolvePreferredSidecarPort({ STATUSBAR_SIDECAR_PORT: '80' }), 18910);
@@ -1018,12 +1018,14 @@ test('TC-ADDON-11 (v3.2.0 / v3.5.3): resolvePreferredSidecarPort defaults to 189
   assert.equal(
     resolvePreferredSidecarPort({
       STATUSBAR_SIDECAR_PORT: '43120',
-      ANTIGRAVITY_SIDECAR_WEB_PORT: '43121',
+      ANTIGRAVITY_SIDECAR_WEB_PORT: '58683',
     }),
     43120,
   );
-  assert.equal(resolvePreferredSidecarPort({ ANTIGRAVITY_SIDECAR_WEB_PORT: '43121' }), 43121);
-  assert.equal(resolvePreferredSidecarPort({ ANTIGRAVITY_SIDECAR_PORT: '43122' }), 43122);
+  // Antigravity language_server injects random ephemeral ANTIGRAVITY_SIDECAR_WEB_PORT even when has_web_ui=false;
+  // Sidecar must stay pinned to 18910 so Extenra v3.3.14+ pre-authorized antigravity-sidecar target matches.
+  assert.equal(resolvePreferredSidecarPort({ ANTIGRAVITY_SIDECAR_WEB_PORT: '58683' }), 18910);
+  assert.equal(resolvePreferredSidecarPort({ ANTIGRAVITY_SIDECAR_PORT: '58684' }), 18910);
 
   // Occupy a loopback port so startSidecar must detect EADDRINUSE and fall back to an ephemeral port
   const blocker = http.createServer((_req, res) => res.end());
