@@ -306,8 +306,10 @@ function createMockAddonContextV3(doc, MockElement, { surface = 'desktop', remot
         return { close() {} };
       },
       openPopup(opts) {
+        const bodyEl = new MockElement('div', doc);
         const rec = {
           opts,
+          bodyEl,
           tree: opts.tree,
           state: { ...(opts.state || {}) },
           closed: false,
@@ -325,8 +327,10 @@ function createMockAddonContextV3(doc, MockElement, { surface = 'desktop', remot
         return rec;
       },
       openModal(opts) {
+        const bodyEl = new MockElement('div', doc);
         const rec = {
           opts,
+          bodyEl,
           tree: opts.tree,
           state: { ...(opts.state || {}) },
           closed: false,
@@ -343,20 +347,32 @@ function createMockAddonContextV3(doc, MockElement, { surface = 'desktop', remot
         modals.push(rec);
         return rec;
       },
+      createStyleElementSafe(cssText) {
+        const el = new MockElement('style', doc);
+        el.setAttribute('data-addon-host-owner', pluginId);
+        el.textContent = String(cssText || '');
+        return el;
+      },
       registerCommand(id, spec) {
         commands.set(id, spec);
         return Object.freeze({ dispose() { commands.delete(id); } });
       },
       registerSettingsPage(spec) {
+        const bodyEl = new MockElement('div', doc);
         const rec = {
           spec,
+          bodyEl,
           openFlag: false,
           tree: spec.schema,
           state: { ...(spec.state || {}) },
           open() {
             rec.openFlag = true;
-            rec.tree = typeof spec.getSchema === 'function' ? spec.getSchema() : spec.schema;
-            rec.state = typeof spec.getState === 'function' ? spec.getState() : { ...(spec.state || {}) };
+            if (typeof spec.render === 'function') {
+              spec.render(bodyEl, rec);
+            } else {
+              rec.tree = typeof spec.getSchema === 'function' ? spec.getSchema() : spec.schema;
+              rec.state = typeof spec.getState === 'function' ? spec.getState() : { ...(spec.state || {}) };
+            }
             return rec;
           },
           update(nextTree, nextState) {
@@ -662,30 +678,32 @@ test('TC-ADDON-06, TC-ADDON-07 & TC-ADDON-08: bundled v3 renderer uses AddonCont
     const activeRootRec = host.slots.get('antigravity-statusbar.root');
     assert.equal(activeRootRec.container, v2.box);
 
-    // 4. Tier-2 Context Popup & Global Limits Modal + Tier-1 Settings Page (autoCompact rollback + prompt save)
+    // 4. Tier-3 Quick Popover (2-tab Context/Settings) & Unified Settings Canvas (autoCompact rollback + silent pure /compact)
     const ctxBtn = activeRootRec.rootEl.querySelector('.agy-inline-metric-btn');
     assert.ok(ctxBtn, 'Expected context metric button inside active slot after focus switch');
     ctxBtn.click();
     assert.equal(host.popups.length, 1);
     assert.equal(host.popups[0].opts.placement.zone, 'anchor');
-    host.popups[0].opts.onAction({ actionId: 'open-global-limits' });
+    const openSettingsFromCtxBtn = host.popups[0].bodyEl.querySelector('[data-ag-node-id="ctx-open-settings-btn"]');
+    assert.ok(openSettingsFromCtxBtn, 'Quick Popover must expose button to open full Settings canvas');
+    openSettingsFromCtxBtn.click();
     assert.equal(host.popups[0].closed, true);
-    assert.equal(host.modals.length, 1);
-    host.modals[0].close();
 
     const settingsPage = host.getSettingsPage();
     assert.ok(settingsPage);
-    settingsPage.open();
-    assert.equal(findNodeById(settingsPage.tree, 'set-remote-bridge-sec'), null, 'Desktop settings must omit Remote Host Bridge section');
-    assert.equal(findNodeById(settingsPage.tree, 'set-remote-url'), null);
+    assert.equal(settingsPage.openFlag, true);
+    assert.equal(settingsPage.bodyEl.querySelector('[data-ag-node-id="set-remote-bridge-sec"]'), null, 'Desktop settings must omit Remote Host Bridge section');
+    assert.equal(settingsPage.bodyEl.querySelector('[data-ag-node-id="set-remote-url"]'), null);
 
     failNextAutoCompact = true;
-    settingsPage.spec.onChange({ field: 'autoCompact', value: false });
+    const autoCompactSwitch = settingsPage.bodyEl.querySelector('[data-ag-node-id="set-autocompact-toggle"]');
+    assert.ok(autoCompactSwitch);
+    autoCompactSwitch.click();
     await flushMicrotasks();
-    assert.equal(settingsPage.state.autoCompact, true, 'Failed autoCompact update must roll back');
+    assert.equal(autoCompactSwitch.getAttribute('aria-checked'), 'true', 'Failed autoCompact update must roll back');
 
-    assert.ok(findNodeById(settingsPage.tree, 'set-compact-silent-note'), 'Settings must show pure /compact silent note');
-    assert.equal(findNodeById(settingsPage.tree, 'set-compact-prompt'), null, 'Compaction prompt editor must be omitted (I-0042)');
+    assert.ok(settingsPage.bodyEl.querySelector('[data-ag-node-id="set-compact-silent-note"]'), 'Settings must show pure /compact silent note');
+    assert.equal(settingsPage.bodyEl.querySelector('[data-ag-node-id="set-compact-prompt"]'), null, 'Compaction prompt editor must be omitted (I-0042)');
 
     // 5. Manual compact request
     const compactBtn = activeRootRec.rootEl.querySelectorAll('.agy-inline-btn').find((b) => b.textContent === 'compact');
@@ -817,14 +835,15 @@ test('TC-ADDON-10b (v3.1.1): Remote Web static bundle falls back to host dock, s
     assert.equal(rootRec.rootEl.querySelector('.agy-inline-statusbar').classList.contains('agy-remote-dock'), true);
     assert.equal(host.commands.has('open-settings'), true);
 
-    // Click bar while offline -> opens Settings with read-only Host Bridge guidance and ZERO URL/token inputs
+    // Click bar while offline -> opens Quick Popover on Settings tab with read-only Host Bridge guidance and ZERO URL/token inputs
     rootRec.rootEl.querySelector('.agy-inline-metric-btn').click();
-    const settingsPage = host.getSettingsPage();
-    assert.equal(settingsPage.openFlag, true);
-    assert.ok(findNodeById(settingsPage.tree, 'set-remote-bridge-sec'));
-    assert.equal(findNodeById(settingsPage.tree, 'set-remote-url'), null);
-    assert.equal(findNodeById(settingsPage.tree, 'set-remote-token'), null);
-    assert.ok(findNodeById(settingsPage.tree, 'set-remote-bridge-status').text.includes('Host Bridge'));
+    assert.equal(host.popups.length, 1);
+    const popBody = host.popups[0].bodyEl;
+    assert.equal(popBody.querySelector('[data-ag-node-id="pop-tab-settings"]')?.getAttribute('aria-selected'), 'true');
+    assert.ok(popBody.querySelector('[data-ag-node-id="set-remote-bridge-sec"]'));
+    assert.equal(popBody.querySelector('[data-ag-node-id="set-remote-url"]'), null);
+    assert.equal(popBody.querySelector('[data-ag-node-id="set-remote-token"]'), null);
+    assert.ok(popBody.querySelector('[data-ag-node-id="set-remote-bridge-status"]')?.textContent?.includes('Host Bridge'));
 
     // Native Host pairs Remote Bridge -> pushes settingsBridge snapshot + emits host:remote-bridge-changed
     await settingsBridge.save({
@@ -838,13 +857,13 @@ test('TC-ADDON-10b (v3.1.1): Remote Web static bundle falls back to host dock, s
     assert.equal(host.storageMap.size, 0, 'Plugin must never store remote URL/token in ctx.storage');
     assert.ok(netLog.some((r) => r.url === 'http://127.0.0.1:43210/api/snapshot' && r.token === TEST_TOKEN));
     assert.ok(rootRec.rootEl.querySelector('.agy-inline-metric-btn').textContent.includes('75.0K'));
-    assert.ok(findNodeById(settingsPage.tree, 'set-remote-bridge-badge').text.includes('연결됨'));
+    assert.ok(popBody.querySelector('[data-ag-node-id="set-remote-bridge-badge"]')?.textContent?.includes('연결됨'));
 
     // Native Host disconnects Remote Bridge -> clears snapshot & shows Host Bridge offline guidance
     host.setRemoteBridgeConnected(false, '');
     await flushMicrotasks();
     assert.ok(rootRec.rootEl.querySelector('.agy-inline-metric-btn').textContent.includes('Host Bridge'));
-    assert.ok(findNodeById(settingsPage.tree, 'set-remote-bridge-badge').text.includes('미연결'));
+    assert.ok(popBody.querySelector('[data-ag-node-id="set-remote-bridge-badge"]')?.textContent?.includes('미연결'));
   } finally {
     host.ctx.lifecycle.dispose();
   }

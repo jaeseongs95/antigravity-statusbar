@@ -1,0 +1,1298 @@
+/**
+ * Tier-3 Shadow-DOM Canvas Surface Views for AddonManifest.v3 (SRP / DIP).
+ *
+ * Renders two cohesive, token-aware surfaces using pure DOM construction (`createElement` + `textContent`
+ * ONLY; zero HTML sinks, zero raw `<style>` tags):
+ * 1. `mountQuickPopover` — Compact 2-tab (`Context` | `Settings`) anchored popover above the statusbar.
+ * 2. `mountSettingsCanvas` — Full unified Settings & Global Context Limits canvas (used inline inside
+ *    Antigravity Settings, standalone modal from Addon Manager / Command Palette, and `openGlobalLimits`).
+ *
+ * Security & Accessibility Invariants:
+ * - Fail-closed `if (!ev || ev.isTrusted !== true) return;` on every interactive click/key handler.
+ * - Korean IME-safe Enter handling (`ev.isComposing || ev.keyCode === 229`).
+ * - Focus-preserving in-place DOM patching across live 1-second snapshot polls.
+ * - Keyboard-accessible tablist (`ArrowLeft`/`ArrowRight`/`Home`/`End`), `role="switch"`, `role="status"`.
+ */
+
+export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = null }) {
+  const PRESETS =
+    Array.isArray(presets) && presets.length > 0
+      ? presets
+      : [32000, 64000, 128000, 200000, 256000, 384000, 512000, 980000];
+
+  const BREAKDOWN_CLASSES = [
+    'agy-bd-bar--c1',
+    'agy-bd-bar--c2',
+    'agy-bd-bar--c3',
+    'agy-bd-bar--c4',
+    'agy-bd-bar--c5',
+  ];
+
+  function createEl(tag, className = '', text = '') {
+    const el = doc.createElement(tag);
+    if (className) el.className = className;
+    if (text) el.textContent = text;
+    return el;
+  }
+
+  function setNodeId(el, nodeId, nodeMap) {
+    if (!el || !nodeId) return el;
+    el.setAttribute('data-ag-node-id', nodeId);
+    if (nodeMap) nodeMap.set(nodeId, el);
+    return el;
+  }
+
+  function setText(el, text) {
+    const next = String(text ?? '');
+    if (el && el.textContent !== next) {
+      el.textContent = next;
+    }
+  }
+
+  function setHidden(el, hidden) {
+    if (!el) return;
+    const next = Boolean(hidden);
+    if (next) {
+      el.setAttribute('hidden', 'true');
+      el.hidden = true;
+    } else {
+      if (typeof el.removeAttribute === 'function') {
+        el.removeAttribute('hidden');
+      }
+      el.hidden = false;
+    }
+  }
+
+  function clearChildren(el) {
+    if (!el) return;
+    while (el.firstChild) {
+      el.removeChild(el.firstChild);
+    }
+  }
+
+  function isElementFocused(el) {
+    if (!el) return false;
+    if (doc && doc.activeElement === el) return true;
+    if (typeof el.getRootNode === 'function') {
+      try {
+        const root = el.getRootNode();
+        if (root && root.activeElement === el) return true;
+      } catch {}
+    }
+    return false;
+  }
+
+  function syncInputValue(inputEl, nextVal) {
+    if (!inputEl || isElementFocused(inputEl)) return;
+    const str = String(nextVal ?? '');
+    if (inputEl.value !== str) {
+      inputEl.value = str;
+    }
+  }
+
+  function isTrustedEvent(ev) {
+    return Boolean(ev && ev.isTrusted === true);
+  }
+
+  function isTrustedEnter(ev) {
+    if (!isTrustedEvent(ev)) return false;
+    if (ev.key !== 'Enter') return false;
+    return !(ev.isComposing || ev.keyCode === 229);
+  }
+
+  function formatCompactPresetLabel(value) {
+    if (value >= 1000000) return `${(value / 1000000).toFixed(1)}M`;
+    return `${Math.round(value / 1000)}K`;
+  }
+
+  function buildLimitStatusText(snap) {
+    if (!snap) return '';
+    const tr = i18n.t();
+    const maxTokens = typeof snap.maxContextTokens === 'number' ? snap.maxContextTokens : 0;
+    if (snap.isClampedByHost && typeof snap.customLimit === 'number') {
+      return i18n.formatTemplate(tr.limitStatusClamped, {
+        custom: i18n.formatTokens(snap.customLimit),
+        max: i18n.formatTokens(maxTokens),
+      });
+    }
+    if (maxTokens > 0) {
+      return i18n.formatTemplate(tr.limitStatusMaxOnly, {
+        max: i18n.formatTokens(maxTokens),
+      });
+    }
+    return '';
+  }
+
+  function resolveSourceLabel(snap, tr) {
+    if (!snap) return tr.sourceHost;
+    if (snap.limitSource === 'session') return tr.sourceSession;
+    if (snap.limitSource === 'model') return tr.sourceModel;
+    if (snap.limitSource === 'default') return tr.sourceDefault;
+    return tr.sourceHost;
+  }
+
+  function createBanner(nodeId, nodeMap) {
+    const el = setNodeId(createEl('div', 'agy-banner'), nodeId, nodeMap);
+    const textEl = createEl('span');
+    el.appendChild(textEl);
+    setHidden(el, true);
+
+    function sync({ text = '', variant = 'info' } = {}) {
+      const hasText = Boolean(text);
+      setHidden(el, !hasText);
+      if (!hasText) return;
+      setText(textEl, text);
+      el.setAttribute('data-variant', variant);
+      el.setAttribute('role', variant === 'danger' || variant === 'warning' ? 'alert' : 'status');
+      el.setAttribute('aria-live', variant === 'danger' ? 'assertive' : 'polite');
+      const modifier =
+        variant === 'danger'
+          ? ' agy-banner--danger'
+          : variant === 'warning'
+            ? ' agy-banner--warn'
+            : variant === 'success'
+              ? ' agy-banner--success'
+              : '';
+      el.className = `agy-banner${modifier}`;
+    }
+
+    return { el, sync };
+  }
+
+  function createSegmentedControl({ nodeId, nodeMap, fullWidth = false, onSelect }) {
+    const el = setNodeId(
+      createEl('div', fullWidth ? 'agy-seg agy-seg--full' : 'agy-seg'),
+      nodeId,
+      nodeMap,
+    );
+    el.setAttribute('role', 'group');
+    const buttons = new Map();
+
+    function ensureOptions(options) {
+      const nextKey = options.map((o) => o.value).join('|');
+      if (el.getAttribute('data-opt-key') === nextKey) {
+        for (const opt of options) {
+          const btn = buttons.get(opt.value);
+          if (btn) setText(btn, opt.label);
+        }
+        return;
+      }
+      el.setAttribute('data-opt-key', nextKey);
+      clearChildren(el);
+      buttons.clear();
+      for (const opt of options) {
+        const btn = createEl('button', 'agy-seg-btn', opt.label);
+        btn.type = 'button';
+        btn.setAttribute('data-ag-segment-value', opt.value);
+        btn.setAttribute('aria-pressed', 'false');
+        btn.addEventListener('click', (ev) => {
+          if (!isTrustedEvent(ev) || btn.disabled) return;
+          if (typeof onSelect === 'function') onSelect(opt.value);
+        });
+        buttons.set(opt.value, btn);
+        el.appendChild(btn);
+      }
+    }
+
+    function sync({ options = [], value = '', disabled = false }) {
+      ensureOptions(options);
+      const active = String(value ?? '');
+      for (const [optVal, btn] of buttons.entries()) {
+        btn.setAttribute('aria-pressed', optVal === active ? 'true' : 'false');
+        btn.disabled = Boolean(disabled);
+      }
+    }
+
+    return { el, sync };
+  }
+
+  function createPresetChipRow({ nodeId, nodeMap, includeDefault = true, onPick }) {
+    const el = setNodeId(createEl('div', 'agy-chips'), nodeId, nodeMap);
+    const chipMap = new Map();
+
+    if (includeDefault) {
+      const defBtn = createEl('button', 'agy-chip', i18n.t().defaultPresetChip);
+      defBtn.type = 'button';
+      defBtn.setAttribute('data-preset-value', '');
+      defBtn.setAttribute('aria-pressed', 'false');
+      defBtn.addEventListener('click', (ev) => {
+        if (!isTrustedEvent(ev)) return;
+        if (typeof onPick === 'function') onPick('');
+      });
+      chipMap.set('', defBtn);
+      el.appendChild(defBtn);
+    }
+
+    for (const p of PRESETS) {
+      const strVal = String(p);
+      const btn = createEl('button', 'agy-chip', formatCompactPresetLabel(p));
+      btn.type = 'button';
+      btn.setAttribute('data-preset-value', strVal);
+      btn.setAttribute('aria-pressed', 'false');
+      btn.addEventListener('click', (ev) => {
+        if (!isTrustedEvent(ev)) return;
+        if (typeof onPick === 'function') onPick(strVal);
+      });
+      chipMap.set(strVal, btn);
+      el.appendChild(btn);
+    }
+
+    function sync({ activeValue = '', maxTokens = 0 }) {
+      const tr = i18n.t();
+      const activeStr = String(activeValue ?? '');
+      const defBtn = chipMap.get('');
+      if (defBtn) {
+        setText(defBtn, tr.defaultPresetChip);
+        defBtn.title = tr.hostDefault;
+        defBtn.setAttribute('aria-pressed', activeStr === '' ? 'true' : 'false');
+      }
+      for (const p of PRESETS) {
+        const strVal = String(p);
+        const btn = chipMap.get(strVal);
+        if (!btn) continue;
+        const overMax = typeof maxTokens === 'number' && maxTokens > 0 && p > maxTokens;
+        btn.className = overMax ? 'agy-chip agy-chip--over' : 'agy-chip';
+        btn.title = overMax
+          ? `${p.toLocaleString()} (${i18n.formatTemplate(tr.overModelMax, { max: i18n.formatTokens(maxTokens) })})`
+          : p.toLocaleString();
+        btn.setAttribute('aria-pressed', activeStr === strVal ? 'true' : 'false');
+      }
+    }
+
+    return { el, sync };
+  }
+
+  function createRemoteBridgeSection(nodeMap) {
+    const sec = setNodeId(createEl('section', 'agy-card agy-card--compact'), 'set-remote-bridge-sec', nodeMap);
+    const head = createEl('div', 'agy-card-head');
+    const titleEl = createEl('h3', 'agy-card-title');
+    const badgeEl = setNodeId(createEl('span', 'agy-pill'), 'set-remote-bridge-badge', nodeMap);
+    head.appendChild(titleEl);
+    head.appendChild(badgeEl);
+    const alertBanner = createBanner('set-remote-bridge-status', nodeMap);
+    sec.appendChild(head);
+    sec.appendChild(alertBanner.el);
+    setHidden(sec, true);
+
+    function sync({ isRemoteWeb, badgeText, badgeVariant, statusText, statusVariant }) {
+      const tr = i18n.t();
+      setHidden(sec, !isRemoteWeb);
+      if (!isRemoteWeb) return;
+      setText(titleEl, tr.remoteBridgeTitle);
+      setHidden(badgeEl, !badgeText);
+      if (badgeText) {
+        setText(badgeEl, badgeText);
+        const mod =
+          badgeVariant === 'success'
+            ? ' agy-pill--success'
+            : badgeVariant === 'danger'
+              ? ' agy-pill--danger'
+              : badgeVariant === 'warning'
+                ? ' agy-pill--warn'
+                : '';
+        badgeEl.className = `agy-pill${mod}`;
+      }
+      alertBanner.sync({
+        text: statusText || tr.remoteBridgeGuideDisconnected,
+        variant: statusVariant || 'warning',
+      });
+    }
+
+    return { el: sec, sync };
+  }
+
+  function createCompactionSection({ nodeMap, onToggleAutoCompact, onSetRunningMode }) {
+    const sec = setNodeId(createEl('section', 'agy-card'), 'set-compact-sec', nodeMap);
+    const head = createEl('div', 'agy-card-head');
+    const titleEl = createEl('h3', 'agy-card-title');
+    head.appendChild(titleEl);
+    sec.appendChild(head);
+
+    const toggleRow = createEl('div', 'agy-switch-row');
+    const toggleLabel = createEl('span', 'agy-switch-label');
+    const toggleBtn = setNodeId(createEl('button', 'agy-switch'), 'set-autocompact-toggle', nodeMap);
+    toggleBtn.type = 'button';
+    toggleBtn.setAttribute('role', 'switch');
+    toggleBtn.setAttribute('aria-checked', 'true');
+    const thumb = createEl('span', 'agy-switch-thumb');
+    toggleBtn.appendChild(thumb);
+    toggleBtn.addEventListener('click', (ev) => {
+      if (!isTrustedEvent(ev)) return;
+      const cur = toggleBtn.getAttribute('aria-checked') === 'true';
+      if (typeof onToggleAutoCompact === 'function') onToggleAutoCompact(!cur);
+    });
+    toggleRow.appendChild(toggleLabel);
+    toggleRow.appendChild(toggleBtn);
+    sec.appendChild(toggleRow);
+
+    const modeGroup = createEl('div', 'agy-field-group');
+    const modeLabel = createEl('span', 'agy-field-label');
+    const modeSeg = createSegmentedControl({
+      nodeId: 'set-autocompact-mode',
+      nodeMap,
+      fullWidth: true,
+      onSelect: onSetRunningMode,
+    });
+    modeGroup.appendChild(modeLabel);
+    modeGroup.appendChild(modeSeg.el);
+    sec.appendChild(modeGroup);
+
+    const silentNote = setNodeId(createEl('p', 'agy-card-desc'), 'set-compact-silent-note', nodeMap);
+    sec.appendChild(silentNote);
+
+    function sync({ autoCompact, autoCompactWhileRunning }) {
+      const tr = i18n.t();
+      setText(titleEl, tr.compactionSettingsTitle);
+      setText(toggleLabel, tr.autoCompactLabel);
+      toggleBtn.setAttribute('aria-label', tr.autoCompactLabel);
+      toggleBtn.setAttribute('aria-checked', autoCompact ? 'true' : 'false');
+      setHidden(modeGroup, !autoCompact);
+      setText(modeLabel, tr.autoCompactRunningModeLabel);
+      modeSeg.sync({
+        value: autoCompactWhileRunning === 'defer' ? 'defer' : 'resume',
+        options: [
+          { value: 'resume', label: tr.autoCompactModeResume },
+          { value: 'defer', label: tr.autoCompactModeDefer },
+        ],
+      });
+      setText(silentNote, tr.compactSilentNote);
+    }
+
+    return { el: sec, sync };
+  }
+
+  function createAddonsSection({ nodeMap, onToggleAddon, onRemoveAddon }) {
+    const sec = setNodeId(createEl('section', 'agy-card'), 'set-addons-sec', nodeMap);
+    const head = createEl('div', 'agy-card-head');
+    const titleEl = createEl('h3', 'agy-card-title');
+    const countPill = createEl('span', 'agy-pill');
+    head.appendChild(titleEl);
+    head.appendChild(countPill);
+    sec.appendChild(head);
+
+    const listEl = setNodeId(createEl('div', 'agy-list'), 'set-addons-list', nodeMap);
+    const emptyEl = setNodeId(createEl('p', 'agy-card-desc'), 'set-addons-empty', nodeMap);
+    sec.appendChild(listEl);
+    sec.appendChild(emptyEl);
+
+    const rowMap = new Map();
+
+    function createAddonRow(itemKey, item) {
+      const row = createEl('div', 'agy-list-row');
+      const main = createEl('div', 'agy-list-main');
+      const labelEl = createEl('span', 'agy-list-title');
+      const sourceEl = createEl('span', 'agy-list-sub');
+      main.appendChild(labelEl);
+      main.appendChild(sourceEl);
+      const actions = createEl('div', 'agy-row-actions');
+      row.appendChild(main);
+      row.appendChild(actions);
+
+      const ref = {
+        key: itemKey,
+        row,
+        labelEl,
+        sourceEl,
+        actions,
+        item,
+        badgeEl: null,
+        togBtn: null,
+        delBtn: null,
+      };
+
+      if (item.delegated) {
+        ref.badgeEl = createEl('span', 'agy-pill agy-pill--success');
+        actions.appendChild(ref.badgeEl);
+      } else {
+        ref.togBtn = createEl('button', 'agy-btn agy-btn--sm');
+        ref.togBtn.type = 'button';
+        ref.togBtn.addEventListener('click', (ev) => {
+          if (!isTrustedEvent(ev)) return;
+          if (typeof onToggleAddon === 'function') {
+            onToggleAddon(ref.item.id, !ref.item.enabled, Boolean(ref.item.runtime));
+          }
+        });
+        ref.delBtn = createEl('button', 'agy-btn agy-btn--sm agy-btn--danger');
+        ref.delBtn.type = 'button';
+        ref.delBtn.addEventListener('click', (ev) => {
+          if (!isTrustedEvent(ev)) return;
+          if (typeof onRemoveAddon === 'function') {
+            onRemoveAddon(ref.item.id, Boolean(ref.item.runtime));
+          }
+        });
+        actions.appendChild(ref.togBtn);
+        actions.appendChild(ref.delBtn);
+      }
+      return ref;
+    }
+
+    function sync({ addonsList = [] }) {
+      const tr = i18n.t();
+      const visible = Array.isArray(addonsList) ? addonsList.slice(0, 25) : [];
+      setText(titleEl, tr.addonsTitle);
+      setText(countPill, String(visible.length));
+      setHidden(countPill, visible.length === 0);
+      setHidden(emptyEl, visible.length > 0);
+      setText(emptyEl, tr.addonEmpty);
+      setHidden(listEl, visible.length === 0);
+
+      const nextKeys = new Set();
+      for (const item of visible) {
+        const key = `${item.delegated ? 'd' : item.runtime ? 'r' : 'p'}:${item.id}`;
+        nextKeys.add(key);
+        let ref = rowMap.get(key);
+        if (!ref) {
+          ref = createAddonRow(key, item);
+          rowMap.set(key, ref);
+        }
+        ref.item = item;
+        setText(ref.labelEl, item.label);
+        setText(ref.sourceEl, item.source || 'plugin');
+        if (ref.badgeEl) {
+          setText(ref.badgeEl, tr.addonLinked);
+        }
+        if (ref.togBtn) {
+          setText(ref.togBtn, item.enabled ? tr.addonOn : tr.addonOff);
+          ref.togBtn.className = item.enabled
+            ? 'agy-btn agy-btn--sm agy-btn--primary'
+            : 'agy-btn agy-btn--sm';
+        }
+        if (ref.delBtn) {
+          setText(ref.delBtn, tr.delBtn);
+        }
+      }
+
+      for (const [k, ref] of Array.from(rowMap.entries())) {
+        if (!nextKeys.has(k)) {
+          if (ref.row.parentNode === listEl) listEl.removeChild(ref.row);
+          rowMap.delete(k);
+        }
+      }
+
+      let cursorIdx = 0;
+      for (const item of visible) {
+        const key = `${item.delegated ? 'd' : item.runtime ? 'r' : 'p'}:${item.id}`;
+        const ref = rowMap.get(key);
+        if (!ref) continue;
+        const currentAtIdx = listEl.childNodes[cursorIdx] || null;
+        if (currentAtIdx !== ref.row) {
+          if (typeof listEl.insertBefore === 'function') {
+            listEl.insertBefore(ref.row, currentAtIdx);
+          } else {
+            listEl.appendChild(ref.row);
+          }
+        }
+        cursorIdx += 1;
+      }
+    }
+
+    return { el: sec, sync };
+  }
+
+  function createBreakdownList(nodeMap) {
+    const listEl = setNodeId(createEl('div', 'agy-bd-list'), 'ctx-breakdown-list', nodeMap);
+    const emptyEl = setNodeId(createEl('p', 'agy-card-desc'), 'ctx-bd-empty', nodeMap);
+    const rows = [];
+
+    function ensureRow(idx) {
+      if (rows[idx]) return rows[idx];
+      const row = createEl('div', 'agy-bd-row');
+      const meta = createEl('div', 'agy-bd-meta');
+      const labelEl = createEl('span', 'agy-bd-label');
+      const valEl = createEl('span', 'agy-bd-val');
+      meta.appendChild(labelEl);
+      meta.appendChild(valEl);
+      const track = createEl('div', 'agy-bd-track');
+      const bar = createEl('div', `agy-bd-bar ${BREAKDOWN_CLASSES[idx % BREAKDOWN_CLASSES.length]}`);
+      track.appendChild(bar);
+      row.appendChild(meta);
+      row.appendChild(track);
+      const ref = { row, labelEl, valEl, bar };
+      rows[idx] = ref;
+      return ref;
+    }
+
+    function sync(snap) {
+      const tr = i18n.t();
+      const rawBd = Array.isArray(snap?.tokenBreakdown) ? snap.tokenBreakdown : [];
+      const sorted = rawBd
+        .filter((item) => item && typeof item.tokens === 'number' && item.tokens > 0)
+        .sort((a, b) => b.tokens - a.tokens)
+        .slice(0, 8);
+      const total = sorted.reduce((sum, item) => sum + item.tokens, 0) || 1;
+
+      setText(emptyEl, tr.breakdownEmpty);
+      setHidden(emptyEl, sorted.length > 0);
+      setHidden(listEl, sorted.length === 0);
+
+      for (let i = 0; i < sorted.length; i += 1) {
+        const item = sorted[i];
+        const pct = Math.min(100, Math.round((item.tokens / total) * 100));
+        const label = i18n.localizeBreakdownLabel(item.label || item.key || 'Other');
+        const ref = ensureRow(i);
+        setText(ref.labelEl, label);
+        setText(ref.valEl, `${i18n.formatTokens(item.tokens)} (${pct}%)`);
+        ref.bar.style.width = `${pct}%`;
+        if (ref.row.parentNode !== listEl) {
+          listEl.appendChild(ref.row);
+        }
+      }
+      for (let i = sorted.length; i < rows.length; i += 1) {
+        if (rows[i] && rows[i].row.parentNode === listEl) {
+          listEl.removeChild(rows[i].row);
+        }
+      }
+    }
+
+    return { listEl, emptyEl, sync };
+  }
+
+  function createGlobalLimitSections({
+    nodeMap,
+    onClearSessionLimit,
+    onDefaultPreset,
+    onDefaultInput,
+    onDefaultApply,
+    onDefaultReset,
+    onUseCurrentModel,
+    onModelNameInput,
+    onModelPreset,
+    onModelLimitInput,
+    onModelSave,
+    onModelEdit,
+    onModelRemove,
+  }) {
+    // 1. Session override warning banner (conditional)
+    const overrideSec = setNodeId(createEl('div', 'agy-banner agy-banner--warn'), 'gm-override-sec', nodeMap);
+    const overrideText = setNodeId(createEl('span'), 'gm-override-alert', nodeMap);
+    const clearSessionBtn = setNodeId(createEl('button', 'agy-btn agy-btn--sm'), 'gm-clear-session-btn', nodeMap);
+    clearSessionBtn.type = 'button';
+    clearSessionBtn.addEventListener('click', (ev) => {
+      if (!isTrustedEvent(ev)) return;
+      if (typeof onClearSessionLimit === 'function') onClearSessionLimit();
+    });
+    overrideSec.appendChild(overrideText);
+    overrideSec.appendChild(clearSessionBtn);
+    setHidden(overrideSec, true);
+
+    // 2. All-Models Global Default card
+    const defaultCard = setNodeId(createEl('section', 'agy-card'), 'gm-default-sec', nodeMap);
+    const defaultHead = createEl('div', 'agy-card-head');
+    const defaultTitle = createEl('h3', 'agy-card-title');
+    const defaultStatusPill = setNodeId(createEl('span', 'agy-pill agy-pill--accent'), 'gm-default-status', nodeMap);
+    defaultHead.appendChild(defaultTitle);
+    defaultHead.appendChild(defaultStatusPill);
+    const defaultHint = createEl('p', 'agy-card-desc');
+    const defaultChips = createPresetChipRow({
+      nodeId: 'gm-default-preset',
+      nodeMap,
+      includeDefault: true,
+      onPick: onDefaultPreset,
+    });
+    const defaultForm = createEl('div', 'agy-inline-form');
+    const defaultInput = setNodeId(createEl('input', 'agy-input'), 'gm-default-input', nodeMap);
+    defaultInput.type = 'text';
+    defaultInput.setAttribute('inputmode', 'numeric');
+    defaultInput.addEventListener('input', () => {
+      if (typeof onDefaultInput === 'function') onDefaultInput(defaultInput.value);
+    });
+    defaultInput.addEventListener('keydown', (ev) => {
+      if (!isTrustedEnter(ev)) return;
+      if (typeof ev.preventDefault === 'function') ev.preventDefault();
+      if (typeof onDefaultApply === 'function') onDefaultApply();
+    });
+    const defaultApplyBtn = setNodeId(createEl('button', 'agy-btn agy-btn--primary'), 'gm-default-apply-btn', nodeMap);
+    defaultApplyBtn.type = 'button';
+    defaultApplyBtn.addEventListener('click', (ev) => {
+      if (!isTrustedEvent(ev)) return;
+      if (typeof onDefaultApply === 'function') onDefaultApply();
+    });
+    const defaultResetBtn = setNodeId(createEl('button', 'agy-btn'), 'gm-default-reset-btn', nodeMap);
+    defaultResetBtn.type = 'button';
+    defaultResetBtn.addEventListener('click', (ev) => {
+      if (!isTrustedEvent(ev)) return;
+      if (typeof onDefaultReset === 'function') onDefaultReset();
+    });
+    defaultForm.appendChild(defaultInput);
+    defaultForm.appendChild(defaultApplyBtn);
+    defaultForm.appendChild(defaultResetBtn);
+    defaultCard.appendChild(defaultHead);
+    defaultCard.appendChild(defaultHint);
+    defaultCard.appendChild(defaultChips.el);
+    defaultCard.appendChild(defaultForm);
+
+    // 3. Per-Model Global Limits card
+    const modelCard = setNodeId(createEl('section', 'agy-card'), 'gm-model-sec', nodeMap);
+    const modelHead = createEl('div', 'agy-card-head');
+    const modelTitle = createEl('h3', 'agy-card-title');
+    const useCurrentBtn = setNodeId(createEl('button', 'agy-btn agy-btn--sm'), 'gm-use-current-model-btn', nodeMap);
+    useCurrentBtn.type = 'button';
+    useCurrentBtn.addEventListener('click', (ev) => {
+      if (!isTrustedEvent(ev) || useCurrentBtn.disabled) return;
+      if (typeof onUseCurrentModel === 'function') onUseCurrentModel();
+    });
+    modelHead.appendChild(modelTitle);
+    modelHead.appendChild(useCurrentBtn);
+    const modelHint = createEl('p', 'agy-card-desc');
+
+    const modelNameInput = setNodeId(createEl('input', 'agy-input'), 'gm-model-name-input', nodeMap);
+    modelNameInput.type = 'text';
+    modelNameInput.addEventListener('input', () => {
+      if (typeof onModelNameInput === 'function') onModelNameInput(modelNameInput.value);
+    });
+
+    const modelChips = createPresetChipRow({
+      nodeId: 'gm-model-preset',
+      nodeMap,
+      includeDefault: false,
+      onPick: onModelPreset,
+    });
+
+    const modelLimitForm = createEl('div', 'agy-inline-form');
+    const modelLimitInput = setNodeId(createEl('input', 'agy-input'), 'gm-model-limit-input', nodeMap);
+    modelLimitInput.type = 'text';
+    modelLimitInput.setAttribute('inputmode', 'numeric');
+    modelLimitInput.addEventListener('input', () => {
+      if (typeof onModelLimitInput === 'function') onModelLimitInput(modelLimitInput.value);
+    });
+    modelLimitInput.addEventListener('keydown', (ev) => {
+      if (!isTrustedEnter(ev)) return;
+      if (typeof ev.preventDefault === 'function') ev.preventDefault();
+      if (typeof onModelSave === 'function') onModelSave();
+    });
+    const modelSaveBtn = setNodeId(createEl('button', 'agy-btn agy-btn--primary'), 'gm-model-save-btn', nodeMap);
+    modelSaveBtn.type = 'button';
+    modelSaveBtn.addEventListener('click', (ev) => {
+      if (!isTrustedEvent(ev)) return;
+      if (typeof onModelSave === 'function') onModelSave();
+    });
+    modelLimitForm.appendChild(modelLimitInput);
+    modelLimitForm.appendChild(modelSaveBtn);
+
+    const divider = createEl('div', 'agy-divider');
+    const modelsList = setNodeId(createEl('div', 'agy-list'), 'gm-models-list', nodeMap);
+    const modelsEmpty = setNodeId(createEl('p', 'agy-card-desc'), 'gm-models-empty', nodeMap);
+
+    modelCard.appendChild(modelHead);
+    modelCard.appendChild(modelHint);
+    modelCard.appendChild(modelNameInput);
+    modelCard.appendChild(modelChips.el);
+    modelCard.appendChild(modelLimitForm);
+    modelCard.appendChild(divider);
+    modelCard.appendChild(modelsList);
+    modelCard.appendChild(modelsEmpty);
+
+    const modelRowMap = new Map();
+
+    function createModelRow(modelKey, item) {
+      const row = createEl('div', 'agy-list-row');
+      const main = createEl('div', 'agy-list-main');
+      const nameEl = createEl('span', 'agy-list-title');
+      const valEl = createEl('span', 'agy-list-sub');
+      main.appendChild(nameEl);
+      main.appendChild(valEl);
+      const actions = createEl('div', 'agy-row-actions');
+      const editBtn = createEl('button', 'agy-btn agy-btn--sm');
+      editBtn.type = 'button';
+      const delBtn = createEl('button', 'agy-btn agy-btn--sm agy-btn--danger');
+      delBtn.type = 'button';
+      actions.appendChild(editBtn);
+      actions.appendChild(delBtn);
+      row.appendChild(main);
+      row.appendChild(actions);
+
+      const ref = { key: modelKey, row, nameEl, valEl, editBtn, delBtn, item };
+      editBtn.addEventListener('click', (ev) => {
+        if (!isTrustedEvent(ev)) return;
+        if (typeof onModelEdit === 'function') onModelEdit(ref.item);
+      });
+      delBtn.addEventListener('click', (ev) => {
+        if (!isTrustedEvent(ev)) return;
+        if (typeof onModelRemove === 'function') onModelRemove(ref.item.model);
+      });
+      return ref;
+    }
+
+    function sync(data) {
+      const tr = i18n.t();
+      const hasSessionOverride = typeof data.sessionOverrideLimit === 'number';
+      setHidden(overrideSec, !hasSessionOverride);
+      if (hasSessionOverride) {
+        setText(
+          overrideText,
+          i18n.formatTemplate(tr.sessionOverrideWarning, {
+            val: i18n.formatTokens(data.sessionOverrideLimit),
+          }),
+        );
+        setText(clearSessionBtn, tr.clearSessionLimit);
+      }
+
+      setText(defaultTitle, tr.globalDefaultCardTitle);
+      setText(defaultHint, tr.globalDefaultCardHint);
+      if (typeof data.defaultCustomLimit === 'number') {
+        setText(
+          defaultStatusPill,
+          i18n.formatTemplate(tr.globalDefaultCurrent, {
+            val: i18n.formatTokens(data.defaultCustomLimit),
+          }),
+        );
+        defaultStatusPill.className = 'agy-pill agy-pill--accent';
+      } else {
+        setText(defaultStatusPill, tr.globalDefaultUnset);
+        defaultStatusPill.className = 'agy-pill';
+      }
+      defaultChips.sync({ activeValue: data.defaultPreset || '', maxTokens: 0 });
+      defaultInput.placeholder = tr.limitPlaceholder;
+      defaultInput.setAttribute('aria-label', tr.globalDefaultCardTitle);
+      syncInputValue(defaultInput, data.defaultLimitInput || '');
+      setText(defaultApplyBtn, tr.apply);
+      setText(defaultResetBtn, tr.reset);
+
+      setText(modelTitle, tr.modelLimitsCardTitle);
+      setText(modelHint, tr.modelLimitsCardHint);
+      setText(useCurrentBtn, tr.useCurrentModel);
+      useCurrentBtn.disabled = !Boolean(data.currentModelName && String(data.currentModelName).trim());
+      modelNameInput.placeholder = tr.modelNamePlaceholder;
+      modelNameInput.setAttribute('aria-label', tr.model);
+      syncInputValue(modelNameInput, data.modelNameInput || '');
+      modelChips.sync({ activeValue: data.modelPreset || '', maxTokens: 0 });
+      modelLimitInput.placeholder = tr.limitPlaceholder;
+      modelLimitInput.setAttribute('aria-label', tr.limitTitle);
+      syncInputValue(modelLimitInput, data.modelLimitInput || '');
+      setText(modelSaveBtn, tr.save);
+
+      const sortedModels = Array.isArray(data.modelLimits)
+        ? [...data.modelLimits]
+            .filter((m) => m && typeof m.model === 'string' && typeof m.limit === 'number')
+            .sort((a, b) => a.model.localeCompare(b.model))
+            .slice(0, 25)
+        : [];
+      setText(modelsEmpty, tr.modelEmpty);
+      setHidden(modelsEmpty, sortedModels.length > 0);
+      setHidden(modelsList, sortedModels.length === 0);
+
+      const activeKeys = new Set();
+      for (const item of sortedModels) {
+        activeKeys.add(item.model);
+        let ref = modelRowMap.get(item.model);
+        if (!ref) {
+          ref = createModelRow(item.model, item);
+          modelRowMap.set(item.model, ref);
+        }
+        ref.item = item;
+        setText(ref.nameEl, item.model);
+        setText(ref.valEl, `${i18n.formatTokens(item.limit)} (${item.limit.toLocaleString()})`);
+        setText(ref.editBtn, tr.editBtn);
+        setText(ref.delBtn, tr.delBtn);
+      }
+
+      for (const [k, ref] of Array.from(modelRowMap.entries())) {
+        if (!activeKeys.has(k)) {
+          if (ref.row.parentNode === modelsList) modelsList.removeChild(ref.row);
+          modelRowMap.delete(k);
+        }
+      }
+
+      let cursorIdx = 0;
+      for (const item of sortedModels) {
+        const ref = modelRowMap.get(item.model);
+        if (!ref) continue;
+        const currentAtIdx = modelsList.childNodes[cursorIdx] || null;
+        if (currentAtIdx !== ref.row) {
+          if (typeof modelsList.insertBefore === 'function') {
+            modelsList.insertBefore(ref.row, currentAtIdx);
+          } else {
+            modelsList.appendChild(ref.row);
+          }
+        }
+        cursorIdx += 1;
+      }
+    }
+
+    return { overrideSec, defaultCard, modelCard, sync };
+  }
+
+  function applySurfaceStyle(containerEl) {
+    if (typeof injectOverlayStyle === 'function') {
+      try {
+        injectOverlayStyle(containerEl);
+      } catch {}
+    }
+  }
+
+  function applyTheme(containerEl, root, mode) {
+    const normalized = mode === 'light' ? 'light' : 'dark';
+    root.setAttribute('data-agy-theme', normalized);
+    const parent = containerEl && containerEl.parentElement;
+    if (parent && typeof parent.setAttribute === 'function') {
+      parent.setAttribute('data-agy-theme', normalized);
+    }
+  }
+
+  function buildPriorityBar(nodeMap) {
+    const bar = setNodeId(createEl('div', 'agy-priority-bar'), 'gm-priority-hint', nodeMap);
+    const labelEl = createEl('span', 'agy-muted');
+    const stepSession = createEl('span', 'agy-priority-step');
+    const sep1 = createEl('span', 'agy-priority-sep', '›');
+    const stepModel = createEl('span', 'agy-priority-step');
+    const sep2 = createEl('span', 'agy-priority-sep', '›');
+    const stepDefault = createEl('span', 'agy-priority-step');
+    const sep3 = createEl('span', 'agy-priority-sep', '›');
+    const stepHost = createEl('span', 'agy-priority-step');
+    bar.appendChild(labelEl);
+    bar.appendChild(stepSession);
+    bar.appendChild(sep1);
+    bar.appendChild(stepModel);
+    bar.appendChild(sep2);
+    bar.appendChild(stepDefault);
+    bar.appendChild(sep3);
+    bar.appendChild(stepHost);
+
+    function sync() {
+      const tr = i18n.t();
+      setText(labelEl, `${tr.priorityLabel}:`);
+      setText(stepSession, tr.sourceSession);
+      setText(stepModel, tr.sourceModel);
+      setText(stepDefault, tr.sourceDefault);
+      setText(stepHost, tr.sourceHost);
+    }
+
+    return { el: bar, sync };
+  }
+
+  function mountQuickPopover(
+    containerEl,
+    { initialTab = 'context', themeMode = 'dark', isRemoteWeb = false, handlers = {} } = {},
+  ) {
+    applySurfaceStyle(containerEl);
+    clearChildren(containerEl);
+
+    const nodeMap = new Map();
+    const root = createEl('div', 'agy-surface');
+    applyTheme(containerEl, root, themeMode);
+
+    // 2-Tab Navigation Bar
+    const tabList = setNodeId(createEl('div', 'agy-tabs'), 'pop-tabs', nodeMap);
+    tabList.setAttribute('role', 'tablist');
+    const tabCtxBtn = setNodeId(createEl('button', 'agy-tab'), 'pop-tab-context', nodeMap);
+    tabCtxBtn.type = 'button';
+    tabCtxBtn.setAttribute('role', 'tab');
+    const tabSetBtn = setNodeId(createEl('button', 'agy-tab'), 'pop-tab-settings', nodeMap);
+    tabSetBtn.type = 'button';
+    tabSetBtn.setAttribute('role', 'tab');
+    tabList.appendChild(tabCtxBtn);
+    tabList.appendChild(tabSetBtn);
+    root.appendChild(tabList);
+
+    // Tab Panel 1: Context & Session Limit
+    const ctxPanel = setNodeId(createEl('div', 'agy-tabpanel'), 'pop-panel-context', nodeMap);
+    ctxPanel.setAttribute('role', 'tabpanel');
+
+    // Hero Context Telemetry Card
+    const heroCard = setNodeId(createEl('section', 'agy-card agy-card--compact'), 'ctx-hero-card', nodeMap);
+    const heroMeta = createEl('div', 'agy-hero-meta');
+    const modelBadge = setNodeId(createEl('span', 'agy-model-badge'), 'ctx-model-badge', nodeMap);
+    const stepsText = setNodeId(createEl('span', 'agy-muted'), 'ctx-steps-text', nodeMap);
+    heroMeta.appendChild(modelBadge);
+    heroMeta.appendChild(stepsText);
+
+    const heroStats = createEl('div', 'agy-hero-stats');
+    const heroPct = createEl('span', 'agy-hero-pct', '--%');
+    const heroTokens = createEl('span', 'agy-hero-tokens', '-- / --');
+    heroStats.appendChild(heroPct);
+    heroStats.appendChild(heroTokens);
+
+    const meterTrack = createEl('div', 'agy-meter-track');
+    const meterFill = createEl('div', 'agy-meter-fill');
+    meterTrack.appendChild(meterFill);
+
+    const heroFoot = createEl('div', 'agy-hero-meta');
+    const sourcePill = createEl('span', 'agy-pill agy-pill--accent');
+    const limitStatusText = setNodeId(createEl('span', 'agy-muted'), 'ctx-limit-status', nodeMap);
+    heroFoot.appendChild(sourcePill);
+    heroFoot.appendChild(limitStatusText);
+
+    heroCard.appendChild(heroMeta);
+    heroCard.appendChild(heroStats);
+    heroCard.appendChild(meterTrack);
+    heroCard.appendChild(heroFoot);
+    ctxPanel.appendChild(heroCard);
+
+    // Token Breakdown Card
+    const bdCard = setNodeId(createEl('section', 'agy-card agy-card--compact'), 'ctx-breakdown-sec', nodeMap);
+    const bdTitle = createEl('h3', 'agy-card-title');
+    const breakdown = createBreakdownList(nodeMap);
+    bdCard.appendChild(bdTitle);
+    bdCard.appendChild(breakdown.listEl);
+    bdCard.appendChild(breakdown.emptyEl);
+    ctxPanel.appendChild(bdCard);
+
+    // Quick Limit Editor Card
+    const limitCard = setNodeId(createEl('section', 'agy-card agy-card--compact'), 'ctx-limit-sec', nodeMap);
+    const limitHead = createEl('div', 'agy-card-head');
+    const limitTitle = createEl('h3', 'agy-card-title');
+    const openFullFromCtxBtn = setNodeId(
+      createEl('button', 'agy-btn agy-btn--ghost'),
+      'ctx-open-settings-btn',
+      nodeMap,
+    );
+    openFullFromCtxBtn.type = 'button';
+    openFullFromCtxBtn.addEventListener('click', (ev) => {
+      if (!isTrustedEvent(ev)) return;
+      if (typeof handlers.onOpenFullSettings === 'function') handlers.onOpenFullSettings();
+    });
+    limitHead.appendChild(limitTitle);
+    limitHead.appendChild(openFullFromCtxBtn);
+
+    const scopeSeg = createSegmentedControl({
+      nodeId: 'ctx-scope-select',
+      nodeMap,
+      fullWidth: true,
+      onSelect: (val) => {
+        if (typeof handlers.onScopeChange === 'function') handlers.onScopeChange(val);
+      },
+    });
+    const presetChips = createPresetChipRow({
+      nodeId: 'ctx-preset-select',
+      nodeMap,
+      includeDefault: true,
+      onPick: (val) => {
+        if (typeof handlers.onPresetChange === 'function') handlers.onPresetChange(val);
+      },
+    });
+    const limitForm = createEl('div', 'agy-inline-form');
+    const customInput = setNodeId(createEl('input', 'agy-input'), 'ctx-custom-input', nodeMap);
+    customInput.type = 'text';
+    customInput.setAttribute('inputmode', 'numeric');
+    customInput.addEventListener('input', () => {
+      if (typeof handlers.onCustomLimitInput === 'function') handlers.onCustomLimitInput(customInput.value);
+    });
+    customInput.addEventListener('keydown', (ev) => {
+      if (!isTrustedEnter(ev)) return;
+      if (typeof ev.preventDefault === 'function') ev.preventDefault();
+      if (typeof handlers.onApplyLimit === 'function') handlers.onApplyLimit();
+    });
+    const applyBtn = setNodeId(createEl('button', 'agy-btn agy-btn--primary'), 'ctx-apply-btn', nodeMap);
+    applyBtn.type = 'button';
+    applyBtn.addEventListener('click', (ev) => {
+      if (!isTrustedEvent(ev)) return;
+      if (typeof handlers.onApplyLimit === 'function') handlers.onApplyLimit();
+    });
+    limitForm.appendChild(customInput);
+    limitForm.appendChild(applyBtn);
+
+    const ctxFeedback = createBanner('ctx-feedback', nodeMap);
+    limitCard.appendChild(limitHead);
+    limitCard.appendChild(scopeSeg.el);
+    limitCard.appendChild(presetChips.el);
+    limitCard.appendChild(limitForm);
+    limitCard.appendChild(ctxFeedback.el);
+    ctxPanel.appendChild(limitCard);
+    root.appendChild(ctxPanel);
+
+    // Tab Panel 2: Quick Settings
+    const setPanel = setNodeId(createEl('div', 'agy-tabpanel'), 'pop-panel-settings', nodeMap);
+    setPanel.setAttribute('role', 'tabpanel');
+
+    const remoteSec = isRemoteWeb ? createRemoteBridgeSection(nodeMap) : null;
+    if (remoteSec) setPanel.appendChild(remoteSec.el);
+
+    const globalQuickCard = setNodeId(createEl('section', 'agy-card agy-card--compact'), 'set-global-sec', nodeMap);
+    const globalQuickRow = createEl('div', 'agy-summary-strip');
+    const globalQuickInfo = createEl('div', 'agy-list-main');
+    const globalQuickTitle = createEl('h3', 'agy-card-title');
+    const globalQuickSummary = setNodeId(createEl('span', 'agy-list-sub'), 'set-global-summary', nodeMap);
+    globalQuickInfo.appendChild(globalQuickTitle);
+    globalQuickInfo.appendChild(globalQuickSummary);
+    const manageGlobalBtn = setNodeId(createEl('button', 'agy-btn agy-btn--sm'), 'set-open-global-btn', nodeMap);
+    manageGlobalBtn.type = 'button';
+    manageGlobalBtn.addEventListener('click', (ev) => {
+      if (!isTrustedEvent(ev)) return;
+      if (typeof handlers.onOpenFullSettings === 'function') handlers.onOpenFullSettings();
+    });
+    globalQuickRow.appendChild(globalQuickInfo);
+    globalQuickRow.appendChild(manageGlobalBtn);
+    globalQuickCard.appendChild(globalQuickRow);
+    setPanel.appendChild(globalQuickCard);
+
+    const compactSec = createCompactionSection({
+      nodeMap,
+      onToggleAutoCompact: handlers.onToggleAutoCompact,
+      onSetRunningMode: handlers.onSetAutoCompactWhileRunning,
+    });
+    setPanel.appendChild(compactSec.el);
+
+    const addonsSec = createAddonsSection({
+      nodeMap,
+      onToggleAddon: handlers.onToggleAddon,
+      onRemoveAddon: handlers.onRemoveAddon,
+    });
+    setPanel.appendChild(addonsSec.el);
+
+    const setFeedback = createBanner('set-feedback', nodeMap);
+    setPanel.appendChild(setFeedback.el);
+    root.appendChild(setPanel);
+
+    containerEl.appendChild(root);
+
+    let activeTab = initialTab === 'settings' ? 'settings' : 'context';
+
+    function applyTabState(focusTab = false) {
+      const isCtx = activeTab === 'context';
+      tabCtxBtn.setAttribute('aria-selected', isCtx ? 'true' : 'false');
+      tabCtxBtn.tabIndex = isCtx ? 0 : -1;
+      tabSetBtn.setAttribute('aria-selected', isCtx ? 'false' : 'true');
+      tabSetBtn.tabIndex = isCtx ? -1 : 0;
+      setHidden(ctxPanel, !isCtx);
+      setHidden(setPanel, isCtx);
+      if (focusTab) {
+        const target = isCtx ? tabCtxBtn : tabSetBtn;
+        if (typeof target.focus === 'function') target.focus();
+      }
+    }
+
+    function switchTab(nextTab, focusTab = false) {
+      const normalized = nextTab === 'settings' ? 'settings' : 'context';
+      if (normalized === activeTab) return;
+      activeTab = normalized;
+      applyTabState(focusTab);
+      if (typeof handlers.onTabChange === 'function') handlers.onTabChange(activeTab);
+    }
+
+    tabCtxBtn.addEventListener('click', (ev) => {
+      if (!isTrustedEvent(ev)) return;
+      switchTab('context', false);
+    });
+    tabSetBtn.addEventListener('click', (ev) => {
+      if (!isTrustedEvent(ev)) return;
+      switchTab('settings', false);
+    });
+    tabList.addEventListener('keydown', (ev) => {
+      if (!isTrustedEvent(ev)) return;
+      if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') {
+        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        switchTab(activeTab === 'context' ? 'settings' : 'context', true);
+      } else if (ev.key === 'Home') {
+        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        switchTab('context', true);
+      } else if (ev.key === 'End') {
+        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        switchTab('settings', true);
+      }
+    });
+
+    applyTabState(false);
+
+    function syncHero(snap, tr) {
+      const modelName = snap && typeof snap.modelName === 'string' && snap.modelName ? snap.modelName : '--';
+      const stepCount = snap && typeof snap.stepCount === 'number' ? snap.stepCount.toLocaleString() : '--';
+      setText(modelBadge, modelName);
+      setText(stepsText, `${tr.steps}: ${stepCount}`);
+      if (!snap) {
+        setText(heroPct, '--%');
+        setText(heroTokens, '-- / --');
+        meterFill.style.width = '0%';
+        meterFill.className = 'agy-meter-fill';
+        setText(sourcePill, tr.sourceHost);
+        setText(limitStatusText, '');
+        return;
+      }
+      const rawPct =
+        typeof snap.usagePercent === 'number' && Number.isFinite(snap.usagePercent)
+          ? Math.max(0, snap.usagePercent)
+          : 0;
+      const isSoftExceeded = Boolean(snap.exceededSoftLimit || snap.softLimitExceeded);
+      const displayPct = !isSoftExceeded && rawPct >= 99.5 && rawPct < 100 ? Math.floor(rawPct) : Math.round(rawPct);
+      setText(heroPct, `${displayPct}%`);
+      setText(heroTokens, `${i18n.formatTokens(snap.usedTokens)} / ${i18n.formatTokens(snap.effectiveLimit)}`);
+      meterFill.style.width = `${Math.min(100, rawPct)}%`;
+      meterFill.className =
+        'agy-meter-fill' +
+        (isSoftExceeded || rawPct >= 90 ? ' agy-meter-fill--danger' : rawPct >= 75 ? ' agy-meter-fill--warn' : '');
+      setText(sourcePill, resolveSourceLabel(snap, tr));
+      setText(limitStatusText, buildLimitStatusText(snap));
+    }
+
+    function update(data) {
+      const tr = i18n.t();
+      setText(tabCtxBtn, tr.tabContext);
+      setText(tabSetBtn, tr.tabSettings);
+
+      syncHero(data.snap || null, tr);
+      setText(bdTitle, tr.breakdownTitle);
+      breakdown.sync(data.snap || null);
+
+      setText(limitTitle, tr.limitTitle);
+      setText(openFullFromCtxBtn, tr.globalLimitBtn);
+      scopeSeg.sync({
+        value: data.scope === 'default' ? 'default' : 'session',
+        options: [
+          { value: 'session', label: tr.scopeSession },
+          { value: 'default', label: tr.scopeDefault },
+        ],
+      });
+      presetChips.sync({
+        activeValue: data.preset || '',
+        maxTokens: typeof data.snap?.maxContextTokens === 'number' ? data.snap.maxContextTokens : 0,
+      });
+      customInput.placeholder = tr.limitPlaceholder;
+      customInput.setAttribute('aria-label', tr.limitTitle);
+      syncInputValue(customInput, data.customLimit || '');
+      setText(applyBtn, tr.apply);
+      ctxFeedback.sync({
+        text: data.popupFeedback || '',
+        variant: data.popupFeedbackIsErr ? 'danger' : 'success',
+      });
+
+      if (remoteSec) {
+        remoteSec.sync({
+          isRemoteWeb: Boolean(data.isRemoteWeb),
+          badgeText: data.remoteBridgeBadgeText || '',
+          badgeVariant: data.remoteBridgeBadgeVariant || '',
+          statusText: data.remoteBridgeStatusText || '',
+          statusVariant: data.remoteBridgeStatusVariant || 'info',
+        });
+      }
+      setText(globalQuickTitle, tr.globalModalTitle);
+      setText(globalQuickSummary, data.globalSummaryText || '');
+      setText(manageGlobalBtn, tr.globalLimitSettingsBtn);
+      compactSec.sync({
+        autoCompact: Boolean(data.autoCompact),
+        autoCompactWhileRunning: data.autoCompactWhileRunning,
+      });
+      addonsSec.sync({ addonsList: data.addonsList || [] });
+      setFeedback.sync({
+        text: data.settingsFeedback || '',
+        variant: data.settingsFeedbackIsErr ? 'danger' : 'success',
+      });
+    }
+
+    return Object.freeze({
+      rootEl: root,
+      update,
+      setTab(nextTab) {
+        activeTab = nextTab === 'settings' ? 'settings' : 'context';
+        applyTabState(false);
+      },
+      getActiveTab: () => activeTab,
+      setTheme(mode) {
+        applyTheme(containerEl, root, mode);
+      },
+      getElementById: (id) => nodeMap.get(id) || null,
+      dispose() {
+        nodeMap.clear();
+        clearChildren(containerEl);
+      },
+    });
+  }
+
+  function mountSettingsCanvas(
+    containerEl,
+    { themeMode = 'dark', mode = 'full', isRemoteWeb = false, handlers = {} } = {},
+  ) {
+    applySurfaceStyle(containerEl);
+    clearChildren(containerEl);
+
+    const nodeMap = new Map();
+    const isGlobalOnly = mode === 'global-only';
+    const root = createEl('div', 'agy-surface agy-surface--settings');
+    applyTheme(containerEl, root, themeMode);
+
+    const remoteSec = !isGlobalOnly && isRemoteWeb ? createRemoteBridgeSection(nodeMap) : null;
+    if (remoteSec) root.appendChild(remoteSec.el);
+
+    const priorityBar = buildPriorityBar(nodeMap);
+    root.appendChild(priorityBar.el);
+
+    const globalSections = createGlobalLimitSections({
+      nodeMap,
+      onClearSessionLimit: handlers.onClearSessionLimit,
+      onDefaultPreset: handlers.onDefaultPreset,
+      onDefaultInput: handlers.onDefaultInput,
+      onDefaultApply: handlers.onDefaultApply,
+      onDefaultReset: handlers.onDefaultReset,
+      onUseCurrentModel: handlers.onUseCurrentModel,
+      onModelNameInput: handlers.onModelNameInput,
+      onModelPreset: handlers.onModelPreset,
+      onModelLimitInput: handlers.onModelLimitInput,
+      onModelSave: handlers.onModelSave,
+      onModelEdit: handlers.onModelEdit,
+      onModelRemove: handlers.onModelRemove,
+    });
+    root.appendChild(globalSections.overrideSec);
+    root.appendChild(globalSections.defaultCard);
+    root.appendChild(globalSections.modelCard);
+
+    const compactSec = isGlobalOnly
+      ? null
+      : createCompactionSection({
+          nodeMap,
+          onToggleAutoCompact: handlers.onToggleAutoCompact,
+          onSetRunningMode: handlers.onSetAutoCompactWhileRunning,
+        });
+    if (compactSec) root.appendChild(compactSec.el);
+
+    const addonsSec = isGlobalOnly
+      ? null
+      : createAddonsSection({
+          nodeMap,
+          onToggleAddon: handlers.onToggleAddon,
+          onRemoveAddon: handlers.onRemoveAddon,
+        });
+    if (addonsSec) root.appendChild(addonsSec.el);
+
+    const feedbackBanner = createBanner(isGlobalOnly ? 'gm-feedback' : 'set-feedback', nodeMap);
+    root.appendChild(feedbackBanner.el);
+
+    containerEl.appendChild(root);
+
+    function update(data) {
+      priorityBar.sync();
+      globalSections.sync(data);
+      if (remoteSec) {
+        remoteSec.sync({
+          isRemoteWeb: Boolean(data.isRemoteWeb),
+          badgeText: data.remoteBridgeBadgeText || '',
+          badgeVariant: data.remoteBridgeBadgeVariant || '',
+          statusText: data.remoteBridgeStatusText || '',
+          statusVariant: data.remoteBridgeStatusVariant || 'info',
+        });
+      }
+      if (compactSec) {
+        compactSec.sync({
+          autoCompact: Boolean(data.autoCompact),
+          autoCompactWhileRunning: data.autoCompactWhileRunning,
+        });
+      }
+      if (addonsSec) {
+        addonsSec.sync({ addonsList: data.addonsList || [] });
+      }
+      const fbText = isGlobalOnly ? data.modalFeedback || '' : data.settingsFeedback || data.modalFeedback || '';
+      const fbErr = isGlobalOnly
+        ? Boolean(data.modalFeedbackIsErr)
+        : Boolean(data.settingsFeedback ? data.settingsFeedbackIsErr : data.modalFeedbackIsErr);
+      feedbackBanner.sync({
+        text: fbText,
+        variant: fbErr ? 'danger' : 'success',
+      });
+    }
+
+    return Object.freeze({
+      rootEl: root,
+      update,
+      setTheme(nextMode) {
+        applyTheme(containerEl, root, nextMode);
+      },
+      getElementById: (id) => nodeMap.get(id) || null,
+      dispose() {
+        nodeMap.clear();
+        clearChildren(containerEl);
+      },
+    });
+  }
+
+  return Object.freeze({
+    mountQuickPopover,
+    mountSettingsCanvas,
+  });
+}

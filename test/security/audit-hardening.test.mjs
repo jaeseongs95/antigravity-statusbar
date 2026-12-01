@@ -24,7 +24,7 @@ import {
   resolveConfinedRendererTarget,
   resolveConfinedSettingsBridgeTarget,
 } from '../../src/adapters/antigravity/addon/runtime-publisher.mjs';
-import { createDeclarativeUiSchemas } from '../../src/adapters/antigravity/addon/ui-schemas.mjs';
+import { createSurfaceViews } from '../../src/adapters/antigravity/addon/surface-views.mjs';
 import {
   createAntigravityCompactionAdapter,
   resolveSafeAgentApiExe,
@@ -240,7 +240,7 @@ test('TC-SEC-01 (I-0045 / AUD-STATUSBAR-02): delegated onClick exposes frozen an
       showToast() {},
     },
     barView,
-    uiSchemas: createDeclarativeUiSchemas({ i18n }),
+    surfaceViews: createSurfaceViews({ doc, i18n }),
     api: {
       isConnected: () => true,
       getBaseUrl: () => 'http://127.0.0.1:43210',
@@ -281,11 +281,13 @@ test('TC-SEC-01 (I-0045 / AUD-STATUSBAR-02): delegated onClick exposes frozen an
   assert.equal(openedSettings, 0, 'Fail-closed: missing/forged/untrusted settingsBtn click must NOT open settings');
 
   barView.ctxBtn.click({ isTrusted: true });
+  assert.equal(openedPopup, 1);
+  // Closing & clicking settingsBtn opens the Quick Popover on the Settings tab
+  barView.ctxBtn.click({ isTrusted: true });
   barView.settingsBtn.click({ isTrusted: true });
   barView.compactBtn.click({ isTrusted: true });
   await new Promise((r) => setTimeout(r, 20));
-  assert.equal(openedPopup, 1);
-  assert.equal(openedSettings, 1);
+  assert.equal(openedPopup, 2);
   assert.equal(apiCalls.filter((c) => c.pathname === '/api/compact').length, 1);
   controller.destroy();
 
@@ -320,7 +322,7 @@ test('TC-SEC-01 (I-0045 / AUD-STATUSBAR-02): delegated onClick exposes frozen an
       capturedBarView = createBarView(opts);
       return capturedBarView;
     },
-    createDeclarativeUiSchemasFn: createDeclarativeUiSchemas,
+    createSurfaceViewsFn: createSurfaceViews,
     createBarControllerFn: createBarController,
     doc: bootDoc,
     win: { location: { reload() {} } },
@@ -522,7 +524,7 @@ test('TC-W6-01 & TC-W6-02 (I-0045): bootstrap never defines window.statusbarAddo
     i18n: createInlineI18n('ko'),
     addons,
     createBarViewFn: createBarView,
-    createDeclarativeUiSchemasFn: createDeclarativeUiSchemas,
+    createSurfaceViewsFn: createSurfaceViews,
     createBarControllerFn: createBarController,
     doc,
     win,

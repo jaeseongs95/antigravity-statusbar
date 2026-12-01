@@ -306,10 +306,11 @@ test('TC-V3-PARITY-01 (Desktop): @extenra/sdk createTestHost({ surface: "desktop
     assert.equal(settingsHandle.getElementById('set-remote-token'), null);
     assert.equal(settingsHandle.getElementById('set-lang-sec'), null, 'Settings body must NOT render redundant bottom language section');
     assert.equal(settingsHandle.getElementById('set-lang-select'), null, 'Settings body must NOT render duplicate language control');
-    const globalSummaryEl = settingsHandle.getElementById('set-global-summary');
-    assert.ok(globalSummaryEl, 'Desktop settings page must show live global limits summary');
-    assert.ok(globalSummaryEl.textContent.includes('200.0K'));
-    assert.ok(globalSummaryEl.textContent.includes('1'));
+    const defaultStatusEl = settingsHandle.getElementById('gm-default-status');
+    assert.ok(defaultStatusEl, 'Unified Desktop settings canvas must show live global default directly inline');
+    assert.ok(defaultStatusEl.textContent.includes('200.0K'));
+    const modelsListEl = settingsHandle.getElementById('gm-models-list');
+    assert.ok(modelsListEl && modelsListEl.textContent.includes('Gemini 4 Neon (High)'));
     assert.ok(settingsHandle.getElementById('set-autocompact-toggle'));
 
     // Extenra v3.3.2+ host-owned header [한국어|EN] switch & dynamic getTitle sync
@@ -355,18 +356,18 @@ test('TC-V3-PARITY-01 (Desktop): @extenra/sdk createTestHost({ surface: "desktop
     assert.equal(headerEnBtn.getAttribute('aria-pressed'), 'false');
     assert.equal(settingsHandle.getElementById('set-compact-prompt'), null);
     assert.ok(settingsHandle.getElementById('set-compact-silent-note'), 'Settings must render pure /compact silent note');
-    // Switching to Global Limits inside Settings updates in-place (zero modal-on-modal) and supports Back
-    settingsHandle.getElementById('set-open-global-btn')?.click();
-    assert.ok(settingsHandle.getElementById('gm-back-settings-btn'), 'Settings must switch in-place to Global Limits with Back button');
-    assert.equal(settingsHandle.getElementById('gm-model-actions')?.className, 'ag-row');
-    settingsHandle.getElementById('gm-back-settings-btn')?.click();
-    assert.ok(settingsHandle.getElementById('set-open-global-btn'), 'Back button must restore main Settings view');
+    // Global Context Limits default & per-model editors are directly inline (zero nested modal or extra hop)
+    assert.ok(settingsHandle.getElementById('gm-default-input'), 'Unified Settings canvas must expose inline global default input');
+    assert.ok(settingsHandle.getElementById('gm-model-save-btn'), 'Unified Settings canvas must expose inline per-model save button');
     assert.equal(settingsHandle.getElementById('set-lang-select'), null);
     settingsHandle.close();
 
-    // 4. Tier-2 Context Popup via ui.openPopup + in-place update preserving focused input + <=640px mobile sheet
+    // 4. Tier-3 Quick Popover via ui.openPopup (2-tab Context/Settings) + focus stability + <=640px mobile sheet
     const popupHandle = mountedApp.runtime.openContextPopup();
-    assert.ok(popupHandle, 'openContextPopup must return Tier-2 OverlayHandle');
+    assert.ok(popupHandle, 'openContextPopup must return OverlayHandle');
+    assert.ok(popupHandle.getElementById('pop-tab-context'));
+    assert.ok(popupHandle.getElementById('pop-tab-settings'));
+    assert.ok(popupHandle.getElementById('set-global-summary')?.textContent?.includes('200.0K'));
     const customInputNode = popupHandle.getElementById('ctx-custom-input');
     assert.ok(customInputNode);
     const inputControl =
@@ -378,11 +379,11 @@ test('TC-V3-PARITY-01 (Desktop): @extenra/sdk createTestHost({ surface: "desktop
     inputControl.value = '180000';
     // Background render/update must NOT overwrite focused input
     mountedApp.runtime.render();
-    assert.equal(inputControl.value, '180000', 'Tier-2 handle.update must preserve focused input value');
+    assert.equal(inputControl.value, '180000', 'In-place update must preserve focused input value');
     // Mobile viewport switch triggers host PlacementEngine bottom-sheet layout
     host.setViewport(480, 800);
     const mobilePlacement = popupHandle.getPlacement();
-    assert.equal(mobilePlacement.zone, 'sheet', 'Narrow viewport <=640px must switch Tier-2 popup to bottom sheet');
+    assert.equal(mobilePlacement.zone, 'sheet', 'Narrow viewport <=640px must switch popup to bottom sheet');
     assert.equal(mobilePlacement.autoMobileSheet, true);
     popupHandle.close();
 

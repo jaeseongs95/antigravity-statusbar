@@ -21,6 +21,7 @@ export const STATUSBAR_STYLES = `
   font-family: var(--ag-font, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
   font-size: 11px;
   line-height: 1.3;
+  font-variant-numeric: tabular-nums;
   color: var(--ag-text-muted, rgba(255, 255, 255, 0.72));
   user-select: none;
   position: relative;
@@ -31,8 +32,8 @@ export const STATUSBAR_STYLES = `
   padding: 6px 12px;
   border: 1px solid var(--ag-border, rgba(255, 255, 255, 0.14));
   border-radius: var(--ag-radius, 10px);
-  background: var(--ag-surface, rgba(18, 22, 30, 0.94));
-  color: var(--ag-text, #e6edf3);
+  background: var(--ag-surface, rgba(14, 16, 21, 0.96));
+  color: var(--ag-text, #f3f4f6);
   box-shadow: var(--ag-shadow, 0 8px 24px rgba(0, 0, 0, 0.45));
 }
 .agy-inline-left {
@@ -85,16 +86,21 @@ export const STATUSBAR_STYLES = `
   gap: 5px;
   background: transparent;
   border: none;
-  padding: 1px 4px;
-  border-radius: 4px;
+  padding: 2px 5px;
+  border-radius: 5px;
   color: inherit;
   font: inherit;
   cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
 }
-.agy-inline-metric-btn:hover,
-.agy-inline-metric-btn:focus-visible {
+.agy-inline-metric-btn:hover {
   background: var(--ag-surface-elevated, rgba(255, 255, 255, 0.08));
-  outline: none;
+  color: var(--ag-text, rgba(255, 255, 255, 0.94));
+}
+.agy-inline-metric-btn:focus-visible {
+  background: var(--ag-surface-elevated, rgba(255, 255, 255, 0.1));
+  outline: 2px solid var(--ag-primary, #3b82f6);
+  outline-offset: 1px;
 }
 .agy-inline-bar-track {
   display: inline-block;
@@ -134,20 +140,30 @@ export const STATUSBAR_STYLES = `
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  background: var(--ag-surface-elevated, rgba(255, 255, 255, 0.07));
-  border: 1px solid var(--ag-border, rgba(255, 255, 255, 0.14));
-  border-radius: 5px;
+  background: var(--ag-surface-elevated, rgba(255, 255, 255, 0.06));
+  border: 1px solid var(--ag-border, rgba(255, 255, 255, 0.12));
+  border-radius: 6px;
   color: var(--ag-text, rgba(255, 255, 255, 0.88));
   font: inherit;
   font-size: 11px;
-  padding: 2px 7px;
+  padding: 2px 8px;
   cursor: pointer;
-  line-height: 1.3;
+  line-height: 1.35;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
-.agy-inline-btn:hover:not(:disabled),
+.agy-inline-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.13);
+  border-color: rgba(255, 255, 255, 0.22);
+}
 .agy-inline-btn:focus-visible:not(:disabled) {
-  background: rgba(255, 255, 255, 0.15);
-  outline: none;
+  background: rgba(255, 255, 255, 0.13);
+  outline: 2px solid var(--ag-primary, #3b82f6);
+  outline-offset: 1px;
+}
+.agy-inline-btn[aria-expanded="true"] {
+  background: rgba(59, 130, 246, 0.18);
+  border-color: rgba(59, 130, 246, 0.45);
+  color: var(--ag-text, #f3f4f6);
 }
 .agy-inline-btn:disabled {
   opacity: 0.45;
@@ -180,7 +196,9 @@ export const STATUSBAR_STYLES = `
   display: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .agy-inline-bar-fill {
+  .agy-inline-bar-fill,
+  .agy-inline-metric-btn,
+  .agy-inline-btn {
     transition: none;
   }
 }

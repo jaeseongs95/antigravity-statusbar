@@ -8,7 +8,8 @@ import { createBarView } from '../../src/adapters/antigravity/addon/bar-view.mjs
 import { startAddonStatusbar, startStandbyStatusbar } from '../../src/adapters/antigravity/addon/bootstrap.mjs';
 import { createInlineI18n } from '../../src/adapters/antigravity/addon/i18n.mjs';
 import { STATUSBAR_STYLE_ID, STATUSBAR_STYLES } from '../../src/adapters/antigravity/addon/styles.mjs';
-import { createDeclarativeUiSchemas } from '../../src/adapters/antigravity/addon/ui-schemas.mjs';
+import { OVERLAY_SURFACE_STYLES } from '../../src/adapters/antigravity/addon/surface-styles.mjs';
+import { createSurfaceViews } from '../../src/adapters/antigravity/addon/surface-views.mjs';
 
 const TEST_TOKEN = 'unit-ui-modules-token-32-chars-ok';
 
@@ -204,19 +205,8 @@ function createUnitMockDom() {
   return { doc, El };
 }
 
-function findSchemaNode(tree, id) {
-  if (!tree || typeof tree !== 'object') return null;
-  if (tree.id === id) return tree;
-  if (Array.isArray(tree.children)) {
-    for (const ch of tree.children) {
-      const found = findSchemaNode(ch, id);
-      if (found) return found;
-    }
-  }
-  return null;
-}
-
-function createFakeV3HostPort({ surface = 'desktop' } = {}) {
+function createFakeV3HostPort({ surface = 'desktop', doc = null, El = null } = {}) {
+  const makeBodyEl = () => (doc && El ? new El('div', doc) : null);
   const toasts = [];
   const commands = new Map();
   const services = new Map();
@@ -263,6 +253,13 @@ function createFakeV3HostPort({ surface = 'desktop' } = {}) {
     removeStyle() {
       return true;
     },
+    createStyleElementSafe(cssText) {
+      if (!doc || !El) return null;
+      const s = new El('style', doc);
+      s.setAttribute('data-addon-host-owner', 'antigravity-statusbar');
+      s.textContent = String(cssText || '');
+      return s;
+    },
     onDispose() {},
     showToast(opts) {
       toasts.push(opts);
@@ -270,13 +267,10 @@ function createFakeV3HostPort({ surface = 'desktop' } = {}) {
     openPopup(opts) {
       const rec = {
         opts,
-        tree: opts.tree,
-        state: { ...(opts.state || {}) },
+        bodyEl: makeBodyEl(),
         closed: false,
-        update(nextTree, nextState) {
-          rec.tree = nextTree;
-          rec.state = { ...(nextState || {}) };
-        },
+        setTitle() {},
+        reposition() {},
         close() {
           if (rec.closed) return;
           rec.closed = true;
@@ -290,13 +284,9 @@ function createFakeV3HostPort({ surface = 'desktop' } = {}) {
     openModal(opts) {
       const rec = {
         opts,
-        tree: opts.tree,
-        state: { ...(opts.state || {}) },
+        bodyEl: makeBodyEl(),
         closed: false,
-        update(nextTree, nextState) {
-          rec.tree = nextTree;
-          rec.state = { ...(nextState || {}) };
-        },
+        setTitle() {},
         close() {
           if (rec.closed) return;
           rec.closed = true;
@@ -312,20 +302,17 @@ function createFakeV3HostPort({ surface = 'desktop' } = {}) {
       return { dispose() { commands.delete(id); } };
     },
     registerSettingsPage(spec) {
+      const bodyEl = makeBodyEl();
       const rec = {
         spec,
+        bodyEl,
         openFlag: false,
-        tree: spec.schema,
-        state: { ...(spec.state || {}) },
         open() {
           rec.openFlag = true;
-          rec.tree = typeof spec.getSchema === 'function' ? spec.getSchema() : spec.schema;
-          rec.state = typeof spec.getState === 'function' ? spec.getState() : { ...(spec.state || {}) };
+          if (typeof spec.render === 'function' && bodyEl) {
+            spec.render(bodyEl, rec);
+          }
           return rec;
-        },
-        update(nextTree, nextState) {
-          if (nextTree) rec.tree = nextTree;
-          if (nextState) rec.state = { ...nextState };
         },
         close() {
           rec.openFlag = false;
@@ -575,16 +562,42 @@ test('TC-UNIT-03b (v3.3.0): localized quota tooltip timestamps, 5h HH:mm local r
   assert.equal(view.modelEl.textContent, 'Gemini 4 Neon (High)');
 });
 
-test('TC-UNIT-04: ui-schemas.mjs builds valid Tier-2 declarative trees (Context Popup, Global Limits Modal, and Desktop vs Remote Web Settings parity)', () => {
+test('TC-UNIT-04: surface-views.mjs renders Tier-3 Quick Popover (2-tab, keyboard nav, IME safety, fail-closed isTrusted) and Unified Settings Canvas (Desktop vs Remote Web)', () => {
+  const { doc, El } = createUnitMockDom();
   const i18n = createInlineI18n('ko');
-  const schemas = createDeclarativeUiSchemas({ i18n });
+  let styleInjected = 0;
+  const views = createSurfaceViews({
+    doc,
+    i18n,
+    injectOverlayStyle: () => { styleInjected += 1; },
+  });
 
-  // 1. Context Popup schema: over-max preset annotation, sorted localized progress bars, inputType: 'text'
-  const ctxSpec = schemas.buildContextPopupSpec({
+  // 1. Quick Popover: 2-tab keyboard nav, over-max preset chip annotation, sorted breakdown, IME-safe Enter, fail-closed isTrusted
+  const popContainer = new El('div', doc);
+  const events = [];
+  const popView = views.mountQuickPopover(popContainer, {
+    initialTab: 'context',
+    themeMode: 'dark',
+    isRemoteWeb: false,
+    handlers: {
+      onTabChange: (tab) => events.push(['tab', tab]),
+      onScopeChange: (scope) => events.push(['scope', scope]),
+      onPresetChange: (preset) => events.push(['preset', preset]),
+      onCustomLimitInput: (val) => events.push(['input', val]),
+      onApplyLimit: () => events.push(['apply']),
+      onOpenFullSettings: () => events.push(['open-full']),
+      onToggleAutoCompact: (v) => events.push(['toggle-ac', v]),
+      onSetAutoCompactWhileRunning: (m) => events.push(['mode', m]),
+    },
+  });
+  assert.equal(styleInjected, 1);
+  popView.update({
     snap: {
       maxContextTokens: 512000,
       effectiveLimit: 512000,
       customLimit: 980000,
+      usedTokens: 100000,
+      usagePercent: 19.5,
       limitSource: 'session',
       isClampedByHost: true,
       modelName: 'Gemini Neon',
@@ -598,102 +611,162 @@ test('TC-UNIT-04: ui-schemas.mjs builds valid Tier-2 declarative trees (Context 
     scope: 'session',
     customLimit: '980000',
     preset: '980000',
-    feedback: 'Invalid',
-    feedbackIsErr: true,
-  });
-  const presetNode = findSchemaNode(ctxSpec.tree, 'ctx-preset-select');
-  assert.ok(presetNode.options.find((o) => o.value === '980000').label.includes('512.0K'));
-  const customInput = findSchemaNode(ctxSpec.tree, 'ctx-custom-input');
-  assert.equal(customInput.inputType, 'text');
-  const bdSec = findSchemaNode(ctxSpec.tree, 'ctx-breakdown-sec');
-  assert.equal(bdSec.children.length, 2, 'Zero-token items must be omitted');
-  assert.ok(bdSec.children[0].label.includes('대화 메시지'));
-  assert.ok(bdSec.children[1].label.includes('시스템'));
-  const feedbackNode = findSchemaNode(ctxSpec.tree, 'ctx-feedback');
-  assert.equal(feedbackNode.variant, 'danger');
-  assert.equal(ctxSpec.state.hasFeedback, true);
-
-  // 2. Desktop Settings Page omits Remote Host Bridge section; Remote Web shows read-only status with zero URL/token inputs
-  const desktopSettings = schemas.buildSettingsPageSpec({
+    popupFeedback: 'Invalid',
+    popupFeedbackIsErr: true,
     isRemoteWeb: false,
+    globalSummaryText: '일괄 기본값 200.0K · 모델별 1개',
     autoCompact: true,
     autoCompactWhileRunning: 'defer',
-    compactPrompt: 'abcde',
     addonsList: [
       { id: 'p1', label: 'Plan', source: 'agent', enabled: true, runtime: false, delegated: false },
-      { id: 'peer:mode', label: '번역', source: 'peer', enabled: true, runtime: true, delegated: true },
+      { id: 'peer:mode', label: '번역:구글', source: 'ko-thought-translator', enabled: true, runtime: true, delegated: true },
     ],
   });
-  assert.equal(findSchemaNode(desktopSettings.tree, 'set-remote-bridge-sec'), null, 'Desktop settings schema must omit Remote Host Bridge section');
-  assert.equal(findSchemaNode(desktopSettings.tree, 'set-remote-url'), null);
-  assert.equal(findSchemaNode(desktopSettings.tree, 'set-remote-token'), null);
-  const runningModeNode = findSchemaNode(desktopSettings.tree, 'set-autocompact-mode');
-  assert.equal(runningModeNode?.type, 'segmented');
-  assert.equal(runningModeNode?.field, 'autoCompactWhileRunning');
-  assert.deepEqual(runningModeNode?.visibleWhen, { field: 'autoCompact', eq: true });
-  assert.deepEqual(
-    runningModeNode?.options.map((o) => o.value),
-    ['resume', 'defer'],
-  );
-  assert.equal(desktopSettings.state.autoCompactWhileRunning, 'defer');
-  assert.equal(findSchemaNode(desktopSettings.tree, 'set-prompt-count'), null);
-  assert.equal(findSchemaNode(desktopSettings.tree, 'set-compact-prompt'), null);
-  assert.ok(findSchemaNode(desktopSettings.tree, 'set-compact-silent-note')?.text.includes('/compact'));
-  assert.equal(findSchemaNode(desktopSettings.tree, 'set-lang-sec'), null, 'Redundant bottom language section must be omitted (delegated to Extenra v3.3.2+ header toggle)');
-  assert.equal(findSchemaNode(desktopSettings.tree, 'set-lang-select'), null, 'Redundant body language control must be omitted');
-  assert.equal(findSchemaNode(desktopSettings.tree, 'set-global-actions')?.type, 'row');
 
-  const remoteSettings = schemas.buildSettingsPageSpec({
+  const overMaxChip = popView
+    .getElementById('ctx-preset-select')
+    .childNodes.find((b) => b.getAttribute('data-preset-value') === '980000');
+  assert.ok(overMaxChip.title.includes('512.0K'));
+  assert.equal(popView.getElementById('ctx-custom-input').type, 'text');
+  const bdList = popView.getElementById('ctx-breakdown-list');
+  assert.equal(bdList.childNodes.length, 2, 'Zero-token items must be omitted');
+  assert.ok(bdList.childNodes[0].textContent.includes('대화 메시지'));
+  assert.ok(bdList.childNodes[1].textContent.includes('시스템'));
+  assert.equal(popView.getElementById('ctx-feedback').getAttribute('data-variant'), 'danger');
+  assert.equal(popView.getElementById('set-remote-bridge-sec'), null, 'Desktop popover must omit Remote Host Bridge');
+  // Delegated add-on displays human-readable '자동 연동' instead of raw 'host.statusbar'
+  const addonsListEl = popView.getElementById('set-addons-list');
+  assert.ok(addonsListEl.textContent.includes('자동 연동'));
+  assert.equal(addonsListEl.textContent.includes('host.statusbar'), false);
+
+  // Untrusted click MUST be ignored (fail-closed)
+  popView.getElementById('ctx-apply-btn').dispatchEvent({ type: 'click', isTrusted: false });
+  assert.equal(events.length, 0);
+
+  // IME composition Enter MUST be ignored; normal trusted Enter submits
+  const ctxInput = popView.getElementById('ctx-custom-input');
+  ctxInput.dispatchEvent({ type: 'keydown', key: 'Enter', isTrusted: true, isComposing: true });
+  ctxInput.dispatchEvent({ type: 'keydown', key: 'Enter', isTrusted: true, keyCode: 229 });
+  assert.equal(events.length, 0);
+  ctxInput.dispatchEvent({ type: 'keydown', key: 'Enter', isTrusted: true, isComposing: false });
+  assert.deepEqual(events[events.length - 1], ['apply']);
+
+  // Keyboard tablist navigation (ArrowRight -> settings, ArrowLeft -> context, End -> settings, Home -> context) + direct tab clicks
+  const tabList = popView.getElementById('pop-tabs');
+  tabList.dispatchEvent({ type: 'keydown', key: 'ArrowRight', isTrusted: true });
+  assert.equal(popView.getActiveTab(), 'settings');
+  tabList.dispatchEvent({ type: 'keydown', key: 'ArrowLeft', isTrusted: true });
+  assert.equal(popView.getActiveTab(), 'context');
+  tabList.dispatchEvent({ type: 'keydown', key: 'End', isTrusted: true });
+  assert.equal(popView.getActiveTab(), 'settings');
+  tabList.dispatchEvent({ type: 'keydown', key: 'Home', isTrusted: true });
+  assert.equal(popView.getActiveTab(), 'context');
+  popView.getElementById('pop-tab-settings').click();
+  assert.equal(popView.getActiveTab(), 'settings');
+  popView.getElementById('pop-tab-context').click();
+  assert.equal(popView.getActiveTab(), 'context');
+  // Default preset chip & warn/danger/model/default hero states
+  popView.getElementById('ctx-preset-select').childNodes[0].click();
+  assert.deepEqual(events[events.length - 1], ['preset', '']);
+  popView.update({
+    snap: {
+      modelName: 'Gemini Warn',
+      stepCount: 5,
+      usedTokens: 80000,
+      effectiveLimit: 100000,
+      maxContextTokens: 100000,
+      usagePercent: 80,
+      limitSource: 'model',
+      tokenBreakdown: [],
+    },
+    isRemoteWeb: false,
+    addonsList: [],
+  });
+  popView.update({
+    snap: {
+      modelName: 'Gemini Danger',
+      stepCount: 9,
+      usedTokens: 99700,
+      effectiveLimit: 100000,
+      maxContextTokens: 100000,
+      usagePercent: 99.7,
+      limitSource: 'default',
+      exceededSoftLimit: false,
+      tokenBreakdown: [],
+    },
+    isRemoteWeb: false,
+    addonsList: [],
+  });
+  assert.ok(popView.rootEl.textContent.includes('99%'));
+  popView.setTheme('light');
+  assert.equal(popView.rootEl.getAttribute('data-agy-theme'), 'light');
+  popView.dispose();
+
+  // 2. Unified Settings Canvas: Remote Web shows read-only Host Bridge with zero URL/token inputs; stable model row identity & IME-safe Enter
+  const remContainer = new El('div', doc);
+  const canvasSubmits = [];
+  const remView = views.mountSettingsCanvas(remContainer, {
+    themeMode: 'dark',
+    mode: 'full',
+    isRemoteWeb: true,
+    handlers: {
+      onDefaultApply: () => canvasSubmits.push('default'),
+      onModelSave: () => canvasSubmits.push('model'),
+    },
+  });
+  remView.update({
     isRemoteWeb: true,
     remoteBridgeBadgeText: 'Host Bridge 미연결',
     remoteBridgeBadgeVariant: 'warning',
     remoteBridgeStatusText: i18n.t().remoteBridgeGuideDisconnected,
     remoteBridgeStatusVariant: 'warning',
-    autoCompact: true,
-    compactPrompt: '',
-    addonsList: [],
-    locale: 'ko',
-  });
-  assert.ok(findSchemaNode(remoteSettings.tree, 'set-remote-bridge-sec'));
-  assert.equal(findSchemaNode(remoteSettings.tree, 'set-remote-bridge-badge').text, 'Host Bridge 미연결');
-  assert.ok(findSchemaNode(remoteSettings.tree, 'set-remote-bridge-status').text.includes('Host Bridge'));
-  assert.equal(findSchemaNode(remoteSettings.tree, 'set-remote-url'), null, 'Must NOT render plugin-owned Sidecar URL input');
-  assert.equal(findSchemaNode(remoteSettings.tree, 'set-remote-token'), null, 'Must NOT render plugin-owned X-Statusbar-Token input');
-  assert.equal(findSchemaNode(remoteSettings.tree, 'set-remote-connect-btn'), null);
-  assert.equal(findSchemaNode(remoteSettings.tree, 'set-remote-disconnect-btn'), null);
-
-  // 3. Global Limit Modal schema (button row alignment + optional back-to-settings header)
-  const modalSpec = schemas.buildGlobalLimitModalSpec({
     defaultCustomLimit: 200000,
     defaultLimitInput: '200000',
     modelLimits: [{ model: 'Gemini 4 Neon (High)', limit: 128000 }],
     currentModelName: 'Gemini 4 Neon (High)',
     sessionOverrideLimit: 256000,
+    autoCompact: true,
+    autoCompactWhileRunning: 'resume',
+    addonsList: [],
   });
-  assert.equal(modalSpec.state.hasSessionOverride, true);
-  assert.equal(modalSpec.state.hasCurrentModel, true);
-  assert.ok(findSchemaNode(modalSpec.tree, 'gm-override-alert').text.includes('256.0K'));
-  assert.equal(findSchemaNode(modalSpec.tree, 'gm-back-row'), null);
-  const modelActionsRow = findSchemaNode(modalSpec.tree, 'gm-model-actions');
-  assert.equal(modelActionsRow?.type, 'row', 'Model Save button must be wrapped in a row matching All-Models Default actions');
-  assert.equal(modelActionsRow?.children?.[0]?.id, 'gm-model-save-btn');
-  assert.equal(findSchemaNode(modalSpec.tree, 'gm-override-actions')?.type, 'row');
-  assert.equal(findSchemaNode(modalSpec.tree, 'gm-model-pick-actions')?.type, 'row');
-
-  const subviewSpec = schemas.buildGlobalLimitModalSpec({
+  // IME-safe Enter on Global Default & Per-Model limit inputs
+  remView.getElementById('gm-default-input').dispatchEvent({ type: 'keydown', key: 'Enter', isTrusted: true, isComposing: true });
+  remView.getElementById('gm-model-limit-input').dispatchEvent({ type: 'keydown', key: 'Enter', isTrusted: true, keyCode: 229 });
+  assert.equal(canvasSubmits.length, 0);
+  remView.getElementById('gm-default-input').dispatchEvent({ type: 'keydown', key: 'Enter', isTrusted: true });
+  remView.getElementById('gm-model-limit-input').dispatchEvent({ type: 'keydown', key: 'Enter', isTrusted: true });
+  assert.deepEqual(canvasSubmits, ['default', 'model']);
+  remView.setTheme('light');
+  assert.equal(remView.rootEl.getAttribute('data-agy-theme'), 'light');
+  assert.ok(remView.getElementById('set-remote-bridge-sec'));
+  assert.equal(remView.getElementById('set-remote-bridge-badge').textContent, 'Host Bridge 미연결');
+  assert.ok(remView.getElementById('set-remote-bridge-status').textContent.includes('Host Bridge'));
+  assert.equal(remView.getElementById('set-remote-url'), null);
+  assert.equal(remView.getElementById('set-remote-token'), null);
+  assert.equal(remView.getElementById('set-compact-prompt'), null);
+  assert.ok(remView.getElementById('set-compact-silent-note').textContent.includes('/compact'));
+  assert.ok(remView.getElementById('gm-override-alert').textContent.includes('256.0K'));
+  const firstRowRef = remView.getElementById('gm-models-list').childNodes[0];
+  // Re-updating with same model preserves exact DOM node identity (focus stability)
+  remView.update({
+    isRemoteWeb: true,
     defaultCustomLimit: 200000,
-    showBackToSettings: true,
+    modelLimits: [{ model: 'Gemini 4 Neon (High)', limit: 192000 }],
+    currentModelName: 'Gemini 4 Neon (High)',
+    autoCompact: true,
+    autoCompactWhileRunning: 'resume',
+    addonsList: [],
   });
-  assert.equal(findSchemaNode(subviewSpec.tree, 'gm-back-row')?.type, 'row');
-  assert.equal(findSchemaNode(subviewSpec.tree, 'gm-back-settings-btn')?.actionId, 'back-to-settings');
+  assert.equal(remView.getElementById('gm-models-list').childNodes[0], firstRowRef);
+  remView.dispose();
 });
 
-test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts across polls, validates limit bounds, drives Tier 1/2 overlays & toasts, and cleans up on destroy', async () => {
+test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts across polls, validates limit bounds, drives Tier-3 overlays & toasts, and cleans up on destroy', async () => {
   const { doc, El } = createUnitMockDom();
   const i18n = createInlineI18n('ko');
   const barView = createBarView({ doc, i18n });
-  const uiSchemas = createDeclarativeUiSchemas({ i18n });
-  const fakeHost = createFakeV3HostPort({ surface: 'desktop' });
+  const surfaceViews = createSurfaceViews({ doc, i18n });
+  const fakeHost = createFakeV3HostPort({ surface: 'desktop', doc, El });
 
   const snapshotDeferred = [];
   let compactError = null;
@@ -752,12 +825,15 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
   };
 
   const addons = createAddonRegistry({ api, onChange() {} });
+  addons.applyPersistedSettings({
+    customButtons: [{ id: 'p1', label: 'Plan', command: '/plan', enabled: true }],
+  });
   const ctrl = createBarController({
     api,
     i18n,
     addons,
     barView,
-    uiSchemas,
+    surfaceViews,
     hostPort: fakeHost.hostPort,
     sharedState,
     onSettingsChanged(updated) {
@@ -797,33 +873,42 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
   });
   await flush();
 
-  // Open Tier-2 Context Popup & verify dirty draft preserved across render
-  barView.ctxBtn.click();
+  // Open Tier-3 Quick Popover & verify dirty draft preserved across render
+  const popHandle = ctrl.openContextPopup(barView.ctxBtn);
   const popup = fakeHost.getPopup();
-  assert.ok(popup, 'Clicking ctxBtn must open Tier-2 popup');
-  assert.equal(popup.state.customLimit, '256000');
-  popup.opts.onChange({ field: 'customLimit', value: '180000' });
+  assert.ok(popup && popHandle, 'Opening popup must return handle');
+  const ctxInp = popHandle.getElementById('ctx-custom-input');
+  assert.equal(ctxInp.value, '256000');
+  ctxInp.value = '180000';
+  ctxInp.dispatchEvent({ type: 'input', target: ctxInp });
   ctrl.render();
-  assert.equal(popup.state.customLimit, '180000', 'Dirty draft must survive background render');
+  assert.equal(ctxInp.value, '180000', 'Dirty draft must survive background render');
 
   // Limit boundary rejection (<32000 and >980000)
-  popup.opts.onChange({ field: 'customLimit', value: '31999' });
-  popup.opts.onAction({ actionId: 'apply-limit' });
+  ctxInp.value = '31999';
+  ctxInp.dispatchEvent({ type: 'input', target: ctxInp });
+  popHandle.getElementById('ctx-apply-btn').click();
   await flush();
   assert.equal(sentRequests.filter((r) => r.pathname === '/api/settings/update').length, 0);
-  assert.equal(popup.state.hasFeedback, true);
+  assert.equal(popHandle.getElementById('ctx-feedback').hidden, false);
 
-  popup.opts.onChange({ field: 'customLimit', value: '980001' });
-  popup.opts.onAction({ actionId: 'apply-limit' });
+  ctxInp.value = '980001';
+  ctxInp.dispatchEvent({ type: 'input', target: ctxInp });
+  popHandle.getElementById('ctx-apply-btn').click();
   await flush();
   assert.equal(sentRequests.filter((r) => r.pathname === '/api/settings/update').length, 0);
 
   // Scope switch to default loads 128000; blank resets to null
-  popup.opts.onChange({ field: 'customLimit', value: '' });
-  popup.opts.onChange({ field: 'scope', value: 'default' });
-  assert.equal(popup.state.customLimit, '128000');
-  popup.opts.onChange({ field: 'customLimit', value: '' });
-  popup.opts.onAction({ actionId: 'apply-limit' });
+  ctxInp.value = '';
+  ctxInp.dispatchEvent({ type: 'input', target: ctxInp });
+  popHandle
+    .getElementById('ctx-scope-select')
+    .childNodes.find((b) => b.getAttribute('data-ag-segment-value') === 'default')
+    .click();
+  assert.equal(ctxInp.value, '128000');
+  ctxInp.value = '';
+  ctxInp.dispatchEvent({ type: 'input', target: ctxInp });
+  popHandle.getElementById('ctx-apply-btn').click();
   await flush();
   if (snapshotDeferred.length > 0) {
     snapshotDeferred.shift().resolve({
@@ -839,8 +924,10 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
     sentRequests.some((r) => r.pathname === '/api/settings/update' && r.body.defaultCustomLimit === null),
   );
 
-  // Open Tier-1 Settings Page & verify Extenra v3.3.2+ header contract (showLocaleSwitch + dynamic getTitle) and silent /compact note
+  // Clicking settingsBtn switches open Quick Popover to 'settings' tab; Manage Limits opens unified Settings Canvas
   barView.settingsBtn.click();
+  assert.equal(popHandle.getElementById('pop-tab-settings').getAttribute('aria-selected'), 'true');
+  const settingsHandle = ctrl.openSettings();
   const settingsPage = fakeHost.getSettingsPage();
   assert.equal(settingsPage.openFlag, true);
   assert.equal(settingsPage.spec.showLocaleSwitch, true);
@@ -850,18 +937,20 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
   assert.equal(settingsPage.spec.getTitle(), 'Statusbar');
   i18n.setLocale('ko');
   assert.equal(settingsPage.spec.getTitle(), '상태바');
-  const settingsSchemaJson = JSON.stringify(settingsPage.spec.getSchema());
-  assert.ok(settingsSchemaJson.includes('set-compact-silent-note'));
-  assert.ok(!settingsSchemaJson.includes('set-compact-prompt'));
-  settingsPage.spec.onChange({ field: 'autoCompact', value: false });
+  assert.ok(settingsHandle.getElementById('set-compact-silent-note'));
+  assert.equal(settingsHandle.getElementById('set-compact-prompt'), null);
+
+  settingsHandle.getElementById('set-autocompact-toggle').click();
   await flush();
   assert.ok(
     sentRequests.some((r) => r.pathname === '/api/settings/update' && r.body.autoCompact === false),
   );
-  settingsPage.spec.onAction({
-    actionId: 'toggle-addon',
-    payload: { id: 'p1', enabled: false, runtime: false },
-  });
+  // Turn back on to test autoCompactWhileRunning segmented control
+  settingsHandle.getElementById('set-autocompact-toggle').click();
+  await flush();
+
+  const addonRowBtns = settingsHandle.getElementById('set-addons-list').querySelectorAll('button');
+  addonRowBtns[0].click(); // toggle p1
   await flush();
   assert.ok(
     sentRequests.some(
@@ -873,10 +962,7 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
     ),
     'toggle-addon must POST /api/addons/toggle with exact payload',
   );
-  settingsPage.spec.onAction({
-    actionId: 'remove-addon',
-    payload: { id: 'p1', runtime: false },
-  });
+  addonRowBtns[1].click(); // remove p1
   await flush();
   assert.ok(
     sentRequests.some((r) => r.pathname === '/api/addons/remove' && r.body?.id === 'p1'),
@@ -884,12 +970,18 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
   );
 
   // Settings autoCompactWhileRunning segmented switch -> optimistic render MUST NOT be clobbered by stale snapshot (F1) + POST + rollback on API failure
-  settingsPage.spec.onChange({ field: 'autoCompactWhileRunning', value: 'defer' });
+  const deferBtn = settingsHandle
+    .getElementById('set-autocompact-mode')
+    .childNodes.find((b) => b.getAttribute('data-ag-segment-value') === 'defer');
+  const resumeBtn = settingsHandle
+    .getElementById('set-autocompact-mode')
+    .childNodes.find((b) => b.getAttribute('data-ag-segment-value') === 'resume');
+  deferBtn.click();
   assert.equal(sharedState.autoCompactWhileRunning, 'defer', 'Optimistic update must survive synchronous render() while snapshot holds old mode');
-  assert.equal(settingsPage.state.autoCompactWhileRunning, 'defer');
+  assert.equal(deferBtn.getAttribute('aria-pressed'), 'true');
   await flush();
   assert.equal(sharedState.autoCompactWhileRunning, 'defer');
-  assert.equal(settingsPage.state.autoCompactWhileRunning, 'defer');
+  assert.equal(deferBtn.getAttribute('aria-pressed'), 'true');
   assert.ok(
     sentRequests.some(
       (r) => r.pathname === '/api/settings/update' && r.body?.autoCompactWhileRunning === 'defer',
@@ -897,20 +989,19 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
   );
   // API error rollback: failed switch back to 'resume' restores 'defer' and sets error feedback
   settingsUpdateError = new Error('Simulated settings save error');
-  settingsPage.spec.onChange({ field: 'autoCompactWhileRunning', value: 'resume' });
+  resumeBtn.click();
   await flush();
   assert.equal(sharedState.autoCompactWhileRunning, 'defer', 'Failed autoCompactWhileRunning update must roll back to previous mode');
-  assert.equal(settingsPage.state.autoCompactWhileRunning, 'defer');
-  assert.equal(settingsPage.state.hasFeedback, true);
+  assert.equal(deferBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(settingsHandle.getElementById('set-feedback').hidden, false);
 
-  // Opening Global Context Limits from Settings switches in-place (NO nested modal-on-modal) and supports Back
-  settingsPage.spec.onAction({ actionId: 'open-global-limits' });
+  // Global Context Limits default reset & per-model removal directly inline in unified Settings canvas (zero modal-on-modal)
   assert.equal(fakeHost.getModal(), null, 'Must NOT open a nested second modal over Settings');
-  assert.equal(settingsPage.tree.id, 'gm-root');
-  assert.ok(findSchemaNode(settingsPage.tree, 'gm-back-settings-btn'));
   settingsUpdateError = null;
+  sharedState.modelLimits = [{ model: 'Gemini 4 Neon (High)', limit: 128000 }];
+  ctrl.render();
   const reqCountBeforeGlobalReset = sentRequests.length;
-  settingsPage.spec.onAction({ actionId: 'reset-default-limit' });
+  settingsHandle.getElementById('gm-default-reset-btn').click();
   await flush();
   assert.ok(
     sentRequests
@@ -919,10 +1010,11 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
     'reset-default-limit must POST /api/settings/update with { defaultCustomLimit: null }',
   );
   const reqCountBeforeModelRemove = sentRequests.length;
-  settingsPage.spec.onAction({
-    actionId: 'remove-model-limit',
-    payload: { model: 'Gemini 4 Neon (High)' },
-  });
+  const delModelBtn = settingsHandle
+    .getElementById('gm-models-list')
+    .querySelectorAll('button')
+    .find((b) => b.textContent === i18n.t().delBtn);
+  delModelBtn.click();
   await flush();
   assert.ok(
     sentRequests
@@ -935,8 +1027,6 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
       ),
     'remove-model-limit must POST /api/settings/update with { modelLimit: { model, limit: null } }',
   );
-  settingsPage.spec.onAction({ actionId: 'back-to-settings' });
-  assert.equal(settingsPage.tree.id, 'set-root');
 
   // Successful compact click triggers POST /api/compact, success toast, and follow-up snapshot refresh
   compactError = null;
@@ -969,7 +1059,7 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
     i18n,
     addons,
     barView: fallbackBarView,
-    uiSchemas,
+    surfaceViews,
     hostPort: fallbackHost,
     sharedState,
     onSettingsChanged() {},
@@ -987,11 +1077,11 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
 });
 
 test('TC-UNIT-05b (v3.1.1): bar-controller.mjs shows read-only Host Bridge guidance when offline or on ERR_REMOTE_HOST_NOT_CONNECTED, and renders live data when Host Bridge is connected', async () => {
-  const { doc } = createUnitMockDom();
+  const { doc, El } = createUnitMockDom();
   const i18n = createInlineI18n('ko');
   const barView = createBarView({ doc, i18n });
-  const uiSchemas = createDeclarativeUiSchemas({ i18n });
-  const fakeHost = createFakeV3HostPort({ surface: 'remote-web' });
+  const surfaceViews = createSurfaceViews({ doc, i18n });
+  const fakeHost = createFakeV3HostPort({ surface: 'remote-web', doc, El });
 
   let bridgeConnected = false;
   let bridgeBaseUrl = '';
@@ -1041,7 +1131,7 @@ test('TC-UNIT-05b (v3.1.1): bar-controller.mjs shows read-only Host Bridge guida
     i18n,
     addons,
     barView,
-    uiSchemas,
+    surfaceViews,
     hostPort: fakeHost.hostPort,
     sharedState,
     isRemoteWeb: true,
@@ -1055,13 +1145,13 @@ test('TC-UNIT-05b (v3.1.1): bar-controller.mjs shows read-only Host Bridge guida
   await ctrl.refreshSnapshot();
   assert.equal(postCount, 0);
   assert.equal(barView.ctxBtn.textContent, i18n.t().remoteSetupNeeded);
-  barView.ctxBtn.click();
+  const settingsHandle = ctrl.openSettings();
   const settingsPage = fakeHost.getSettingsPage();
   assert.equal(settingsPage.openFlag, true);
-  assert.equal(findSchemaNode(settingsPage.tree, 'set-remote-url'), null);
-  assert.equal(findSchemaNode(settingsPage.tree, 'set-remote-token'), null);
-  assert.equal(findSchemaNode(settingsPage.tree, 'set-remote-bridge-badge').text, i18n.t().remoteBridgeBadgeOffline);
-  assert.equal(findSchemaNode(settingsPage.tree, 'set-remote-bridge-status').text, i18n.t().remoteBridgeGuideDisconnected);
+  assert.equal(settingsHandle.getElementById('set-remote-url'), null);
+  assert.equal(settingsHandle.getElementById('set-remote-token'), null);
+  assert.equal(settingsHandle.getElementById('set-remote-bridge-badge').textContent, i18n.t().remoteBridgeBadgeOffline);
+  assert.equal(settingsHandle.getElementById('set-remote-bridge-status').textContent, i18n.t().remoteBridgeGuideDisconnected);
 
   // 2. Host Bridge connected + Sidecar active: renders snapshot and connected status
   bridgeConnected = true;
@@ -1070,15 +1160,15 @@ test('TC-UNIT-05b (v3.1.1): bar-controller.mjs shows read-only Host Bridge guida
   await ctrl.refreshSnapshot();
   assert.equal(postCount, 1);
   assert.ok(barView.ctxBtn.textContent.includes('64.0K'));
-  assert.equal(findSchemaNode(settingsPage.tree, 'set-remote-bridge-badge').text, i18n.t().remoteBridgeBadgeConnected);
-  assert.ok(findSchemaNode(settingsPage.tree, 'set-remote-bridge-status').text.includes('http://127.0.0.1:19384'));
+  assert.equal(settingsHandle.getElementById('set-remote-bridge-badge').textContent, i18n.t().remoteBridgeBadgeConnected);
+  assert.ok(settingsHandle.getElementById('set-remote-bridge-status').textContent.includes('http://127.0.0.1:19384'));
 
   // 3. Runtime ERR_REMOTE_HOST_NOT_CONNECTED clears stale snapshot and displays Host Bridge guidance
   returnBridgeOfflineErr = true;
   await ctrl.refreshSnapshot();
   assert.equal(barView.ctxBtn.textContent, i18n.t().remoteSetupNeeded);
-  assert.equal(findSchemaNode(settingsPage.tree, 'set-remote-bridge-badge').text, i18n.t().remoteBridgeBadgeOffline);
-  assert.equal(findSchemaNode(settingsPage.tree, 'set-remote-bridge-status').text, i18n.t().remoteBridgeGuideDisconnected);
+  assert.equal(settingsHandle.getElementById('set-remote-bridge-badge').textContent, i18n.t().remoteBridgeBadgeOffline);
+  assert.equal(settingsHandle.getElementById('set-remote-bridge-status').textContent, i18n.t().remoteBridgeGuideDisconnected);
 
   ctrl.destroy();
 });
@@ -1162,7 +1252,7 @@ test('TC-UNIT-06: bootstrap.mjs picks visible input box, provides host.statusbar
     i18n,
     addons,
     createBarViewFn: createBarView,
-    createDeclarativeUiSchemasFn: createDeclarativeUiSchemas,
+    createSurfaceViewsFn: createSurfaceViews,
     createBarControllerFn: createBarController,
     doc,
     win,
@@ -1339,7 +1429,7 @@ test('TC-UNIT-06c (v3.3.0): bootstrap.mjs force-refreshes /api/quota on click, v
     i18n: createInlineI18n('ko'),
     addons: createAddonRegistry({ api, onChange() {} }),
     createBarViewFn: createBarView,
-    createDeclarativeUiSchemasFn: createDeclarativeUiSchemas,
+    createSurfaceViewsFn: createSurfaceViews,
     createBarControllerFn: createBarController,
     doc,
     win,
@@ -1430,7 +1520,7 @@ test('TC-UNIT-06b: subagent views stay pinned without fallback fluctuation, fail
       i18n: createInlineI18n('ko'),
       addons: createAddonRegistry({ api, onChange() {} }),
       createBarViewFn: createBarView,
-      createDeclarativeUiSchemasFn: createDeclarativeUiSchemas,
+      createSurfaceViewsFn: createSurfaceViews,
       createBarControllerFn: createBarController,
       doc,
       win: { location: { reload() {} } },
@@ -1452,8 +1542,8 @@ test('TC-UNIT-06b: subagent views stay pinned without fallback fluctuation, fail
     const { doc, El } = createUnitMockDom();
     const i18n = createInlineI18n('ko');
     const barView = createBarView({ doc, i18n });
-    const uiSchemas = createDeclarativeUiSchemas({ i18n });
-    const fakeHost = createFakeV3HostPort({ surface: 'desktop' });
+    const surfaceViews = createSurfaceViews({ doc, i18n });
+    const fakeHost = createFakeV3HostPort({ surface: 'desktop', doc, El });
     const calls = [];
     const api = {
       isConnected: () => true,
@@ -1468,7 +1558,7 @@ test('TC-UNIT-06b: subagent views stay pinned without fallback fluctuation, fail
       i18n,
       addons: createAddonRegistry({ api, onChange() {} }),
       barView,
-      uiSchemas,
+      surfaceViews,
       hostPort: fakeHost.hostPort,
       sharedState: {
         autoCompactEnabled: true,
@@ -1540,7 +1630,7 @@ test('TC-UNIT-06b: subagent views stay pinned without fallback fluctuation, fail
       i18n: createInlineI18n('ko'),
       addons: createAddonRegistry({ api, onChange() {} }),
       createBarViewFn: createBarView,
-      createDeclarativeUiSchemasFn: createDeclarativeUiSchemas,
+      createSurfaceViewsFn: createSurfaceViews,
       createBarControllerFn: createBarController,
       doc,
       win: { location: { reload() {} } },
@@ -1565,6 +1655,8 @@ test('TC-UNIT-07: api-client, i18n dictionary symmetry, and slim v3 styles check
   assert.ok(STATUSBAR_STYLES.includes('justify-content: flex-end;'));
   assert.ok(STATUSBAR_STYLES.includes('.agy-inline-status-note:empty'));
   assert.equal(STATUSBAR_STYLES.includes('.agy-inline-popover'), false);
+  assert.ok(OVERLAY_SURFACE_STYLES.includes('.agy-surface'));
+  assert.ok(OVERLAY_SURFACE_STYLES.includes('prefers-reduced-motion: reduce'));
 
   const koI18n = createInlineI18n('ko');
   const enI18n = createInlineI18n('en');

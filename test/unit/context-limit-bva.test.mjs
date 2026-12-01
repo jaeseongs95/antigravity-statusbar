@@ -9,7 +9,7 @@ import { createAddonRegistry } from '../../src/adapters/antigravity/addon/addon-
 import { createBarController } from '../../src/adapters/antigravity/addon/bar-controller.mjs';
 import { createBarView } from '../../src/adapters/antigravity/addon/bar-view.mjs';
 import { createInlineI18n } from '../../src/adapters/antigravity/addon/i18n.mjs';
-import { createDeclarativeUiSchemas } from '../../src/adapters/antigravity/addon/ui-schemas.mjs';
+import { createSurfaceViews } from '../../src/adapters/antigravity/addon/surface-views.mjs';
 import { createSidecarServer } from '../../src/adapters/antigravity/sidecar-entry.mjs';
 import { createJsonSettingsStore } from '../../src/adapters/storage/json-settings-store.mjs';
 import { createStatusbarService } from '../../src/core/app/statusbar-service.mjs';
@@ -528,33 +528,23 @@ test('TC-BVA-07: bar-controller.mjs strict decimal-integer validation, comma for
   const { doc, El } = createBvaMockDom();
   const i18n = createInlineI18n('ko');
   const barView = createBarView({ doc, i18n });
-  const uiSchemas = createDeclarativeUiSchemas({ i18n });
+  const surfaceViews = createSurfaceViews({ doc, i18n });
 
-  const findNode = (tree, id) => {
-    if (!tree || typeof tree !== 'object') return null;
-    if (tree.id === id) return tree;
-    for (const ch of tree.children || []) {
-      const f = findNode(ch, id);
-      if (f) return f;
-    }
-    return null;
-  };
   let activePopup = null;
   const hostPort = {
     showToast() {},
     openPopup(opts) {
+      const bodyEl = new El('div', doc);
       const rec = {
         opts,
-        tree: opts.tree,
-        state: { ...(opts.state || {}) },
-        update(t, s) { rec.tree = t; rec.state = { ...(s || {}) }; },
+        bodyEl,
         close() { activePopup = null; if (opts.onClose) opts.onClose(); },
       };
       activePopup = rec;
       return rec;
     },
     openModal() { return null; },
-    registerSettingsPage() { return { open() {}, update() {}, dispose() {} }; },
+    registerSettingsPage() { return { open() {}, dispose() {} }; },
   };
 
   const updates = [];
@@ -604,23 +594,29 @@ test('TC-BVA-07: bar-controller.mjs strict decimal-integer validation, comma for
     i18n,
     addons,
     barView,
-    uiSchemas,
+    surfaceViews,
     hostPort,
     sharedState,
     onSettingsChanged() {},
     onBurstRequested() {},
   });
 
-  barView.ctxBtn.click();
-  assert.ok(activePopup);
+  const popupHandle = ctrl.openContextPopup();
+  assert.ok(activePopup && popupHandle);
+  const setInputAndApply = (val) => {
+    const inp = popupHandle.getElementById('ctx-custom-input');
+    const applyBtn = popupHandle.getElementById('ctx-apply-btn');
+    inp.value = val;
+    inp.dispatchEvent({ type: 'input', target: inp });
+    applyBtn.click();
+  };
 
   // Missing active session in 'session' scope -> rejected without API call
-  activePopup.opts.onChange({ field: 'scope', value: 'session' });
-  activePopup.opts.onChange({ field: 'customLimit', value: '64000' });
-  activePopup.opts.onAction({ actionId: 'apply-limit' });
+  setInputAndApply('64000');
   await flush();
   assert.equal(updates.length, 0);
-  assert.equal(findNode(activePopup.tree, 'ctx-feedback').text, i18n.t().noActiveSession);
+  const fbEl = popupHandle.getElementById('ctx-feedback');
+  assert.equal(fbEl.textContent, i18n.t().noActiveSession);
 
   // Attach active session view
   const viewEl = new El('div', doc);
@@ -645,12 +641,11 @@ test('TC-BVA-07: bar-controller.mjs strict decimal-integer validation, comma for
     '0',
   ];
   for (const bad of invalidInputs) {
-    activePopup.opts.onChange({ field: 'customLimit', value: bad });
-    activePopup.opts.onAction({ actionId: 'apply-limit' });
+    setInputAndApply(bad);
     await flush(5);
     assert.equal(updates.length, 0, `UI must reject invalid limit input "${bad}" without API call`);
     assert.equal(
-      findNode(activePopup.tree, 'ctx-feedback').variant,
+      fbEl.getAttribute('data-variant'),
       'danger',
       `Expected error feedback for "${bad}"`,
     );
@@ -669,15 +664,14 @@ test('TC-BVA-07: bar-controller.mjs strict decimal-integer validation, comma for
   ];
   for (const [inputStr, expectedLimit] of validPairs) {
     const before = updates.length;
-    activePopup.opts.onChange({ field: 'customLimit', value: inputStr });
-    activePopup.opts.onAction({ actionId: 'apply-limit' });
+    setInputAndApply(inputStr);
     await flush();
     assert.equal(updates.length, before + 1, `Expected API update for valid input "${inputStr}"`);
     assert.deepEqual(updates[updates.length - 1], {
       sessionLimit: { sessionId: 'sess-ui-bva', limit: expectedLimit },
     });
 
-    const fbText = findNode(activePopup.tree, 'ctx-feedback').text;
+    const fbText = fbEl.textContent;
     if (expectedLimit === 512_000) {
       assert.equal(fbText, i18n.t().applied, 'Exact hostMax (512,000) must show normal saved toast');
     } else if (expectedLimit === 512_001) {

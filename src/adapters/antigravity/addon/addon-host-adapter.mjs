@@ -149,6 +149,9 @@ export function createAddonHostAdapter(addonHost, slotSpec = 'antigravity-status
   if (typeof addonHost.ui.openPanel === 'function') {
     adapter.openPanel = (opts) => addonHost.ui.openPanel(opts);
   }
+  if (typeof addonHost.ui.createStyleElementSafe === 'function') {
+    adapter.createStyleElementSafe = (cssText) => addonHost.ui.createStyleElementSafe(cssText);
+  }
   if (typeof addonHost.ui.registerCommand === 'function') {
     adapter.registerCommand = (commandId, spec) => addonHost.ui.registerCommand(commandId, spec);
   }

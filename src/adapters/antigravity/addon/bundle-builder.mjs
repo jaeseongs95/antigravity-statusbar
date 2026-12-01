@@ -31,7 +31,8 @@ import {
   assertStatusbarApiPort,
 } from './ports.mjs';
 import { STATUSBAR_STYLE_ID, STATUSBAR_STYLES } from './styles.mjs';
-import { createDeclarativeUiSchemas } from './ui-schemas.mjs';
+import { OVERLAY_SURFACE_STYLES } from './surface-styles.mjs';
+import { createSurfaceViews } from './surface-views.mjs';
 
 const LOOPBACK_URL_RE = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d+$/;
 const MIN_TOKEN_LENGTH = 16;
@@ -350,11 +351,12 @@ export function setupStatusbarV3(
     i18n,
     addons,
     createBarViewFn: createBarView,
-    createDeclarativeUiSchemasFn: createDeclarativeUiSchemas,
+    createSurfaceViewsFn: createSurfaceViews,
     createBarControllerFn: createBarController,
     doc,
     win,
     cssText: STATUSBAR_STYLES,
+    overlayCssText: OVERLAY_SURFACE_STYLES,
     styleId: STATUSBAR_STYLE_ID,
     pollConfig,
     hasStaticInitialConnection,
@@ -400,6 +402,7 @@ export function renderAddonRendererBundle(opts = {}) {
     slotIds: ADDON_SLOT_IDS,
     styleId: STATUSBAR_STYLE_ID,
     styles: compactCssText(STATUSBAR_STYLES),
+    overlayStyles: compactCssText(OVERLAY_SURFACE_STYLES),
     limits: {
       min: MIN_CUSTOM_LIMIT,
       max: MAX_CUSTOM_LIMIT,
@@ -419,7 +422,7 @@ export function renderAddonRendererBundle(opts = {}) {
       `  ${createSidecarApiClient.toString()}`,
       `  ${createAddonRegistry.toString()}`,
       `  ${createBarView.toString()}`,
-      `  ${createDeclarativeUiSchemas.toString()}`,
+      `  ${createSurfaceViews.toString()}`,
       `  ${createBarController.toString()}`,
       `  ${startAddonStatusbar.toString()}`,
       '  const hostPort = assertRendererHostPort(createAddonHostAdapter(hostHandle, cfg.slotIds));',
@@ -446,11 +449,12 @@ export function renderAddonRendererBundle(opts = {}) {
       '    i18n,',
       '    addons,',
       '    createBarViewFn: createBarView,',
-      '    createDeclarativeUiSchemasFn: createDeclarativeUiSchemas,',
+      '    createSurfaceViewsFn: createSurfaceViews,',
       '    createBarControllerFn: createBarController,',
       '    doc: document,',
       '    win: window,',
       '    cssText: cfg.styles,',
+      '    overlayCssText: cfg.overlayStyles,',
       '    styleId: cfg.styleId,',
       '    hasStaticInitialConnection,',
       '  });',
