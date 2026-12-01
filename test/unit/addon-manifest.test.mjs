@@ -62,7 +62,7 @@ test('TC-ADDON-01: addon-manifest.v3.json conforms strictly to AddonManifest.v3 
   assert.equal(manifest.pluginId, 'antigravity-statusbar');
   assert.equal(manifest.displayName, 'Antigravity Statusbar');
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
-  assert.equal(manifest.version, '3.6.0');
+  assert.equal(manifest.version, '3.7.0');
   assert.equal(manifest.trustLevel, 'trusted');
   assert.deepEqual(manifest.settingsBridge, {
     fileName: DEFAULT_SETTINGS_BRIDGE_FILE,
@@ -82,7 +82,7 @@ test('TC-ADDON-01: addon-manifest.v3.json conforms strictly to AddonManifest.v3 
   });
   assert.deepEqual(manifest.permissions?.dom, {
     documentTransform: false,
-    anchors: ['status-bar'],
+    anchors: ['status-bar', 'active-composer', 'conversation-view'],
   });
   assert.deepEqual(manifest.compatibility, {
     surfaces: ['desktop', 'remote-web'],
@@ -176,9 +176,10 @@ test('TC-ADDON-03: addon-host-adapter.mjs adapts AddonContextV3 (surface/capabil
 
   const fakeV3Ctx = {
     apiVersion: 3,
-    meta: { pluginId: 'antigravity-statusbar', displayName: 'Antigravity Statusbar', version: '3.4.0', trustLevel: 'trusted' },
+    meta: { pluginId: 'antigravity-statusbar', displayName: 'Antigravity Statusbar', version: '3.7.0', trustLevel: 'trusted' },
     env: {
       surface: 'desktop',
+      hostVersion: '3.5.0',
       layoutMode: 'desktop',
       capabilities: {
         hasLocalLoopback: true,
@@ -186,6 +187,11 @@ test('TC-ADDON-03: addon-host-adapter.mjs adapts AddonContextV3 (surface/capabil
         hasConfigBridge: false,
         hasSettingsBridge: true,
         hasDocumentTransform: false,
+      },
+      getRemoteBridgeState: () => ({ available: false, connected: false, baseUrl: null }),
+      onRemoteBridgeChange: (cb) => {
+        calls.push(['onRemoteBridgeChange', typeof cb]);
+        return () => calls.push(['offRemoteBridgeChange']);
       },
     },
     theme: {
@@ -195,6 +201,7 @@ test('TC-ADDON-03: addon-host-adapter.mjs adapts AddonContextV3 (surface/capabil
     },
     i18n: {
       getLocale: () => 'ko',
+      getLanguage: () => 'ko',
       onDidChange: () => () => {},
     },
     ui: {
@@ -230,6 +237,11 @@ test('TC-ADDON-03: addon-host-adapter.mjs adapts AddonContextV3 (surface/capabil
       },
     },
     dom: {
+      queryAnchor(key) {
+        calls.push(['queryAnchor', key]);
+        return key === 'active-composer' ? box1 : null;
+      },
+      listAnchors: () => ['status-bar', 'active-composer', 'conversation-view'],
       unmountSlot(slotId) {
         calls.push(['unmountSlot', slotId]);
         return true;
@@ -255,6 +267,29 @@ test('TC-ADDON-03: addon-host-adapter.mjs adapts AddonContextV3 (surface/capabil
     },
     lifecycle: {
       signal: abortCtrl.signal,
+      isVisible: true,
+      onVisibilityChange(cb) {
+        calls.push(['onVisibilityChange', typeof cb]);
+        return () => calls.push(['offVisibilityChange']);
+      },
+      setTimeout(fn, delayMs) {
+        calls.push(['setTimeout', delayMs]);
+        return { fn, delayMs };
+      },
+      clearTimeout(id) {
+        calls.push(['clearTimeout', Boolean(id)]);
+      },
+      setInterval(fn, intervalMs) {
+        calls.push(['setInterval', intervalMs]);
+        return { fn, intervalMs };
+      },
+      clearInterval(id) {
+        calls.push(['clearInterval', Boolean(id)]);
+      },
+      createDisposableStore() {
+        calls.push(['createDisposableStore']);
+        return { isDisposed: false, add: (d) => d, dispose() {} };
+      },
       onDispose(fn) {
         calls.push(['onDispose', typeof fn]);
       },
@@ -270,9 +305,36 @@ test('TC-ADDON-03: addon-host-adapter.mjs adapts AddonContextV3 (surface/capabil
   );
   assert.equal(port.apiVersion, 3);
   assert.equal(port.surface, 'desktop');
+  assert.equal(port.hostVersion, '3.5.0');
   assert.equal(port.layoutMode, 'desktop');
   assert.equal(port.capabilities.hasLocalLoopback, true);
   assert.equal(port.lifecycleSignal, abortCtrl.signal);
+  assert.equal(port.isVisible(), true);
+  const offVis = port.onVisibilityChange(() => {});
+  offVis();
+  const tid = port.setTimeout(() => {}, 25);
+  port.clearTimeout(tid);
+  const iid = port.setInterval(() => {}, 50);
+  port.clearInterval(iid);
+  assert.equal(typeof port.createDisposableStore().dispose, 'function');
+  assert.deepEqual(port.getRemoteBridgeState(), { available: false, connected: false, baseUrl: null });
+  const offRb = port.onRemoteBridgeChange(() => {});
+  offRb();
+  assert.equal(port.queryAnchor('active-composer'), box1);
+  assert.deepEqual(port.listAnchors(), ['status-bar', 'active-composer', 'conversation-view']);
+  assert.deepEqual(calls, [
+    ['onVisibilityChange', 'function'],
+    ['offVisibilityChange'],
+    ['setTimeout', 25],
+    ['clearTimeout', true],
+    ['setInterval', 50],
+    ['clearInterval', true],
+    ['createDisposableStore'],
+    ['onRemoteBridgeChange', 'function'],
+    ['offRemoteBridgeChange'],
+    ['queryAnchor', 'active-composer'],
+  ]);
+  calls.length = 0;
 
   let liveBridgeConnected = false;
   const remotePort = createAddonHostAdapter({

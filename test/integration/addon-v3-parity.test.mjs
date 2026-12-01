@@ -438,25 +438,42 @@ test('TC-V3-PARITY-02 (Remote Web, Host Bridge Disconnected): @extenra/sdk v3.1.
 
   let mountedApp = null;
   const hostEventListeners = new Map();
+  const remoteBridgeListeners = new Set();
   const ctx = await host.mountPlugin(manifest, (pluginCtx) => {
-    const wrappedCtx =
-      pluginCtx?.events && typeof pluginCtx.events.on === 'function'
+    const wrappedEnv =
+      pluginCtx?.env && typeof pluginCtx.env.onRemoteBridgeChange === 'function'
         ? {
-            ...pluginCtx,
-            events: {
-              ...pluginCtx.events,
-              on(topic, handler) {
-                if (!hostEventListeners.has(topic)) hostEventListeners.set(topic, new Set());
-                hostEventListeners.get(topic).add(handler);
-                const unsub = pluginCtx.events.on(topic, handler);
-                return () => {
-                  hostEventListeners.get(topic)?.delete(handler);
-                  if (typeof unsub === 'function') unsub();
-                };
-              },
+            ...pluginCtx.env,
+            onRemoteBridgeChange(handler) {
+              remoteBridgeListeners.add(handler);
+              const unsub = pluginCtx.env.onRemoteBridgeChange(handler);
+              return () => {
+                remoteBridgeListeners.delete(handler);
+                if (typeof unsub === 'function') unsub();
+              };
             },
           }
-        : pluginCtx;
+        : pluginCtx?.env;
+    const wrappedEvents =
+      pluginCtx?.events && typeof pluginCtx.events.on === 'function'
+        ? {
+            ...pluginCtx.events,
+            on(topic, handler) {
+              if (!hostEventListeners.has(topic)) hostEventListeners.set(topic, new Set());
+              hostEventListeners.get(topic).add(handler);
+              const unsub = pluginCtx.events.on(topic, handler);
+              return () => {
+                hostEventListeners.get(topic)?.delete(handler);
+                if (typeof unsub === 'function') unsub();
+              };
+            },
+          }
+        : pluginCtx?.events;
+    const wrappedCtx = {
+      ...pluginCtx,
+      env: wrappedEnv,
+      events: wrappedEvents,
+    };
     mountedApp = setupStatusbarV3(wrappedCtx, {
       doc: host.doc,
       win: host.win,
@@ -467,6 +484,12 @@ test('TC-V3-PARITY-02 (Remote Web, Host Bridge Disconnected): @extenra/sdk v3.1.
   const emitRemoteBridgeChanged = (payload) => {
     if (typeof host.emitHostEvent === 'function') {
       host.emitHostEvent('host:remote-bridge-changed', payload);
+      return;
+    }
+    if (remoteBridgeListeners.size > 0) {
+      for (const cb of remoteBridgeListeners) {
+        cb(payload);
+      }
       return;
     }
     try {
@@ -595,25 +618,42 @@ test('TC-V3-PARITY-03 (Remote Web, Host Bridge Connected): @extenra/sdk v3.1.1 c
 
   let mountedApp = null;
   const hostEventListeners = new Map();
+  const remoteBridgeListeners = new Set();
   const ctx = await host.mountPlugin(manifest, (pluginCtx) => {
-    const wrappedCtx =
-      pluginCtx?.events && typeof pluginCtx.events.on === 'function'
+    const wrappedEnv =
+      pluginCtx?.env && typeof pluginCtx.env.onRemoteBridgeChange === 'function'
         ? {
-            ...pluginCtx,
-            events: {
-              ...pluginCtx.events,
-              on(topic, handler) {
-                if (!hostEventListeners.has(topic)) hostEventListeners.set(topic, new Set());
-                hostEventListeners.get(topic).add(handler);
-                const unsub = pluginCtx.events.on(topic, handler);
-                return () => {
-                  hostEventListeners.get(topic)?.delete(handler);
-                  if (typeof unsub === 'function') unsub();
-                };
-              },
+            ...pluginCtx.env,
+            onRemoteBridgeChange(handler) {
+              remoteBridgeListeners.add(handler);
+              const unsub = pluginCtx.env.onRemoteBridgeChange(handler);
+              return () => {
+                remoteBridgeListeners.delete(handler);
+                if (typeof unsub === 'function') unsub();
+              };
             },
           }
-        : pluginCtx;
+        : pluginCtx?.env;
+    const wrappedEvents =
+      pluginCtx?.events && typeof pluginCtx.events.on === 'function'
+        ? {
+            ...pluginCtx.events,
+            on(topic, handler) {
+              if (!hostEventListeners.has(topic)) hostEventListeners.set(topic, new Set());
+              hostEventListeners.get(topic).add(handler);
+              const unsub = pluginCtx.events.on(topic, handler);
+              return () => {
+                hostEventListeners.get(topic)?.delete(handler);
+                if (typeof unsub === 'function') unsub();
+              };
+            },
+          }
+        : pluginCtx?.events;
+    const wrappedCtx = {
+      ...pluginCtx,
+      env: wrappedEnv,
+      events: wrappedEvents,
+    };
     mountedApp = setupStatusbarV3(wrappedCtx, {
       doc: host.doc,
       win: host.win,
@@ -624,6 +664,12 @@ test('TC-V3-PARITY-03 (Remote Web, Host Bridge Connected): @extenra/sdk v3.1.1 c
   const emitRemoteBridgeChanged = (payload) => {
     if (typeof host.emitHostEvent === 'function') {
       host.emitHostEvent('host:remote-bridge-changed', payload);
+      return;
+    }
+    if (remoteBridgeListeners.size > 0) {
+      for (const cb of remoteBridgeListeners) {
+        cb(payload);
+      }
       return;
     }
     try {
