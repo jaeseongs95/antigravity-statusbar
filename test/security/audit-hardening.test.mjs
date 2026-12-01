@@ -29,8 +29,13 @@ import {
   createAntigravityCompactionAdapter,
   resolveSafeAgentApiExe,
 } from '../../src/adapters/antigravity/compaction-adapter.mjs';
-import { isUnsafeWindowsOrUncPath } from '../../src/adapters/antigravity/fs-safety.mjs';
+import {
+  assertNoSymlinkAncestors,
+  isUnsafeWindowsOrUncPath,
+  resolveSafeLocalPath,
+} from '../../src/adapters/antigravity/fs-safety.mjs';
 import { createAntigravityTelemetryAdapter } from '../../src/adapters/antigravity/telemetry-mapper.mjs';
+import { createJsonSettingsStore } from '../../src/adapters/storage/json-settings-store.mjs';
 import { validateSessionId } from '../../src/core/model/context-policy.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -967,6 +972,118 @@ test('TC-SEC-08 (I-0048 / AUD-STATUSBAR-03): runtime-publisher blocks Windows UN
     assert.throws(
       () => resolveConfinedRendererTarget(realTmpDir, 'runtime/statusbar-renderer.js', escapingSegmentFs),
       /ERR_RENDERER_ENTRY_ESCAPES_PLUGIN_ROOT/,
+    );
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('TC-SEC-09: ancestor symlink/junction confinement and safe local path enforcement across runtime-publisher, json-settings-store, and fs-safety', async () => {
+  // 1. resolveSafeLocalPath: pre-resolve rejection, post-resolve escape rejection, and valid pass
+  assert.throws(() => resolveSafeLocalPath('\\\\attacker\\share\\dir', 'ERR_CUSTOM_UNSAFE'), /ERR_CUSTOM_UNSAFE/);
+  assert.throws(
+    () => resolveSafeLocalPath('local-dir', 'ERR_POST_RESOLVE', () => '\\\\attacker\\share\\dir'),
+    /ERR_POST_RESOLVE/,
+  );
+  assert.equal(resolveSafeLocalPath('local-dir', 'ERR_CUSTOM_UNSAFE'), path.resolve('local-dir'));
+
+  // 2. assertNoSymlinkAncestors: non-ENOENT error rethrow + macOS /var /tmp /etc system root links
+  const eaccesFs = {
+    lstatSync() {
+      const err = new Error('permission denied');
+      err.code = 'EACCES';
+      throw err;
+    },
+  };
+  assert.throws(() => assertNoSymlinkAncestors('/some/path', eaccesFs), /permission denied/);
+
+  const darwinRootFs = {
+    lstatSync(p) {
+      const norm = p.replace(/\\/g, '/');
+      if (norm === '/var') {
+        return { isSymbolicLink: () => true };
+      }
+      return { isSymbolicLink: () => false };
+    },
+  };
+  assert.doesNotThrow(() => assertNoSymlinkAncestors('/var/folders/demo', darwinRootFs, 'darwin'));
+  assert.throws(() => assertNoSymlinkAncestors('/var/folders/demo', darwinRootFs, 'linux'), /ERR_SYMLINK_FORBIDDEN/);
+
+  // 3. Real OS NTFS junction / directory symlink with nonexistent nested subdir
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agy-sec09-'));
+  try {
+    const realTmpDir = fsSync.realpathSync(tmpDir);
+    const outsideDir = path.join(realTmpDir, 'outside-target');
+    await fs.mkdir(outsideDir, { recursive: true });
+    const junctionPath = path.join(realTmpDir, 'host-junction');
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    await fs.symlink(outsideDir, junctionPath, linkType);
+
+    const nestedUnderJunction = path.join(junctionPath, 'nested-sub', 'deep');
+    assert.throws(() => assertNoSymlinkAncestors(nestedUnderJunction), /ERR_SYMLINK_FORBIDDEN/);
+
+    // 3a. runtime-publisher settingsBridge refuses nonexistent nested subdir under junction at construction & publish (TOCTOU) with ZERO files written outside
+    assert.throws(
+      () => resolveConfinedSettingsBridgeTarget(nestedUnderJunction, 'antigravity-statusbar-runtime.json'),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+    assert.throws(
+      () => createSettingsBridgePublisher({ hostDataDir: nestedUnderJunction }),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+    const toctouParent = path.join(realTmpDir, 'toctou-parent');
+    const toctouHostDir = path.join(toctouParent, 'nested-sub');
+    const bridgePublisher = createSettingsBridgePublisher({ hostDataDir: toctouHostDir });
+    await fs.symlink(outsideDir, toctouParent, linkType);
+    await assert.rejects(
+      () =>
+        bridgePublisher.publish({
+          baseUrl: 'http://127.0.0.1:43210',
+          token: 'secret-token-must-not-escape-32ch',
+        }),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+    assert.deepEqual(
+      await fs.readdir(outsideDir),
+      [],
+      'Fail-closed: settingsBridge must NOT create directories or write tokens inside junction target',
+    );
+
+    // 3b. runtime-publisher renderer target refuses nonexistent nested subdir under junction
+    assert.throws(
+      () => resolveConfinedRendererTarget(nestedUnderJunction, 'runtime/statusbar-renderer.js'),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+
+    // 3c. createJsonSettingsStore rejects UNC/mixed-slash/device/drive-relative/DOS-device paths
+    for (const badDir of [
+      '',
+      '   ',
+      '\\\\attacker\\share\\data',
+      '//attacker/share/data',
+      '\\/attacker/share/data',
+      '/\\attacker\\share\\data',
+      '\\\\?\\C:\\temp\\data',
+      '\\\\.\\pipe\\evil',
+      'C:relative\\data',
+      'C:\\data\\NUL',
+      'data/CON/sub',
+    ]) {
+      assert.throws(
+        () => createJsonSettingsStore({ dataDir: badDir }),
+        /dataDir must be a safe local directory path/,
+        `createJsonSettingsStore must reject unsafe dataDir: ${badDir}`,
+      );
+    }
+
+    // 3d. createJsonSettingsStore refuses nonexistent nested subdir under junction & writes ZERO files outside
+    const junctionStore = createJsonSettingsStore({ dataDir: nestedUnderJunction });
+    await assert.rejects(() => junctionStore.read(), /ERR_SYMLINK_FORBIDDEN/);
+    await assert.rejects(() => junctionStore.update({ locale: 'en' }), /ERR_SYMLINK_FORBIDDEN/);
+    assert.deepEqual(
+      await fs.readdir(outsideDir),
+      [],
+      'Fail-closed: json-settings-store must NOT create directories or settings inside junction target',
     );
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });

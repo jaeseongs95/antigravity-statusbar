@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { resolveSafeLocalPath } from '../src/adapters/antigravity/fs-safety.mjs';
 import { createJsonSettingsStore } from '../src/adapters/storage/json-settings-store.mjs';
 import {
   validateAddonDescriptor,
@@ -76,17 +77,17 @@ function parseStrictEnabled(raw, defaultValue = null) {
 
 function resolveDefaultDataDir(explicitDir, env = process.env) {
   if (explicitDir !== undefined) {
-    if (typeof explicitDir !== 'string' || !explicitDir.trim() || explicitDir.includes('\0')) {
-      throw new Error('Flag --data-dir requires a valid non-empty directory path.');
+    if (typeof explicitDir !== 'string' || !explicitDir.trim()) {
+      throw new Error('Flag --data-dir requires a non-empty directory path.');
     }
-    return path.resolve(explicitDir);
+    return resolveSafeLocalPath(explicitDir, 'Flag --data-dir requires a valid safe local directory path.');
   }
   if (env && env.ANTIGRAVITY_PLUGIN_DATA_DIR) {
     const envDir = env.ANTIGRAVITY_PLUGIN_DATA_DIR;
     if (envDir.includes('\0')) {
       throw new Error('ANTIGRAVITY_PLUGIN_DATA_DIR cannot contain null bytes.');
     }
-    return path.resolve(envDir);
+    return resolveSafeLocalPath(envDir, 'ANTIGRAVITY_PLUGIN_DATA_DIR must be a valid safe local directory path.');
   }
   return path.join(os.homedir(), '.gemini', 'config', 'plugins', 'antigravity-statusbar', 'data');
 }

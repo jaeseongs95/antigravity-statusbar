@@ -4,6 +4,10 @@ import path from 'node:path';
 import lockfile from 'proper-lockfile';
 import writeFileAtomic from 'write-file-atomic';
 
+import {
+  assertNoSymlinkAncestors,
+  resolveSafeLocalPath,
+} from '../antigravity/fs-safety.mjs';
 import { DEFAULT_LOCALE, DomainError, ERROR_CODES, normalizeLocale } from '../../core/i18n/error-codes.mjs';
 import {
   MAX_CUSTOM_BUTTONS,
@@ -169,11 +173,12 @@ export function createJsonSettingsStore({
   staleLockMs = DEFAULT_STALE_LOCK_MS,
   lockRetries = DEFAULT_LOCK_RETRIES,
 }) {
-  if (typeof dataDir !== 'string' || !dataDir.trim()) {
-    throw new DomainError(ERROR_CODES.STORAGE_IO_ERROR, 500, 'dataDir must be a non-empty string.');
+  let resolvedDir;
+  try {
+    resolvedDir = resolveSafeLocalPath(dataDir, 'dataDir must be a safe local directory path.');
+  } catch (err) {
+    throw new DomainError(ERROR_CODES.STORAGE_IO_ERROR, 500, err.message);
   }
-
-  const resolvedDir = path.resolve(dataDir);
   const settingsPath = path.join(resolvedDir, SETTINGS_FILENAME);
   const lockPath = `${resolvedDir}.lock`;
 
@@ -214,7 +219,9 @@ export function createJsonSettingsStore({
   }
 
   async function ensureDir() {
+    assertNoSymlinkAncestors(resolvedDir);
     await fs.mkdir(resolvedDir, { recursive: true, mode: 0o700 });
+    assertNoSymlinkAncestors(resolvedDir);
   }
 
   async function withLock(fn) {
@@ -311,6 +318,7 @@ export function createJsonSettingsStore({
     lockPath,
 
     async read() {
+      assertNoSymlinkAncestors(resolvedDir);
       let st;
       try {
         st = await fs.stat(settingsPath);

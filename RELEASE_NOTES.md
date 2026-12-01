@@ -1,3 +1,61 @@
+# v3.8.1 (2026-12-01)
+
+`antigravity-statusbar` `v3.8.1` is a security and maintenance patch release that strengthens filesystem path containment across runtime publishing, local settings storage, and CLI tooling, and standardizes historical release documentation.
+
+## Highlights
+- **Stronger Filesystem Confinement**: Enforced full ancestor-chain symlink and junction verification before creating or writing runtime and settings directories.
+- **Consistent Cross-Platform Path Validation**: Applied strict path validation across local storage configuration and build/install/CLI tools to reject unsafe network, device, or malformed Windows path inputs.
+- **Release Documentation Standardization**: Standardized historical release notes in bilingual English/Korean Keep a Changelog format and synchronized repository notes with published releases.
+
+## Upgrading
+- **Drop-in Patch Upgrade**: Compatible with `v3.8.0` and Extenra `>= 3.7.0`. No configuration migration is required.
+- **Trust Re-Approval**: Because packaged addon files changed in `v3.8.1`, run `extenra trust approve antigravity-statusbar` after upgrading and restart Antigravity.
+
+## What's Changed
+
+### Security
+- Hardened directory confinement checks to inspect the entire existing parent directory chain for symbolic links or directory junctions prior to directory creation or writes.
+- Extended unsafe path input validation consistently across local settings storage and CLI path arguments/environment variables.
+
+### Changed
+- Standardized historical release documentation in bilingual English/Korean format and aligned repository notes with GitHub Releases.
+
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.7.0`
+- **Release Assets**: `antigravity-statusbar-v3.8.1.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.8.0...v3.8.1
+
+---
+
+# v3.8.1 (2026-12-01)
+
+`antigravity-statusbar` `v3.8.1`은 런타임 게시, 로컬 설정 저장소 및 CLI 도구 전반의 파일시스템 경로 격리를 강화하고 과거 릴리즈 문서를 표준화한 보안·유지보수 패치 릴리즈입니다.
+
+## 핵심 변경사항
+- **파일시스템 경로 격리 강화**: 런타임 및 설정 디렉터리를 생성·기록하기 전에 상위 디렉터리 전체 체인의 심볼릭 링크 및 정션 여부를 검증하도록 보강했습니다.
+- **크로스플랫폼 경로 검증 일관화**: 로컬 설정 저장소와 빌드·설치·CLI 도구 전반에 엄격한 경로 입력 검증을 일관되게 적용해 안전하지 않은 네트워크·디바이스·비정상 Windows 경로 입력을 차단합니다.
+- **릴리즈 문서 표준화**: 과거 릴리즈 노트를 영문/한글 Keep a Changelog 표준 형식으로 정비하고 저장소 문서와 공개 릴리즈 간 일치를 확보했습니다.
+
+## 업그레이드 안내
+- **호환 패치 업그레이드**: `v3.8.0` 및 Extenra `>= 3.7.0`과 호환되며 별도의 설정 마이그레이션이 필요하지 않습니다.
+- **신뢰 재승인 필요**: `v3.8.1`에서 패키징된 애드온 파일이 변경되었으므로 업그레이드 후 `extenra trust approve antigravity-statusbar`를 실행하고 Antigravity를 재시작해 주세요.
+
+## 상세 변경 내역
+
+### 보안
+- 디렉터리 생성 및 파일 기록 전 기존 상위 디렉터리 체인 전체에 대해 심볼릭 링크·정션 여부를 검사하도록 경로 격리 검증을 강화했습니다.
+- 로컬 설정 저장소와 CLI 경로 인자·환경 변수 전반에 안전하지 않은 경로 입력 검증을 일관 적용했습니다.
+
+### 변경됨
+- 과거 릴리즈 문서를 영문/한글 이중언어 표준 형식으로 정비하고 저장소 릴리즈 노트와 GitHub Releases 내용을 동기화했습니다.
+
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.7.0`
+- **릴리즈 에셋**: `antigravity-statusbar-v3.8.1.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 이력**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.8.0...v3.8.1
+
+---
+
 # v3.8.0 (2026-12-01)
 
 `antigravity-statusbar` `v3.8.0` integrates Extenra `v3.7.0` self-update support (`AddonManifest.v3.update` and `ctx.updates`) into the statusbar settings UI and introduces deterministic `.tar.gz` + `SHA256SUMS.txt` release archive packaging for strict trusted-source verification.
@@ -186,7 +244,7 @@
 - `host.statusbar` 서비스 등록 시 `allowedCallers: []`와 함께 `visibility: 'host-only'`를 명시합니다.
 - 인라인 상태바 및 오버레이 스타일시트의 보조 배경·호버·강조 색상을 Extenra `v3.5.0` `--ag-*-subtle`, `--ag-hover-bg`, `--ag-surface-alt` 토큰과 연동했습니다.
 - Sidecar API 클라이언트가 `ctx.net.fetch`에 `AbortSignal`을 전달하고 `aborted` / `ERR_NET_ABORTED` 응답을 연결 끊김으로 오인하지 않도록 처리하며 `resp.json()`을 우선 사용합니다.
-- Extenra `3.5.0` 이상에서는 테마 변경 시 토큰 CSS를 수동 재결합·재주입하지 않고 호스트의 자동 Shadow DOM 토큰 동기화를 사용합니다.
+- Extenra `v3.5.0` 이상에서는 테마 변경 시 토큰 CSS를 수동 재결합·재주입하지 않고 호스트의 자동 Shadow DOM 토큰 동기화를 사용합니다.
 
 ### 수정됨
 - `bar-controller.mjs`에서 존재하지 않던 `theme.get()` 호출로 인해 라이트 모드 시작 시 다크 테마로 고정되던 문제를 `ctx.theme.getMode()`로 수정했습니다.
@@ -830,624 +888,560 @@
 
 ---
 
-# Release Notes — `v3.4.1` (2026-11-27)
+# v3.4.1 (2026-11-27)
 
-> **Document Policy / 문서 작성 기준**
-> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
-> - Maintain a formal, objective technical tone throughout both editions.
+`antigravity-statusbar` `v3.4.1` aligns with Extenra `v3.3.2+` by integrating with the host-owned Settings header locale switch, adding dynamic localized titles, and preserving host locale precedence on startup.
 
----
+## What's Changed
 
-## [English] `v3.4.1` Release Notes
+### Changed
+- Removed the duplicate bottom language section in Settings now that Extenra `v3.3.2+` provides the unified header `[ 한국어 | EN ]` switcher.
+- Added dynamic localized titles across the Settings page, Context Details popup, and Global Context Limits modal.
+- Raised minimum compatible host version to Extenra `>= 3.3.2`.
 
-### 1. Summary
-`antigravity-statusbar` `v3.4.1` aligns with **Extenra `v3.3.2+`** (verified against **`v3.3.3`**) by delegating Settings language switching to Extenra's host-owned top-right header `[ 한국어 | EN ]` toggle, removing the duplicate bottom language section, adding dynamic `getTitle()` / `OverlayHandle.setTitle()` localization, and fixing a boot-time race where stale Sidecar `settings.locale` overwrote the host's authoritative `ctx.i18n.getLocale()`.
+### Fixed
+- Fixed a startup race where stale local settings could overwrite the host's active locale on boot.
 
-### 2. Key Changes
-- **Removed Duplicate Bottom Language Section (`src/adapters/antigravity/addon/ui-schemas.mjs`, `bar-controller.mjs`)**:
-  - Removed the redundant `set-lang-sec` / `set-lang-select` card from the bottom of the Settings body now that Extenra `v3.3.2+` renders the unified `[ 한국어 | EN ]` switcher directly in the Settings header (`.ag-inline-header` / `.ag-ui-header`).
-- **Extenra `v3.3.2+` Dynamic Header Title & Locale Switch Integration (`src/adapters/antigravity/addon/bar-controller.mjs`)**:
-  - Passes `showLocaleSwitch: true` and dynamic `getTitle: () => i18n.t().settingsTitle` to `ctx.ui.registerSettingsPage`, so the Settings header title and Desktop sidebar tab automatically update between `상태바` and `Statusbar` on locale switch.
-  - Calls `OverlayHandle.setTitle()` when updating open Context Popup and Global Context Limits modals on locale changes.
-- **Host-Authoritative Boot Locale Precedence Fix (`src/adapters/antigravity/addon/bootstrap.mjs`)**:
-  - Fixed a bug where initial `/api/settings/get` polling could overwrite Extenra Host's `ctx.i18n.getLocale()` (e.g., header showing `EN` while the body reverted to stale Sidecar `ko`). When `ctx.i18n.getLocale()` is available, the host locale is now strictly authoritative and lazily syncs mismatched Sidecar `locale` back via `/api/settings/update`.
-- **Manifest Minimum Host Requirement (`addon-manifest.v3.json`)**:
-  - Raised `compatibility.minHostVersion` from `"3.3.0"` to `"3.3.2"`.
-
-### 3. Verification
-- `node scripts/build-renderer.mjs`: **PASS** (`153,812 bytes`, `sha256: b79fd348840271ebb77407bce3c517fcea1770c73aed2f641acfef6994328559`).
-- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.1"`, `minHostVersion: "3.3.2"`).
-- `@extenra/sdk v3.3.3` parity tests (`REQUIRE_ADDONS_SDK=1`): **PASS 3/3** (host header `[data-addon-host-control="locale-switch"]`, `getTitle()` dynamic title `상태바` ↔ `Statusbar`, zero duplicate body language section, and `host.setLocale()` broadcast).
-- 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20): static, unit, integration, security, real Headless Chromium Shadow DOM E2E, and installer dry-run **100% PASS**.
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.4.0...v3.4.1
 
 ---
 
-## [한국어] `v3.4.1` 릴리즈 노트
+# v3.4.1 (2026-11-27)
 
-### 1. 개요
-`antigravity-statusbar` `v3.4.1`은 **Extenra `v3.3.2+`**(**`v3.3.3`** 기준 검증 완료) 최신 스펙에 맞춰 설정 페이지 본문 하단의 중복 언어 선택 섹션을 제거하고, 호스트 공용 상단 헤더 `[ 한국어 | EN ]` 토글·동적 제목(`getTitle()` / `OverlayHandle.setTitle()`)을 연동했으며, 초기 부팅 시 구 Sidecar `locale`이 호스트 전역 언어를 덮어쓰던 결함을 수정한 패치 릴리즈입니다 (`compatibility.minHostVersion: "3.3.2"`).
+`antigravity-statusbar` `v3.4.1`은 Extenra `3.3.2+`의 호스트 공용 설정 헤더 언어 전환기와 연동하고 동적 다국어 제목 및 기동 시 호스트 언어 우선순위를 보장하는 릴리즈입니다.
 
-### 2. 주요 변경 사항
-- **본문 하단 중복 언어 선택 섹션 제거 (`src/adapters/antigravity/addon/ui-schemas.mjs`, `bar-controller.mjs`)**:
-  - Extenra `v3.3.2+`가 설정 헤더(`.ag-inline-header` / `.ag-ui-header`) 우측에 공용 `[ 한국어 | EN ]` 토글을 직접 제공함에 따라 본문 하단의 중복 `set-lang-sec` / `set-lang-select` 카드를 제거했습니다.
-- **Extenra `v3.3.2+` 동적 헤더 제목 및 오버레이 제목 동기화 (`src/adapters/antigravity/addon/bar-controller.mjs`)**:
-  - `ctx.ui.registerSettingsPage`에 `showLocaleSwitch: true`와 `getTitle: () => i18n.t().settingsTitle`을 전달해 언어 전환 시 설정 헤더 제목과 데스크톱 설정 사이드바 탭 라벨이 `상태바` ↔ `Statusbar`로 즉시 갱신됩니다.
-  - 열려 있는 컨텍스트 팝업 및 전역 한도 모달에도 `OverlayHandle.setTitle()`을 연동했습니다.
-- **부팅 시 호스트 전역 언어 우선권 결함 수정 (`src/adapters/antigravity/addon/bootstrap.mjs`)**:
-  - 초기 `/api/settings/get` 폴링 응답의 오래된 Sidecar `locale`이 Extenra 호스트 `ctx.i18n.getLocale()`을 덮어써 헤더(`EN`)와 본문(`한국어`) 언어가 어긋나던 결함을 수정했습니다. 호스트 i18n이 활성화된 경우 호스트 로케일을 단일 진실 원천으로 유지하고 불일치 시 Sidecar에 역동기화합니다.
-- **최소 호스트 버전 상향 (`addon-manifest.v3.json`)**:
-  - `compatibility.minHostVersion`을 `"3.3.0"`에서 `"3.3.2"`로 상향했습니다.
+## 상세 변경 내역
 
-### 3. 검증 근거
-- `node scripts/build-renderer.mjs`: **PASS** (`153,812 bytes`, `sha256: b79fd348840271ebb77407bce3c517fcea1770c73aed2f641acfef6994328559`).
-- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.1"`, `minHostVersion: "3.3.2"`).
-- `@extenra/sdk v3.3.3` 패리티 테스트(`REQUIRE_ADDONS_SDK=1`): **PASS 3/3** (호스트 헤더 `[data-addon-host-control="locale-switch"]` 클릭 전환, 동적 `getTitle()` `상태바` ↔ `Statusbar`, 본문 중복 언어 섹션 부재, `host.setLocale()` 전파 검증).
-- 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20): static, unit, integration, security, 실제 Headless Chromium Shadow DOM E2E 및 설치 드라이런 전 항목 **100% PASS**.
+### 개선 및 변경
+- Extenra `3.3.2+` 설정 헤더 `[ 한국어 | EN ]` 토글 연동에 따라 중복된 하단 언어 설정 섹션을 제거했습니다.
+- 설정 페이지, 컨텍스트 상세 팝업 및 전역 한도 모달의 동적 다국어 제목을 적용했습니다.
+- 최소 호환 호스트 버전을 Extenra `3.3.2` 이상으로 상향했습니다.
+
+### 버그 수정
+- 기동 직후 로컬 설정이 호스트 활성 언어를 덮어쓰던 우선순위 경합 문제를 수정했습니다.
+
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.4.0...v3.4.1
 
 ---
 
-# Release Notes — `v3.4.0` (2026-11-26)
+# v3.4.0 (2026-11-26)
 
-> **Document Policy / 문서 작성 기준**
-> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
-> - Maintain a formal, objective technical tone throughout both editions.
+`antigravity-statusbar` `v3.4.0` adopts Extenra `v3.3.0` segmented pill language switching and centralized host global locale synchronization across Desktop and Remote Web.
 
----
+## Highlights
+- **Segmented Pill Language Switch**: Replaced the Settings language dropdown with Extenra `v3.3.0`'s framework-native `[ 한국어 | EN ]` segmented switch.
+- **Centralized Host Global Locale Sync**: Subscribed both active and standby statusbar runtimes to host global locale updates so switching language in Addon Manager or the Remote Web drawer immediately updates the statusbar and persisted Sidecar settings.
 
-## [English] `v3.4.0` Release Notes
+## Upgrading & Breaking Changes
+- **Minimum Host Version (`3.3.0`)**: Raised `compatibility.minHostVersion` from `"3.1.1"` to `"3.3.0"`.
 
-### 1. Summary
-`antigravity-statusbar` `v3.4.0` adopts **Extenra `v3.3.0`**'s framework-standard **Tier-2 `segmented` pill switch** (`[ 한국어 | EN ]`) and **centralized host global i18n (`ctx.i18n.onDidChange`)** synchronization across Desktop and Remote Web, raising `compatibility.minHostVersion` to `"3.3.0"`.
+## What's Changed
 
-### 2. Key Changes
-- **Tier-2 `segmented` Language Switch (`src/adapters/antigravity/addon/ui-schemas.mjs`)**:
-  - Replaces the Settings language `<select>` dropdown (`set-lang-select`) with Extenra `v3.3.0`'s framework-native `type: "segmented"` control (`[{ value: "ko", label: "한국어" }, { value: "en", label: "EN" }]`), matching the Addon Manager `.ah-lang-switch` pill design with `role="group"` and `aria-pressed` accessibility.
-- **Centralized Host Global i18n Synchronization (`src/adapters/antigravity/addon/bootstrap.mjs`)**:
-  - Subscribes to `ctx.i18n.onDidChange(cb)` (for both active and standby statusbar runtimes, cleanly unsubscribed on `dispose()`).
-  - Switching `[ 한국어 | EN ]` in Desktop **Addon Manager** or the Remote Web drawer header immediately updates the statusbar UI, syncs the Sidecar persisted locale when connected, and prevents stale 15-second settings polls from reverting the host-selected locale.
-- **Manifest Minimum Host Requirement (`addon-manifest.v3.json`)**:
-  - Updates `compatibility.minHostVersion` from `"3.1.1"` to `"3.3.0"` to guarantee support for the 17th Tier-2 primitive (`segmented`).
+### Added
+- Live host global locale synchronization across Desktop and Remote Web with clean listener disposal on teardown.
 
-### 3. Verification
-- `node scripts/build-renderer.mjs`: **PASS** (`153,312 bytes`, `sha256: 1f90fb2bf83c721c4c85137e175bc35ea6e55e309411c654336199e5081b9c00`).
-- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.0"`, `minHostVersion: "3.3.0"`).
-- `@extenra/sdk v3.3.0` parity tests (`REQUIRE_ADDONS_SDK=1`): **PASS 3/3** (including `.ag-segmented` rendering, click switching, and `host.setLocale('en' -> 'ko')` live broadcast).
-- 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20): static, unit, integration, security, real Headless Chromium Shadow DOM E2E, and installer dry-run **100% PASS**.
+### Changed
+- Migrated the Settings language selector to Extenra's segmented pill control with accessible toggle semantics.
+- Raised minimum compatible host version to Extenra `>= 3.3.0`.
+
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.0`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.3.1...v3.4.0
 
 ---
 
-## [한국어] `v3.4.0` 릴리즈 노트
+# v3.4.0 (2026-11-26)
 
-### 1. 개요
-`antigravity-statusbar` `v3.4.0`은 **Extenra `v3.3.0`**에서 프레임워크 표준으로 제공된 **Tier-2 `segmented` 필 스위치(`[ 한국어 | EN ]`)**와 **호스트 중앙 전역 언어(`ctx.i18n.onDidChange`) 실시간 동기화**를 적용한 마이너 릴리즈입니다 (`compatibility.minHostVersion: "3.3.0"`).
+`antigravity-statusbar` `v3.4.0`은 Extenra `3.3.0`의 세그먼트 필 언어 스위치와 호스트 중앙 전역 언어 실시간 동기화를 Desktop과 Remote Web 전반에 적용한 마이너 릴리즈입니다.
 
-### 2. 주요 변경 사항
-- **Tier-2 `segmented` 언어 스위치 전환 (`src/adapters/antigravity/addon/ui-schemas.mjs`)**:
-  - 상태바 설정의 언어 선택(`set-lang-select`)을 기존 드롭다운(`select`)에서 Extenra `v3.3.0` 공용 `type: "segmented"` 컨트롤(`[{ value: "ko", label: "한국어" }, { value: "en", label: "EN" }]`)로 교체해 애드온 관리의 `.ah-lang-switch`와 동일한 필 스위치 디자인·접근성(`role="group"`, `aria-pressed`)으로 통일했습니다.
-- **호스트 중앙 전역 언어(`ctx.i18n.onDidChange`) 실시간 동기화 (`src/adapters/antigravity/addon/bootstrap.mjs`)**:
-  - 활성 상태바 및 대기 스텁 모두에서 `ctx.i18n.onDidChange(cb)`를 구독하고 `dispose()` 시 자동 해제합니다.
-  - 데스크톱 **애드온 관리** 또는 원격 웹 드로어 헤더의 `[ 한국어 | EN ]` 스위치를 전환하면 상태바 UI가 즉시 반영되고 연결된 Sidecar 설정에도 동기화되며, 15초 주기 설정 폴링이 호스트 언어를 되돌리지 않도록 보호했습니다.
-- **최소 호스트 버전 상향 (`addon-manifest.v3.json`)**:
-  - Tier-2 `segmented` 프리미티브 보장을 위해 `compatibility.minHostVersion`을 `"3.1.1"`에서 `"3.3.0"`으로 상향했습니다.
+## 핵심 변경사항
+- **세그먼트 필 언어 스위치 전환**: 설정 화면의 언어 드롭다운을 Extenra `3.3.0` 표준 `[ 한국어 | EN ]` 세그먼트 필 스위치로 교체했습니다.
+- **호스트 중앙 전역 언어 실시간 동기화**: 활성 상태바와 대기 스텁 모두 호스트 전역 언어 변경 이벤트를 구독해 애드온 관리나 원격 웹 드로어에서 언어를 전환하면 즉시 상태바 UI와 Sidecar 설정에 반영됩니다.
 
-### 3. 검증 근거
-- `node scripts/build-renderer.mjs`: **PASS** (`153,312 bytes`, `sha256: 1f90fb2bf83c721c4c85137e175bc35ea6e55e309411c654336199e5081b9c00`).
-- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.4.0"`, `minHostVersion: "3.3.0"`).
-- `@extenra/sdk v3.3.0` 패리티 테스트(`REQUIRE_ADDONS_SDK=1`): **PASS 3/3** (`.ag-segmented` 렌더링, 세그먼트 클릭 전환, `host.setLocale('en' -> 'ko')` 실시간 전파 검증 포함).
-- 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20): static, unit, integration, security, 실제 Headless Chromium Shadow DOM E2E 및 설치 드라이런 전 항목 **100% PASS**.
+## 업그레이드 안내 및 호환성 변경
+- **최소 호스트 버전 상향 (`3.3.0`)**: `compatibility.minHostVersion`을 `"3.1.1"`에서 `"3.3.0"`으로 상향했습니다.
 
----
+## 상세 변경 내역
 
-# Release Notes — `v3.3.1` (2026-11-26)
+### 추가됨
+- Desktop 및 Remote Web 전역 언어 변경 실시간 구독 및 종료 시 자동 정리.
 
-> **Document Policy / 문서 작성 기준**
-> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
-> - Maintain a formal, objective technical tone throughout both editions.
+### 변경됨
+- 설정 언어 선택 컨트롤을 접근성 속성을 갖춘 세그먼트 필 스위치로 통일했습니다.
+- 최소 호환 호스트 버전을 Extenra `3.3.0` 이상으로 상향했습니다.
+
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.0`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.3.1...v3.4.0
 
 ---
 
-## [English] `v3.3.1` Release Notes
+# v3.3.1 (2026-11-26)
 
-### 1. Summary
-`antigravity-statusbar` `v3.3.1` is a UI/UX polish patch release aligned with **Extenra** (formerly `antigravity-addons`) **`v3.2.1`**. It eliminates duplicate inline/toast notifications and redundant compaction controls, refines 2-row inline statusbar wrapping, cleans up Settings form fields, replaces modal-on-modal stacking with in-place Global Context Limits navigation, and unifies action button row alignment.
+`antigravity-statusbar` `v3.3.1` polishes inline statusbar and Settings UX for Extenra `v3.2.1`, removing duplicate notifications, eliminating modal-on-modal stacking, and unifying form layout and button alignment.
 
-### 2. Key Changes
-- **Inline Statusbar Deduplication, Wrapping & Compaction State (`bar-controller.mjs`, `bar-view.mjs`, `styles.mjs`)**:
-  - `showNote()` omits the duplicate inline `.agy-inline-status-note` text whenever `hostPort.showToast()` succeeds, preserving inline note output solely as a fallback when host toasts are unavailable.
-  - Hides the redundant disabled `'…'` `compact` button while a compaction progress badge (`Compacting…` / `Auto-compacting…` / `Resuming…`) is already visible.
-  - Right-aligns `.agy-inline-right` (`margin-left: auto; justify-content: flex-end;`) with compact flex gaps and hides `:empty` note/addon containers to prevent dead gaps and awkward left-aligned 2nd-row wraps.
-- **Settings Form Cleanup (`ui-schemas.mjs`)**:
-  - Removes the duplicate `label` on `set-lang-select` (already titled by `set-lang-sec`).
-  - Expands `set-compact-prompt` `textarea` from `rows: 3` to `rows: 4` so multi-line default prompts remain readable without clipping.
-- **Zero Modal-on-Modal Navigation (`bar-controller.mjs`, `ui-schemas.mjs`, `i18n.mjs`)**:
-  - Clicking **Global Context Limits…** from Settings switches in-place inside the same Settings view with a top **`← Back to Settings`** button across Desktop modal, Desktop inline Settings tab, and Remote Web Drawer (standalone Context Popup / Command Palette entry still opens a single modal cleanly).
-- **Consistent Action Button Row Sizing (`ui-schemas.mjs`)**:
-  - Wraps `gm-model-save-btn` (plus `gm-clear-session-btn`, `gm-use-current-model-btn`, and `set-open-global-btn`) in `.ag-row` containers so single buttons match the content-sized left-aligned button style of `[Apply][Reset]` instead of stretching 100% width.
-- **Extenra SDK Parity Lookup (`test/integration/addon-v3-parity.test.mjs`)**:
-  - Adds `@extenra/sdk` and `../extenra/packages/sdk/src/index.js` ahead of legacy `@antigravity-addons/sdk` candidates.
+## Highlights
+- **Cleaner Inline Statusbar**: Avoided duplicate inline notes when host toast notifications are shown, hid redundant compaction buttons while a progress badge is visible, and improved two-row wrapping alignment.
+- **Zero Modal-on-Modal Navigation**: Switching from Settings to Global Context Limits now navigates in-place with a top `← Back to Settings` control.
+- **Unified Form & Button Alignment**: Removed duplicate field labels, expanded multiline input readability, and standardized action button row sizing.
 
-### 3. Verification
-- `node scripts/build-renderer.mjs`: **PASS** (`151,824 bytes`, `sha256: d9db2704d67362826d140d8f0baa9c56ae9833fb9583ac17d97f9c3b6f70f831`).
-- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.3.1"`).
-- `@extenra/sdk v3.2.1` parity tests (`REQUIRE_ADDONS_SDK=1`): **PASS 3/3**.
-- 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20): static, unit, integration, security, real Headless Chromium Shadow DOM E2E, and installer dry-run **100% PASS**.
+## What's Changed
+
+### Changed
+- Deduplicated inline status notes against host toast notifications while keeping inline notes as a fallback.
+- Replaced nested Global Context Limits modals with in-place Settings navigation across Desktop and Remote Web.
+- Improved two-row inline statusbar wrapping, empty-container collapsing, and action button row sizing.
+- Prioritized `@extenra/sdk` lookup during integration parity checks.
+
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.1.1` (`v3.2.1` recommended)
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.3.0...v3.3.1
 
 ---
 
-## [한국어] `v3.3.1` 릴리즈 노트
+# v3.3.1 (2026-11-26)
 
-### 1. 개요
-`antigravity-statusbar` `v3.3.1`은 **Extenra**(구 `antigravity-addons`) **`v3.2.1`** 호스트 UI 업그레이드에 맞춘 상태바 UI/UX 개선 패치 릴리즈입니다. 인라인 상태바 중복 알림·줄바꿈 정렬·컴팩션 버튼 중복을 정리하고, 설정 모달 중복 라벨과 요약 문구 입력 높이를 개선했으며, 설정 → 전역 컨텍스트 한도 전환 시 중첩 모달을 없애고 버튼 크기·정렬을 통일했습니다.
+`antigravity-statusbar` `v3.3.1`은 Extenra `3.2.1` 환경에 맞춰 중복 알림을 정리하고, 중첩 모달을 인플레이스 전환으로 개선하며, 폼과 버튼 정렬을 통일한 UI/UX 개선 패치 릴리즈입니다.
 
-### 2. 주요 변경 사항
-- **인라인 상태바 중복 알림·줄바꿈·컴팩션 상태 정리 (`bar-controller.mjs`, `bar-view.mjs`, `styles.mjs`)**:
-  - `showNote()`에서 `hostPort.showToast()`가 성공적으로 토스트를 띄우면 인라인 `.agy-inline-status-note` 중복 표시를 생략합니다(토스트 미지원 환경에서만 인라인 폴백 유지).
-  - `컴팩션 중…` / `자동 컴팩션 중…` / `자동 재개 중…` 배지가 이미 표시될 때는 비활성 `'…'` `compact` 버튼을 숨겨 중복 표시를 제거했습니다.
-  - `.agy-inline-right`에 `margin-left: auto; justify-content: flex-end;`와 컴팩트 간격을 적용하고 빈 컨테이너(`:empty`)를 숨겨 2줄 줄바꿈 시 우측 정렬과 불필요한 줄바꿈 방지를 개선했습니다.
-- **설정 스키마 정리 (`ui-schemas.mjs`)**:
-  - `set-lang-sec` 제목과 중복되던 `set-lang-select`의 `label`을 제거했습니다.
-  - `set-compact-prompt` `textarea`를 `rows: 3`에서 `rows: 4`로 확대해 기본 한국어 요약 문구가 잘리지 않도록 보강했습니다.
-- **중첩 모달(Modal-on-Modal) 제거 (`bar-controller.mjs`, `ui-schemas.mjs`, `i18n.mjs`)**:
-  - 설정 화면에서 **전역 컨텍스트 한도 설정…** 클릭 시 두 번째 모달을 겹쳐 띄우지 않고 동일 설정 뷰 내부에서 인플레이스 전환하며 상단에 **`← 설정으로 돌아가기`** 버튼을 제공합니다(데스크톱 설정 모달·데스크톱 설정 인라인 탭·원격 웹 드로어 공통 적용).
-- **전역 컨텍스트 한도 버튼 정렬 통일 (`ui-schemas.mjs`)**:
-  - `gm-model-save-btn`(및 `gm-clear-session-btn`, `gm-use-current-model-btn`, `set-open-global-btn`)을 `row` 컨테이너로 감싸 위 카드의 `[적용][초기화]`와 버튼 크기·정렬을 통일했습니다.
-- **Extenra SDK 패리티 탐색 지원 (`test/integration/addon-v3-parity.test.mjs`)**:
-  - `@extenra/sdk` 및 `../extenra/packages/sdk/src/index.js` 경로를 우선 탐색하도록 보강했습니다.
+## 핵심 변경사항
+- **인라인 상태바 정리**: 호스트 토스트 알림과 중복되던 인라인 알림을 제거하고, 컴팩션 진행 배지 표시 중 중복 버튼을 숨겼으며, 2줄 줄바꿈 정렬을 개선했습니다.
+- **중첩 모달 제거**: 설정 화면에서 전역 컨텍스트 한도 설정으로 이동할 때 중첩 모달 대신 동일 뷰 내부에서 인플레이스로 전환하며 상단 `← 설정으로 돌아가기` 버튼을 제공합니다.
+- **폼·버튼 정렬 통일**: 중복 라벨을 제거하고 다중 행 입력 가독성과 버튼 행 크기를 통일했습니다.
 
-### 3. 검증 근거
-- `node scripts/build-renderer.mjs`: **PASS** (`151,824 bytes`, `sha256: d9db2704d67362826d140d8f0baa9c56ae9833fb9583ac17d97f9c3b6f70f831`).
-- `extenra --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `version: "3.3.1"`).
-- `@extenra/sdk v3.2.1` 패리티 테스트(`REQUIRE_ADDONS_SDK=1`): **PASS 3/3**.
-- 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20): static, unit, integration, security, 실제 Headless Chromium Shadow DOM E2E 및 설치 드라이런 전 항목 **100% PASS**.
+## 상세 변경 내역
+
+### 변경됨
+- 호스트 토스트 알림 성공 시 중복 인라인 알림을 생략하고, 토스트 미지원 환경에서만 인라인 폴백을 유지했습니다.
+- 설정에서 전역 컨텍스트 한도 진입 시 중첩 모달 대신 인플레이스 뷰 전환을 적용했습니다.
+- 2줄 줄바꿈 우측 정렬, 빈 컨테이너 숨김, 전역 한도 버튼 행 정렬을 통일했습니다.
+- 통합 패리티 검사에서 `@extenra/sdk` 탐색을 우선하도록 갱신했습니다.
+
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.1.1` (`v3.2.1` 권장)
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.3.0...v3.3.1
 
 ---
 
-# Release Notes — `v3.3.0` (2026-11-26)
+# v3.3.0 (2026-11-26)
 
-> **Document Policy / 문서 작성 기준**
-> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
-> - Maintain a formal, objective technical tone throughout both editions.
+`antigravity-statusbar` `v3.3.0` migrates to the `AddonManifest.v3` and `AddonContextV3` API-First architecture, provides the `host.statusbar` delegation service, unifies Remote Web connectivity through the host Remote Bridge, and adds localized 5h quota reset times and subagent model pills.
 
----
+## Highlights
+- **`AddonManifest.v3` API-First Migration**: Replaced legacy v2 manifest and manual overlay math with least-privilege `addon-manifest.v3.json`, Tier-1/2 overlays, responsive mobile bottom sheets, and Tier-1 commands.
+- **`host.statusbar` Service**: Exposed a host-managed status item delegation service so companion add-ons render directly inside the statusbar.
+- **Centralized Remote Host Bridge**: Removed plugin-owned remote URL/token inputs and browser credential storage in favor of the host-managed Remote Bridge on Remote Web.
+- **Quota Reset Time & Subagent Pill**: Added localized `HH:mm` 5h quota reset display, automatic refresh on expired buckets, and a subagent model badge.
 
-## [English] `v3.3.0` Release Notes
+## Upgrading & Breaking Changes
+- **Manifest v3 Required**: Requires Extenra `>= 3.1.1` supporting `AddonManifest.v3`.
+- **Remote Web Setup**: Connect your desktop host via **Addons → Host Bridge** instead of entering manual Sidecar URL/token values inside statusbar Settings.
 
-### 1. Summary
-`antigravity-statusbar` `v3.3.0` completes the migration to **`AddonManifest.v3` + `AddonContextV3` API-First architecture** aligned with [`antigravity-addons`](https://github.com/jaeseongs95/antigravity-addons) **`v3.1.1+`**, provides the well-known **`host.statusbar`** delegation service for peer plugins, replaces plugin-owned remote Sidecar URL/token inputs and browser credential storage with the **Native Host `v3.1.1` centralized Remote Host Bridge**, and delivers localized 5h quota `HH:mm` reset times, expired-quota auto-refresh, and subagent model pill + focus pinning.
+## What's Changed
 
-### 2. Key Changes
-- **`AddonManifest.v3` + `AddonContextV3` API-First Migration (`addon-manifest.v3.json`, `ui-schemas.mjs`, `bar-controller.mjs`, `addon-host-adapter.mjs`, `bootstrap.mjs`, `styles.mjs`)**:
-  - Replaces `addon-manifest.v2.json` with least-privilege `addon-manifest.v3.json` (`schemaVersion: 3`, `apiVersion: 3`, `compatibility.minHostVersion: "3.1.1"`, `permissions.net`, `settingsBridge`, and the `host.statusbar` service declaration).
-  - Removes manual popover/modal DOM views (`popover-view.mjs`, `global-limit-modal-view.mjs`), manual overlay coordinate math, and raw `hostProfileId` inspection.
-  - Migrates Context Popup (`ctx.ui.openPopup`), Global Context Limits Modal (`ctx.ui.openModal`), and Desktop/Remote Web Unified Settings (`ctx.ui.registerSettingsPage` — inline Shadow DOM in Desktop Settings) to Tier-1/2 declarative schemas with ID-based in-place patching and `<=640px` mobile bottom-sheet layout.
-  - Registers Tier-1 commands (`open-settings`, `open-global-limits`, `refresh-quota`, `compact-now`) and provides `host.statusbar` (`registerItem`/`updateItem`/`removeItem`) so peer plugins' `ctx.ui.registerStatusItem(...)` render inside the statusbar.
-- **Native Host `v3.1.1` Centralized Remote Host Bridge (`addon-host-adapter.mjs`, `api-client.mjs`, `bootstrap.mjs`, `bar-controller.mjs`, `ui-schemas.mjs`, `i18n.mjs`)**:
-  - Removes the plugin-owned "Remote Sidecar Connection" URL/`X-Statusbar-Token` input UI, `ctx.storage` credential persistence, `userApprovedHttps`, and direct remote HTTPS code paths.
-  - Unifies Desktop and Remote Web on `ctx.net.fetch` (`localLoopback`) + `ctx.settingsBridge`, uses dynamic getters for `ctx.env.capabilities.hasRemoteHostBridge` / `hasLocalLoopback`, and subscribes to `ctx.events.on('host:remote-bridge-changed', ...)` for live connect/disconnect transitions.
-  - Displays a read-only Host Bridge status badge and concise guidance (*"Open Addons → Host Bridge in the bottom-right drawer to connect your desktop host"*) on Remote Web when disconnected or receiving `ERR_REMOTE_HOST_NOT_CONNECTED`.
-- **Quota Reset Time & Subagent UX Enhancements (`bar-view.mjs`, `bootstrap.mjs`, `ls-transport.mjs`, `telemetry-mapper.mjs`, `sidecar-entry.mjs`)**:
-  - Shows localized `HH:mm` 5h quota reset time inline and full local timestamps in tooltips; bypasses the 15s quota cache automatically when a bucket `resetTime` has elapsed or on focus/visibility/click `forceRefresh`.
-  - Adds a subagent model pill (`isSubagent`) and pins active subagent/main views accurately on click and focus transitions.
+### Added
+- Least-privilege `addon-manifest.v3.json` (`schemaVersion: 3`, `apiVersion: 3`, `compatibility.minHostVersion: "3.1.1"`).
+- `host.statusbar` service for peer statusbar items and Tier-1 commands (`open-settings`, `open-global-limits`, `refresh-quota`, `compact-now`).
+- Localized `HH:mm` 5h quota reset times, full local tooltip timestamps, expired-quota auto-refresh, and subagent model pill with accurate view pinning.
 
-### 3. Verification
-- `node d:\gemini\개발자\work\antigravity-addons\bin\addon-host.js --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `minHostVersion: "3.1.1"`, `skippedCapabilities: []`).
-- `@antigravity-addons/sdk v3.1.1` parity tests (`test/integration/addon-v3-parity.test.mjs`): **PASS 3/3** (Desktop, Remote Web `remoteBridgeConnected: false`, Remote Web `remoteBridgeConnected: true`).
-- 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20): static, unit, integration, security, real Headless Chromium Shadow DOM E2E, and installer dry-run **100% PASS**.
+### Changed
+- Unified Desktop and Remote Web Sidecar access through host-managed networking and settings bridge with live bridge connect/disconnect status guidance.
 
----
+### Removed
+- Plugin-owned manual remote Sidecar URL/token form fields, browser credential storage, and legacy manual overlay DOM positioning.
 
-## [한국어] `v3.3.0` 릴리즈 노트
-
-### 1. 개요
-`antigravity-statusbar` `v3.3.0`은 [`antigravity-addons`](https://github.com/jaeseongs95/antigravity-addons) **`v3.1.1+`** 에 맞춰 **`AddonManifest.v3` + `AddonContextV3` API-First 구조**로 전면 전환하고, 다른 플러그인의 상태바 항목을 수용하는 **`host.statusbar` 서비스**를 제공하며, 플러그인 독자 원격 Sidecar URL/토큰 입력 UI와 저장소를 제거하고 **Native Host `v3.1.1` 중앙 관리형 통합 원격 브리지**로 단순화한 마이너 릴리즈입니다. 함께 5시간 한도 로컬 `HH:mm` 초기화 시각 표시, 만료 한도 자동 갱신, 서브에이전트 모델 배지 및 포커스 고정 기능을 포함합니다.
-
-### 2. 주요 변경 사항
-- **`AddonManifest.v3` + `AddonContextV3` API-First 전환 (`addon-manifest.v3.json`, `ui-schemas.mjs`, `bar-controller.mjs`, `addon-host-adapter.mjs`, `bootstrap.mjs`, `styles.mjs`)**:
-  - `addon-manifest.v2.json`을 최소 권한 `addon-manifest.v3.json`(`schemaVersion: 3`, `apiVersion: 3`, `compatibility.minHostVersion: "3.1.1"`, `permissions.net`, `settingsBridge`, `host.statusbar` 서비스 선언)으로 교체했습니다.
-  - 수동 팝오버/모달 DOM 뷰(`popover-view.mjs`, `global-limit-modal-view.mjs`), 수동 좌표 배치 코드, 원시 `hostProfileId` 분기를 제거했습니다.
-  - 컨텍스트 상세 팝업(`ctx.ui.openPopup`), 전역 한도 모달(`ctx.ui.openModal`), 데스크톱·원격 웹 통합 설정 페이지(`ctx.ui.registerSettingsPage` — Desktop Settings 인라인 본문 렌더링 지원)를 Tier-1/2 선언형 스키마와 ID 인플레이스 패치, 모바일(`<=640px`) 바텀시트 자동 전환으로 구현했습니다.
-  - Tier-1 명령(`open-settings`, `open-global-limits`, `refresh-quota`, `compact-now`)을 등록하고 `host.statusbar`(`registerItem`/`updateItem`/`removeItem`) 서비스를 제공해 타 플러그인의 `ctx.ui.registerStatusItem(...)` 호출을 상태바에 통합 렌더링합니다.
-- **Native Host `v3.1.1` 중앙 관리형 통합 원격 브리지 전환 (`addon-host-adapter.mjs`, `api-client.mjs`, `bootstrap.mjs`, `bar-controller.mjs`, `ui-schemas.mjs`, `i18n.mjs`)**:
-  - 상태바 설정 화면의 플러그인 독자 "원격 Sidecar 연결"(URL + `X-Statusbar-Token`) 입력 UI, `ctx.storage` 자격 증명 저장소, `userApprovedHttps` 및 독자 원격 HTTPS 직결 경로를 모두 제거했습니다.
-  - 데스크톱과 원격 웹 모두 동일한 `ctx.net.fetch`(`localLoopback`) + `ctx.settingsBridge` 단일 경로로 통합하고, `ctx.env.capabilities.hasRemoteHostBridge`/`hasLocalLoopback` 동적 getter와 `ctx.events.on('host:remote-bridge-changed', ...)` 구독으로 연결·해제 즉시 상태를 갱신합니다.
-  - 원격 웹 미연결 또는 `ERR_REMOTE_HOST_NOT_CONNECTED` 상태에서는 입력 폼 대신 읽기 전용 배지와 *"원격 웹 우측 하단 Addons → Host Bridge 탭에서 데스크톱 호스트를 연결하세요."* 안내만 표시합니다.
-- **할당량 초기화 시각 및 서브에이전트 UX 개선 (`bar-view.mjs`, `bootstrap.mjs`, `ls-transport.mjs`, `telemetry-mapper.mjs`, `sidecar-entry.mjs`)**:
-  - 5시간 한도 옆에 로컬 `HH:mm` 초기화 시각을 표시하고 툴팁에 로컬 전체 일시를 제공하며, 초기화 시각 경과·창 포커스 복귀·클릭 시 15초 캐시를 우회해 즉시 강제 갱신합니다.
-  - 서브에이전트 대화 뷰에 모델 배지를 표시하고 클릭·포커스 전환 시 대상 세션을 안정적으로 고정합니다.
-
-### 3. 검증 근거
-- `addon-host --validate addon-manifest.v3.json`: **PASS** (`ok: true`, `minHostVersion: "3.1.1"`, `skippedCapabilities: []`).
-- `@antigravity-addons/sdk v3.1.1` 패리티 테스트(`test/integration/addon-v3-parity.test.mjs`): **PASS 3/3** (Desktop, Remote Web `remoteBridgeConnected: false`, Remote Web `remoteBridgeConnected: true`).
-- 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20): static, unit, integration, security, 실제 Headless Chromium Shadow DOM E2E 및 설치 드라이런 전 항목 **100% PASS**.
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.1.1`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.2.0...v3.3.0
 
 ---
 
-# Release Notes — `v3.2.0` (2026-11-25)
+# v3.3.0 (2026-11-26)
 
-> **Document Policy / 문서 작성 기준**
-> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
-> - Maintain a formal, objective technical tone throughout both editions.
+`antigravity-statusbar` `v3.3.0`은 `AddonManifest.v3` 및 `AddonContextV3` API-First 아키텍처로 전면 전환하고, `host.statusbar` 위임 서비스를 제공하며, 원격 웹 연결을 호스트 중앙 원격 브리지로 통합하고 5시간 한도 로컬 초기화 시각과 서브에이전트 모델 배지를 추가한 마이너 릴리즈입니다.
 
----
+## 핵심 변경사항
+- **`AddonManifest.v3` API-First 전환**: 최소 권한 `addon-manifest.v3.json`, Tier-1/2 오버레이, 모바일 바텀시트 자동 전환, 명령 팔레트 연동을 도입했습니다.
+- **`host.statusbar` 위임 서비스**: 다른 애드온의 상태바 항목을 상태바 내부에 통합 렌더링합니다.
+- **중앙 관리형 원격 호스트 브리지 통합**: 플러그인 자체 원격 URL/토큰 입력 UI와 브라우저 자격 증명 저장소를 제거하고 호스트 중앙 원격 브리지로 단일화했습니다.
+- **할당량 초기화 시각 및 서브에이전트 모델 배지**: 5시간 한도 옆에 로컬 `HH:mm` 초기화 시각을 표시하고, 만료 시 자동 갱신 및 서브에이전트 모델 배지를 제공합니다.
 
-## [English] `v3.2.0` Release Notes
+## 업그레이드 안내 및 호환성 변경
+- **AddonManifest.v3 지원 호스트 필요**: Extenra `3.1.1` 이상이 필요합니다.
+- **원격 웹 연결 방식 변경**: 상태바 설정 내 수동 URL/토큰 입력 대신 우측 하단 **Addons → Host Bridge**에서 데스크톱 호스트를 연결하세요.
 
-### 1. Summary
-`antigravity-statusbar` `v3.2.0` upgrades the plugin to **`trustLevel: "trusted"`** and adds full **Remote Web (`antigravity-remote-web`) support** aligned with [`antigravity-addons`](https://github.com/jaeseongs95/antigravity-addons) `v2.5.3+`. Instead of rewriting `runtime/statusbar-renderer.js` on every Sidecar launch, the installer now generates a 100% static, immutable, credential-free renderer bundle (preventing `ERR_RENDERER_SHA256_MISMATCH`), Desktop Sidecar credentials flow exclusively through host `settingsBridge`, and Remote Web users configure their loopback HTTP or HTTPS Sidecar connection locally in the browser via `addonHost.saveSettings(...)`.
+## 상세 변경 내역
 
-### 2. Key Changes
-- **`AddonManifest.v2` Trusted + Remote Web Support (`addon-manifest.v2.json`, `package.json`, `plugin.json`)**:
-  - Promotes `trustLevel` from `"restricted"` to `"trusted"` and declares `settingsBridge: { fileName: "antigravity-statusbar-runtime.json", maxBytes: 16384 }`.
-  - Updates `compatibility.hostProfiles` to `["antigravity-desktop", "antigravity-remote-web"]`, removes `excludeHostProfiles`, and adds `anchor: "status-bar"` to `antigravity-statusbar.root`.
-- **Immutable Static Renderer & `settingsBridge` Runtime Delivery (`scripts/install-plugin.mjs`, `src/adapters/antigravity/addon/bundle-builder.mjs`, `src/adapters/antigravity/addon/runtime-publisher.mjs`, `src/adapters/antigravity/sidecar-entry.mjs`)**:
-  - `scripts/install-plugin.mjs` writes a deterministic, credential-free `renderAddonRendererBundle()` to `runtime/statusbar-renderer.js` on both `atomic-rename` and `in-place-fallback` installs.
-  - Introduces `createSettingsBridgePublisher` (`RendererPublisherPort` LSP) and `resolveConfinedSettingsBridgeTarget` (enforcing `HOST_DATA_DIR` confinement, rejecting reserved host files and symlinks, atomic `0o600` publish, and `teardown()`/`teardownSync()` standby scrubbing).
-  - `startSidecar` publishes exclusively to `ANTIGRAVITY_ADDON_HOST_DATA_DIR/antigravity-statusbar-runtime.json` (`~/.gemini/antigravity/antigravity-statusbar-runtime.json` by default) so `runtime/statusbar-renderer.js` SHA-256 remains 100% unchanged across Sidecar restarts and shutdowns.
-  - Adds `resolvePreferredSidecarPort(env)` supporting optional fixed loopback port (`STATUSBAR_SIDECAR_PORT` / `ANTIGRAVITY_SIDECAR_WEB_PORT` / `ANTIGRAVITY_SIDECAR_PORT`, `[1024, 65535]`) with automatic `EADDRINUSE` fallback to ephemeral port `0`.
-- **Remote Web (`antigravity-remote-web`) Runtime, Anchor Fallback & Connection UI (`src/adapters/antigravity/addon/ports.mjs`, `addon-host-adapter.mjs`, `api-client.mjs`, `bootstrap.mjs`, `bar-controller.mjs`, `bar-view.mjs`, `popover-view.mjs`, `i18n.mjs`, `styles.mjs`)**:
-  - Extends `RendererHostPort` and `createAddonHostAdapter` to forward `getSettings`, `onSettingsChange`, and `saveSettings`, and supports `mountSlot(null)` (`{}` on v2 hosts) for host `anchor: "status-bar"` / `#remote-addon-host-slot-dock` fallback when `[data-testid="agent-input-box"]` is absent (styled via owner-CSS `.agy-remote-dock`).
-  - Extends `createSidecarApiClient` with unconfigured startup mode (`isConfigured()`, `configure()`, `clearConnection()`), `allowRemoteHttps: true` validation (loopback HTTP always; `https://` without embedded credentials/query/hash on Remote Web), and 401/403 disconnect handling.
-  - Replaces the v3.1.4 Remote Web fail-closed block in `bootstrap.mjs` with dual-profile support: Desktop consumes live `settingsBridge` updates (standby → active → port/token rotation → standby), while Remote Web ignores `persistence === "packed-initial"` snapshots, boots with zero fetches when unconfigured, and persists user-entered URL + token strictly in browser `localStorage` via `addonHost.saveSettings(...)`.
-  - Adds a localized (EN/KO) **Remote Sidecar Connection** card inside the Settings tab on Remote Web (hidden on Desktop) with URL input, password token input, Connect/Disconnect buttons, and status/error feedback.
-- **Subagent & Side-Question Session Pinning Fix (`src/adapters/antigravity/addon/bootstrap.mjs`, `src/adapters/antigravity/addon/bar-controller.mjs`)**:
-  - Fixes a defect where viewing a subagent (`[data-testid="subagent-tab-conversation"]`) or side-question (`[data-testid="side-question-tab-conversation"]`) tab caused the statusbar metrics to jump erratically ("stock-chart fluctuation") across parallel agents every second: `bootstrap.mjs` previously matched only `[data-testid="conversation-view"]`, falling back to `agent-input-box` (no `data-cascade-id`), which caused `bar-controller.mjs` to fall back to `sharedState.fallbackSessionId` as it was continuously overwritten by the globally most-recently-updated trajectory in `/api/sessions`.
-  - Resolves the nearest `data-cascade-id` ancestor/conversation container across `conversation-view`, `subagent-tab-conversation`, and `side-question-tab-conversation` (supporting nested subagents where the innermost ID wins, single-pane sibling layouts, and multi-pane `pointerdown`/`focusin` switching).
-  - Hardens `bar-controller.mjs` to fail closed inside unattributed subagent/side-question views (clearing stale snapshots instead of falling back to another session), rejects mismatched `snap.sessionId` responses, and updates `fallbackSessionId` selection (used in Remote Web dock / unattributed views) to prefer the latest non-subagent session without interrupting explicitly pinned views.
-- **Security & Deployment Notes**:
-  - **NEVER** pass `--include-settings-snapshots` to `addon-host --build-remote`; doing so would inline Desktop runtime tokens into `antigravity-remote.user.js`/`bookmarklet.txt`.
-  - Recommended deployment order: `npm run install-plugin` → `node bin/addon-host.js --register <manifest>` → `node bin/addon-host.js trust approve antigravity-statusbar` → `node bin/addon-host.js --build-remote --out-dir <remote-dist>`.
-  - Note: Direct `fetch` from `https://antigravity.google.com` to loopback/HTTPS Sidecar endpoints depends on live site `connect-src` CSP and browser PNA policy and should be verified on the live site after deployment.
+### 추가됨
+- 최소 권한 `addon-manifest.v3.json`(`schemaVersion: 3`, `apiVersion: 3`, `minHostVersion: "3.1.1"`).
+- `host.statusbar` 위임 서비스 및 Tier-1 명령(`open-settings`, `open-global-limits`, `refresh-quota`, `compact-now`).
+- 5시간 한도 로컬 `HH:mm` 초기화 시각, 전체 일시 툴팁, 만료 시 자동 강제 갱신 및 서브에이전트 모델 배지.
 
-### 3. Verification
-- Verified on 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20) across `test:static`, `test:unit` (including `TC-UNIT-06b` subagent/side-question pinning & fail-closed isolation), `test:integration` (including `TC-ADDON-10a` Desktop `settingsBridge` live rotation, `TC-ADDON-10b` Remote Web E2E + `packed-initial` rejection + `status-bar` dock fallback, `TC-ADDON-11` configurable port + `EADDRINUSE` fallback, `TC-ADDON-12` bundled subagent session pinning, and byte-for-byte SHA-256 immutability of installed `runtime/statusbar-renderer.js`), `test:security`, `test:ui` (real Headless Chromium/Edge Shadow DOM E2E), and `install-plugin.mjs --dry-run`.
+### 변경됨
+- Desktop과 Remote Web 모두 호스트 관리 네트워크 및 설정 브리지 단일 경로로 통합하고, 연결/해제 상태를 읽기 전용 안내로 표시합니다.
+
+### 제거됨
+- 플러그인 독자 원격 Sidecar URL/토큰 입력 UI, 브라우저 자격 증명 저장소 및 수동 오버레이 DOM 배치 코드.
+
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.1.1`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.2.0...v3.3.0
 
 ---
 
-## [한국어] `v3.2.0` 릴리즈 노트
+# v3.2.0 (2026-11-25)
 
-### 1. 개요
-`antigravity-statusbar` `v3.2.0`은 [`antigravity-addons`](https://github.com/jaeseongs95/antigravity-addons) `v2.5.3+` 규격에 맞춰 플러그인을 **`trustLevel: "trusted"`(신뢰 승인)**로 승격하고 **원격 웹(`antigravity-remote-web`) 정식 지원**을 추가한 마이너 릴리즈입니다. Sidecar가 기동할 때마다 `runtime/statusbar-renderer.js`를 덮어쓰던 기존 방식을 폐지하고 설치 시 100% 정적·불변·무자격증명 렌더러 번들을 고정 생성하여 `ERR_RENDERER_SHA256_MISMATCH`를 원천 차단했습니다. 데스크톱은 호스트 `settingsBridge`로 실시간 연결 정보를 전달받으며, 원격 웹은 설정 탭의 연결 UI에서 브라우저 로컬 저장소(`addonHost.saveSettings`)로 루프백 HTTP 또는 HTTPS Sidecar에 연결합니다.
+`antigravity-statusbar` `v3.2.0` upgrades the plugin to `trustLevel: "trusted"` with an immutable static renderer bundle, adds Remote Web support via settings bridge, and fixes subagent and side-question session pinning.
 
-### 2. 주요 변경 사항
-- **`AddonManifest.v2` 신뢰 승인 및 원격 웹 선언 (`addon-manifest.v2.json`, `package.json`, `plugin.json`)**:
-  - `trustLevel`을 `"restricted"`에서 `"trusted"`로 승격하고 `settingsBridge: { fileName: "antigravity-statusbar-runtime.json", maxBytes: 16384 }`를 선언했습니다.
-  - `compatibility.hostProfiles`를 `["antigravity-desktop", "antigravity-remote-web"]`로 확장하고 `excludeHostProfiles`를 제거했으며, `antigravity-statusbar.root` 슬롯에 `anchor: "status-bar"`를 추가했습니다.
-- **불변 정적 렌더러 및 `settingsBridge` 런타임 전달 (`scripts/install-plugin.mjs`, `src/adapters/antigravity/addon/bundle-builder.mjs`, `src/adapters/antigravity/addon/runtime-publisher.mjs`, `src/adapters/antigravity/sidecar-entry.mjs`)**:
-  - `scripts/install-plugin.mjs`가 `atomic-rename`과 `in-place-fallback` 모든 경로에서 결정론적·무자격증명 `renderAddonRendererBundle()`를 `runtime/statusbar-renderer.js`에 기록합니다.
-  - `createSettingsBridgePublisher`(`RendererPublisherPort` LSP)와 `resolveConfinedSettingsBridgeTarget`을 도입해 `HOST_DATA_DIR` 경로 격리, 호스트 예약 파일·심볼릭 링크 차단, `0o600` 원자적 쓰기, `teardown()`/`teardownSync()` 시 `mode: "standby"` 회수를 보장합니다.
-  - `startSidecar`는 `ANTIGRAVITY_ADDON_HOST_DATA_DIR/antigravity-statusbar-runtime.json`(기본 `~/.gemini/antigravity/antigravity-statusbar-runtime.json`)에만 기록하므로 Sidecar 기동·종료 전반에 걸쳐 `runtime/statusbar-renderer.js`의 SHA-256 해시가 단 1바이트도 변하지 않습니다.
-  - 선택적 고정 루프백 포트(`STATUSBAR_SIDECAR_PORT` / `ANTIGRAVITY_SIDECAR_WEB_PORT` / `ANTIGRAVITY_SIDECAR_PORT`, `[1024, 65535]`)를 해석하는 `resolvePreferredSidecarPort(env)`와 포트 충돌(`EADDRINUSE`) 시 임시 포트(`0`) 자동 폴백을 추가했습니다.
-- **원격 웹(`antigravity-remote-web`) 런타임·앵커 폴백·연결 UI (`src/adapters/antigravity/addon/ports.mjs`, `addon-host-adapter.mjs`, `api-client.mjs`, `bootstrap.mjs`, `bar-controller.mjs`, `bar-view.mjs`, `popover-view.mjs`, `i18n.mjs`, `styles.mjs`)**:
-  - `RendererHostPort`와 `createAddonHostAdapter`가 `getSettings`/`onSettingsChange`/`saveSettings`를 전달하고, 원격 웹 DOM에 `[data-testid="agent-input-box"]`가 없을 때 `mountSlot(null)`(v2 `{}`)로 호스트 `anchor: "status-bar"` / `#remote-addon-host-slot-dock`에 폴백 마운트(`.agy-remote-dock` 스타일)합니다.
-  - `createSidecarApiClient`에 미설정 기동 모드(`isConfigured()`, `configure()`, `clearConnection()`), `allowRemoteHttps: true` 검증(루프백 HTTP 상시 허용, 원격 웹에서 자격증명·쿼리·해시 없는 `https://` 허용), 401/403 연결 해제 처리를 추가했습니다.
-  - `bootstrap.mjs`의 v3.1.4 원격 웹 일괄 차단 가드를 이중 프로필 지원으로 대체했습니다. 데스크톱은 `settingsBridge` 실시간 상태(standby → active → 포트/토큰 로테이션 → standby)를 소비하고, 원격 웹은 `persistence === "packed-initial"` 스냅샷을 심층 방어로 무시하며 미설정 시 네트워크 요청 0건으로 기동합니다.
-  - 원격 웹 설정 탭에 한/영 로컬라이징된 **원격 Sidecar 연결** 카드(URL 입력, 비밀번호 토큰 입력, 연결/연결 해제 버튼, 상태·오류 피드백)를 추가했습니다(데스크톱에서는 숨김).
-- **서브에이전트·사이드 질문 세션 고정 결함 수정 (`src/adapters/antigravity/addon/bootstrap.mjs`, `src/adapters/antigravity/addon/bar-controller.mjs`)**:
-  - 서브에이전트 탭(`[data-testid="subagent-tab-conversation"]`)이나 사이드 질문 탭(`[data-testid="side-question-tab-conversation"]`)에서 상태바 컨텍스트 수치가 병렬 에이전트 활동에 따라 매 초 다른 대화 수치로 오르내리던(주식그래프 현상) 결함을 근본 수정했습니다. 기존 `bootstrap.mjs`가 `[data-testid="conversation-view"]`만 탐색해 `data-cascade-id`가 없는 `agent-input-box`로 폴백했고, `bar-controller.mjs`가 `/api/sessions`의 전역 최신 세션(`fallbackSessionId`)을 그대로 따라가며 발생하던 문제입니다.
-  - `conversation-view`, `subagent-tab-conversation`, `side-question-tab-conversation` 전반에서 가장 가까운 `data-cascade-id` 조상/컨테이너를 해석하도록 개선했습니다(중첩 서브에이전트 내부 우선, 단일 패널 형제 레이아웃 지원, 멀티 패널 `pointerdown`/`focusin` 전환 포함).
-  - `data-cascade-id`가 아직 없는 서브에이전트·사이드 질문 뷰에서는 전역 폴백 세션으로 빠지지 않고 Fail-Closed(이전 스냅샷 초기화) 처리하며, 응답 `snap.sessionId` 불일치를 차단하고, 폴백 모드(원격 웹 독 등)에서는 비서브에이전트(`!isSubagent`) 세션을 우선 선택하도록 보강했습니다.
-- **보안 및 배포 유의 사항**:
-  - `addon-host --build-remote` 실행 시 `--include-settings-snapshots` 플래그를 **절대** 함께 사용하지 마십시오(데스크톱 런타임 토큰이 원격 웹 산출물에 평문 삽입될 수 있습니다).
-  - 권장 배포 순서: `npm run install-plugin` → `node bin/addon-host.js --register <manifest>` → `node bin/addon-host.js trust approve antigravity-statusbar` → `node bin/addon-host.js --build-remote --out-dir <remote-dist>`.
-  - 참고: `https://antigravity.google.com` 실사이트에서의 루프백/HTTPS `fetch` 허용 여부는 사이트 `connect-src` CSP와 브라우저 PNA 정책에 따라 달라지므로 배포 후 실브라우저 검증이 필요합니다.
+## Highlights
+- **Immutable Static Renderer & Settings Bridge**: Installer emits a deterministic, credential-free `runtime/statusbar-renderer.js` while Desktop Sidecar credentials flow exclusively through host `settingsBridge`, preserving SHA-256 trust pinning across restarts.
+- **Remote Web Support**: Added dual-profile Desktop and Remote Web support with status-bar dock fallback and configurable Sidecar loopback port handling.
+- **Subagent & Side-Question Session Pinning**: Fixed erratic cross-session metric fluctuations when viewing subagent or side-question tabs.
 
-### 3. 검증 근거
-- 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20): `test:static`, `test:unit`(`TC-UNIT-06b` 서브에이전트·사이드 질문 세션 고정 및 Fail-Closed 격리 포함), `test:integration`(`TC-ADDON-10a` 데스크톱 `settingsBridge` 실시간 전환, `TC-ADDON-10b` 원격 웹 E2E·`packed-initial` 차단·`status-bar` 독 폴백, `TC-ADDON-11` 고정 포트·`EADDRINUSE` 폴백, `TC-ADDON-12` 번들 렌더러 서브에이전트 고정, 설치된 `runtime/statusbar-renderer.js` SHA-256 불변성 포함), `test:security`, `test:ui`(실제 Headless Chromium/Edge Shadow DOM E2E), `install-plugin.mjs --dry-run` 전 항목 검증 완료.
+## Upgrading & Breaking Changes
+- **One-time Trust Approval**: Because the plugin uses `trustLevel: "trusted"`, register the manifest and approve trust in the host CLI after installation.
+- **Remote Build Hygiene**: Never inline desktop runtime settings snapshots when building remote artifacts.
+
+## What's Changed
+
+### Security
+- Kept `runtime/statusbar-renderer.js` immutable and credential-free, delivering runtime Sidecar metadata atomically (`0o600`) via `settingsBridge` with standby scrubbing on shutdown.
+
+### Added
+- Support for Desktop and Remote Web profiles with anchor dock fallback and optional fixed loopback Sidecar port with automatic fallback when busy.
+
+### Fixed
+- Resolved nearest session container across main conversation, subagent, and side-question views and failed closed on unattributed subagent views to prevent cross-session metric fluctuation.
+
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.1.5...v3.2.0
 
 ---
 
-# Release Notes — `v3.1.5` (2026-11-24)
+# v3.2.0 (2026-11-25)
 
-> **Document Policy / 문서 작성 기준**
-> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
-> - Maintain a formal, objective technical tone throughout both editions.
+`antigravity-statusbar` `v3.2.0`은 불변 정적 렌더러 번들 기반의 `trustLevel: "trusted"` 승격, `settingsBridge` 연동, 원격 웹 지원 및 서브에이전트·사이드 질문 세션 고정 결함 수정을 포함한 마이너 릴리즈입니다.
 
----
+## 핵심 변경사항
+- **불변 정적 렌더러 및 `settingsBridge` 전환**: 설치 시 결정론적 무자격증명 `runtime/statusbar-renderer.js`를 고정 생성하고, 데스크톱 Sidecar 런타임 연결 정보는 호스트 `settingsBridge`로만 전달해 재시작 후에도 SHA-256 신뢰 핀이 유지됩니다.
+- **원격 웹 정식 지원**: 데스크톱과 원격 웹 이중 프로필, 상태바 독 폴백 및 선택적 고정 루프백 포트(충돌 시 자동 폴백)를 추가했습니다.
+- **서브에이전트·사이드 질문 세션 고정 수정**: 서브에이전트나 사이드 질문 탭에서 병렬 에이전트 수치로 흔들리던 현상을 수정했습니다.
 
-## [English] `v3.1.5` Release Notes
+## 업그레이드 안내 및 호환성 변경
+- **1회 신뢰 승인 필요**: `trustLevel: "trusted"` 적용에 따라 설치 후 매니페스트 등록 및 호스트 신뢰 승인이 필요합니다.
+- **원격 빌드 유의 사항**: 원격 산출물 생성 시 데스크톱 런타임 설정 스냅샷을 포함하지 마세요.
 
-### 1. Summary
-`antigravity-statusbar` `v3.1.5` eliminates leftover `.antigravity-statusbar.staging.*` and `plugin_data/.antigravity-statusbar.staging.*` directory pollution caused by creating installer staging directories inside the host-watched `~/.gemini/config/plugins/` directory on Windows, adds cross-filesystem `EXDEV` handling and retryable cleanup, and updates host project documentation references to [`antigravity-addons`](https://github.com/jaeseongs95/antigravity-addons) (formerly `antigravity-native-addon-host`).
+## 상세 변경 내역
 
-### 2. Defect Fixes & Changes
-- **Installer Staging & Backup Isolation Outside `plugins/` (`scripts/install-plugin.mjs`)**:
-  - Previously, `installPlugin` created `.antigravity-statusbar.staging.<pid>.<ts>` and `.antigravity-statusbar.old.<pid>.<ts>` directly inside `parentDir` (`~/.gemini/config/plugins/`). While the Antigravity host was running on Windows, its plugin watcher discovered the temporary staging folder, created `plugin_data/.antigravity-statusbar.staging.*`, and opened handles under `staging/sidecars/`, causing the subsequent `fs.rm` cleanup in `in-place-fallback` mode to fail silently and leave stranded staging folders behind.
-  - Introduces `resolveInstallWorkParent()` to place a single temporary `workRoot` (`staging/` and `backup/`) outside `parentDir`: prefers `os.tmpdir()` when on the same filesystem for atomic `fs.rename`, falls back to a writable same-filesystem `path.dirname(parentDir)` (e.g., `~/.gemini/config`) on cross-filesystem `/tmp` (such as Linux `tmpfs`), and handles `EXDEV` alongside `EPERM`/`EBUSY`/`EACCES` via safe `in-place-fallback`.
-  - Cleans up `workRoot` deterministically in `finally` with `{ recursive: true, force: true, maxRetries: 5, retryDelay: 100 }` while preserving `backupDir` intact if a catastrophic swap + restore double-failure occurs.
-- **Regression Tests (`test/unit/p0-hardening-tdd.test.mjs`, `test/integration/antigravity-adapter.test.mjs`)**:
-  - Adds `TC-P0-06b` covering `resolveInstallWorkParent` (same-fs `tmpDir`, cross-fs writable/unwritable grandparent), simulated `EBUSY` and `EXDEV` fallbacks verifying zero staging/backup directories ever appear inside `plugins/`, complete `workRoot` cleanup, `data/settings.json` preservation, and backup preservation on catastrophic restore failure.
-  - Extends `test/integration/antigravity-adapter.test.mjs` to assert zero leftover staging/backup entries in `parentDir` after install.
-- **Host Project Rename Alignment (`README.md`, `README.ko.md`, `docs/ARCHITECTURE_V3.md`, `docs/TEST_CASES.md`, `src/adapters/antigravity/addon/bundle-builder.mjs`, `test/integration/addon-runtime.test.mjs`)**:
-  - Updates documentation and comment references from `antigravity-native-addon-host` to [`antigravity-addons`](https://github.com/jaeseongs95/antigravity-addons) (compatible with `v2.3.0`–`v2.5.1+`) while preserving backward-compatible `addon-host` CLI commands and `AddonManifest.v2` schema URI.
+### 보안 강화
+- `runtime/statusbar-renderer.js`를 무자격증명 불변 번들로 분리하고, 런타임 연결 정보는 `settingsBridge`에 원자적(`0o600`) 발행 및 종료 시 대기 상태 회수를 적용했습니다.
 
-### 3. Verification
-- Verified on 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20) across `test:static`, `test:unit` (including `TC-P0-06b`), `test:integration`, `test:security`, `test:ui`, and `install-plugin.mjs --dry-run`.
+### 추가됨
+- 데스크톱·원격 웹 이중 프로필 지원, 앵커 독 폴백 및 선택적 고정 루프백 포트 설정을 추가했습니다.
 
----
+### 수정됨
+- 메인 대화, 서브에이전트, 사이드 질문 뷰 전반에서 가장 가까운 세션 컨테이너를 정확히 식별하고 미식별 서브에이전트 뷰는 Fail-Closed 처리해 교차 오염을 차단했습니다.
 
-## [한국어] `v3.1.5` 릴리즈 노트
-
-### 1. 개요
-`antigravity-statusbar` `v3.1.5`는 Windows에서 `npm run install-plugin` 실행 시 호스트가 감시하는 `~/.gemini/config/plugins/` 내부에 임시 스테이징 폴더를 생성해 `.antigravity-statusbar.staging.*` 잔여 폴더와 `plugin_data/.antigravity-statusbar.staging.*` 폴더가 누적되던 결함을 근본 수정하고, 크로스 파일시스템(`EXDEV`) 폴백과 재시도 정리를 보강했으며, 호스트 프로젝트 명칭 변경([`antigravity-addons`](https://github.com/jaeseongs95/antigravity-addons), 구 `antigravity-native-addon-host`)에 맞춰 문서를 갱신한 패치 릴리즈입니다.
-
-### 2. 주요 결함 수정 및 변경 사항
-- **설치 스테이징·백업 디렉터리 `plugins/` 외부 격리 (`scripts/install-plugin.mjs`)**:
-  - 기존 구현은 `parentDir`(`~/.gemini/config/plugins/`) 바로 아래에 `.antigravity-statusbar.staging.<pid>.<ts>` 및 `.antigravity-statusbar.old.<pid>.<ts>`를 생성했습니다. Windows에서 Antigravity 호스트가 실행 중인 상태로 설치하면 호스트의 플러그인 감시기가 임시 스테이징 폴더를 플러그인으로 인식해 `plugin_data/.antigravity-statusbar.staging.*`를 생성하고 `staging/sidecars/` 핸들을 점유함으로써 `in-place-fallback` 종료 시 `fs.rm` 정리가 무음 실패하며 잔여 폴더가 남는 결함이 발생했습니다.
-  - `resolveInstallWorkParent()`를 도입해 단일 임시 작업 루트(`workRoot` 하위 `staging/`·`backup/`)를 항상 `parentDir`(`plugins/`) 외부에 생성하도록 변경했습니다. 동일 파일시스템이면 `os.tmpdir()`를 우선 사용해 원자적 `fs.rename`을 유지하고, Linux `tmpfs` 등 `/tmp`가 다른 파일시스템인 경우 쓰기 가능한 동일 파일시스템 상위 디렉터리(`~/.gemini/config` 등)를 선택하며, 불가 시 `EXDEV`도 `EPERM`/`EBUSY`/`EACCES`와 함께 안전한 `in-place-fallback`으로 처리합니다.
-  - `finally` 블록에서 `{ recursive: true, force: true, maxRetries: 5, retryDelay: 100 }`으로 임시 작업 루트를 일관 정리하며, 교체·복구가 모두 실패한 치명적 오류 시에는 사용자 `data/` 보존을 위해 `backupDir`을 삭제하지 않고 유지합니다.
-- **회귀 테스트 추가 (`test/unit/p0-hardening-tdd.test.mjs`, `test/integration/antigravity-adapter.test.mjs`)**:
-  - `TC-P0-06b`를 신설해 `resolveInstallWorkParent`(동일 파일시스템 `tmpDir`, 크로스 파일시스템 상위 폴더 쓰기 가능/불가) 및 시뮬레이션 `EBUSY`/`EXDEV` 폴백 중·후 `plugins/` 내부에 스테이징·백업 폴더가 단 한 번도 생성되지 않음, `workRoot` 완전 정리, `data/settings.json` 보존, 복구 실패 시 `backupDir` 보존을 검증합니다.
-  - `test/integration/antigravity-adapter.test.mjs` 설치 통합 테스트에 설치 후 `parentDir` 잔여 항목 0건 검증을 추가했습니다.
-- **호스트 프로젝트 개명 반영 (`README.md`, `README.ko.md`, `docs/ARCHITECTURE_V3.md`, `docs/TEST_CASES.md`, `src/adapters/antigravity/addon/bundle-builder.mjs`, `test/integration/addon-runtime.test.mjs`)**:
-  - 문서 및 주석의 호스트 프로젝트 참조를 [`antigravity-addons`](https://github.com/jaeseongs95/antigravity-addons)(구 `antigravity-native-addon-host`, `v2.3.0`~`v2.5.1+` 호환)로 갱신했습니다. 하위 호환되는 `addon-host` CLI 명령과 `AddonManifest.v2` 스키마 URI는 그대로 유지합니다.
-
-### 3. 검증 근거
-- 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20): `test:static`, `test:unit`(`TC-P0-06b` 포함), `test:integration`, `test:security`, `test:ui`, `install-plugin.mjs --dry-run` 전 항목 검증 완료.
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.1.5...v3.2.0
 
 ---
 
-# Release Notes — `v3.1.4` (2026-11-24)
+# v3.1.5 (2026-11-24)
 
-> **Document Policy / 문서 작성 기준**
-> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
-> - Maintain a formal, objective technical tone throughout both editions.
+`antigravity-statusbar` `v3.1.5` isolates installer staging and backup directories outside the watched `plugins/` folder, adds cross-filesystem `EXDEV` fallback cleanup, and aligns host project references.
 
----
+## Highlights
+- **Zero Leftover Staging Folders**: Moved installer temporary staging and backup workspaces outside the host-watched `plugins/` directory so running Antigravity on Windows never leaves behind stranded staging folders.
+- **Cross-Filesystem Reliability**: Added `EXDEV` fallback handling and bounded retry cleanup while preserving user `data/` settings even on restore failure.
 
-## [English] `v3.1.4` Release Notes
+## What's Changed
 
-### 1. Summary
-`antigravity-statusbar` `v3.1.4` aligns the plugin with `antigravity-native-addon-host` **`v2.3.0`** by declaring explicit Desktop-only host profile isolation (preventing Remote Web auto-inclusion from baking ephemeral Sidecar loopback tokens into Remote Web UserScript/bookmarklet artifacts), adding a fail-closed `addonHost.hostProfileId` runtime guard, refining the auto-resume continuation prompt so it does not assume external summary-context artifacts, and updating test coverage to mirror `v2.2.0`/`v2.3.0` host kernel contracts.
+### Fixed
+- Isolated installer staging and backup paths outside `plugins/` using same-filesystem temp directories when available and safe in-place fallback across filesystems.
+- Added bounded retry cleanup for temporary installation directories while safeguarding backup data on catastrophic restore failure.
 
-### 2. Changes
-- **Auto-Resume Prompt Tool-Neutrality Fix (`src/core/model/context-policy.mjs`, `test/unit/p0-hardening-tdd.test.mjs`)**:
-  - Removes the assumption of an external summary-context artifact (`"요약 컨텍스트"` / `"the compaction summary"`) from `buildAutoResumePrompt` (`ko` and `en`), instructing the agent instead to check the current conversation and actual workspace state before continuing from where it left off (or briefly confirming completion if already finished).
-  - Adds unit regression `TC-P0-00f` verifying both `ko` and `en` prompts.
-- **Desktop-Only `AddonManifest.v2` Isolation (`addon-manifest.v2.json`)**:
-  - Adds `"hostProfiles": ["antigravity-desktop"]` and `"excludeHostProfiles": ["antigravity-remote-web"]` and raises `"minHostVersion"` from `"2.0.0"` to `"2.3.0"` (the first host release whose strict `addon-manifest.v2.schema.json` accepts `hostProfiles` / `excludeHostProfiles`).
-  - Prevents `antigravity-native-addon-host --build-remote` (whose `antigravity-remote-web` profile inherits `compatibleHostProfiles: ["antigravity-desktop"]`) from auto-packing `runtime/statusbar-renderer.js` with live per-process loopback URL + 256-bit Sidecar bearer tokens or permanently embedding the standby stub.
-  - Intentionally retains `trustLevel: "restricted"` without enabling `settingsBridge` or `configBridge`: the headless Sidecar regenerates `runtime/statusbar-renderer.js` with a fresh ephemeral token on every launch (making static `trusted` SHA-256 pinning incompatible) and already manages `data/settings.json` atomically via `proper-lockfile` + `write-file-atomic`.
-- **Defense-in-Depth Runtime Guard (`src/adapters/antigravity/addon/addon-host-adapter.mjs`, `src/adapters/antigravity/addon/bootstrap.mjs`, `src/adapters/antigravity/addon/bundle-builder.mjs`)**:
-  - Forwards `addonHost.hostProfileId` (trimmed string or `null`) through `createAddonHostAdapter`.
-  - Fails closed at the entry of both `startAddonStatusbar` and `startStandbyStatusbar` whenever `hostPort.hostProfileId === 'antigravity-remote-web'`, returning frozen no-op handles with zero slot mounts, zero style injections, zero `window.statusbarAddons` exposure, zero timers/observers/listeners, and zero loopback `fetch` calls.
-- **Host `v2.2.0`/`v2.3.0` Test Parity & Documentation (`test/static/boundary.test.mjs`, `test/unit/addon-manifest.test.mjs`, `test/integration/addon-runtime.test.mjs`, `test/integration/antigravity-adapter.test.mjs`, `README.md`, `README.ko.md`, `docs/ARCHITECTURE_V3.md`, `docs/TEST_CASES.md`)**:
-  - Updates `TC-ADDON-01` and `TC-ADDON-03` for `v2.3.0` schema fields (`hostProfiles`, `excludeHostProfiles`, `settingsBridge`/`configBridge` awareness) and `hostProfileId` forwarding.
-  - Updates `TC-ADDON-09` to mirror `v2.2.0+` centered `<dialog>` defaults and the `I10` dispose invariant (running `onDispose` callbacks before marking the handle disposed so `unmountSlot`/`removeStyle` succeed without `ERR_PLUGIN_HANDLE_DISPOSED`).
-  - Adds `TC-ADDON-10` verifying fail-closed Remote Web behavior for both active and standby bundles plus static bundle hygiene.
-  - Documents the `addon-host --register` manifest refresh step in `README.md` and `README.ko.md`.
+### Changed
+- Aligned documentation and host CLI references with the updated host project naming.
 
-### 3. Verification
-- Verified on 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20) across `test:static`, `test:unit`, `test:integration` (including `TC-ADDON-09` & `TC-ADDON-10`), `test:security`, `test:ui`, and `install-plugin.mjs --dry-run`.
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.1.4...v3.1.5
 
 ---
 
-## [한국어] `v3.1.4` 릴리즈 노트
+# v3.1.5 (2026-11-24)
 
-### 1. 개요
-`antigravity-statusbar` `v3.1.4`는 `antigravity-native-addon-host` **`v2.3.0`** 릴리즈에 맞춰 데스크톱 전용 호스트 프로필 격리(Remote Web 자동 포함으로 인한 Sidecar 임시 토큰 유출·고장 차단)를 매니페스트와 런타임 양쪽에 적용하고, 자동 재개 프롬프트에서 외부 요약 컨텍스트 전제를 제거했으며, `v2.2.0`/`v2.3.0` 호스트 커널 계약에 맞춰 테스트와 문서를 정합화한 호환성 패치 릴리즈입니다.
+`antigravity-statusbar` `v3.1.5`는 설치기 스테이징·백업 디렉터리를 호스트가 감시하는 `plugins/` 외부로 격리하고, 크로스 파일시스템(`EXDEV`) 폴백과 재시도 정리를 보강한 패치 릴리즈입니다.
 
-### 2. 주요 변경 사항
-- **자동 재개 프롬프트 외부 요약 컨텍스트 전제 제거 (`src/core/model/context-policy.mjs`, `test/unit/p0-hardening-tdd.test.mjs`)**:
-  - `buildAutoResumePrompt`(`ko`/`en`)에서 외부 도구·요약 산출물 존재를 전제하는 `"요약 컨텍스트를 참고해"` / `"using the compaction summary"` 표현을 제거하고, 어떤 환경에서도 유효하도록 **현재 대화 내용과 실제 작업 상태를 확인해** 중단된 지점부터 이어가도록 수정했습니다(완료 상태 시 짧은 완료 확인 조건 유지).
-  - 한·영 프롬프트 회귀 테스트 `TC-P0-00f`를 추가했습니다.
-- **데스크톱 전용 `AddonManifest.v2` 격리 (`addon-manifest.v2.json`)**:
-  - `compatibility`에 `"hostProfiles": ["antigravity-desktop"]`과 `"excludeHostProfiles": ["antigravity-remote-web"]`을 명시하고, 해당 필드를 허용하는 최소 호스트 버전인 `"minHostVersion": "2.3.0"`으로 상향했습니다.
-  - `antigravity-native-addon-host v2.3.0`의 `antigravity-remote-web` 프로필이 `compatibleHostProfiles: ["antigravity-desktop"]`을 상속함에 따라 `addon-host --build-remote` 실행 시 `runtime/statusbar-renderer.js`가 자동 포함되는 문제를 차단했습니다(데스크톱 실행 중 빌드 시 프로세스별 임시 256-bit Sidecar 토큰·루프백 포트가 Remote Web 산출물에 고정되거나, 종료 상태 빌드 시 대기 스텁이 영구 박제되는 현상 방지).
-  - `trustLevel: "restricted"`를 의도적으로 유지하고 `settingsBridge`/`configBridge`를 활성화하지 않습니다. 상태바 Sidecar는 매 기동마다 새 임시 토큰으로 `runtime/statusbar-renderer.js`를 재생성하므로 정적 SHA-256 핀이 필요한 `trusted` 승격과 맞지 않으며, 설정 저장은 이미 Sidecar가 `proper-lockfile` + `write-file-atomic`으로 원자적 처리하고 있습니다.
-- **심층 방어 Fail-Closed 런타임 가드 (`src/adapters/antigravity/addon/addon-host-adapter.mjs`, `src/adapters/antigravity/addon/bootstrap.mjs`, `src/adapters/antigravity/addon/bundle-builder.mjs`)**:
-  - `createAddonHostAdapter`가 호스트의 `addonHost.hostProfileId`를 정규화하여 `RendererHostPort`로 전달하도록 확장했습니다.
-  - `startAddonStatusbar`와 `startStandbyStatusbar` 모두 `hostPort.hostProfileId === 'antigravity-remote-web'`이면 즉시 Fail-Closed no-op 핸들을 반환하여 슬롯 마운트, 스타일 주입, `window.statusbarAddons` 노출, 타이머/옵저버/리스너 등록, 루프백 `fetch`를 일절 수행하지 않습니다.
-- **호스트 `v2.2.0`/`v2.3.0` 계약 테스트 및 문서 정합화 (`test/static/boundary.test.mjs`, `test/unit/addon-manifest.test.mjs`, `test/integration/addon-runtime.test.mjs`, `test/integration/antigravity-adapter.test.mjs`, `README.md`, `README.ko.md`, `docs/ARCHITECTURE_V3.md`, `docs/TEST_CASES.md`)**:
-  - `TC-ADDON-01`, `TC-ADDON-03`에 `v2.3.0` 스키마 필드(`hostProfiles`, `excludeHostProfiles`, `settingsBridge`/`configBridge` 스키마 인지 및 미사용 확인)와 `hostProfileId` 전달 검증을 추가했습니다.
-  - `TC-ADDON-09`를 `v2.2.0+` 중앙 정렬 `<dialog>` 기본 스타일과 `I10` dispose 순서(`onDispose` 콜백이 핸들 disposed 전환 전에 실행되어 `unmountSlot`/`removeStyle`이 정상 완료됨) 기준으로 갱신했습니다.
-  - 활성 번들과 스탠바이 스텁 양쪽의 Remote Web Fail-Closed 가드 및 정적 번들 위생 검사를 수행하는 `TC-ADDON-10`을 신설했습니다.
-  - `README.md`와 `README.ko.md`에 `addon-host --register`를 통한 `addons.d` 매니페스트 갱신 절차를 문서화했습니다.
+## 핵심 변경사항
+- **스테이징 잔여 폴더 제거**: 설치기 임시 작업 폴더를 `plugins/` 외부에 생성하도록 변경해 Windows에서 Antigravity 실행 중 설치 시 잔여 스테이징 폴더가 남던 문제를 해결했습니다.
+- **크로스 파일시스템 안정성 강화**: `EXDEV` 폴백과 재시도 정리를 추가하고, 복구 실패 시에도 사용자 `data/` 백업을 보존합니다.
 
-### 3. 검증 근거
-- 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20): `test:static`, `test:unit`, `test:integration`(`TC-ADDON-09`·`TC-ADDON-10` 포함), `test:security`, `test:ui`, `install-plugin.mjs --dry-run` 전 항목 검증 완료.
+## 상세 변경 내역
+
+### 수정됨
+- 설치 스테이징 및 백업 디렉터리를 `plugins/` 외부로 격리하고, 동일 파일시스템 원자적 교체 및 크로스 파일시스템 안전 폴백을 구현했습니다.
+- 임시 작업 루트 재시도 정리를 보강하고 치명적 복구 실패 시 사용자 설정 백업을 보호하도록 수정했습니다.
+
+### 변경됨
+- 문서 및 안내의 호스트 프로젝트 명칭 참조를 최신 기준에 맞춰 정비했습니다.
+
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.1.4...v3.1.5
 
 ---
 
-# Release Notes — `v3.1.3` (2026-11-24)
+# v3.1.4 (2026-11-24)
 
-> **Document Policy / 문서 작성 기준**
-> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
-> - Maintain a formal, objective technical tone throughout both editions.
+`antigravity-statusbar` `v3.1.4` adds explicit Desktop-only host profile isolation, introduces a fail-closed runtime guard for unsupported remote profiles, and refines auto-resume continuation wording to remain tool-neutral.
 
----
+## Highlights
+- **Desktop Profile Isolation**: Declared explicit Desktop host profile targeting and Remote Web exclusion in the manifest alongside a defense-in-depth fail-closed runtime guard.
+- **Tool-Neutral Auto-Resume Prompt**: Removed assumptions of external summary artifacts from localized Korean and English auto-resume prompts.
 
-## [English] `v3.1.3` Release Notes
+## What's Changed
 
-### 1. Summary
-`antigravity-statusbar` `v3.1.3` eliminates five concrete root causes of duplicate `/compact` execution triggered when lowering the global context limit (`defaultCustomLimit`) on sessions that immediately exceed 100% of the new limit.
+### Security
+- Prevented desktop Sidecar runtime bundles from being auto-included in remote web artifacts via explicit host profile isolation and fail-closed runtime guards.
 
-### 2. Defect Fixes & Changes
-- **Fix #1 — Remove `reducedMeaningfully` Cooldown Bypass (`src/core/app/statusbar-service.mjs`)**: Previously, when post-compaction tokens dropped by `>= 15%` (`>= 10K`) yet still remained `>= effectiveLimit` (common when lowering the global limit on large sessions), `if (droppedBelowLimit || reducedMeaningfully)` cleared `waitingForDrop` and zeroed `cooldownUntil = 0`, immediately firing a 2nd `/compact`. The bypass is removed so `waitingForDrop` and cooldown clear only when `droppedBelowLimit === true`; otherwise the 90-second cooldown and token-growth guard stay active from the refreshed post-compaction token baseline.
-- **Fix #2 — Ambiguous Timeout Idempotency Guard (`src/adapters/antigravity/compaction-adapter.mjs`, `src/core/app/statusbar-service.mjs`)**: Raises `/compact` `SendUserCascadeMessage` RPC timeout to `20_000ms` and stops blind fallback (`agentapi` in `compactSession`, RPC in `sendCommand`) on ambiguous timeouts (`httpStatus === 504`, `AbortError`, timeout message), returning `{ accepted: false, ambiguous: true }`. In `statusbar-service`, ambiguous `504` timeouts preserve `waitingForDrop`, 90-second cooldown, and `pendingAutoResume` instead of triggering an immediate retry on `IDLE`.
-- **Fix #3 — Preserve In-Flight Cooldowns in `updateSettings` (`src/core/app/statusbar-service.mjs`)**: Compares incoming patches against prior settings before clearing `autoCompactState` (ignoring no-op same-value saves) and never clears entries for sessions currently in `compactingSessions`.
-- **Fix #4 — Arm Cooldown & Tail Probe on Manual `/compact` (`src/core/app/statusbar-service.mjs`)**: Arms `autoCompactState` (90-second cooldown + `waitingForDrop`) when a manual `/compact` is accepted and keeps `includeTailSteps: true` active while awaiting post-compaction settlement within cooldown.
-- **Fix #5 — Per-Session Concurrent Snapshot Epoch Guard (`src/core/app/statusbar-service.mjs`)**: Adds a bounded LRU per-session `snapshotSeq` / `latestCompletedSnapshotSeq` guard so out-of-order slower `getSessionSnapshot` polls cannot overwrite state or fire duplicate `/compact` even when `stepCount` and `lastCompactedStep` are `null`.
-- **Tests (`test/unit/p0-hardening-tdd.test.mjs`, `test/unit/autocompact-tdd.test.mjs`)**: Adds TDD regressions `TC-P0-13a`–`TC-P0-13e` covering all five root causes and updates legacy oracle `TC-TDD-AC-03` to enforce cooldown + growth guard while still verifying stale pre-compaction baseline refresh.
+### Changed
+- Updated auto-resume prompts in both English and Korean to inspect the current conversation and workspace state directly.
+- Documented the manifest registration refresh step in the README.
 
-### 3. Verification
-- Verified TDD RED (61 pass / 5 fail on `TC-P0-13a`–`TC-P0-13e`) → TDD GREEN on 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20): `test:static` (7/7), `test:unit` (66/66), `test:integration` (16/16), `test:security` (3/3), `test:ui` (5/5), and `install-plugin.mjs --dry-run` (97/97 PASS per OS).
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.1.3...v3.1.4
 
 ---
 
-## [한국어] `v3.1.3` 릴리즈 노트
+# v3.1.4 (2026-11-24)
 
-### 1. 개요
-`antigravity-statusbar` `v3.1.3`은 **전역 컨텍스트 한도(`defaultCustomLimit`)를 낮춘 직후 100%를 초과한 세션에서 `/compact`가 2회 연속 호출되는 결함**의 5가지 근본 원인을 수정한 패치 릴리즈입니다.
+`antigravity-statusbar` `v3.1.4`는 데스크톱 전용 호스트 프로필 격리와 심층 방어 Fail-Closed 런타임 가드를 적용하고, 자동 재개 프롬프트를 도구 중립적으로 개선한 호환성 패치 릴리즈입니다.
 
-### 2. 주요 결함 수정 및 변경 사항
-- **수정 1 — `reducedMeaningfully` 쿨다운 우회 제거 (`src/core/app/statusbar-service.mjs`)**: 낮춘 전역 한도에서 압축 후 토큰이 15%(`>= 10K`) 이상 줄었더라도 여전히 새 한도 이상일 때 `droppedBelowLimit || reducedMeaningfully` 분기가 `waitingForDrop = false`, `cooldownUntil = 0`으로 초기화해 즉시 2번째 `/compact`를 호출하던 결함을 제거했습니다. 실제 한도 미만(`droppedBelowLimit`)으로 내려간 경우에만 쿨다운을 해제하고, 여전히 한도 이상이면 압축 후 토큰을 새 기준으로 90초 쿨다운과 증가량 가드를 유지합니다.
-- **수정 2 — 모호한 타임아웃(504) 중복 폴백·상태 초기화 차단 (`src/adapters/antigravity/compaction-adapter.mjs`, `src/core/app/statusbar-service.mjs`)**: `/compact` RPC 타임아웃을 `20_000ms`로 상향하고, `504`/`AbortError`/타임아웃 등 호스트 접수 여부가 불명확한 오류에서는 `agentapi`·RPC 폴백을 실행하지 않고 `{ accepted: false, ambiguous: true }`를 반환합니다. `statusbar-service`는 모호한 `504` 타임아웃 시 `waitingForDrop`, 90초 쿨다운, `pendingAutoResume`을 보존해 `IDLE` 전환 직후 중복 재호출을 방지합니다.
-- **수정 3 — `updateSettings` 진행 중 세션 보호 및 동일 값 저장 무시 (`src/core/app/statusbar-service.mjs`)**: 이전 설정과 실제로 값이 변경된 경우(또는 `autoCompact`가 `false → true`로 켜진 경우)에만 `autoCompactState`를 초기화하며, 현재 압축 진행 중(`compactingSessions`)인 세션의 쿨다운은 삭제하지 않습니다.
-- **수정 4 — 수동 `/compact` 쿨다운 무장 및 Tail 조회 유지 (`src/core/app/statusbar-service.mjs`)**: 수동 `/compact` 수락 시에도 `autoCompactState`(90초 쿨다운 + `waitingForDrop`)를 무장해 15초 초과 압축 도중 자동 압축이 겹치지 않게 하고, 쿨다운 대기 중 `includeTailSteps: true` 조회를 유지합니다.
-- **수정 5 — 동시 `getSessionSnapshot` 역순 응답 순번 가드 (`src/core/app/statusbar-service.mjs`)**: 세션별 단조 순번(`snapshotSeq` / `latestCompletedSnapshotSeq`, LRU 상한) 가드를 도입해 `stepCount`/`lastCompactedStep`이 `null`인 환경에서도 오래된 지연 폴링 응답이 상태를 덮어쓰거나 중복 `/compact`를 발화하지 않도록 차단했습니다.
-- **테스트 (`test/unit/p0-hardening-tdd.test.mjs`, `test/unit/autocompact-tdd.test.mjs`)**: 5개 근본 원인 회귀 테스트 `TC-P0-13a`–`TC-P0-13e`를 추가하고, 구 오라클 `TC-TDD-AC-03`을 쿨다운+증가량 가드 준수 및 갱신된 기준선 검증으로 정합화했습니다.
+## 핵심 변경사항
+- **데스크톱 호스트 프로필 격리**: 매니페스트 호스트 프로필 격리와 런타임 Fail-Closed 가드를 함께 적용해 원격 산출물에 데스크톱 런타임 번들이 자동 포함되지 않도록 차단했습니다.
+- **도구 중립적 자동 재개 프롬프트**: 한·영 자동 재개 안내에서 외부 요약 산출물 전제를 제거했습니다.
 
-### 3. 검증 근거
-- 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20) TDD RED (`TC-P0-13a`–`TC-P0-13e` 5건 실패 재현) → TDD GREEN: `test:static`(7/7), `test:unit`(66/66), `test:integration`(16/16), `test:security`(3/3), `test:ui`(5/5), `install-plugin.mjs --dry-run` (OS당 97/97 전 항목 통과).
+## 상세 변경 내역
 
----
+### 보안 강화
+- 데스크톱 전용 호스트 프로필 격리 선언과 미지원 원격 프로필 진입 시 Fail-Closed 차단 가드를 적용했습니다.
 
-# Release Notes — `v3.1.2` (2026-11-23)
+### 변경됨
+- 영문 및 한국어 자동 재개 프롬프트가 현재 대화와 실제 작업 상태를 직접 확인해 이어가도록 개선했습니다.
+- README에 매니페스트 등록 갱신 절차를 문서화했습니다.
 
-> **Document Policy / 문서 작성 기준**
-> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
-> - Maintain a formal, objective technical tone throughout both editions.
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.1.3...v3.1.4
 
 ---
 
-## [English] `v3.1.2` Release Notes
+# v3.1.3 (2026-11-24)
 
-### 1. Summary
-`antigravity-statusbar` `v3.1.2` resolves a compound defect reproduced on oversized (`>4MB`) live Antigravity Desktop sessions where auto-compaction fired twice in rapid succession after a burst of post-resume tool calls and the agent subsequently stalled without auto-resume when post-checkpoint `RUNNING` ("Working") lasted longer than 12 seconds with zero new steps.
+`antigravity-statusbar` `v3.1.3` eliminates duplicate `/compact` executions triggered when lowering the global context limit on sessions already exceeding the new limit.
 
-### 2. Defect Fixes & Changes
-- **Fix #1 — Widened Tail Probe & Monotonic Per-Session Checkpoint Memory (`src/adapters/antigravity/ls-transport.mjs`, `src/adapters/antigravity/telemetry-mapper.mjs`)**: Widens the initial `getTailTrajectorySteps` probe from `total - 12` to `total - 40` (`[total-40, total-16, total-4, total-1]`) and maintains a bounded 64-entry LRU monotonic `knownCheckpoints` map in `createAntigravityTelemetryAdapter` so `lastCompactedStep` and checkpoint summary size never regress when a `CHECKPOINT` leaves the tail window before the next LLM metadata arrives.
-- **Fix #2 — Per-Source Metadata Step Tracking (`src/adapters/antigravity/telemetry-mapper.mjs`)**: Tracks `contextWindowEstimatedStepIndex` and `usageStepIndex` independently in `extractLatestUsageMetadata` and enforces `effectiveCheckpointStep >= tokenSourceMetaStep` so partial post-compaction items (`usage: {}`) and checkpoint-step summarization items never leak stale pre-compaction token counts across a completed `CHECKPOINT`.
-- **Fix #3 — Post-Compaction Settlement Cooldown & Out-of-Order Poll Guard (`src/core/app/statusbar-service.mjs`)**: Preserves/refreshes the 90-second settlement cooldown while readings remain synthetic (`usedTokensSource === 'after_compaction'`, covering compactions longer than 90s) and clears it once a real post-compaction below-limit reading arrives. Adds a bounded LRU monotonic `observedProgress` guard so out-of-order stale polls with regressed `stepCount` or `lastCompactedStep` never re-trigger `/compact`.
-- **Fix #4 — Preserve `pendingAutoResume` During Zero-Step `Working` Windows (`src/core/app/statusbar-service.mjs`)**: Requires actual step progress (`runningStepDelta >= 2`) before cancelling `pendingAutoResume` as host self-resume whenever `stepCount` telemetry is available, retaining the 12-second elapsed-time fallback strictly for hosts where `stepCount` is `null`.
-- **Test Hardening (`test/unit/p0-hardening-tdd.test.mjs`, `test/ui/ui-app.test.mjs`)**: Adds TDD regressions `TC-P0-12a`–`TC-P0-12d` covering all four root causes and eliminates a CDP E2E timing race by awaiting server receipt of `POST /api/compact` before asserting `compactCalls`.
+## Highlights
+- **No Duplicate `/compact` on Limit Lowering**: Removed premature cooldown clearing when post-compaction usage remains above a lowered limit and guarded ambiguous timeouts against duplicate fallback retries.
+- **In-Flight & Out-of-Order Protection**: Protected active compaction cooldowns during settings updates, armed cooldowns on manual `/compact`, and added per-session snapshot sequence ordering.
 
-### 3. Verification
-- Verified TDD RED → GREEN on 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20) across `test:static`, `test:unit` (61/61 per OS including `TC-P0-12a`–`TC-P0-12d`), `test:integration`, `test:security`, `test:ui` (5/5 real Headless Chromium Shadow DOM E2E), and `install-plugin.mjs --dry-run`.
+## What's Changed
 
----
+### Fixed
+- Kept settlement cooldown and token-growth guards active until token usage genuinely drops below the effective limit.
+- Increased compaction RPC timeout and prevented blind duplicate fallback execution on ambiguous `504`/timeout responses.
+- Preserved in-flight compaction state across no-op or unrelated settings updates and armed cooldown protection on manual `/compact`.
+- Added monotonic per-session snapshot sequence tracking to ignore out-of-order concurrent poll responses.
 
-## [한국어] `v3.1.2` 릴리즈 노트
-
-### 1. 개요
-`antigravity-statusbar` `v3.1.2`는 `>4MB` 초대형 실세션에서 재현된 **자동 압축 직후 병렬 툴 호출 구간에서 `/compact`가 2회 연속 호출되는 결함**과, **체크포인트 완료 후 새 스텝 진행 없이 `Working`(`RUNNING`) 상태가 12초 이상 지속될 때 자동 재개가 취소되어 에이전트가 정지하는 결함**을 근본 수정한 패치 릴리즈입니다.
-
-### 2. 주요 결함 수정 및 변경 사항
-- **수정 1 — Tail 조회 범위 확장 및 세션별 체크포인트 단조 기억 (`src/adapters/antigravity/ls-transport.mjs`, `src/adapters/antigravity/telemetry-mapper.mjs`)**: `getTailTrajectorySteps`의 초기 조회 오프셋을 `total - 12`에서 `total - 40`(`[total-40, total-16, total-4, total-1]`)으로 확장하고, `createAntigravityTelemetryAdapter`에 최대 64개 LRU 단조 캐시(`knownCheckpoints`)를 도입해 다음 LLM 메타데이터 도착 전 `CHECKPOINT`가 tail window를 벗어나더라도 `lastCompactedStep`과 요약 크기가 역행하지 않도록 수정했습니다.
-- **수정 2 — 메타데이터 토큰 출처 스텝 분리 추적 (`src/adapters/antigravity/telemetry-mapper.mjs`)**: `extractLatestUsageMetadata`에서 `contextWindowEstimatedStepIndex`와 `usageStepIndex`를 분리 기록하고 `effectiveCheckpointStep >= tokenSourceMetaStep` 조건을 적용해, 스트리밍 중인 부분 메타데이터(`usage: {}`)나 체크포인트 요약 호출 자체가 압축 이전 구 토큰을 끌어오지 못하도록 차단했습니다.
-- **수정 3 — 합성 `'after_compaction'` 안정화 쿨다운 유지 및 역순 폴링 가드 (`src/core/app/statusbar-service.mjs`)**: `usedTokensSource === 'after_compaction'`인 합성 측정 구간에서는 90초 안정화 쿨다운을 유지·갱신(90초 초과 장기 압축 대응)하고 실제 압축 이후 `<limit` 응답이 도착할 때만 해제합니다. 또한 단조 진행 가드(`observedProgress`)를 추가해 `stepCount`나 `lastCompactedStep`이 역행한 역순 폴링 응답이 `/compact`를 재발화하지 못하게 막았습니다.
-- **수정 4 — 무진행 `Working` 구간의 `pendingAutoResume` 보존 (`src/core/app/statusbar-service.mjs`)**: `stepCount` 텔레메트리가 존재할 때는 실제 스텝이 `>= 2` 증가한 경우에만 호스트 자체 재개로 간주해 `pendingAutoResume`을 취소하도록 변경했으며, 12초 경과 기반 폴백은 `stepCount`가 `null`일 때만 적용합니다.
-- **테스트 보강 (`test/unit/p0-hardening-tdd.test.mjs`, `test/ui/ui-app.test.mjs`)**: 4개 근본 원인에 대한 회귀 테스트(`TC-P0-12a`–`TC-P0-12d`)를 추가하고, UI CDP E2E에서 `POST /api/compact` 서버 수신을 대기하도록 보강해 Linux CI 레이스를 제거했습니다.
-
-### 3. 검증 근거
-- 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20) TDD RED → GREEN 검증: `test:static`, `test:unit`(OS당 61/61, `TC-P0-12a`–`TC-P0-12d` 포함), `test:integration`, `test:security`, `test:ui`(실브라우저 Headless Chromium Shadow DOM E2E 5/5), `install-plugin.mjs --dry-run` 전 항목 100% 통과.
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.1.2...v3.1.3
 
 ---
 
-# Release Notes — `v3.1.1` (2026-11-23)
+# v3.1.3 (2026-11-24)
 
-> **Document Policy / 문서 작성 기준**
-> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
-> - Maintain a formal, objective technical tone throughout both editions.
+`antigravity-statusbar` `v3.1.3`은 전역 컨텍스트 한도를 낮춘 직후 새 한도를 초과한 세션에서 `/compact`가 중복 실행되던 원인을 제거한 패치 릴리즈입니다.
 
----
+## 핵심 변경사항
+- **한도 하향 시 `/compact` 중복 실행 차단**: 압축 후에도 새 한도 이상일 때 쿨다운이 조기 해제되던 문제를 제거하고, 모호한 타임아웃 시 중복 폴백 재시도를 차단했습니다.
+- **진행 중 압축 보호 및 역순 응답 가드**: 설정 저장 중 진행 중인 압축 쿨다운을 보존하고, 수동 `/compact`에도 쿨다운을 적용했으며, 세션별 스냅샷 순번 가드를 도입했습니다.
 
-## [English] `v3.1.1` Release Notes
+## 상세 변경 내역
 
-### 1. Summary
-`antigravity-statusbar` `v3.1.1` fixes the recurring mid-work auto-compaction auto-resume drop reproduced on live Antigravity Desktop sessions and removes the redundant right-hand `AUX_PANE` `"Statusbar"` side panel while keeping the `AddonManifest.v2` Shadow DOM inline statusbar running securely in headless sidecar mode.
+### 수정됨
+- 압축 후 토큰이 실제 유효 한도 미만으로 내려가기 전까지 안정화 쿨다운과 증가량 가드를 유지하도록 수정했습니다.
+- 컴팩션 RPC 타임아웃을 상향하고 `504`·타임아웃 등 모호한 오류 시 중복 폴백 호출 및 상태 초기화를 차단했습니다.
+- 설정 갱신 시 변경이 없거나 현재 압축 진행 중인 세션의 쿨다운 상태를 보존하고, 수동 `/compact` 수락 시에도 쿨다운을 무장했습니다.
+- 동시 폴링의 역순 응답이 상태를 덮어쓰지 않도록 세션별 단조 순번 가드를 추가했습니다.
 
-### 2. Defect Fixes & Changes
-- **Fix #1 — Transient `RUNNING` Race & Single-Shot Completion Latch (`src/core/app/statusbar-service.mjs`)**: Latches `compactionDoneAt` and `compactionDoneStepCount` as soon as `CHECKPOINT DONE` is observed, tolerating the brief post-checkpoint `RUNNING` window instead of immediately cancelling `pendingAutoResume`. Cancels only when the host genuinely resumes on its own (`stepCount` advances by `>= 2` or stays `RUNNING` for `>= 12s`) or after confirmed manual user intervention.
-- **Fix #2 — Checkpoint Step Index & Empty Status Fallback (`src/adapters/antigravity/telemetry-mapper.mjs`)**: Computes positional checkpoint indices via `explicitStep ?? Math.max(baseOffset + i, includedStepIndexEnd)` so `lastCompactedStep` is never underestimated by `includedStepIndexEnd`, and trims empty `update.status` strings so status cleanly falls back to `trajectorySummary.status`.
-- **Fix #3 — Continuation Transport & Visible Error Surfacing (`src/adapters/antigravity/compaction-adapter.mjs`, `src/core/app/statusbar-service.mjs`)**: Dispatches non-`/compact` continuation prompts via official `agentapi send-message` (`shell: false`) first when configured with automatic fallback to `SendUserCascadeMessage` RPC, inspects both `{ accepted: false }` responses and rejected promises, and surfaces `AUTO_RESUME_FAILED` visibly in snapshots until the session resumes running.
-- **Fix #4 — Remove Redundant `AUX_PANE` Side Panel & Support Headless Ephemeral Auth (`sidecars/statusbar/sidecar.json`, `src/adapters/antigravity/sidecar-entry.mjs`)**: Sets `has_web_ui: false` and removes `ui_config` (`AUX_PANE` tab). When running headless without `ANTIGRAVITY_SIDECAR_UI_TOKEN`, `startSidecar()` mints a 256-bit (64-char hex) per-process cryptographic token for the inline renderer bundle while preserving strict Fail-Closed rejection for any explicitly supplied short token (`< 16` chars).
-
-### 3. Verification
-- Verified TDD RED → GREEN on 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20): **88/88 tests passing per OS (176/176 total)** across `test:static`, `test:unit`, `test:integration`, `test:security`, `test:ui` (real Headless Chromium Shadow DOM E2E), and `install-plugin.mjs --dry-run`.
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.1.2...v3.1.3
 
 ---
 
-## [한국어] `v3.1.1` 릴리즈 노트
+# v3.1.2 (2026-11-23)
 
-### 1. 개요
-`antigravity-statusbar` `v3.1.1`은 실제 Antigravity Desktop 세션에서 재현된 **작업 중 자동 압축 후 자동 재개 누락 결함**을 근본 수정하고, 인라인 상태바 도입 이후 불필요해진 **우측 `AUX_PANE` `"Statusbar"` 패널을 제거**하면서 헤드리스 Sidecar 모드에서도 `AddonManifest.v2` Shadow DOM 인라인 상태바가 안전하게 동작하도록 개선한 패치 릴리즈입니다.
+`antigravity-statusbar` `v3.1.2` fixes rapid double auto-compaction and missed auto-resume on oversized (`>4MB`) sessions with long post-checkpoint processing windows.
 
-### 2. 주요 결함 수정 및 변경 사항
-- **수정 1 — 체크포인트 완료 직후 일시적 `RUNNING` 레이스 및 단일-샷 완료 래치 (`src/core/app/statusbar-service.mjs`)**: `CHECKPOINT DONE` 관측 시 `compactionDoneAt`과 `compactionDoneStepCount`를 `pendingAutoResume`에 래치해, 직후 호스트가 짧게 `RUNNING`을 유지하다 `IDLE`로 전환되는 구간에서 자동 재개 예약이 오취소되는 결함을 수정했습니다. 호스트가 실제로 자체 재개한 경우(`RUNNING` 중 `stepCount` 2 이상 증가 또는 12초 이상 경과)나 사용자 수동 입력이 확인된 경우에만 취소합니다.
-- **수정 2 — 체크포인트 스텝 인덱스 보정 및 빈 상태 문자열 폴백 (`src/adapters/antigravity/telemetry-mapper.mjs`)**: `extractTailCheckpoint`에서 `explicitStep ?? Math.max(baseOffset + i, includedStepIndexEnd)`로 위치를 보정해 `lastCompactedStep` 과소평가를 방지하고, `mapSessionTelemetry`에서 빈 `update.status` 문자열이 `trajectorySummary.status` 폴백을 가리지 않도록 수정했습니다.
-- **수정 3 — 이어하기 전송 경로 보강 및 실패 가시화 (`src/adapters/antigravity/compaction-adapter.mjs`, `src/core/app/statusbar-service.mjs`)**: `/compact` 외 이어하기 프롬프트는 설정된 공식 `agentapi send-message`(`shell: false`)를 우선 사용하고 미접수/미설정 시 `SendUserCascadeMessage` RPC로 폴백합니다. `{ accepted: false }`와 Promise reject를 모두 검사해 재시도 루프 없이 `AUTO_RESUME_FAILED`를 스냅샷에 가시적으로 기록합니다.
-- **수정 4 — 우측 `AUX_PANE` 패널 제거 및 헤드리스 256-bit 임시 토큰 인증 (`sidecars/statusbar/sidecar.json`, `src/adapters/antigravity/sidecar-entry.mjs`)**: `has_web_ui: false` 설정 및 `ui_config` 제거로 우측 `Statusbar` 탭을 제거했습니다. 헤드리스 기동 시 호스트가 `ANTIGRAVITY_SIDECAR_UI_TOKEN`을 주입하지 않으면 프로세스별 256-bit(64자 hex) 임시 암호 토큰을 생성해 인라인 번들에 발급하며, 명시적으로 16자 미만 토큰이 주어지면 기존과 동일하게 Fail-Closed로 거부합니다.
+## Highlights
+- **Oversized Session Checkpoint Stability**: Widened tail step probing and retained monotonic per-session checkpoint memory so completed checkpoints never regress out of the tail window.
+- **Reliable Post-Compaction Settlement & Auto-Resume**: Separated token source step tracking, preserved settlement cooldown across long compactions, guarded against out-of-order polls, and kept pending auto-resume intact during zero-step working windows.
 
-### 3. 검증 근거
-- 2-OS GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 20) TDD RED → GREEN 검증: `test:static`, `test:unit`, `test:integration`, `test:security`, `test:ui`(실브라우저 Headless Chromium Shadow DOM E2E), `install-plugin.mjs --dry-run` 전 항목 **OS당 88/88 통과(총 176/176, 0 실패, 0 스킵)**.
+## What's Changed
 
----
+### Fixed
+- Widened oversized session tail probing and added bounded monotonic checkpoint memory per session.
+- Tracked estimated context window and usage metadata step indices independently so partial post-compaction metadata never leaks pre-compaction token counts.
+- Preserved settlement cooldown while synthetic post-compaction readings remain active and ignored out-of-order polls with regressed step progress.
+- Required real step progress before treating post-checkpoint running state as host self-resume, preserving pending auto-resume until idle.
 
-# Release Notes — `v3.1.0` (2026-11-23)
-
-> **Document Policy / 문서 작성 기준**
-> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
-> - Maintain a formal, objective technical tone throughout both editions.
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.1.1...v3.1.2
 
 ---
 
-## [English] `v3.1.0` Release Notes
+# v3.1.2 (2026-11-23)
 
-### 1. Summary
-`antigravity-statusbar` `v3.1.0` introduces the official **`AddonManifest.v2` Shadow DOM Inline Statusbar** directly beneath the Antigravity chat input box (with `AUX_PANE` retained as a lightweight fallback), 4-tier context limits (`session > model > default > host`), 5h & weekly account quota display, editable `/compact` prompt, `StatusbarAddon.v1` custom command buttons, and comprehensive reliability hardening verified on 2-OS CI.
+`antigravity-statusbar` `v3.1.2`는 `>4MB` 초대형 세션에서 발생하던 연속 자동 압축과 체크포인트 이후 무진행 작업 구간에서의 자동 재개 누락을 수정한 패치 릴리즈입니다.
 
-### 2. Key Enhancements & Fixes
-- **Mid-Work Auto-Compaction Continuity**: Added `autoCompactWhileRunning` (`'resume'` default / `'defer'`) so running sessions can either auto-resume safely after compaction or defer compaction until idle.
-- **Input & Persistence Reliability**: Switched numeric limit inputs to text with numeric validation, hardened installer symlink and atomic rollback handling, and moved add-on updates into atomic lock-guarded patches.
-- **State Machine & Transport Stability**: Preserved per-session compaction locks across multi-session polling, narrowed retry conditions to avoid timeout amplification, guarded against transient null telemetry ticks, and excluded subagent cascades from background sweeps by default.
-- **UI, Focus & Teardown Improvements**: Added synchronous shutdown cleanup, fixed quota bucket labeling and rounding, improved disconnect visibility and Shadow DOM outside-click handling, preserved modal focus across polls, and added real-browser E2E coverage on CI.
+## 핵심 변경사항
+- **초대형 세션 체크포인트 안정화**: Tail 스텝 조회 범위를 확장하고 세션별 단조 체크포인트 캐시를 도입해 체크포인트 기준선이 역행하지 않도록 개선했습니다.
+- **압축 안정화 쿨다운 및 자동 재개 보존**: 토큰 출처 스텝 분리 추적, 장기 압축 중 쿨다운 유지, 역순 폴링 가드 및 무진행 작업 중 자동 재개 예약을 보존합니다.
 
----
+## 상세 변경 내역
 
-## [한국어] `v3.1.0` 릴리즈 노트
+### 수정됨
+- 초대형 세션의 tail 스텝 조회 범위를 넓히고 세션별 유한 LRU 단조 체크포인트 기억을 추가했습니다.
+- 컨텍스트 추정치와 사용량 메타데이터의 출처 스텝을 분리 추적해 부분 메타데이터가 압축 이전 구 토큰을 노출하지 않도록 수정했습니다.
+- 합성 압축 직후 측정 구간에서 안정화 쿨다운을 유지하고, 스텝이 역행한 지연 폴링 응답을 차단했습니다.
+- 스텝 텔레메트리가 존재할 때 실제 스텝 진행이 확인된 경우에만 호스트 자체 재개로 간주해 무진행 작업 구간에서 자동 재개 예약이 취소되지 않도록 수정했습니다.
 
-### 1. 개요
-`antigravity-statusbar` `v3.1.0`은 Antigravity 채팅 입력창 바로 아래에 렌더링되는 공식 **`AddonManifest.v2` Shadow DOM 인라인 상태바**(우측 `AUX_PANE` 폴백 유지), 4단계 컨텍스트 한도(`현재 세션 > 모델별 전역 > 일괄 전역 > 호스트 기본값`), 5시간·주간 계정 한도 표시, 편집 가능한 `/compact` 요약 문구, `StatusbarAddon.v1` 커스텀 버튼 및 전반적인 안정성 보강을 제공합니다.
-
-### 2. 주요 개선 및 수정
-- **작업 중 자동 압축 연속성 개선**: `autoCompactWhileRunning` (`'resume'` 기본값 / `'defer'`) 정책을 도입해 실행 중 자동 압축 후 안전 재개 또는 턴 완료 후 지연 압축을 지원합니다.
-- **입력 및 영속 저장 안정화**: 한도 입력칸의 숫자 검증을 보강하고, 설치기 심볼릭링크·원자적 롤백 처리 및 애드온 변경의 파일 락 기반 원자적 패치를 적용했습니다.
-- **상태 머신 및 전송 계층 안정화**: 다중 세션 폴링 중 압축 락 보존, 타임아웃 재시도 증폭 방지, 일시적 빈 텔레메트리 응답 가드 및 백그라운드 스윕의 서브에이전트 기본 제외를 적용했습니다.
-- **UI·포커스·종료 정리 개선**: 동기 종료 정리, 할당량 버킷 표기·반올림 보정, 연결 끊김 표시, Shadow DOM 외부 클릭·모달 포커스 보존 및 2-OS 실브라우저 E2E CI 검증을 추가했습니다.
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.1.1...v3.1.2
 
 ---
 
-# Release Notes — `v3.0.0` (2026-11-19)
+# v3.1.1 (2026-11-23)
 
-> **Document Policy / 문서 작성 기준**
-> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
-> - Maintain a formal, objective technical tone throughout both editions.
+`antigravity-statusbar` `v3.1.1` fixes dropped auto-resume after mid-work auto-compaction, removes the redundant right-hand `AUX_PANE` side panel, and adds headless ephemeral 256-bit Sidecar authentication.
 
----
+## Highlights
+- **Reliable Mid-Work Auto-Resume**: Latched checkpoint completion state so transient post-checkpoint running frames no longer cancel pending auto-resume.
+- **Headless Inline-Only Mode**: Removed the redundant `AUX_PANE` side panel while generating a per-process 256-bit ephemeral Sidecar token automatically in headless mode.
 
-## [English] `v3.0.0` Release Notes
+## What's Changed
 
-### 1. Summary
-`antigravity-statusbar` `v3.0.0` is a clean-slate rebuild implemented as an official **Antigravity Native Plugin + Auxiliary Pane Sidecar** using a vendor-neutral architecture. It delivers real-time context window usage, prompt cache hit ratio, 5h/7d account quota, per-session and default soft context limits (`32K`–`980K`), one-click `/compact`, detailed token breakdown, and `EN`/`KO` locale toggling without modifying any host binaries.
+### Fixed
+- Tolerated transient post-checkpoint running windows before cancelling pending auto-resume unless genuine host self-resume or user intervention occurs.
+- Corrected positional checkpoint step index calculation and empty status fallback handling.
+- Improved continuation prompt dispatch with automatic fallback and visible error surfacing on delivery failure.
 
-### 2. Breaking Changes & Migration Guide
-- **Removed legacy host-patching and script-injection mechanisms** in favor of the official native plugin architecture.
-- Remote Control Web support has been decoupled into a separate project.
-- **Migration**: Remove any legacy pre-v3 scripts, then install the official native plugin via `npm ci --omit=dev && npm run install-plugin` and enable **Antigravity Statusbar** in Plugins Manager.
+### Changed
+- Disabled the redundant `AUX_PANE` side panel (`has_web_ui: false`) and added per-process 256-bit ephemeral authentication when running headless while preserving fail-closed rejection for weak explicit tokens.
 
-### 3. Key Improvements
-- Deterministic listener, timer, and child-process lifecycle cleanup on plugin disposal.
-- Incremental text-only DOM rendering with strict Content Security Policy and authenticated local Sidecar endpoints.
-- Per-session and default soft context limits without mutating global host engine flags.
-- Bounded per-session state caches and cross-process atomic settings persistence.
-- Strict session isolation across concurrent snapshot, compaction, and settings updates.
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.1.0...v3.1.1
 
 ---
 
-## [한국어] `v3.0.0` 릴리즈 노트
+# v3.1.1 (2026-11-23)
 
-### 1. 개요
-`antigravity-statusbar` `v3.0.0`은 호스트 바이너리를 수정하지 않는 공식 **Antigravity 네이티브 플러그인 + 보조패널 Sidecar** 구조로 재구축한 버전입니다. 실시간 컨텍스트 사용량, 프롬프트 캐시 적중률, 5시간·주간 계정 할당량, 세션별·기본 소프트 컨텍스트 한도(`32K`–`980K`), 원클릭 `/compact`, 토큰 상세 내역, `EN`/`KO` 언어 전환을 제공합니다.
+`antigravity-statusbar` `v3.1.1`은 작업 중 자동 압축 직후 자동 재개가 누락되던 결함을 수정하고, 불필요해진 우측 `AUX_PANE` 패널을 제거하며 헤드리스 256-bit 임시 토큰 인증을 도입한 패치 릴리즈입니다.
 
-### 2. 호환성 및 마이그레이션 안내
-- **구버전 호스트 패치 및 스크립트 주입 방식을 전면 제거**하고 공식 네이티브 플러그인 아키텍처로 전환했습니다.
-- 원격 웹 지원은 별도 프로젝트로 분리했습니다.
-- **마이그레이션**: 구버전 v2 이하 스크립트를 정리한 뒤 `npm ci --omit=dev && npm run install-plugin`으로 공식 네이티브 플러그인을 설치하고 Plugins Manager에서 **Antigravity Statusbar**를 활성화하세요.
+## 핵심 변경사항
+- **작업 중 자동 재개 신뢰성 개선**: 체크포인트 완료 상태를 래치해 직후 일시적 실행 구간에서 자동 재개 예약이 오취소되는 문제를 수정했습니다.
+- **헤드리스 인라인 전용 모드**: 우측 `AUX_PANE` 패널을 제거하고 헤드리스 기동 시 프로세스별 256-bit 임시 토큰을 자동 발급합니다.
 
-### 3. 주요 개선 사항
-- 플러그인 종료 시 리스너·타이머·자식 프로세스의 일관된 정리.
-- 텍스트 전용 증분 DOM 렌더링, 엄격한 CSP 및 인증 기반 로컬 Sidecar API 적용.
-- 전역 호스트 플래그 변경 없이 동작하는 세션별·기본 소프트 컨텍스트 한도.
-- 세션별 상태 캐시 상한 및 크로스 프로세스 원자적 설정 저장.
-- 스냅샷·압축·설정 갱신 전반의 엄격한 세션 격리.
+## 상세 변경 내역
+
+### 수정됨
+- 체크포인트 완료 직후 일시적 실행 구간에서는 자동 재개 예약을 유지하고 실제 호스트 자체 재개나 수동 입력 시에만 취소하도록 수정했습니다.
+- 체크포인트 스텝 인덱스 보정 및 빈 상태 문자열 폴백 처리를 개선했습니다.
+- 이어하기 프롬프트 전송 실패 시 자동 폴백과 가시적 오류 상태 표기를 추가했습니다.
+
+### 변경됨
+- 중복된 우측 `AUX_PANE` 패널을 비활성화(`has_web_ui: false`)하고 헤드리스 256-bit 임시 토큰 인증을 도입했습니다(명시적 짧은 토큰은 기존과 동일하게 Fail-Closed 차단).
+
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.1.0...v3.1.1
+
+---
+
+# v3.1.0 (2026-11-22)
+
+`antigravity-statusbar` `v3.1.0` introduces the official Shadow DOM inline statusbar beneath the Antigravity chat input box with 4-tier context limits, 5h and weekly account quota display, custom add-on buttons, and reliability hardening across Desktop platforms.
+
+## What's Changed
+
+### Added
+- Inline Shadow DOM statusbar beneath the chat input box with 4-tier soft context limits (session, model, default, host) and 5h/weekly quota display.
+- Running-turn auto-compaction modes (`resume` and `defer`) and custom command buttons via the add-on CLI.
+
+### Fixed
+- Improved numeric limit input handling, installer atomic rollback and symlink checks, multi-session compaction lock retention, disconnect indicators, and synchronous shutdown cleanup.
+
+---
+
+# v3.1.0 (2026-11-22)
+
+`antigravity-statusbar` `v3.1.0`은 Antigravity 채팅 입력창 아래에 표시되는 Shadow DOM 인라인 상태바, 4단계 컨텍스트 한도, 5시간·주간 계정 할당량, 커스텀 애드온 버튼 및 전반적인 안정성 개선을 제공합니다.
+
+## 상세 변경 내역
+
+### 신규 기능
+- 채팅 입력창 하단 Shadow DOM 인라인 상태바, 4단계 소프트 컨텍스트 한도(세션·모델·기본·호스트) 및 5시간·주간 할당량 표시를 추가했습니다.
+- 작업 중 자동 압축 모드(`resume` / `defer`) 및 애드온 CLI 커스텀 명령 버튼을 추가했습니다.
+
+### 버그 수정
+- 숫자 한도 입력 검증, 설치기 원자적 롤백·심볼릭링크 검사, 다중 세션 압축 락 유지, 연결 끊김 표시 및 동기 종료 정리를 개선했습니다.
+
+- **Full Changelog / 전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.0.0...v3.1.0
+
+---
+
+# v3.0.0 (2026-11-19)
+
+`antigravity-statusbar` `v3.0.0` is a clean-slate rebuild as an official Antigravity native plugin and local Sidecar without modifying host binaries.
+
+## Upgrading & Breaking Changes
+- Removed legacy pre-v3 host-patching and script-injection mechanisms. Remove any pre-v3 scripts before installing `v3.0.0`.
+
+## What's Changed
+
+### Security
+- Adopted text-only DOM rendering, strict Content Security Policy, authenticated local Sidecar endpoints, and session-scoped isolation.
+
+### Changed
+- Rebuilt on a vendor-neutral native plugin architecture with per-session and default soft context limits, atomic settings persistence, and deterministic shutdown cleanup.
+
+---
+
+# v3.0.0 (2026-11-19)
+
+`antigravity-statusbar` `v3.0.0`은 호스트 바이너리를 수정하지 않는 공식 Antigravity 네이티브 플러그인 및 로컬 Sidecar 구조로 전면 재구축한 릴리즈입니다.
+
+## 업그레이드 안내 및 호환성 변경
+- 구버전 호스트 패치 및 스크립트 주입 방식을 전면 제거했습니다. `v3.0.0` 설치 전 기존 구버전 스크립트를 정리해 주세요.
+
+## 상세 변경 내역
+
+### 보안 강화
+- 텍스트 전용 DOM 렌더링, 엄격한 Content Security Policy, 인증 기반 로컬 Sidecar API 및 세션 단위 격리를 적용했습니다.
+
+### 개선 및 변경
+- 벤더 중립 네이티브 플러그인 아키텍처로 재구축하여 세션별·기본 소프트 컨텍스트 한도, 원자적 설정 저장 및 일관된 종료 정리를 제공합니다.
+
+- **Full Changelog / 전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v1.3.26...v3.0.0

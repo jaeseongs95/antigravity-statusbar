@@ -23,12 +23,16 @@ import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
 import { renderAddonStaticBundle } from '../src/adapters/antigravity/addon/bundle-builder.mjs';
+import {
+  resolveSafeLocalPath,
+  WINDOWS_DOS_DEVICE_RE,
+} from '../src/adapters/antigravity/fs-safety.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_OUT_DIR = path.join(REPO_ROOT, 'dist', 'release');
 const PLUGIN_ID = 'antigravity-statusbar';
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
-const WINDOWS_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+const WINDOWS_RESERVED_RE = WINDOWS_DOS_DEVICE_RE;
 
 const RELEASE_ENTRIES = Object.freeze([
   'addon-manifest.v3.json',
@@ -53,20 +57,10 @@ function assertSafeCliPath(rawPath, flagName) {
     throw new Error(`${flagName} requires a valid directory path.`);
   }
   const s = rawPath.trim();
-  if (
-    s.startsWith('-') ||
-    s.includes('\0') ||
-    /^[\\/]{2}/.test(s) ||
-    s.startsWith('\\\\?\\') ||
-    s.startsWith('\\\\.\\')
-  ) {
+  if (s.startsWith('-')) {
     throw new Error(`${flagName} rejected unsafe path.`);
   }
-  const segs = s.split(/[\\/]+/).filter(Boolean);
-  if (segs.some((seg) => WINDOWS_RESERVED_RE.test(seg))) {
-    throw new Error(`${flagName} rejected reserved device name.`);
-  }
-  return path.resolve(s);
+  return resolveSafeLocalPath(s, `${flagName} rejected unsafe path.`);
 }
 
 export function parsePackArgs(argv) {
