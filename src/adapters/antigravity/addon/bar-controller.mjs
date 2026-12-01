@@ -574,6 +574,14 @@ export function createBarController({
         summaryText: tr.updateSummaryDesktopOnly,
       };
     }
+    if (!u.ok && u.reason) {
+      return {
+        ...base,
+        badgeText: tr.updateBadgeError,
+        badgeVariant: 'danger',
+        summaryText: i18n.formatTemplate(tr.updateSummaryError, { reason: u.reason }),
+      };
+    }
     if (u.appliedVersion) {
       const needsTrust = Boolean(u.requiresTrustApproval || u.pendingTrustApproval);
       return {
@@ -594,14 +602,6 @@ export function createBarController({
         summaryText: i18n.formatTemplate(tr.updateSummaryAppliedTrust, {
           ver: u.latestVersion || curVer,
         }),
-      };
-    }
-    if (!u.ok && u.reason) {
-      return {
-        ...base,
-        badgeText: tr.updateBadgeError,
-        badgeVariant: 'danger',
-        summaryText: i18n.formatTemplate(tr.updateSummaryError, { reason: u.reason }),
       };
     }
     if (u.updateAvailable && u.latestVersion) {

@@ -2548,9 +2548,129 @@ test('TC-UNIT-10 (v3.8.0): ctx.updates full lifecycle across Desktop, Remote Web
     await ctrl.checkUpdates({ notify: true });
     assert.ok(summary.textContent.includes('ERR_GITHUB_TIMEOUT'));
 
+    // Non-ok check response (e.g. untrusted asset source) must report failure explicitly
+    checkResponder = async () => ({
+      ok: false,
+      supported: true,
+      updateAvailable: false,
+      reason: 'ERR_UNTRUSTED_ASSET_SOURCE',
+    });
+    await ctrl.checkUpdates({ notify: true });
+    assert.ok(badge.textContent.includes('확인 실패'));
+    assert.ok(summary.textContent.includes('ERR_UNTRUSTED_ASSET_SOURCE'));
+
+    // Up-to-date check response reports already up to date
+    checkResponder = async () => ({
+      ok: true,
+      supported: true,
+      currentVersion: '3.8.0',
+      latestVersion: '3.8.0',
+      updateAvailable: false,
+      reason: null,
+    });
+    await ctrl.checkUpdates({ notify: true });
+    assert.ok(badge.textContent.includes('최신 버전'));
+
+    // Host-only kernel event (`plugin: null`) must be ignored cleanly without clobbering status
+    statusCb({ kind: 'host-update-staged', pluginId: 'antigravity-statusbar', plugin: null });
+    assert.ok(badge.textContent.includes('최신 버전'));
+
+    // Pending trust approval pushed from host renders trust-required banner
+    statusCb({
+      kind: 'plugin-update-status',
+      pluginId: 'antigravity-statusbar',
+      plugin: {
+        ok: true,
+        supported: true,
+        currentVersion: '3.8.0',
+        latestVersion: '3.9.0',
+        updateAvailable: false,
+        pendingTrustApproval: true,
+        reason: null,
+      },
+    });
+    assert.ok(badge.textContent.includes('신뢰 승인 필요'));
+
+    // Apply succeeding without requiring trust approval shows standard restart guidance
+    applyResponder = async () => ({
+      ok: true,
+      supported: true,
+      applied: true,
+      version: '3.9.1',
+      requiresTrustApproval: false,
+      reason: null,
+    });
+    await ctrl.requestUpdate();
+    assert.ok(badge.textContent.includes('최신 버전'));
+    assert.ok(summary.textContent.includes('3.9.1'));
+
+    // Apply throwing an exception surfaces error feedback and clears busy guard
+    applyResponder = async () => {
+      throw new Error('ERR_PLUGIN_UPDATE_CRASH');
+    };
+    await ctrl.requestUpdate();
+    assert.ok(summary.textContent.includes('ERR_PLUGIN_UPDATE_CRASH'));
+
+    // Concurrent duplicate check/apply while in-flight must be ignored
+    let releasePendingCheck = null;
+    checkResponder = () =>
+      new Promise((resolve) => {
+        releasePendingCheck = resolve;
+      });
+    const inFlightCheck = ctrl.checkUpdates({ notify: false });
+    assert.equal(await ctrl.checkUpdates({ notify: false }), null, 'Concurrent check while busy must return null');
+    assert.equal(await ctrl.requestUpdate(), null, 'Concurrent apply while checking must return null');
+    releasePendingCheck({
+      ok: true,
+      supported: true,
+      currentVersion: '3.8.0',
+      latestVersion: '3.8.0',
+      updateAvailable: false,
+    });
+    await inFlightCheck;
+
     // Clean disposal unsubscribes onUpdateStatusChange
     ctrl.destroy();
     assert.equal(unsubCalled, true);
+  }
+
+  // 2b. Popover tab switch from Context -> Settings lazily loads update status & survives getStatus error
+  {
+    let statusReads = 0;
+    const lazyHost = {
+      ...createFakeV3HostPort({ surface: 'desktop', doc, El }).hostPort,
+      pluginVersion: '3.8.0',
+      getUpdateStatus: async () => {
+        statusReads += 1;
+        if (statusReads === 1) throw new Error('ERR_TRANSIENT_IPC');
+        return { ok: true, supported: true, currentVersion: '3.8.0', latestVersion: '3.8.0', updateAvailable: false };
+      },
+    };
+    const barView = createBarView({ doc, i18n });
+    const surfaceViews = createSurfaceViews({ doc, i18n });
+    const ctrl = createBarController({
+      api: { post: async () => ({}), isConnected: () => true, abortAll() {} },
+      i18n,
+      addons: createAddonRegistry({ api: { post: async () => ({}) }, onChange() {} }),
+      barView,
+      surfaceViews,
+      hostPort: lazyHost,
+      sharedState: {
+        defaultCustomLimit: null,
+        modelLimits: [],
+        autoCompactEnabled: true,
+        autoCompactWhileRunning: 'resume',
+        quotaState: null,
+        fallbackSessionId: '',
+      },
+    });
+    const popHandle = ctrl.openContextPopup(null, 'context');
+    assert.equal(statusReads, 0, 'Context tab must not eagerly invoke getUpdateStatus');
+    const setTabBtn = popHandle.getElementById('pop-tab-settings');
+    setTabBtn.dispatchEvent({ type: 'click', isTrusted: true });
+    await flush();
+    assert.equal(statusReads, 1, 'Switching popover to Settings tab must lazily invoke getUpdateStatus');
+    ctrl.destroy();
   }
 
   // 3. Remote Web host returns supported: false / ERR_UPDATE_DESKTOP_ONLY
