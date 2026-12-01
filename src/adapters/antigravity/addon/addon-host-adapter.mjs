@@ -88,6 +88,10 @@ export function createAddonHostAdapter(addonHost, slotSpec = 'antigravity-status
       typeof addonHost.meta?.pluginId === 'string' && addonHost.meta.pluginId.trim()
         ? addonHost.meta.pluginId.trim()
         : 'antigravity-statusbar',
+    pluginVersion:
+      typeof addonHost.meta?.version === 'string' && addonHost.meta.version.trim()
+        ? addonHost.meta.version.trim()
+        : '',
     apiVersion: 3,
     schemaVersion: 3,
     surface,
@@ -168,6 +172,24 @@ export function createAddonHostAdapter(addonHost, slotSpec = 'antigravity-status
   }
   if (typeof envObj.onRemoteBridgeChange === 'function') {
     adapter.onRemoteBridgeChange = (cb) => envObj.onRemoteBridgeChange(cb);
+  }
+  if (typeof envObj.openExternal === 'function') {
+    adapter.openExternal = (url) => envObj.openExternal(url);
+  }
+  if (addonHost.updates && typeof addonHost.updates === 'object') {
+    const upd = addonHost.updates;
+    if (typeof upd.getStatus === 'function') {
+      adapter.getUpdateStatus = () => upd.getStatus();
+    }
+    if (typeof upd.check === 'function') {
+      adapter.checkForUpdate = () => upd.check();
+    }
+    if (typeof upd.requestUpdate === 'function') {
+      adapter.requestPluginUpdate = () => upd.requestUpdate();
+    }
+    if (typeof upd.onStatusChange === 'function') {
+      adapter.onUpdateStatusChange = (cb) => upd.onStatusChange(cb);
+    }
   }
   if (addonHost.dom && typeof addonHost.dom.queryAnchor === 'function') {
     adapter.queryAnchor = (anchorKey) => addonHost.dom.queryAnchor(anchorKey);

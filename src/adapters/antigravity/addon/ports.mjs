@@ -33,12 +33,17 @@ export function assertRendererHostPort(port) {
     'createDisposableStore',
     'getRemoteBridgeState',
     'onRemoteBridgeChange',
+    'openExternal',
     'queryAnchor',
     'listAnchors',
     'netFetch',
     'getSettings',
     'onSettingsChange',
     'saveSettings',
+    'getUpdateStatus',
+    'checkForUpdate',
+    'requestPluginUpdate',
+    'onUpdateStatusChange',
   ];
   for (let i = 0; i < optionalMethods.length; i += 1) {
     const key = optionalMethods[i];

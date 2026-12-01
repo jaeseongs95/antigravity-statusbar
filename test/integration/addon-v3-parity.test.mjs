@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -396,7 +397,7 @@ test('TC-V3-PARITY-01 (Desktop): @extenra/sdk createTestHost({ surface: "desktop
 
     // 6. Tier-1 Commands registered
     const cmds = ctx.ui.listCommands();
-    for (const actionId of ['open-settings', 'open-global-limits', 'refresh-quota', 'compact-now']) {
+    for (const actionId of ['open-settings', 'open-global-limits', 'refresh-quota', 'compact-now', 'check-updates']) {
       assert.ok(
         cmds.some((c) => c.pluginId === 'antigravity-statusbar' && c.actionId === actionId),
         `Expected Tier-1 command "${actionId}"`,
@@ -741,5 +742,235 @@ test('TC-V3-PARITY-03 (Remote Web, Host Bridge Connected): @extenra/sdk v3.1.1 c
     assert.equal(ctx.lifecycle.signal.aborted, true);
   } finally {
     host.disposePlugin('antigravity-statusbar');
+  }
+});
+
+test('TC-V3-PARITY-05 (Extenra v3.7.0 ctx.updates): Desktop & Remote Web update status, check, apply, onStatusChange, and release archive verification', async (t) => {
+  const sdk = loadAddonsSdk();
+  if (!sdk || typeof sdk.createTestHost !== 'function') {
+    if (process.env.REQUIRE_ADDONS_SDK === '1') {
+      assert.fail('REQUIRE_ADDONS_SDK=1 set, but @extenra/sdk could not be loaded');
+    }
+    t.skip('@extenra/sdk sibling repo is not present on this CI runner');
+    return;
+  }
+
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+  const openedExternal = [];
+  let applyRequestedCount = 0;
+
+  // 1. Desktop surface: ctx.updates check -> apply -> trust approval + live emitUpdateStatus
+  const desktopHost = sdk.createTestHost({
+    surface: 'desktop',
+    hostVersion: '3.7.0',
+    locale: 'ko',
+    themeMode: 'dark',
+    onOpenExternal: (url) => {
+      openedExternal.push(url);
+      return { ok: true, reason: null };
+    },
+    updateState: {
+      'antigravity-statusbar': {
+        ok: true,
+        supported: true,
+        currentVersion: manifest.version,
+        latestVersion: '3.9.0',
+        updateAvailable: true,
+        releaseTag: 'v3.9.0',
+        releaseUrl: 'https://github.com/jaeseongs95/antigravity-statusbar/releases/tag/v3.9.0',
+        checkedAt: '2026-12-01T06:00:00Z',
+        trustedSource: true,
+        reason: null,
+      },
+    },
+    onPluginUpdateRequest: (pluginId) => {
+      assert.equal(pluginId, 'antigravity-statusbar');
+      applyRequestedCount += 1;
+      return {
+        ok: true,
+        supported: true,
+        applied: true,
+        version: '3.9.0',
+        requiresTrustApproval: true,
+        verifiedTier: 'release-checksum-verified',
+        reason: null,
+      };
+    },
+    initialSettings: {
+      'antigravity-statusbar': {
+        status: 'ok',
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:43210', token: TEST_TOKEN },
+      },
+    },
+    netHandler: () => ({ ok: true, status: 200, bodyText: '{}' }),
+  });
+
+  try {
+    appendConversationInputBox(desktopHost.doc, 'sess-upd-desktop');
+    let mountedApp = null;
+    await desktopHost.mountPlugin(manifest, (addonCtx) => {
+      mountedApp = setupStatusbarV3(addonCtx, {
+        doc: desktopHost.doc,
+        win: desktopHost.win,
+        pollConfig: { normalPollMs: 60000, quotaPollMs: 60000 },
+      });
+    });
+    await flush(30);
+
+    const settingsHandle = mountedApp.runtime.openSettings();
+    await flush(30);
+
+    const badge = settingsHandle.getElementById('set-update-badge');
+    const summary = settingsHandle.getElementById('set-update-summary');
+    const checkBtn = settingsHandle.getElementById('set-update-check-btn');
+    const applyBtn = settingsHandle.getElementById('set-update-apply-btn');
+    const releaseBtn = settingsHandle.getElementById('set-update-release-btn');
+
+    assert.ok(badge && badge.textContent.includes('3.9.0'));
+    assert.equal(applyBtn.hidden, false);
+    assert.equal(releaseBtn.hidden, false);
+
+    releaseBtn.click();
+    assert.deepEqual(openedExternal, [
+      'https://github.com/jaeseongs95/antigravity-statusbar/releases/tag/v3.9.0',
+    ]);
+
+    applyBtn.click();
+    await flush(30);
+    assert.equal(applyRequestedCount, 1);
+    assert.ok(badge.textContent.includes('신뢰 승인 필요'));
+    assert.ok(summary.textContent.includes('3.9.0'));
+
+    if (typeof desktopHost.emitUpdateStatus === 'function') {
+      desktopHost.emitUpdateStatus('antigravity-statusbar', {
+        ok: true,
+        supported: true,
+        currentVersion: manifest.version,
+        latestVersion: '3.10.0',
+        updateAvailable: true,
+        releaseTag: 'v3.10.0',
+        releaseUrl: 'https://github.com/jaeseongs95/antigravity-statusbar/releases/tag/v3.10.0',
+        pendingTrustApproval: false,
+      });
+      await flush(20);
+      assert.ok(badge.textContent.includes('3.10.0'));
+      assert.equal(checkBtn.hidden, false);
+    }
+    settingsHandle.close();
+  } finally {
+    desktopHost.disposePlugin('antigravity-statusbar');
+  }
+
+  // 2. Remote Web surface: ctx.updates returns supported: false / ERR_UPDATE_DESKTOP_ONLY
+  const remoteHost = sdk.createTestHost({
+    surface: 'remote-web',
+    hostVersion: '3.7.0',
+    remoteBridgeConnected: false,
+    locale: 'ko',
+    themeMode: 'dark',
+  });
+  try {
+    let mountedRemote = null;
+    await remoteHost.mountPlugin(manifest, (addonCtx) => {
+      mountedRemote = setupStatusbarV3(addonCtx, {
+        doc: remoteHost.doc,
+        win: remoteHost.win,
+        pollConfig: { normalPollMs: 60000, quotaPollMs: 60000 },
+      });
+    });
+    await flush(30);
+    const remoteSettings = mountedRemote.runtime.openSettings();
+    await flush(30);
+    const badge = remoteSettings.getElementById('set-update-badge');
+    const checkBtn = remoteSettings.getElementById('set-update-check-btn');
+    const applyBtn = remoteSettings.getElementById('set-update-apply-btn');
+    assert.ok(badge && badge.textContent.includes('데스크톱 전용'));
+    assert.equal(checkBtn.hidden, true);
+    assert.equal(applyBtn.hidden, true);
+    remoteSettings.close();
+  } finally {
+    remoteHost.disposePlugin('antigravity-statusbar');
+  }
+
+  // 3. End-to-end Extenra v3.7.0 strict asset & manifest verification of pack-release.mjs output
+  const req = createRequire(import.meta.url);
+  const extenraRoot = path.resolve(REPO_ROOT, '..', 'extenra');
+  const { extractTarGzSafe } = req(path.join(extenraRoot, 'src', 'runtime', 'main', 'github-addon-installer.js'));
+  const {
+    createDefaultTrustedSourcesPolicy,
+    evaluateTrustedSource,
+    verifyReleaseChecksumsAndSignature,
+    verifyDownloadedAssetIntegrity,
+  } = req(path.join(extenraRoot, 'src', 'runtime', 'main', 'trusted-asset-verifier.js'));
+  const { validateAddonManifest } = req(path.join(extenraRoot, 'src', 'core', 'manifest-validator.js'));
+  const { createNodeFileSystemPort } = req(path.join(extenraRoot, 'src', 'adapters', 'node-fs-port.js'));
+  const { packRelease } = await import('../../scripts/pack-release.mjs');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'extenra-pack-verify-'));
+  try {
+    const outDir = path.join(tmpDir, 'release');
+    const packed = await packRelease({ repoRoot: REPO_ROOT, outDir, check: false });
+    const archiveBuf = fs.readFileSync(packed.archivePath);
+    const checksumBuf = fs.readFileSync(packed.checksumPath);
+
+    const policy = createDefaultTrustedSourcesPolicy();
+    const sourceRule = evaluateTrustedSource(
+      { owner: 'jaeseongs95', repo: 'antigravity-statusbar', pluginId: 'antigravity-statusbar' },
+      policy,
+    );
+    assert.equal(sourceRule.ok, true);
+
+    const releaseAssets = [
+      {
+        name: packed.archiveName,
+        browser_download_url: `https://github.com/jaeseongs95/antigravity-statusbar/releases/download/v${packed.version}/${packed.archiveName}`,
+        digest: `sha256:${packed.archiveSha256}`,
+      },
+      {
+        name: packed.checksumName,
+        browser_download_url: `https://github.com/jaeseongs95/antigravity-statusbar/releases/download/v${packed.version}/${packed.checksumName}`,
+      },
+    ];
+    const verifyRes = await verifyReleaseChecksumsAndSignature({
+      releaseAssets,
+      sourceRule,
+      policy,
+      preferredChecksumName: manifest.update.checksumAsset,
+      fetchBufferFn: async () => ({ ok: true, buffer: checksumBuf }),
+    });
+    assert.equal(verifyRes.ok, true);
+    assert.equal(verifyRes.checksumsMap.get(packed.archiveName), packed.archiveSha256);
+
+    const assetCheck = verifyDownloadedAssetIntegrity({
+      assetName: packed.archiveName,
+      buffer: archiveBuf,
+      releaseAsset: releaseAssets[0],
+      checksumsMap: verifyRes.checksumsMap,
+      requireInChecksums: true,
+    });
+    assert.equal(assetCheck.ok, true);
+    assert.equal(assetCheck.verifiedByChecksums, true);
+
+    const pluginsRoot = path.join(tmpDir, 'plugins');
+    const pluginDir = path.join(pluginsRoot, 'antigravity-statusbar');
+    const extracted = extractTarGzSafe(archiveBuf, pluginDir);
+    assert.ok(extracted.fileCount >= 20);
+    assert.equal(fs.existsSync(path.join(pluginDir, 'addon-manifest.v3.json')), true);
+    assert.equal(fs.existsSync(path.join(pluginDir, 'package.json')), true);
+    assert.equal(fs.existsSync(path.join(pluginDir, 'runtime', 'statusbar-renderer.js')), true);
+
+    const extractedManifest = JSON.parse(
+      fs.readFileSync(path.join(pluginDir, 'addon-manifest.v3.json'), 'utf8'),
+    );
+    const manifestValidation = validateAddonManifest(extractedManifest, {
+      pluginsRootDir: pluginsRoot,
+      checkFilesExist: true,
+      hostVersion: '3.7.0',
+      strictTrustPolicy: true,
+      fsPort: createNodeFileSystemPort(),
+    });
+    assert.equal(manifestValidation.ok, true, `Manifest validation failed: ${JSON.stringify(manifestValidation.errors)}`);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

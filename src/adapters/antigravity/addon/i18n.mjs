@@ -104,6 +104,27 @@ remoteBridgeStatusConnected|Connected to the desktop Sidecar via the Native Host
 remoteBridgeStatusConnectedWithHost|Connected to the desktop Sidecar via Native Host Remote Bridge ({url}).|Native Host 원격 브리지({url})를 통해 데스크톱 Sidecar에 연결되었습니다.
 remoteBridgeStatusStandby|Host Bridge is connected, but the desktop Sidecar is not ready yet. Launch Antigravity on your desktop.|Host Bridge는 연결되었으나 데스크톱 Sidecar가 아직 준비되지 않았습니다. 데스크톱에서 Antigravity를 실행하세요.
 remoteBridgeStatusUnreachable|Unable to reach the desktop Sidecar via Host Bridge. Check that the desktop Sidecar is running.|Host Bridge를 통해 데스크톱 Sidecar에 연결할 수 없습니다. 데스크톱 Sidecar 실행 상태를 확인하세요.
+updatesTitle|Updates|업데이트
+updateCheckBtn|Check for Updates|업데이트 확인
+updateChecking|Checking…|확인 중…
+updateApplyBtn|Update to v{ver}|v{ver} 업데이트
+updateApplying|Updating…|업데이트 중…
+updateReleaseNotesBtn|Release Notes|릴리즈 노트
+updateBadgeUpToDate|Up to date|최신 버전
+updateBadgeAvailable|v{ver} available|v{ver} 사용 가능
+updateBadgeTrustRequired|Trust approval required|신뢰 승인 필요
+updateBadgeDesktopOnly|Desktop only|데스크톱 전용
+updateBadgeError|Check failed|확인 실패
+updateSummaryUpToDate|Current v{ver} · Up to date.|현재 v{ver} · 최신 버전입니다.
+updateSummaryAvailable|v{cur} → v{latest} available.|v{cur} → v{latest} 업데이트가 있습니다.
+updateSummaryAppliedTrust|v{ver} installed. Approve trust in Extenra and restart Antigravity.|v{ver} 설치됨 · Extenra 신뢰 승인 후 Antigravity를 재시작하세요.
+updateSummaryApplied|v{ver} installed. Restart Antigravity to apply.|v{ver} 설치됨 · Antigravity를 재시작하면 적용됩니다.
+updateSummaryDesktopOnly|Automatic updates are only available in the desktop app.|자동 업데이트는 데스크톱 앱에서만 지원됩니다.
+updateSummaryError|Update check failed ({reason}).|업데이트 확인 실패 ({reason}).
+updateLastChecked|Last checked {time}|마지막 확인 {time}
+updateCheckDoneUpToDate|Already on the latest version (v{ver}).|이미 최신 버전(v{ver})입니다.
+updateCheckDoneAvailable|Update available: v{ver}|새 업데이트가 있습니다: v{ver}
+updateApplyFailed|Update failed ({reason}).|업데이트 실패 ({reason}).
 `.trim();
 
   const STRINGS = { en: {}, ko: {} };

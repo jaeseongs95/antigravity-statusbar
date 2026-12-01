@@ -51,6 +51,7 @@ test('TC-ADDON-01: addon-manifest.v3.json conforms strictly to AddonManifest.v3 
     'isolation',
     'settingsBridge',
     'configBridge',
+    'update',
     'loadOrder',
   ]);
   for (const key of Object.keys(manifest)) {
@@ -62,11 +63,16 @@ test('TC-ADDON-01: addon-manifest.v3.json conforms strictly to AddonManifest.v3 
   assert.equal(manifest.pluginId, 'antigravity-statusbar');
   assert.equal(manifest.displayName, 'Antigravity Statusbar');
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
-  assert.equal(manifest.version, '3.7.1');
+  assert.equal(manifest.version, '3.8.0');
   assert.equal(manifest.trustLevel, 'trusted');
   assert.deepEqual(manifest.settingsBridge, {
     fileName: DEFAULT_SETTINGS_BRIDGE_FILE,
     maxBytes: 16384,
+  });
+  assert.deepEqual(manifest.update, {
+    github: 'jaeseongs95/antigravity-statusbar',
+    checksumAsset: 'SHA256SUMS.txt',
+    channel: 'stable',
   });
   assert.equal(manifest.configBridge, undefined);
   assert.equal(manifest.permissions?.events, undefined, 'Unused events permission must be omitted');
@@ -88,7 +94,7 @@ test('TC-ADDON-01: addon-manifest.v3.json conforms strictly to AddonManifest.v3 
     surfaces: ['desktop', 'remote-web'],
     hostProfile: 'antigravity-desktop',
     hostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
-    minHostVersion: '3.3.2',
+    minHostVersion: '3.7.0',
   });
   assert.deepEqual(manifest.capabilities, ['renderer']);
   assert.deepEqual(manifest.entry, {
@@ -192,6 +198,28 @@ test('TC-ADDON-03: addon-host-adapter.mjs adapts AddonContextV3 (surface/capabil
       onRemoteBridgeChange: (cb) => {
         calls.push(['onRemoteBridgeChange', typeof cb]);
         return () => calls.push(['offRemoteBridgeChange']);
+      },
+      openExternal: (url) => {
+        calls.push(['openExternal', url]);
+        return Promise.resolve({ ok: true, reason: null });
+      },
+    },
+    updates: {
+      getStatus: () => {
+        calls.push(['updates.getStatus']);
+        return Promise.resolve({ ok: true, supported: true, updateAvailable: false });
+      },
+      check: () => {
+        calls.push(['updates.check']);
+        return Promise.resolve({ ok: true, supported: true, updateAvailable: true, latestVersion: '3.9.0' });
+      },
+      requestUpdate: () => {
+        calls.push(['updates.requestUpdate']);
+        return Promise.resolve({ ok: true, supported: true, applied: true, version: '3.9.0' });
+      },
+      onStatusChange: (cb) => {
+        calls.push(['updates.onStatusChange', typeof cb]);
+        return () => calls.push(['updates.offStatusChange']);
       },
     },
     theme: {
@@ -304,6 +332,7 @@ test('TC-ADDON-03: addon-host-adapter.mjs adapts AddonContextV3 (surface/capabil
     assertRendererHostPort(createAddonHostAdapter(fakeV3Ctx, { root: 'antigravity-statusbar.root' })),
   );
   assert.equal(port.apiVersion, 3);
+  assert.equal(port.pluginVersion, '3.7.0');
   assert.equal(port.surface, 'desktop');
   assert.equal(port.hostVersion, '3.5.0');
   assert.equal(port.layoutMode, 'desktop');
@@ -322,6 +351,12 @@ test('TC-ADDON-03: addon-host-adapter.mjs adapts AddonContextV3 (surface/capabil
   offRb();
   assert.equal(port.queryAnchor('active-composer'), box1);
   assert.deepEqual(port.listAnchors(), ['status-bar', 'active-composer', 'conversation-view']);
+  port.openExternal('https://github.com/jaeseongs95/antigravity-statusbar/releases');
+  port.getUpdateStatus();
+  port.checkForUpdate();
+  port.requestPluginUpdate();
+  const offUpd = port.onUpdateStatusChange(() => {});
+  offUpd();
   assert.deepEqual(calls, [
     ['onVisibilityChange', 'function'],
     ['offVisibilityChange'],
@@ -333,6 +368,12 @@ test('TC-ADDON-03: addon-host-adapter.mjs adapts AddonContextV3 (surface/capabil
     ['onRemoteBridgeChange', 'function'],
     ['offRemoteBridgeChange'],
     ['queryAnchor', 'active-composer'],
+    ['openExternal', 'https://github.com/jaeseongs95/antigravity-statusbar/releases'],
+    ['updates.getStatus'],
+    ['updates.check'],
+    ['updates.requestUpdate'],
+    ['updates.onStatusChange', 'function'],
+    ['updates.offStatusChange'],
   ]);
   calls.length = 0;
 
