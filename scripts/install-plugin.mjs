@@ -11,6 +11,7 @@ import {
   DEFAULT_RENDERER_ENTRY,
   resolveConfinedRendererTarget,
 } from '../src/adapters/antigravity/addon/runtime-publisher.mjs';
+import { isUnsafeWindowsOrUncPath, resolveSafeLocalPath } from '../src/adapters/antigravity/fs-safety.mjs';
 
 const PLUGIN_NAME = 'antigravity-statusbar';
 const INCLUDE_ENTRIES = [
@@ -142,20 +143,22 @@ export function parseArgs(argv) {
       dryRun = true;
     } else if (arg === '--target') {
       const next = argv[i + 1];
-      // NB3: Reject missing, single/double-dash flag-like, or null-byte --target values
-      if (!next || next.startsWith('-') || next.includes('\0')) {
+      // NB3: Reject missing, single/double-dash flag-like, UNC/device, or null-byte --target values
+      if (!next || next.startsWith('-')) {
         throw new Error('--target requires a valid destination directory path.');
       }
-      targetDir = next;
+      targetDir = resolveSafeLocalPath(next, '--target requires a valid destination directory path.');
       i += 1;
     }
   }
 
+  const envPluginsDir = process.env.ANTIGRAVITY_PLUGINS_DIR;
   const defaultPluginsRoot =
-    process.env.ANTIGRAVITY_PLUGINS_DIR ||
-    path.join(os.homedir(), '.gemini', 'config', 'plugins');
+    envPluginsDir !== undefined && envPluginsDir !== ''
+      ? resolveSafeLocalPath(envPluginsDir, 'ANTIGRAVITY_PLUGINS_DIR must be a valid local directory path.')
+      : path.join(os.homedir(), '.gemini', 'config', 'plugins');
 
-  const destDir = path.resolve(targetDir || path.join(defaultPluginsRoot, PLUGIN_NAME));
+  const destDir = targetDir || path.resolve(path.join(defaultPluginsRoot, PLUGIN_NAME));
   return { destDir, dryRun };
 }
 
@@ -216,6 +219,9 @@ export async function installPlugin({
   statFn = fs.stat,
   accessFn = fs.access,
 }) {
+  if (isUnsafeWindowsOrUncPath(repoRoot) || isUnsafeWindowsOrUncPath(destDir)) {
+    throw new Error('installPlugin requires valid safe local directory paths.');
+  }
   const plannedFiles = [];
   for (const rel of INCLUDE_ENTRIES) {
     const full = path.join(repoRoot, rel);

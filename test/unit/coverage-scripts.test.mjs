@@ -37,6 +37,19 @@ test('COV-SCRIPTS-01: scripts/build-renderer.mjs args, check/write modes, and CL
     assert.throws(() => parseBuildArgs(['--out']), /requires a valid output file path/);
     assert.throws(() => parseBuildArgs(['--out', '--check']), /requires a valid output file path/);
     assert.throws(() => parseBuildArgs(['--out', 'bad\0path.js']), /requires a valid output file path/);
+    for (const unsafeOut of [
+      '\\\\attacker\\share\\renderer.js',
+      '\\/attacker/share/renderer.js',
+      '\\\\?\\C:\\temp\\renderer.js',
+      'C:relative\\renderer.js',
+      'runtime/CON.js',
+    ]) {
+      assert.throws(() => parseBuildArgs(['--out', unsafeOut]), /requires a valid output file path/);
+      await assert.rejects(
+        () => buildStaticRenderer({ outPath: unsafeOut, check: true }),
+        /requires a valid output file path/,
+      );
+    }
 
     const checkRes = await buildStaticRenderer({ outPath: outFile, check: true });
     assert.equal(checkRes.ok, true);
@@ -86,6 +99,26 @@ test('COV-SCRIPTS-02: scripts/install-plugin.mjs parseArgs, resolveInstallWorkPa
     assert.throws(() => parseArgs(['--target']), /valid destination directory/);
     assert.throws(() => parseArgs(['--target', '--dry-run']), /valid destination directory/);
     assert.throws(() => parseArgs(['--target', 'bad\0dir']), /valid destination directory/);
+    for (const unsafeDir of [
+      '\\\\attacker\\share\\plugins',
+      '\\/attacker/share/plugins',
+      '\\\\?\\C:\\temp\\plugins',
+      'C:relative\\plugins',
+      'plugins/NUL',
+    ]) {
+      assert.throws(() => parseArgs(['--target', unsafeDir]), /valid destination directory/);
+      process.env.ANTIGRAVITY_PLUGINS_DIR = unsafeDir;
+      assert.throws(() => parseArgs(['--dry-run']), /ANTIGRAVITY_PLUGINS_DIR must be a valid local directory path/);
+      delete process.env.ANTIGRAVITY_PLUGINS_DIR;
+      await assert.rejects(
+        () => installPlugin({ repoRoot: REPO_ROOT, destDir: unsafeDir, dryRun: true }),
+        /installPlugin requires valid safe local directory paths/,
+      );
+      await assert.rejects(
+        () => installPlugin({ repoRoot: unsafeDir, destDir: path.join(tmpDir, 'ok-dest'), dryRun: true }),
+        /installPlugin requires valid safe local directory paths/,
+      );
+    }
 
     // 2. resolveInstallWorkParent branches: stat fail, access fail, cross-dev fallback, win32 different root
     const parentDir = path.join(tmpDir, 'root', 'plugins');
@@ -286,6 +319,22 @@ test('COV-SCRIPTS-03: scripts/statusbar-addon.mjs CLI flags, env data-dir, actio
       () => runAddonCli(['list'], { env: { ANTIGRAVITY_PLUGIN_DATA_DIR: 'bad\0dir' } }),
       /cannot contain null bytes/,
     );
+    for (const unsafeDir of [
+      '\\\\attacker\\share\\data',
+      '\\/attacker/share/data',
+      '\\\\?\\C:\\temp\\data',
+      'C:relative\\data',
+      'data/CON',
+    ]) {
+      await assert.rejects(
+        () => runAddonCli(['list', '--data-dir', unsafeDir]),
+        /Flag --data-dir requires a valid safe local directory path/,
+      );
+      await assert.rejects(
+        () => runAddonCli(['list'], { env: { ANTIGRAVITY_PLUGIN_DATA_DIR: unsafeDir } }),
+        /ANTIGRAVITY_PLUGIN_DATA_DIR must be a valid safe local directory path/,
+      );
+    }
 
     // add with full flags (`--slot left`, `--order`, `--description`, `--source`, `--enabled 1`)
     const added = await runAddonCli([
@@ -369,7 +418,7 @@ test('COV-SCRIPTS-04: scripts/pack-release.mjs determinism, PAX long paths, CLI 
     assert.throws(() => parsePackArgs(['--out-dir', '--check']), /unsafe path/);
     assert.throws(() => parsePackArgs(['--out-dir', '\\\\evil\\share']), /unsafe path/);
     assert.throws(() => parsePackArgs(['--out-dir', '\\/evil/share']), /unsafe path/);
-    assert.throws(() => parsePackArgs(['--out-dir', 'foo/CON/bar']), /reserved device name/);
+    assert.throws(() => parsePackArgs(['--out-dir', 'foo/CON/bar']), /unsafe path/);
 
     // 2. Deterministic tar.gz including >100-byte PAX path entry
     const longPath = `antigravity-statusbar-v3.8.0/${'deep-nested-segment/'.repeat(6)}file.txt`;

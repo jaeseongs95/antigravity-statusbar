@@ -7,10 +7,14 @@
  * and Windows reserved DOS device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`9`, `LPT1`–`9`).
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
+
 export const WINDOWS_DOS_DEVICE_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 const LEADING_UNC_OR_DEVICE_RE = /^(?:[\\/]{2}|[\\/][?.][\\/])/;
 const WINDOWS_DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/;
 const WINDOWS_DRIVE_PREFIX_RE = /^[A-Za-z]:$/;
+const DARWIN_SYSTEM_ROOT_LINKS = new Set(['/var', '/tmp', '/etc']);
 
 /**
  * Returns true if `rawPath` is empty, non-string, contains NUL bytes, uses a UNC or
@@ -34,4 +38,61 @@ export function isUnsafeWindowsOrUncPath(rawPath) {
     if (WINDOWS_DOS_DEVICE_RE.test(seg)) return true;
   }
   return false;
+}
+
+/**
+ * Validates `rawPath` and its resolved form against `isUnsafeWindowsOrUncPath`,
+ * throwing an Error with `errorMessage` if either is unsafe.
+ *
+ * @param {string} rawPath
+ * @param {string} [errorMessage]
+ * @param {(p: string) => string} [resolveFn]
+ * @returns {string}
+ */
+export function resolveSafeLocalPath(rawPath, errorMessage = 'ERR_UNSAFE_PATH', resolveFn = path.resolve) {
+  if (isUnsafeWindowsOrUncPath(rawPath)) {
+    throw new Error(errorMessage);
+  }
+  const resolved = resolveFn(rawPath);
+  if (isUnsafeWindowsOrUncPath(resolved)) {
+    throw new Error(errorMessage);
+  }
+  return resolved;
+}
+
+/**
+ * Walks every existing path segment from filesystem root to `targetPath` using `lstatSync`
+ * directly (never `existsSync`) and throws `ERR_SYMLINK_FORBIDDEN` if any ancestor or leaf
+ * segment is a symlink or NTFS junction.
+ *
+ * @param {string} targetPath
+ * @param {{ lstatSync?: Function }} [fsApi]
+ * @param {string} [platform]
+ */
+export function assertNoSymlinkAncestors(targetPath, fsApi = fs, platform = process.platform) {
+  const pathApi = platform === 'win32' ? path.win32 : path.posix;
+  const resolved = pathApi.resolve(targetPath);
+  const parsed = pathApi.parse(resolved);
+  const tail = resolved.slice(parsed.root.length);
+  const segments = tail.split(/[\\/]+/).filter(Boolean);
+
+  let cursor = parsed.root;
+  for (let i = 0; i < segments.length; i += 1) {
+    cursor = pathApi.join(cursor, segments[i]);
+    let st;
+    try {
+      st = fsApi.lstatSync(cursor);
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        break;
+      }
+      throw err;
+    }
+    if (st && st.isSymbolicLink()) {
+      if (platform === 'darwin' && i === 0 && DARWIN_SYSTEM_ROOT_LINKS.has(cursor)) {
+        continue;
+      }
+      throw new Error('ERR_SYMLINK_FORBIDDEN');
+    }
+  }
 }

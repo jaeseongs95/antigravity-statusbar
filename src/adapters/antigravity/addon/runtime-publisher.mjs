@@ -17,7 +17,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import writeFileAtomic from 'write-file-atomic';
 
-import { isUnsafeWindowsOrUncPath, WINDOWS_DOS_DEVICE_RE } from '../fs-safety.mjs';
+import {
+  assertNoSymlinkAncestors,
+  isUnsafeWindowsOrUncPath,
+  WINDOWS_DOS_DEVICE_RE,
+} from '../fs-safety.mjs';
 import { renderAddonRendererBundle, renderAddonStandbyStub } from './bundle-builder.mjs';
 
 export const DEFAULT_RENDERER_ENTRY = 'runtime/statusbar-renderer.js';
@@ -85,6 +89,7 @@ export function resolveConfinedSettingsBridgeTarget(
   if (isUnsafeWindowsOrUncPath(resolvedBase)) {
     throw new Error('ERR_INVALID_HOST_DATA_DIR');
   }
+  assertNoSymlinkAncestors(resolvedBase, fsApi);
   const baseLstat = lstatSyncOrNull(resolvedBase, fsApi);
   if (baseLstat) {
     if (baseLstat.isSymbolicLink()) {
@@ -241,6 +246,7 @@ export function resolveConfinedRendererTarget(
   if (isUnsafeWindowsOrUncPath(rootResolved)) {
     throw new Error('ERR_INVALID_PLUGIN_ROOT_DIR');
   }
+  assertNoSymlinkAncestors(rootResolved, fsApi);
   const rootLstat = lstatSyncOrNull(rootResolved, fsApi);
   if (!rootLstat) {
     throw new Error('ERR_PLUGIN_ROOT_NOT_FOUND');
