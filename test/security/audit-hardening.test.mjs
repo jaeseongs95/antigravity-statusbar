@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import zlib from 'node:zlib';
 
+import { buildStaticRenderer } from '../../scripts/build-renderer.mjs';
+import { installPlugin } from '../../scripts/install-plugin.mjs';
 import {
   createDeterministicTarGz,
   packRelease,
@@ -1319,6 +1321,182 @@ test('TC-SEC-10: pack-release confinement (outDir/repoRoot ancestors, checksumAs
 
     const releaseNotes = await fs.readFile(path.join(REPO_ROOT, 'RELEASE_NOTES.md'), 'utf8');
     assert.ok(!/[a-zA-Z]:\\gemini\\|C:\\Users\\/i.test(releaseNotes), 'RELEASE_NOTES.md must not expose local developer paths');
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('TC-SEC-11: install-plugin & build-renderer ancestor/leaf symlink confinement, pack-release checksum collision & trailing-dot guards, and build-renderer/configuration docs parity', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agy-sec11-'));
+  try {
+    const realTmpDir = fsSync.realpathSync(tmpDir);
+    const outsideDir = path.join(realTmpDir, 'outside-target');
+    await fs.mkdir(outsideDir, { recursive: true });
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+
+    // 1. Minimal valid repo for installPlugin
+    const miniRepo = path.join(realTmpDir, 'mini-repo');
+    await fs.mkdir(path.join(miniRepo, 'node_modules', 'proper-lockfile'), { recursive: true });
+    await fs.mkdir(path.join(miniRepo, 'node_modules', 'write-file-atomic'), { recursive: true });
+    await fs.writeFile(path.join(miniRepo, 'plugin.json'), '{"name":"antigravity-statusbar","version":"1.0.0"}\n', 'utf8');
+    await fs.writeFile(path.join(miniRepo, 'package.json'), '{"name":"antigravity-statusbar","version":"1.0.0"}\n', 'utf8');
+
+    // 1a. installPlugin: destDir ancestor junction/symlink must fail closed with ZERO writes outside
+    const destAncestorJunction = path.join(realTmpDir, 'dest-ancestor-junction');
+    await fs.symlink(outsideDir, destAncestorJunction, linkType);
+    const nestedDestUnderJunction = path.join(destAncestorJunction, 'nested', 'antigravity-statusbar');
+    await assert.rejects(
+      () => installPlugin({ repoRoot: miniRepo, destDir: nestedDestUnderJunction, dryRun: true }),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+    await assert.rejects(
+      () => installPlugin({ repoRoot: miniRepo, destDir: nestedDestUnderJunction, dryRun: false }),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+    assert.deepEqual(
+      await fs.readdir(outsideDir),
+      [],
+      'installPlugin must NOT create directories or files inside a junctioned destDir ancestor',
+    );
+
+    // 1b. installPlugin: repoRoot itself or ancestor junction/symlink must fail closed
+    const repoJunction = path.join(realTmpDir, 'repo-junction');
+    await fs.symlink(miniRepo, repoJunction, linkType);
+    await assert.rejects(
+      () => installPlugin({ repoRoot: repoJunction, destDir: path.join(realTmpDir, 'safe-dest'), dryRun: true }),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+    await assert.rejects(
+      () =>
+        installPlugin({
+          repoRoot: path.join(repoJunction, 'nested'),
+          destDir: path.join(realTmpDir, 'safe-dest'),
+          dryRun: false,
+        }),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+
+    // 1c. installPlugin: TOCTOU replacement of destDir during rename fallback must fail closed with ZERO writes outside
+    const toctouDest = path.join(realTmpDir, 'toctou-dest');
+    await fs.mkdir(toctouDest, { recursive: true });
+    let renameAttempt = 0;
+    await assert.rejects(
+      () =>
+        installPlugin({
+          repoRoot: miniRepo,
+          destDir: toctouDest,
+          renameFn: async (src, dst) => {
+            renameAttempt += 1;
+            if (renameAttempt === 1) {
+              // Simulate destDir swapped to a junction before in-place fallback executes
+              await fs.rm(toctouDest, { recursive: true, force: true });
+              await fs.symlink(outsideDir, toctouDest, linkType);
+              const err = new Error('cross-device link');
+              err.code = 'EXDEV';
+              throw err;
+            }
+            return fs.rename(src, dst);
+          },
+          renameMaxTotalMs: 50,
+        }),
+      /Refusing to install over symlink destination|ERR_SYMLINK_FORBIDDEN/,
+    );
+    assert.deepEqual(
+      await fs.readdir(outsideDir),
+      [],
+      'installPlugin in-place fallback must NOT write into a TOCTOU-swapped junction destination',
+    );
+
+    // 2. buildStaticRenderer: outPath ancestor & leaf junction/symlink must fail closed with ZERO writes outside
+    const buildAncestorJunction = path.join(realTmpDir, 'build-ancestor-junction');
+    await fs.symlink(outsideDir, buildAncestorJunction, linkType);
+    const nestedOutUnderJunction = path.join(buildAncestorJunction, 'runtime', 'statusbar-renderer.js');
+    await assert.rejects(
+      () => buildStaticRenderer({ outPath: nestedOutUnderJunction, check: true }),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+    await assert.rejects(
+      () => buildStaticRenderer({ outPath: nestedOutUnderJunction, check: false }),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+    const leafJunctionOut = path.join(realTmpDir, 'leaf-renderer-junction.js');
+    await fs.symlink(outsideDir, leafJunctionOut, linkType);
+    await assert.rejects(
+      () => buildStaticRenderer({ outPath: leafJunctionOut, check: false }),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+    assert.deepEqual(
+      await fs.readdir(outsideDir),
+      [],
+      'buildStaticRenderer must NOT write through ancestor or leaf symlink/junction',
+    );
+
+    // 3. packRelease: checksumAsset === archiveName collision (exact & case-insensitive) and Windows trailing dot rejected
+    const packSafeOut = path.join(realTmpDir, 'pack-safe-out');
+    for (const collidingName of [
+      'antigravity-statusbar-v1.0.0.tar.gz',
+      'ANTIGRAVITY-STATUSBAR-V1.0.0.TAR.GZ',
+    ]) {
+      const colRepo = path.join(realTmpDir, `col-repo-${Math.random().toString(36).slice(2, 8)}`);
+      await fs.mkdir(colRepo, { recursive: true });
+      await fs.writeFile(path.join(colRepo, 'package.json'), '{"version":"1.0.0"}\n', 'utf8');
+      await fs.writeFile(path.join(colRepo, 'plugin.json'), '{"version":"1.0.0"}\n', 'utf8');
+      await fs.writeFile(
+        path.join(colRepo, 'addon-manifest.v3.json'),
+        `${JSON.stringify({
+          pluginId: 'antigravity-statusbar',
+          version: '1.0.0',
+          entry: { rendererScript: 'runtime/statusbar-renderer.js' },
+          update: { checksumAsset: collidingName },
+        })}\n`,
+        'utf8',
+      );
+      await assert.rejects(
+        () => packRelease({ repoRoot: colRepo, outDir: packSafeOut, check: false }),
+        /ERR_CHECKSUM_ARCHIVE_COLLISION/,
+        `packRelease must reject checksumAsset colliding with archiveName: ${collidingName}`,
+      );
+    }
+
+    for (const trailingDotName of ['foo.', 'SHA256SUMS.', 'checksum.txt.']) {
+      const dotRepo = path.join(realTmpDir, `dot-repo-${Math.random().toString(36).slice(2, 8)}`);
+      await fs.mkdir(dotRepo, { recursive: true });
+      await fs.writeFile(path.join(dotRepo, 'package.json'), '{"version":"1.0.0"}\n', 'utf8');
+      await fs.writeFile(path.join(dotRepo, 'plugin.json'), '{"version":"1.0.0"}\n', 'utf8');
+      await fs.writeFile(
+        path.join(dotRepo, 'addon-manifest.v3.json'),
+        `${JSON.stringify({
+          pluginId: 'antigravity-statusbar',
+          version: '1.0.0',
+          entry: { rendererScript: 'runtime/statusbar-renderer.js' },
+          update: { checksumAsset: trailingDotName },
+        })}\n`,
+        'utf8',
+      );
+      await assert.rejects(
+        () => packRelease({ repoRoot: dotRepo, outDir: packSafeOut, check: true }),
+        /ERR_INVALID_CHECKSUM_ASSET/,
+        `packRelease must reject Windows trailing-dot checksumAsset: ${trailingDotName}`,
+      );
+    }
+
+    // 4. scripts/build-renderer.mjs header comment Extenra version parity
+    const buildRendererSrc = await fs.readFile(path.join(REPO_ROOT, 'scripts/build-renderer.mjs'), 'utf8');
+    assert.ok(buildRendererSrc.includes('>= 3.7.0'), 'scripts/build-renderer.mjs must document Extenra >= 3.7.0');
+    assert.ok(!buildRendererSrc.includes('3.3.2'), 'scripts/build-renderer.mjs must not retain stale Extenra 3.3.2');
+
+    // 5. docs/reference/configuration*.md autoCompact default matches runtime store default (true)
+    const defaultStore = createJsonSettingsStore({ dataDir: path.join(realTmpDir, 'cfg-default-store') });
+    const defaultSettings = await defaultStore.read();
+    assert.equal(defaultSettings.autoCompact, true);
+    for (const cfgDoc of ['docs/reference/configuration.md', 'docs/reference/configuration.ko.md']) {
+      const content = await fs.readFile(path.join(REPO_ROOT, cfgDoc), 'utf8');
+      assert.match(
+        content,
+        /\|\s*`autoCompact`\s*\|\s*`boolean`\s*\|\s*`true`\s*\|/,
+        `${cfgDoc} must document autoCompact default as true`,
+      );
+    }
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }

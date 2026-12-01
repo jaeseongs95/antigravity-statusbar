@@ -11,7 +11,10 @@ import {
   DEFAULT_RENDERER_ENTRY,
   resolveConfinedRendererTarget,
 } from '../src/adapters/antigravity/addon/runtime-publisher.mjs';
-import { isUnsafeWindowsOrUncPath, resolveSafeLocalPath } from '../src/adapters/antigravity/fs-safety.mjs';
+import {
+  assertNoSymlinkAncestors,
+  resolveSafeLocalPath,
+} from '../src/adapters/antigravity/fs-safety.mjs';
 
 const PLUGIN_NAME = 'antigravity-statusbar';
 const INCLUDE_ENTRIES = [
@@ -164,15 +167,20 @@ export function parseArgs(argv) {
 
 /**
  * Verifies that an existing destination path (if any) is not a symlink.
+ * Returns `true` if the path exists and is not a symlink, or `false` if ENOENT.
  */
-async function assertNotSymlinkIfExists(targetPath) {
+async function assertNotSymlinkIfExists(
+  targetPath,
+  messagePrefix = 'Refusing to write through symlink destination',
+) {
   try {
     const stat = await fs.lstat(targetPath);
     if (stat.isSymbolicLink()) {
-      throw new Error(`Refusing to write through symlink destination: ${targetPath}`);
+      throw new Error(`${messagePrefix}: ${targetPath}`);
     }
+    return true;
   } catch (err) {
-    if (err?.code === 'ENOENT') return;
+    if (err?.code === 'ENOENT') return false;
     throw err;
   }
 }
@@ -219,12 +227,22 @@ export async function installPlugin({
   statFn = fs.stat,
   accessFn = fs.access,
 }) {
-  if (isUnsafeWindowsOrUncPath(repoRoot) || isUnsafeWindowsOrUncPath(destDir)) {
-    throw new Error('installPlugin requires valid safe local directory paths.');
-  }
+  const safeRepoRoot = resolveSafeLocalPath(
+    repoRoot,
+    'installPlugin requires valid safe local directory paths.',
+  );
+  const safeDestDir = resolveSafeLocalPath(
+    destDir,
+    'installPlugin requires valid safe local directory paths.',
+  );
+  const parentDir = path.dirname(safeDestDir);
+  assertNoSymlinkAncestors(safeRepoRoot);
+  assertNoSymlinkAncestors(parentDir);
+  await assertNotSymlinkIfExists(safeDestDir, 'Refusing to install over symlink destination');
+
   const plannedFiles = [];
   for (const rel of INCLUDE_ENTRIES) {
-    const full = path.join(repoRoot, rel);
+    const full = path.join(safeRepoRoot, rel);
     try {
       await fs.access(full);
       plannedFiles.push(rel);
@@ -234,14 +252,14 @@ export async function installPlugin({
   }
 
   if (dryRun) {
-    return { installed: false, dryRun: true, destDir, entries: plannedFiles };
+    return { installed: false, dryRun: true, destDir: safeDestDir, entries: plannedFiles };
   }
 
   // F3: Fail-Closed when runtime dependencies (node_modules) are missing on real install
   const requiredDeps = ['proper-lockfile', 'write-file-atomic'];
   for (const dep of requiredDeps) {
     try {
-      await fs.access(path.join(repoRoot, 'node_modules', dep));
+      await fs.access(path.join(safeRepoRoot, 'node_modules', dep));
     } catch {
       throw new Error(
         `Missing runtime dependency '${dep}' in node_modules. Run 'npm ci --omit=dev' before installing the plugin.`,
@@ -249,22 +267,24 @@ export async function installPlugin({
     }
   }
 
-  const parentDir = path.dirname(destDir);
   await fs.mkdir(parentDir, { recursive: true });
+  assertNoSymlinkAncestors(parentDir);
 
   const workParent = await resolveInstallWorkParent(parentDir, { tmpDir, statFn, accessFn });
+  assertNoSymlinkAncestors(workParent);
   await fs.mkdir(workParent, { recursive: true });
+  assertNoSymlinkAncestors(workParent);
   const workRoot = await fs.mkdtemp(path.join(workParent, `.${PLUGIN_NAME}-install-`));
   const stagingDir = path.join(workRoot, 'staging');
   const backupDir = path.join(workRoot, 'backup');
-  const preservedDataDir = path.join(destDir, 'data');
+  const preservedDataDir = path.join(safeDestDir, 'data');
   const stagedDataDir = path.join(stagingDir, 'data');
   let preserveWorkRoot = false;
 
   try {
     await fs.mkdir(stagingDir, { recursive: true });
     for (const rel of plannedFiles) {
-      await copySafe(path.join(repoRoot, rel), path.join(stagingDir, rel));
+      await copySafe(path.join(safeRepoRoot, rel), path.join(stagingDir, rel));
     }
 
     // Write deterministic, immutable, credential-free AddonManifest.v3 static renderer bundle
@@ -296,33 +316,31 @@ export async function installPlugin({
       await copySafe(preservedDataDir, stagedDataDir);
     }
 
-    let hadExisting = false;
-    try {
-      const existingStat = await fs.lstat(destDir);
-      if (existingStat.isSymbolicLink()) {
-        throw new Error(`Refusing to install over symlink destination: ${destDir}`);
-      }
-      hadExisting = true;
-    } catch (accessErr) {
-      if (accessErr?.code !== 'ENOENT') {
-        throw accessErr;
-      }
-      hadExisting = false;
-    }
+    assertNoSymlinkAncestors(parentDir);
+    const hadExisting = await assertNotSymlinkIfExists(
+      safeDestDir,
+      'Refusing to install over symlink destination',
+    );
 
     let movedExistingToBackup = false;
     const renameOpts = { renameFn, maxTotalMs: renameMaxTotalMs };
     try {
       if (hadExisting) {
-        await renameWithRetry(destDir, backupDir, renameOpts);
+        await renameWithRetry(safeDestDir, backupDir, renameOpts);
         movedExistingToBackup = true;
       }
-      await renameWithRetry(stagingDir, destDir, renameOpts);
-      return { installed: true, dryRun: false, mode: 'atomic-rename', destDir, entries: plannedFiles };
+      await renameWithRetry(stagingDir, safeDestDir, renameOpts);
+      return {
+        installed: true,
+        dryRun: false,
+        mode: 'atomic-rename',
+        destDir: safeDestDir,
+        entries: plannedFiles,
+      };
     } catch (renameErr) {
       if (movedExistingToBackup) {
         try {
-          await renameWithRetry(backupDir, destDir, renameOpts);
+          await renameWithRetry(backupDir, safeDestDir, renameOpts);
           movedExistingToBackup = false;
         } catch (restoreErr) {
           preserveWorkRoot = true;
@@ -337,15 +355,18 @@ export async function installPlugin({
       if (!FALLBACK_RENAME_CODES.has(renameErr?.code)) {
         throw renameErr;
       }
-      await fs.mkdir(destDir, { recursive: true });
+      assertNoSymlinkAncestors(safeRepoRoot);
+      assertNoSymlinkAncestors(parentDir);
+      await assertNotSymlinkIfExists(safeDestDir, 'Refusing to install over symlink destination');
+      await fs.mkdir(safeDestDir, { recursive: true });
       for (const rel of plannedFiles) {
-        await copySafe(path.join(repoRoot, rel), path.join(destDir, rel));
+        await copySafe(path.join(safeRepoRoot, rel), path.join(safeDestDir, rel));
       }
       // Remove obsolete legacy v2 manifest when upgrading in-place on Windows
-      await fs.rm(path.join(destDir, 'addon-manifest.v2.json'), { force: true }).catch(() => {});
+      await fs.rm(path.join(safeDestDir, 'addon-manifest.v2.json'), { force: true }).catch(() => {});
       // v3.2.0 (trusted): Always atomically write the deterministic static credential-free
       // renderer bundle on install/upgrade after verifying target is not a symlink.
-      const fallbackRendererPath = resolveConfinedRendererTarget(destDir, DEFAULT_RENDERER_ENTRY);
+      const fallbackRendererPath = resolveConfinedRendererTarget(safeDestDir, DEFAULT_RENDERER_ENTRY);
       try {
         const rStat = await fs.lstat(fallbackRendererPath);
         if (rStat.isSymbolicLink()) {
@@ -359,7 +380,13 @@ export async function installPlugin({
         encoding: 'utf8',
         mode: 0o600,
       });
-      return { installed: true, dryRun: false, mode: 'in-place-fallback', destDir, entries: plannedFiles };
+      return {
+        installed: true,
+        dryRun: false,
+        mode: 'in-place-fallback',
+        destDir: safeDestDir,
+        entries: plannedFiles,
+      };
     }
   } finally {
     if (!preserveWorkRoot) {

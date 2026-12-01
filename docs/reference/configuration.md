@@ -27,7 +27,7 @@ Stored atomically (`0o600`, `fsync: true`) at `<ANTIGRAVITY_PLUGIN_DATA_DIR>/set
 | Key | Type | Default | Constraints | Description |
 | --- | --- | --- | --- | --- |
 | `locale` | `'en' \| 'ko'` | `'en'` | Supported locales only | Persisted UI language preference (overridden on Desktop by Extenra host locale when available). |
-| `autoCompact` | `boolean` | `false` | — | Enables automatic `/compact` when a session reaches its effective soft context limit. |
+| `autoCompact` | `boolean` | `true` | — | Enables automatic `/compact` when a session reaches its effective soft context limit. |
 | `autoCompactWhileRunning` | `'resume' \| 'defer'` | `'resume'` | `'resume'` or `'defer'` | Controls auto-compaction during an active `RUNNING` turn. |
 | `compactPrompt` | `string` | `""` | Always normalized to `""` | Legacy field retained for backward-compatible parsing; pure `/compact` never appends trailing text. |
 | `defaultCustomLimit` | `number \| null` | `null` | Integer `32000`–`980000` or `null` | All-models global soft context limit in tokens. |

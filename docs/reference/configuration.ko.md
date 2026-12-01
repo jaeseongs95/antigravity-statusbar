@@ -27,7 +27,7 @@
 | 키 | 자료형 | 기본값 | 제약 조건 | 설명 |
 | --- | --- | --- | --- | --- |
 | `locale` | `'en' \| 'ko'` | `'en'` | 지원 로케일만 허용 | 저장된 UI 언어 설정(데스크톱에서는 Extenra 호스트 언어가 우선 적용). |
-| `autoCompact` | `boolean` | `false` | — | 세션이 유효 소프트 컨텍스트 한도에 도달할 때 자동 `/compact` 활성화 여부. |
+| `autoCompact` | `boolean` | `true` | — | 세션이 유효 소프트 컨텍스트 한도에 도달할 때 자동 `/compact` 활성화 여부. |
 | `autoCompactWhileRunning` | `'resume' \| 'defer'` | `'resume'` | `'resume'` 또는 `'defer'` | `RUNNING` 턴 진행 중 자동 압축 동작 방식. |
 | `compactPrompt` | `string` | `""` | 항상 `""`로 정규화 | 하위 호환을 위해 유지되는 레거시 필드; 순수 `/compact`에는 후속 문구를 붙이지 않습니다. |
 | `defaultCustomLimit` | `number \| null` | `null` | 정수 `32000`–`980000` 또는 `null` | 모든 모델에 공통 적용되는 일괄 전역 소프트 한도(토큰). |
