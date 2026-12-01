@@ -2,12 +2,12 @@
  * Stateful AddonContextV3 statusbar controller (SRP / DIP).
  *
  * API-First 3-Tier Design:
- * - Zero manual overlay DOM construction, coordinate math, resize listeners, or manual Escape/outside-click handling.
- * - Context details & session limit popup -> Tier 2 `hostPort.openPopup({ placement: { zone: 'anchor', ... }, tree, state })`
- * - Global context limits modal -> Tier 2 `hostPort.openModal({ placement: { zone: 'surface-center', ... }, tree, state })`
- * - Settings UI (Desktop + Remote Web unified) -> Tier 1 `hostPort.registerSettingsPage(...)`
- * - Transient notifications -> Tier 1 `hostPort.showToast(...)` (plus inline bar status note fallback)
- * - In-place ID-based DOM patching via `handle.update(nextTree, nextState)` preserves focused inputs across 1s polls.
+ * - Zero manual coordinate math, resize listeners, or manual Escape/outside-click handling.
+ * - Quick Popover (2-tab Context + Quick Settings) -> Tier-3 Shadow Canvas inside `hostPort.openPopup`
+ * - Unified Settings Page (Desktop inline + Remote Web / Addon Manager modal) -> Tier-3 Shadow Canvas inside `hostPort.registerSettingsPage`
+ * - Standalone Global Context Limits modal -> Tier-3 Shadow Canvas inside `hostPort.openModal`
+ * - Transient notifications -> Tier-1 `hostPort.showToast(...)` (plus inline bar status note fallback)
+ * - In-place DOM patching preserves focused inputs and row action focus across 1-second live polls.
  */
 
 export function createBarController({
@@ -15,7 +15,7 @@ export function createBarController({
   i18n,
   addons,
   barView,
-  uiSchemas,
+  surfaceViews,
   hostPort,
   sharedState,
   isRemoteWeb = false,
@@ -32,11 +32,16 @@ export function createBarController({
   const state = {
     disposed: false,
     viewEl: null,
+    themeMode: 'dark',
     contextPopupHandle: null,
+    contextPopupView: null,
+    contextPopupTab: 'context',
     globalModalHandle: null,
+    globalModalView: null,
     settingsPageHandle: null,
+    settingsPageOverlayHandle: null,
+    settingsPageView: null,
     settingsPageOpen: false,
-    settingsSubView: 'main',
     noteTimer: null,
     popupFeedbackTimer: null,
     modalFeedbackTimer: null,
@@ -56,7 +61,7 @@ export function createBarController({
     lastAutoErrAt: 0,
     consecutiveSnapshotFailures: 0,
     lastConnectionError: null,
-    // Controlled Tier-2 declarative form drafts (preserved across live poll updates)
+    // Controlled form drafts (preserved across live poll updates)
     popupDraft: {
       scope: 'session',
       preset: '',
@@ -81,6 +86,17 @@ export function createBarController({
       feedbackIsErr: false,
     },
   };
+
+  function resolveInitialThemeMode() {
+    if (hostPort && hostPort.theme && typeof hostPort.theme.get === 'function') {
+      try {
+        const snap = hostPort.theme.get();
+        if (snap && snap.mode === 'light') return 'light';
+      } catch {}
+    }
+    return 'dark';
+  }
+  state.themeMode = resolveInitialThemeMode();
 
   function isApiConfigured() {
     return typeof api.isConfigured === 'function' ? Boolean(api.isConfigured()) : true;
@@ -196,10 +212,12 @@ export function createBarController({
           state.settingsDraft.feedback = '';
           state.settingsDraft.feedbackIsErr = false;
           updateSettingsPageInPlace();
+          updateContextPopupInPlace();
         }
       }, 3500);
     }
     updateSettingsPageInPlace();
+    updateContextPopupInPlace();
   }
 
   const SUBAGENT_VIEW_TESTIDS = new Set([
@@ -433,19 +451,15 @@ export function createBarController({
     ];
   }
 
-  function buildCurrentContextPopupSpec() {
-    return uiSchemas.buildContextPopupSpec({
+  function buildSurfaceData() {
+    const remoteBridge = buildRemoteBridgeSummary();
+    return {
       snap: state.snapshot,
       scope: state.popupDraft.scope,
       customLimit: state.popupDraft.customLimit,
       preset: state.popupDraft.preset,
-      feedback: state.popupDraft.feedback,
-      feedbackIsErr: state.popupDraft.feedbackIsErr,
-    });
-  }
-
-  function buildCurrentGlobalModalSpec({ showBackToSettings = false } = {}) {
-    return uiSchemas.buildGlobalLimitModalSpec({
+      popupFeedback: state.popupDraft.feedback,
+      popupFeedbackIsErr: state.popupDraft.feedbackIsErr,
       defaultCustomLimit:
         typeof sharedState.defaultCustomLimit === 'number' ? sharedState.defaultCustomLimit : null,
       defaultLimitInput: state.modalDraft.defaultLimitInput,
@@ -456,18 +470,8 @@ export function createBarController({
       modelLimitInput: state.modalDraft.modelLimitInput,
       modelPreset: state.modalDraft.modelPreset,
       sessionOverrideLimit: getSavedLimitForScope('session'),
-      showBackToSettings,
-      feedback: state.modalDraft.feedback,
-      feedbackIsErr: state.modalDraft.feedbackIsErr,
-    });
-  }
-
-  function buildCurrentSettingsPageSpec() {
-    if (state.settingsSubView === 'global-limits') {
-      return buildCurrentGlobalModalSpec({ showBackToSettings: true });
-    }
-    const remoteBridge = buildRemoteBridgeSummary();
-    return uiSchemas.buildSettingsPageSpec({
+      modalFeedback: state.modalDraft.feedback,
+      modalFeedbackIsErr: state.modalDraft.feedbackIsErr,
       isRemoteWeb,
       remoteBridgeStatusText: remoteBridge.text,
       remoteBridgeStatusVariant: remoteBridge.variant,
@@ -478,228 +482,305 @@ export function createBarController({
       autoCompactWhileRunning:
         sharedState.autoCompactWhileRunning === 'defer' ? 'defer' : 'resume',
       addonsList: getCombinedAddonsForSettings(),
-      feedback: state.settingsDraft.feedback,
-      feedbackIsErr: state.settingsDraft.feedbackIsErr,
+      settingsFeedback: state.settingsDraft.feedback,
+      settingsFeedbackIsErr: state.settingsDraft.feedbackIsErr,
+    };
+  }
+
+  function wrapCanvasHandle(handle, view) {
+    if (!handle || !view) return handle;
+    return Object.freeze({
+      ...handle,
+      getElementById: (id) =>
+        view.getElementById(id) ||
+        (typeof handle.getElementById === 'function' ? handle.getElementById(id) : null),
     });
   }
 
+  function syncExpandedBarState() {
+    if (state.contextPopupHandle) {
+      barView.setExpandedState({ open: true, activeTab: state.contextPopupTab });
+      return;
+    }
+    if (state.settingsPageOpen) {
+      barView.setExpandedState({ open: true, activeTab: 'settings' });
+      return;
+    }
+    barView.setExpandedState({ open: false, activeTab: 'context' });
+  }
+
   function updateContextPopupInPlace() {
-    if (!state.contextPopupHandle || state.disposed) return;
+    if (!state.contextPopupHandle || !state.contextPopupView || state.disposed) return;
     try {
-      const { tree, state: nextState } = buildCurrentContextPopupSpec();
-      const title = `${i18n.t().settingsTitle} · ${i18n.t().tabContext}`;
-      const patchKey = JSON.stringify({ title, tree, state: nextState });
+      const data = buildSurfaceData();
+      const title = i18n.t().settingsTitle;
+      const patchKey = JSON.stringify({ loc: i18n.getLocale(), title, data });
       if (patchKey === state.lastPopupPatchKey) return;
       state.lastPopupPatchKey = patchKey;
-      state.contextPopupHandle.update(tree, nextState);
+      state.contextPopupView.update(data);
       if (typeof state.contextPopupHandle.setTitle === 'function') {
         state.contextPopupHandle.setTitle(title);
+      }
+      if (typeof state.contextPopupHandle.reposition === 'function') {
+        state.contextPopupHandle.reposition();
       }
     } catch {}
   }
 
   function updateGlobalModalInPlace() {
     if (state.disposed) return;
-    if (state.globalModalHandle) {
+    const data = buildSurfaceData();
+    if (state.globalModalHandle && state.globalModalView) {
       try {
-        const { tree, state: nextState } = buildCurrentGlobalModalSpec({ showBackToSettings: false });
         const title = i18n.t().globalModalTitle;
-        const patchKey = JSON.stringify({ title, tree, state: nextState });
+        const patchKey = JSON.stringify({ loc: i18n.getLocale(), title, data });
         if (patchKey !== state.lastModalPatchKey) {
           state.lastModalPatchKey = patchKey;
-          state.globalModalHandle.update(tree, nextState);
+          state.globalModalView.update(data);
           if (typeof state.globalModalHandle.setTitle === 'function') {
             state.globalModalHandle.setTitle(title);
           }
         }
       } catch {}
     }
-    if (state.settingsPageOpen && state.settingsSubView === 'global-limits') {
+    if (state.settingsPageOpen && state.settingsPageView) {
       updateSettingsPageInPlace();
     }
   }
 
   function updateSettingsPageInPlace() {
-    if (!state.settingsPageHandle || state.disposed) return;
+    if (!state.settingsPageOpen || !state.settingsPageView || state.disposed) return;
     try {
-      const { tree, state: nextState } = buildCurrentSettingsPageSpec();
-      const patchKey = JSON.stringify({ tree, state: nextState });
+      const data = buildSurfaceData();
+      const patchKey = JSON.stringify({ loc: i18n.getLocale(), data });
       if (patchKey === state.lastSettingsPatchKey) return;
       state.lastSettingsPatchKey = patchKey;
-      state.settingsPageHandle.update(tree, nextState);
+      state.settingsPageView.update(data);
     } catch {}
+  }
+
+  function setTheme(mode) {
+    const normalized = mode === 'light' ? 'light' : 'dark';
+    state.themeMode = normalized;
+    if (state.contextPopupView) state.contextPopupView.setTheme(normalized);
+    if (state.globalModalView) state.globalModalView.setTheme(normalized);
+    if (state.settingsPageView) state.settingsPageView.setTheme(normalized);
   }
 
   function closeContextPopup() {
     if (!state.contextPopupHandle) return;
     const handle = state.contextPopupHandle;
+    const view = state.contextPopupView;
     state.contextPopupHandle = null;
+    state.contextPopupView = null;
     state.lastPopupPatchKey = '';
+    if (view) {
+      try {
+        view.dispose();
+      } catch {}
+    }
     try {
       handle.close();
     } catch {}
-    barView.setExpandedState({ open: state.settingsPageOpen, activeTab: state.settingsPageOpen ? 'settings' : 'context' });
+    syncExpandedBarState();
   }
 
   function closeGlobalModal() {
     if (!state.globalModalHandle) return;
     const handle = state.globalModalHandle;
+    const view = state.globalModalView;
     state.globalModalHandle = null;
+    state.globalModalView = null;
     state.lastModalPatchKey = '';
+    if (view) {
+      try {
+        view.dispose();
+      } catch {}
+    }
     try {
       handle.close();
     } catch {}
   }
 
-  function openContextPopup(anchorEl) {
+  function buildGlobalLimitHandlers() {
+    return {
+      onClearSessionLimit: () => void handleClearCurrentSessionLimit(),
+      onDefaultPreset: (val) => {
+        state.modalDraft.defaultDirty = true;
+        state.modalDraft.defaultPreset = String(val || '');
+        state.modalDraft.defaultLimitInput = String(val || '');
+        state.modalDraft.feedback = '';
+        updateGlobalModalInPlace();
+      },
+      onDefaultInput: (val) => {
+        state.modalDraft.defaultDirty = true;
+        state.modalDraft.defaultLimitInput = String(val ?? '');
+        const raw = state.modalDraft.defaultLimitInput.replace(/[\s,]/g, '').trim();
+        const parsed = raw ? Number(raw) : Number.NaN;
+        state.modalDraft.defaultPreset = PRESETS.includes(parsed) ? String(parsed) : '';
+        state.modalDraft.feedback = '';
+        updateGlobalModalInPlace();
+      },
+      onDefaultApply: () => void handleSaveGlobalDefault(state.modalDraft.defaultLimitInput),
+      onDefaultReset: () => {
+        state.modalDraft.defaultLimitInput = '';
+        state.modalDraft.defaultPreset = '';
+        void handleSaveGlobalDefault('');
+      },
+      onUseCurrentModel: () => {
+        const curModel = state.snapshot?.modelName || '';
+        if (curModel) {
+          state.modalDraft.modelNameInput = curModel;
+          updateGlobalModalInPlace();
+        }
+      },
+      onModelNameInput: (val) => {
+        state.modalDraft.modelNameInput = String(val ?? '');
+        state.modalDraft.feedback = '';
+      },
+      onModelPreset: (val) => {
+        state.modalDraft.modelPreset = String(val || '');
+        state.modalDraft.modelLimitInput = String(val || '');
+        state.modalDraft.feedback = '';
+        updateGlobalModalInPlace();
+      },
+      onModelLimitInput: (val) => {
+        state.modalDraft.modelLimitInput = String(val ?? '');
+        const raw = state.modalDraft.modelLimitInput.replace(/[\s,]/g, '').trim();
+        const parsed = raw ? Number(raw) : Number.NaN;
+        state.modalDraft.modelPreset = PRESETS.includes(parsed) ? String(parsed) : '';
+        state.modalDraft.feedback = '';
+        updateGlobalModalInPlace();
+      },
+      onModelSave: () => void handleSaveModelLimit(state.modalDraft.modelNameInput, state.modalDraft.modelLimitInput),
+      onModelEdit: (item) => {
+        if (!item) return;
+        state.modalDraft.modelNameInput = String(item.model || '');
+        state.modalDraft.modelLimitInput = String(item.limit || '');
+        state.modalDraft.modelPreset = PRESETS.includes(item.limit) ? String(item.limit) : '';
+        updateGlobalModalInPlace();
+      },
+      onModelRemove: (modelName) => void handleSaveModelLimit(modelName, null),
+    };
+  }
+
+  function handlePopupScopeChange(value) {
+    const nextScope = value === 'default' ? 'default' : 'session';
+    state.popupDraft.scope = nextScope;
+    if (
+      state.popupDraft.dirty &&
+      parseStrictLimitInput(state.popupDraft.customLimit, { allowBlank: false }).ok
+    ) {
+      state.popupDraft.feedback = '';
+      updateContextPopupInPlace();
+      return;
+    }
+    state.popupDraft.dirty = false;
+    state.popupDraft.syncedKey = '';
+    state.popupDraft.feedback = '';
+    syncPopupLimitDraft(true);
+    updateContextPopupInPlace();
+  }
+
+  function openContextPopup(anchorEl, initialTab = 'context') {
     if (state.disposed || !hostPort || typeof hostPort.openPopup !== 'function') return null;
+    const requestedTab = initialTab === 'settings' ? 'settings' : 'context';
     if (state.contextPopupHandle) {
+      if (state.contextPopupTab !== requestedTab && state.contextPopupView) {
+        state.contextPopupTab = requestedTab;
+        state.contextPopupView.setTab(requestedTab);
+        syncExpandedBarState();
+        return wrapCanvasHandle(state.contextPopupHandle, state.contextPopupView);
+      }
       closeContextPopup();
       return null;
     }
+    state.contextPopupTab = requestedTab;
     state.popupDraft.feedback = '';
     state.popupDraft.feedbackIsErr = false;
-    state.lastPopupPatchKey = '';
+    state.settingsDraft.feedback = '';
+    state.settingsDraft.feedbackIsErr = false;
     syncPopupLimitDraft(true);
-    const { tree, state: initState } = buildCurrentContextPopupSpec();
+
+    const prefer = requestedTab === 'settings' ? 'top-end' : 'top-start';
+    const resolvedAnchor = anchorEl || (requestedTab === 'settings' ? barView.settingsBtn : barView.ctxBtn);
     const handle = hostPort.openPopup({
-      title: `${i18n.t().settingsTitle} · ${i18n.t().tabContext}`,
+      title: i18n.t().settingsTitle,
+      getTitle: () => i18n.t().settingsTitle,
+      showLocaleSwitch: true,
       placement: {
         zone: 'anchor',
-        anchorEl: anchorEl || barView.ctxBtn,
-        prefer: 'top-start',
-        width: 360,
+        anchorEl: resolvedAnchor,
+        prefer,
+        width: 404,
       },
-      tree,
-      state: initState,
       closeOnOutsideClick: true,
-      onChange({ field, value }) {
-        if (field === 'scope') {
-          const nextScope = value === 'default' ? 'default' : 'session';
-          state.popupDraft.scope = nextScope;
-          if (
-            state.popupDraft.dirty &&
-            parseStrictLimitInput(state.popupDraft.customLimit, { allowBlank: false }).ok
-          ) {
-            state.popupDraft.feedback = '';
-            updateContextPopupInPlace();
-            return;
-          }
-          state.popupDraft.dirty = false;
-          state.popupDraft.syncedKey = '';
-          state.popupDraft.feedback = '';
-          syncPopupLimitDraft(true);
-          updateContextPopupInPlace();
-          return;
+      onClose() {
+        const view = state.contextPopupView;
+        state.contextPopupHandle = null;
+        state.contextPopupView = null;
+        if (view) {
+          try {
+            view.dispose();
+          } catch {}
         }
-        if (field === 'preset') {
+        syncExpandedBarState();
+      },
+    });
+    if (!handle || !handle.bodyEl || !surfaceViews) {
+      state.contextPopupHandle = handle || null;
+      syncExpandedBarState();
+      return handle || null;
+    }
+    const view = surfaceViews.mountQuickPopover(handle.bodyEl, {
+      initialTab: requestedTab,
+      themeMode: state.themeMode,
+      isRemoteWeb,
+      handlers: {
+        onTabChange: (tab) => {
+          state.contextPopupTab = tab === 'settings' ? 'settings' : 'context';
+          syncExpandedBarState();
+          if (typeof handle.reposition === 'function') handle.reposition();
+        },
+        onScopeChange: handlePopupScopeChange,
+        onPresetChange: (val) => {
           state.popupDraft.dirty = true;
-          state.popupDraft.preset = String(value || '');
-          state.popupDraft.customLimit = String(value || '');
+          state.popupDraft.preset = String(val || '');
+          state.popupDraft.customLimit = String(val || '');
           state.popupDraft.feedback = '';
           updateContextPopupInPlace();
-          return;
-        }
-        if (field === 'customLimit') {
+        },
+        onCustomLimitInput: (val) => {
           state.popupDraft.dirty = true;
-          state.popupDraft.customLimit = String(value ?? '');
+          state.popupDraft.customLimit = String(val ?? '');
           const raw = state.popupDraft.customLimit.replace(/[\s,]/g, '').trim();
           const parsed = raw ? Number(raw) : Number.NaN;
           state.popupDraft.preset = PRESETS.includes(parsed) ? String(parsed) : '';
           state.popupDraft.feedback = '';
           updateContextPopupInPlace();
-        }
-      },
-      onAction({ actionId }) {
-        if (actionId === 'apply-limit') {
-          void handleApplyLimit();
-        } else if (actionId === 'open-global-limits') {
-          openGlobalLimits();
-        } else if (actionId === 'open-settings') {
+        },
+        onApplyLimit: () => void handleApplyLimit(),
+        onOpenFullSettings: () => {
           closeContextPopup();
           openSettings();
-        }
-      },
-      onClose() {
-        state.contextPopupHandle = null;
-        state.lastPopupPatchKey = '';
-        barView.setExpandedState({
-          open: state.settingsPageOpen,
-          activeTab: state.settingsPageOpen ? 'settings' : 'context',
-        });
+        },
+        onToggleAutoCompact: (nextVal) => void handleToggleAutoCompact(nextVal),
+        onSetAutoCompactWhileRunning: (nextMode) => void handleSetAutoCompactWhileRunning(nextMode),
+        onToggleAddon: (id, enabled, runtime) => void handleToggleAddon(id, enabled, runtime),
+        onRemoveAddon: (id, runtime) => void handleRemoveAddon(id, runtime),
       },
     });
+    const initData = buildSurfaceData();
+    state.lastPopupPatchKey = JSON.stringify({
+      loc: i18n.getLocale(),
+      title: i18n.t().settingsTitle,
+      data: initData,
+    });
+    view.update(initData);
     state.contextPopupHandle = handle;
-    barView.setExpandedState({ open: true, activeTab: 'context' });
-    return handle;
-  }
-
-  function handleGlobalLimitFieldChange({ field, value }) {
-    if (field === 'defaultPreset') {
-      state.modalDraft.defaultDirty = true;
-      state.modalDraft.defaultPreset = String(value || '');
-      state.modalDraft.defaultLimitInput = String(value || '');
-      state.modalDraft.feedback = '';
-      updateGlobalModalInPlace();
-      return;
-    }
-    if (field === 'defaultLimitInput') {
-      state.modalDraft.defaultDirty = true;
-      state.modalDraft.defaultLimitInput = String(value ?? '');
-      const raw = state.modalDraft.defaultLimitInput.replace(/[\s,]/g, '').trim();
-      const parsed = raw ? Number(raw) : Number.NaN;
-      state.modalDraft.defaultPreset = PRESETS.includes(parsed) ? String(parsed) : '';
-      state.modalDraft.feedback = '';
-      updateGlobalModalInPlace();
-      return;
-    }
-    if (field === 'modelNameInput') {
-      state.modalDraft.modelNameInput = String(value ?? '');
-      state.modalDraft.feedback = '';
-      return;
-    }
-    if (field === 'modelPreset') {
-      state.modalDraft.modelPreset = String(value || '');
-      state.modalDraft.modelLimitInput = String(value || '');
-      state.modalDraft.feedback = '';
-      updateGlobalModalInPlace();
-      return;
-    }
-    if (field === 'modelLimitInput') {
-      state.modalDraft.modelLimitInput = String(value ?? '');
-      const raw = state.modalDraft.modelLimitInput.replace(/[\s,]/g, '').trim();
-      const parsed = raw ? Number(raw) : Number.NaN;
-      state.modalDraft.modelPreset = PRESETS.includes(parsed) ? String(parsed) : '';
-      state.modalDraft.feedback = '';
-      updateGlobalModalInPlace();
-    }
-  }
-
-  function handleGlobalLimitAction({ actionId, payload }) {
-    if (actionId === 'clear-session-limit') {
-      void handleClearCurrentSessionLimit();
-    } else if (actionId === 'save-default-limit') {
-      void handleSaveGlobalDefault(state.modalDraft.defaultLimitInput);
-    } else if (actionId === 'reset-default-limit') {
-      state.modalDraft.defaultLimitInput = '';
-      state.modalDraft.defaultPreset = '';
-      void handleSaveGlobalDefault('');
-    } else if (actionId === 'use-current-model') {
-      const curModel = state.snapshot?.modelName || '';
-      if (curModel) {
-        state.modalDraft.modelNameInput = curModel;
-        updateGlobalModalInPlace();
-      }
-    } else if (actionId === 'save-model-limit') {
-      void handleSaveModelLimit(state.modalDraft.modelNameInput, state.modalDraft.modelLimitInput);
-    } else if (actionId === 'edit-model-limit' && payload) {
-      state.modalDraft.modelNameInput = String(payload.model || '');
-      state.modalDraft.modelLimitInput = String(payload.limit || '');
-      state.modalDraft.modelPreset = PRESETS.includes(payload.limit) ? String(payload.limit) : '';
-      updateGlobalModalInPlace();
-    } else if (actionId === 'remove-model-limit' && payload) {
-      void handleSaveModelLimit(payload.model, null);
-    }
+    state.contextPopupView = view;
+    syncExpandedBarState();
+    return wrapCanvasHandle(handle, view);
   }
 
   function openGlobalLimits() {
@@ -707,32 +788,50 @@ export function createBarController({
     closeContextPopup();
     if (state.globalModalHandle) {
       updateGlobalModalInPlace();
-      return state.globalModalHandle;
+      return wrapCanvasHandle(state.globalModalHandle, state.globalModalView);
     }
     state.modalDraft.feedback = '';
     state.modalDraft.feedbackIsErr = false;
-    state.lastModalPatchKey = '';
     syncModalDefaultDraft(true);
-    const { tree, state: initState } = buildCurrentGlobalModalSpec({ showBackToSettings: false });
     const handle = hostPort.openModal({
       title: i18n.t().globalModalTitle,
-      placement: { zone: 'surface-center', width: 460 },
-      tree,
-      state: initState,
-      onChange: handleGlobalLimitFieldChange,
-      onAction: handleGlobalLimitAction,
+      getTitle: () => i18n.t().globalModalTitle,
+      showLocaleSwitch: true,
+      placement: { zone: 'surface-center', width: 560 },
       onClose() {
+        const view = state.globalModalView;
         state.globalModalHandle = null;
-        state.lastModalPatchKey = '';
+        state.globalModalView = null;
+        if (view) {
+          try {
+            view.dispose();
+          } catch {}
+        }
       },
     });
+    if (!handle || !handle.bodyEl || !surfaceViews) {
+      state.globalModalHandle = handle || null;
+      return handle || null;
+    }
+    const view = surfaceViews.mountSettingsCanvas(handle.bodyEl, {
+      themeMode: state.themeMode,
+      mode: 'global-only',
+      handlers: buildGlobalLimitHandlers(),
+    });
+    const initModalData = buildSurfaceData();
+    state.lastModalPatchKey = JSON.stringify({
+      loc: i18n.getLocale(),
+      title: i18n.t().globalModalTitle,
+      data: initModalData,
+    });
+    view.update(initModalData);
     state.globalModalHandle = handle;
-    return handle;
+    state.globalModalView = view;
+    return wrapCanvasHandle(handle, view);
   }
 
   function registerUnifiedSettingsPage() {
     if (!hostPort || typeof hostPort.registerSettingsPage !== 'function') return null;
-    const initial = buildCurrentSettingsPageSpec();
     const reg = hostPort.registerSettingsPage({
       id: 'settings',
       title: i18n.t().settingsTitle,
@@ -741,65 +840,51 @@ export function createBarController({
       },
       showLocaleSwitch: true,
       order: 50,
-      width: 520,
-      schema: initial.tree,
-      state: initial.state,
-      getSchema() {
+      width: 640,
+      render(canvasRoot, overlayHandle) {
+        if (state.settingsPageView) {
+          try {
+            state.settingsPageView.dispose();
+          } catch {}
+          state.settingsPageView = null;
+        }
         state.settingsPageOpen = true;
-        state.settingsSubView = 'main';
-        state.lastSettingsPatchKey = '';
-        return buildCurrentSettingsPageSpec().tree;
-      },
-      getState() {
-        return buildCurrentSettingsPageSpec().state;
-      },
-      onChange(ev) {
-        if (state.settingsSubView === 'global-limits') {
-          handleGlobalLimitFieldChange(ev);
-          return;
-        }
-        const { field, value } = ev;
-        if (field === 'autoCompact') {
-          void handleToggleAutoCompact(Boolean(value));
-        } else if (field === 'autoCompactWhileRunning') {
-          void handleSetAutoCompactWhileRunning(value);
-        }
-      },
-      onAction(ev) {
-        const { actionId, payload } = ev;
-        if (actionId === 'open-global-limits') {
-          state.settingsSubView = 'global-limits';
-          state.modalDraft.feedback = '';
-          state.modalDraft.feedbackIsErr = false;
-          syncModalDefaultDraft(true);
-          updateSettingsPageInPlace();
-          return;
-        }
-        if (actionId === 'back-to-settings') {
-          state.settingsSubView = 'main';
-          state.settingsDraft.feedback = '';
-          state.settingsDraft.feedbackIsErr = false;
-          updateSettingsPageInPlace();
-          return;
-        }
-        if (state.settingsSubView === 'global-limits') {
-          handleGlobalLimitAction(ev);
-          return;
-        }
-        if (actionId === 'toggle-addon' && payload) {
-          void handleToggleAddon(payload.id, payload.enabled, Boolean(payload.runtime));
-        } else if (actionId === 'remove-addon' && payload) {
-          void handleRemoveAddon(payload.id, Boolean(payload.runtime));
-        }
+        state.settingsPageOverlayHandle = overlayHandle || null;
+        syncModalDefaultDraft(true);
+        if (!canvasRoot || !surfaceViews) return;
+        const view = surfaceViews.mountSettingsCanvas(canvasRoot, {
+          themeMode: state.themeMode,
+          mode: 'full',
+          isRemoteWeb,
+          handlers: {
+            ...buildGlobalLimitHandlers(),
+            onToggleAutoCompact: (nextVal) => void handleToggleAutoCompact(nextVal),
+            onSetAutoCompactWhileRunning: (nextMode) => void handleSetAutoCompactWhileRunning(nextMode),
+            onToggleAddon: (id, enabled, runtime) => void handleToggleAddon(id, enabled, runtime),
+            onRemoveAddon: (id, runtime) => void handleRemoveAddon(id, runtime),
+          },
+        });
+        const initSettingsData = buildSurfaceData();
+        state.lastSettingsPatchKey = JSON.stringify({
+          loc: i18n.getLocale(),
+          data: initSettingsData,
+        });
+        view.update(initSettingsData);
+        state.settingsPageView = view;
+        syncExpandedBarState();
       },
       onClose() {
+        const view = state.settingsPageView;
         state.settingsPageOpen = false;
-        state.settingsSubView = 'main';
+        state.settingsPageOverlayHandle = null;
+        state.settingsPageView = null;
         state.lastSettingsPatchKey = '';
-        barView.setExpandedState({
-          open: Boolean(state.contextPopupHandle),
-          activeTab: state.contextPopupHandle ? 'context' : 'settings',
-        });
+        if (view) {
+          try {
+            view.dispose();
+          } catch {}
+        }
+        syncExpandedBarState();
       },
     });
     state.settingsPageHandle = reg;
@@ -810,14 +895,15 @@ export function createBarController({
     if (state.disposed) return null;
     closeContextPopup();
     closeGlobalModal();
-    state.settingsSubView = 'main';
     state.settingsDraft.feedback = '';
     state.settingsDraft.feedbackIsErr = false;
-    state.lastSettingsPatchKey = '';
+    state.modalDraft.feedback = '';
+    state.modalDraft.feedbackIsErr = false;
     if (state.settingsPageHandle && typeof state.settingsPageHandle.open === 'function') {
       state.settingsPageOpen = true;
-      barView.setExpandedState({ open: true, activeTab: 'settings' });
-      return state.settingsPageHandle.open();
+      const handle = state.settingsPageHandle.open();
+      syncExpandedBarState();
+      return wrapCanvasHandle(handle, state.settingsPageView);
     }
     return null;
   }
@@ -970,10 +1056,8 @@ export function createBarController({
       syncModalDefaultDraft(false);
       updateGlobalModalInPlace();
     }
-    if (state.settingsPageOpen && state.settingsPageHandle) {
-      if (state.settingsSubView === 'global-limits') {
-        syncModalDefaultDraft(false);
-      }
+    if (state.settingsPageOpen && state.settingsPageView) {
+      syncModalDefaultDraft(false);
       updateSettingsPageInPlace();
     }
   }
@@ -1278,14 +1362,14 @@ export function createBarController({
   barView.ctxBtn.addEventListener('click', (ev) => {
     if (!ev || ev.isTrusted !== true) return;
     if (isRemoteWeb && (!isRemoteBridgeConnected() || !isApiConfigured())) {
-      openSettings();
+      openContextPopup(barView.ctxBtn, 'settings');
       return;
     }
-    openContextPopup(barView.ctxBtn);
+    openContextPopup(barView.ctxBtn, 'context');
   });
   barView.settingsBtn.addEventListener('click', (ev) => {
     if (!ev || ev.isTrusted !== true) return;
-    openSettings();
+    openContextPopup(barView.settingsBtn, 'settings');
   });
   barView.compactBtn.addEventListener('click', (ev) => {
     if (!ev || ev.isTrusted !== true) return;
@@ -1327,6 +1411,13 @@ export function createBarController({
     if (state.abortCtrl) state.abortCtrl.abort();
     closeGlobalModal();
     closeContextPopup();
+    if (state.settingsPageView) {
+      try {
+        state.settingsPageView.dispose();
+      } catch {}
+      state.settingsPageView = null;
+    }
+    state.settingsPageOverlayHandle = null;
     if (state.settingsPageHandle && typeof state.settingsPageHandle.dispose === 'function') {
       try {
         state.settingsPageHandle.dispose();
@@ -1346,6 +1437,7 @@ export function createBarController({
     setTargetView,
     hasExplicitSessionId,
     render,
+    setTheme,
     refreshSnapshot,
     resetConnectionState,
     openContextPopup,

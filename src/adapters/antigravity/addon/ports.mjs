@@ -20,6 +20,7 @@ export function assertRendererHostPort(port) {
     'openPopup',
     'openModal',
     'openPanel',
+    'createStyleElementSafe',
     'registerCommand',
     'registerSettingsPage',
     'addManagedListener',

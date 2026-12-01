@@ -1,3 +1,67 @@
+# v3.6.0 (2026-12-01)
+
+`antigravity-statusbar` `v3.6.0` redesigns the statusbar popover and settings UI on Extenra `AddonContextV3` Tier-3 Shadow Canvas surfaces for a cohesive native-obsidian look, unified two-tab quick access, and zero-hop global limit management.
+
+## Highlights
+- **Unified 2-Tab Quick Popover (`Context` | `Settings`)**: Clicking either the context gauge or the gear button (`⚙`) now opens a compact anchored popover directly above the statusbar instead of an intrusive center modal, with keyboard-navigable tabs (`ArrowLeft`/`ArrowRight`/`Home`/`End`).
+- **Redesigned Context & Limit Controls**: Added a clear hero usage meter with non-redundant limit source badges, compact proportional token breakdown bars, quick-pick preset chips (`Default`, `32K`–`980K` with over-max indicators), and a single-row numeric limit input with Korean IME-safe `Enter` submission.
+- **Zero-Hop Unified Settings Canvas**: Opening full Settings (from the popover, Antigravity Settings, Addon Manager, or Command Palette) now displays All-Models Default, Per-Model Limits, Compaction, and Attached Add-ons directly on one cohesive dark/light-aware canvas with no extra subview click.
+- **Cleaner Copy & Accessibility**: Replaced raw internal service badges with human-friendly `Auto-linked` status pills, added `tabular-nums` alignment and visible `:focus-visible` outlines on the inline bar, respected `prefers-reduced-motion`, and kept narrow-viewport headers readable.
+
+## Upgrading & Breaking Changes
+- **One-time trust re-approval**: Because the static renderer bundle and manifest version changed, run `extenra trust approve antigravity-statusbar` after installing `v3.6.0`.
+- **Compatibility**: Requires Extenra `>= 3.3.2` (tested with Extenra `v3.4.0`) and Node.js `>= 20.0.0`.
+
+## What's Changed
+
+### Added
+- Dedicated Tier-3 Shadow Canvas view (`surface-views.mjs`) and dark/light theme stylesheet (`surface-styles.mjs`) injected via Extenra's `createStyleElementSafe`.
+- Direct 2-tab Quick Popover (`Context` / `Settings`) with quick-pick limit chips, scoped segmented control, and live focus-preserving DOM patching.
+- Full Settings Canvas exposing global default and per-model limit editors inline with stable row identity across live telemetry updates.
+
+### Changed
+- Clicking the gear button (`⚙`) opens the anchored Quick Popover on the `Settings` tab; clicking `Manage Limits` opens the unified Full Settings Canvas.
+- Inline statusbar strip now uses `tabular-nums`, crisp `:focus-visible` focus rings, and expanded-button visual state.
+- Delegated statusbar add-ons display `Auto-linked` instead of internal service identifiers.
+
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.5.5...v3.6.0
+
+---
+
+# v3.6.0 (2026-12-01)
+
+`antigravity-statusbar` `v3.6.0`은 상태바 팝오버와 설정 화면을 Extenra `AddonContextV3` Tier-3 Shadow Canvas 기반으로 전면 개편해 Antigravity와 자연스럽게 어울리는 다크·라이트 테마, 2탭 빠른 팝오버, 1단계 전역 한도 관리 경험을 제공합니다.
+
+## 핵심 변경사항
+- **통합 2탭 빠른 팝오버 (`컨텍스트` | `설정`)**: 좌측 컨텍스트 게이지나 우측 톱니바퀴(`⚙`)를 누르면 화면 중앙을 가리는 공용 모달 대신 상태바 바로 위에 콤팩트한 전용 팝오버가 열리며, 키보드(`←`/`→`/`Home`/`End`)로 탭을 즉시 전환할 수 있습니다.
+- **컨텍스트 상세 및 한도 편집 개편**: 사용량 히어로 미터, 중복을 제거한 한도 출처 배지, 컴팩트한 토큰 구성 바, 원클릭 프리셋 칩(`기본값`, `32K`~`980K` 및 모델 최대 초과 표시), 한글 IME 안전한 `Enter` 제출을 지원하는 한 줄 입력·적용 바를 제공합니다.
+- **불필요한 단계를 없앤 통합 설정 캔버스**: 팝오버의 `한도 관리`나 Antigravity 설정·애드온 관리에서 여는 전체 설정 화면에 일괄 전역 기본값, 모델별 전역 한도, 컴팩션 설정, 연결된 애드온을 한 화면에 바로 배치해 별도 서브뷰 이동 없이 즉시 편집할 수 있습니다.
+- **문구·접근성·반응형 개선**: 연결된 애드온의 내부 기술 배지를 `자동 연동`으로 정리하고, 인라인 상태바에 `tabular-nums` 정렬과 명확한 `:focus-visible` 초점 링, `prefers-reduced-motion` 존중, 좁은 화면 헤더 잘림 방지를 적용했습니다.
+
+## 업그레이드 안내 및 호환성 변경
+- **1회 신뢰 재승인 필요**: 정적 렌더러 번들 해시와 매니페스트 버전이 변경되었으므로 `v3.6.0` 설치 후 Extenra에서 `extenra trust approve antigravity-statusbar`를 1회 실행해 주세요.
+- **호환성**: Extenra `3.3.2` 이상(`v3.4.0` 검증 완료), Node.js `20.0.0` 이상 필요.
+
+## 상세 변경 내역
+
+### 추가됨
+- Extenra의 `createStyleElementSafe`를 통해 안전하게 주입되는 Tier-3 Shadow Canvas 뷰(`surface-views.mjs`) 및 다크·라이트 테마 스타일시트(`surface-styles.mjs`).
+- 원클릭 프리셋 칩, 범위 세그먼트 선택, 실시간 폴링 중에도 입력·초점을 유지하는 인플레이스 패치를 갖춘 2탭 빠른 팝오버.
+- 일괄 기본값과 모델별 한도 편집기를 즉시 노출하며 목록 행 초점을 안정적으로 유지하는 통합 설정 캔버스.
+
+### 변경됨
+- 톱니바퀴(`⚙`) 클릭 시 상태바 위 빠른 팝오버의 `설정` 탭이 열리고, `한도 관리`에서 전체 설정 캔버스로 이동합니다.
+- 인라인 상태바에 `tabular-nums` 수치 고정, 키보드 초점 표시, 열림 상태 강조를 적용했습니다.
+- 위임된 연결 애드온 배지 문구를 내부 서비스명 대신 `자동 연동`으로 변경했습니다.
+
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.5.5...v3.6.0
+
+---
+
 # v3.5.5 (2026-12-01)
 
 `antigravity-statusbar` `v3.5.5` is a security hardening release that tightens user-interaction verification across all statusbar controls and strengthens cross-platform filesystem path validation for local binaries and runtime directories. Users on versions prior to `v3.5.5` are advised to upgrade.

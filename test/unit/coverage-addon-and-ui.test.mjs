@@ -26,7 +26,7 @@ import {
   resolveConfinedRendererTarget,
   resolveConfinedSettingsBridgeTarget,
 } from '../../src/adapters/antigravity/addon/runtime-publisher.mjs';
-import { createDeclarativeUiSchemas } from '../../src/adapters/antigravity/addon/ui-schemas.mjs';
+import { createSurfaceViews } from '../../src/adapters/antigravity/addon/surface-views.mjs';
 import { createStatusbarApp } from '../../src/ui/app.js';
 import { createHostBridgeClient } from '../../src/ui/bridge/host-bridge.mjs';
 import { formatResetTime, formatTokenCount, getStrings } from '../../src/ui/i18n.mjs';
@@ -578,7 +578,6 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
   let modalObj = null;
   let settingsObj = null;
   let modalOpenCount = 0;
-  let modalUpdateCount = 0;
   const toasts = [];
   const hostPort = {
     surface: 'desktop',
@@ -589,12 +588,7 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
     openPopup(opts) {
       popupObj = {
         opts,
-        tree: opts.tree,
-        state: { ...(opts.state || {}) },
-        update(nextTree, nextState) {
-          if (nextTree) this.tree = nextTree;
-          if (nextState) this.state = { ...nextState };
-        },
+        bodyEl: new El('div', doc),
         close() {
           popupObj = null;
           opts.onClose?.();
@@ -606,13 +600,7 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
       modalOpenCount += 1;
       modalObj = {
         opts,
-        tree: opts.tree,
-        state: { ...(opts.state || {}) },
-        update(nextTree, nextState) {
-          modalUpdateCount += 1;
-          if (nextTree) this.tree = nextTree;
-          if (nextState) this.state = { ...nextState };
-        },
+        bodyEl: new El('div', doc),
         close() {
           modalObj = null;
           opts.onClose?.();
@@ -621,20 +609,15 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
       return modalObj;
     },
     registerSettingsPage(spec) {
+      const bodyEl = new El('div', doc);
       settingsObj = {
         spec,
+        bodyEl,
         opened: false,
-        tree: spec.schema,
-        state: { ...(spec.state || {}) },
         open() {
           this.opened = true;
-          this.tree = spec.getSchema ? spec.getSchema() : spec.schema;
-          this.state = spec.getState ? spec.getState() : { ...(spec.state || {}) };
+          if (typeof spec.render === 'function') spec.render(bodyEl, this);
           return this;
-        },
-        update(nextTree, nextState) {
-          if (nextTree) this.tree = nextTree;
-          if (nextState) this.state = { ...nextState };
         },
         close() {
           this.opened = false;
@@ -695,7 +678,7 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
     i18n,
     addons,
     barView,
-    uiSchemas: createDeclarativeUiSchemas({ i18n }),
+    surfaceViews: createSurfaceViews({ doc, i18n }),
     hostPort,
     sharedState,
     onSettingsChanged() {},
@@ -763,18 +746,21 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
     assert.ok(barView.ctxBtn.textContent.includes('50.0K'));
 
     // Context popup preset change, masked-by-session feedback, API error, open-settings
-    ctrl.openContextPopup(barView.ctxBtn);
-    assert.ok(popupObj);
-    popupObj.opts.onChange({ field: 'preset', value: '200000' });
-    assert.equal(popupObj.state.customLimit, '200000');
-    popupObj.opts.onChange({ field: 'scope', value: 'default' });
-    popupObj.opts.onChange({ field: 'customLimit', value: '200000' });
-    popupObj.opts.onAction({ actionId: 'apply-limit' });
+    const popHandle = ctrl.openContextPopup(barView.ctxBtn);
+    assert.ok(popupObj && popHandle);
+    popHandle.getElementById('ctx-preset-select').childNodes.find((b) => b.getAttribute('data-preset-value') === '200000').click();
+    assert.equal(popHandle.getElementById('ctx-custom-input').value, '200000');
+    popHandle.getElementById('ctx-scope-select').childNodes.find((b) => b.getAttribute('data-ag-segment-value') === 'default').click();
+    const ctxInp = popHandle.getElementById('ctx-custom-input');
+    ctxInp.value = '200000';
+    ctxInp.dispatchEvent({ type: 'input', target: ctxInp });
+    popHandle.getElementById('ctx-apply-btn').click();
     await flush();
     assert.ok(apiCalls.some((c) => c.pathname === '/api/settings/update' && c.body?.defaultCustomLimit === 200000));
-    assert.equal(popupObj.state.hasFeedback, true);
+    const popFb = popHandle.getElementById('ctx-feedback');
+    assert.equal(popFb.hidden, false);
     assert.equal(
-      findNode(popupObj.tree, 'ctx-feedback')?.text,
+      popFb.textContent,
       i18n.formatTemplate(tr.appliedMaskedBySession, {
         val: i18n.formatTokens(200000),
         sessionVal: i18n.formatTokens(128000),
@@ -782,79 +768,86 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
     );
 
     failNext = true;
-    popupObj.opts.onAction({ actionId: 'apply-limit' });
+    popHandle.getElementById('ctx-apply-btn').click();
     await flush();
-    assert.equal(popupObj.state.hasFeedback, true);
-    assert.equal(findNode(popupObj.tree, 'ctx-feedback')?.variant, 'danger');
-    assert.ok(findNode(popupObj.tree, 'ctx-feedback')?.text.includes('simulated api fail'));
-    popupObj.opts.onAction({ actionId: 'open-settings' });
+    assert.equal(popFb.getAttribute('data-variant'), 'danger');
+    assert.ok(popFb.textContent.includes('simulated api fail'));
+    popHandle.getElementById('ctx-open-settings-btn').click();
     assert.equal(popupObj, null, 'open-settings action must close context popup');
     assert.equal(settingsObj.opened, true, 'open-settings action must open unified settings page');
 
-    // Standalone Global Limit modal: single-instance update, invalid input rejection, API errors
-    ctrl.openGlobalLimits();
-    const updatesBeforeSecondOpen = modalUpdateCount;
-    ctrl.openGlobalLimits(); // already open -> update in place
+    // Standalone Global Limit modal: single-instance reuse, invalid input rejection, API errors
+    const modalHandle = ctrl.openGlobalLimits();
+    ctrl.openGlobalLimits(); // already open -> single instance
     assert.equal(modalOpenCount, 1);
-    assert.equal(modalUpdateCount, updatesBeforeSecondOpen + 1);
 
-    modalObj.opts.onChange({ field: 'defaultPreset', value: '128000' });
-    assert.equal(modalObj.state.defaultLimitInput, '128000');
+    modalHandle.getElementById('gm-default-preset').childNodes.find((b) => b.getAttribute('data-preset-value') === '128000').click();
+    assert.equal(modalHandle.getElementById('gm-default-input').value, '128000');
     const updatesBeforeBadDef = apiCalls.filter((c) => c.pathname === '/api/settings/update').length;
-    modalObj.opts.onChange({ field: 'defaultLimitInput', value: 'bad' });
-    modalObj.opts.onAction({ actionId: 'save-default-limit' });
+    const defInp = modalHandle.getElementById('gm-default-input');
+    defInp.value = 'bad';
+    defInp.dispatchEvent({ type: 'input', target: defInp });
+    modalHandle.getElementById('gm-default-apply-btn').click();
     assert.equal(apiCalls.filter((c) => c.pathname === '/api/settings/update').length, updatesBeforeBadDef);
-    assert.equal(findNode(modalObj.tree, 'gm-feedback')?.variant, 'danger');
+    const modalFb = modalHandle.getElementById('gm-feedback');
+    assert.equal(modalFb.getAttribute('data-variant'), 'danger');
 
-    modalObj.opts.onChange({ field: 'defaultLimitInput', value: '200000' });
+    defInp.value = '200000';
+    defInp.dispatchEvent({ type: 'input', target: defInp });
     failNext = true;
-    modalObj.opts.onAction({ actionId: 'save-default-limit' });
+    modalHandle.getElementById('gm-default-apply-btn').click();
     await flush();
-    assert.equal(findNode(modalObj.tree, 'gm-feedback')?.variant, 'danger');
-    assert.ok(findNode(modalObj.tree, 'gm-feedback')?.text.includes('simulated api fail'));
+    assert.equal(modalFb.getAttribute('data-variant'), 'danger');
+    assert.ok(modalFb.textContent.includes('simulated api fail'));
 
-    modalObj.opts.onAction({ actionId: 'use-current-model' });
-    assert.equal(modalObj.state.modelNameInput, 'Gemini 4 Neon');
+    modalHandle.getElementById('gm-use-current-model-btn').click();
+    assert.equal(modalHandle.getElementById('gm-model-name-input').value, 'Gemini 4 Neon');
 
     const updatesBeforeBadModel = apiCalls.filter((c) => c.pathname === '/api/settings/update').length;
-    modalObj.opts.onChange({ field: 'modelNameInput', value: '' });
-    modalObj.opts.onAction({ actionId: 'save-model-limit' });
-    assert.equal(findNode(modalObj.tree, 'gm-feedback')?.variant, 'danger');
-    modalObj.opts.onChange({ field: 'modelNameInput', value: 'Gemini 4 Neon' });
-    modalObj.opts.onChange({ field: 'modelLimitInput', value: '100' });
-    modalObj.opts.onAction({ actionId: 'save-model-limit' });
+    const mNameInp = modalHandle.getElementById('gm-model-name-input');
+    const mLimInp = modalHandle.getElementById('gm-model-limit-input');
+    mNameInp.value = '';
+    mNameInp.dispatchEvent({ type: 'input', target: mNameInp });
+    modalHandle.getElementById('gm-model-save-btn').click();
+    assert.equal(modalFb.getAttribute('data-variant'), 'danger');
+    mNameInp.value = 'Gemini 4 Neon';
+    mNameInp.dispatchEvent({ type: 'input', target: mNameInp });
+    mLimInp.value = '100';
+    mLimInp.dispatchEvent({ type: 'input', target: mLimInp });
+    modalHandle.getElementById('gm-model-save-btn').click();
     assert.equal(apiCalls.filter((c) => c.pathname === '/api/settings/update').length, updatesBeforeBadModel);
-    assert.equal(findNode(modalObj.tree, 'gm-feedback')?.variant, 'danger');
+    assert.equal(modalFb.getAttribute('data-variant'), 'danger');
 
-    modalObj.opts.onChange({ field: 'modelPreset', value: '256000' });
-    assert.equal(modalObj.state.modelLimitInput, '256000');
+    modalHandle.getElementById('gm-model-preset').childNodes.find((b) => b.getAttribute('data-preset-value') === '256000').click();
+    assert.equal(mLimInp.value, '256000');
     failNext = true;
-    modalObj.opts.onAction({ actionId: 'save-model-limit' });
+    modalHandle.getElementById('gm-model-save-btn').click();
     await flush();
-    assert.equal(findNode(modalObj.tree, 'gm-feedback')?.variant, 'danger');
-    assert.ok(findNode(modalObj.tree, 'gm-feedback')?.text.includes('simulated api fail'));
+    assert.equal(modalFb.getAttribute('data-variant'), 'danger');
+    assert.ok(modalFb.textContent.includes('simulated api fail'));
 
-    modalObj.opts.onAction({ actionId: 'edit-model-limit', payload: { model: 'Gemini 4 Neon', limit: 200000 } });
-    assert.equal(modalObj.state.modelNameInput, 'Gemini 4 Neon');
-    assert.equal(modalObj.state.modelLimitInput, '200000');
+    const editBtn = modalHandle.getElementById('gm-models-list').querySelectorAll('button').find((b) => b.textContent === tr.editBtn);
+    assert.ok(editBtn);
+    editBtn.click();
+    assert.equal(mNameInp.value, 'Gemini 4 Neon');
+    assert.equal(mLimInp.value, '200000');
 
     failNext = true;
-    modalObj.opts.onAction({ actionId: 'clear-session-limit' });
+    modalHandle.getElementById('gm-clear-session-btn').click();
     await flush();
-    assert.equal(findNode(modalObj.tree, 'gm-feedback')?.variant, 'danger');
-    assert.ok(findNode(modalObj.tree, 'gm-feedback')?.text.includes('simulated api fail'));
+    assert.equal(modalFb.getAttribute('data-variant'), 'danger');
+    assert.ok(modalFb.textContent.includes('simulated api fail'));
 
-    // Settings subview global-limits onChange forwarding + clear-session-limit with no active session
-    settingsObj.spec.onAction({ actionId: 'open-global-limits' });
-    assert.equal(settingsObj.tree.id, 'gm-root');
-    settingsObj.spec.onChange({ field: 'defaultPreset', value: '256000' });
-    assert.equal(settingsObj.state.defaultLimitInput, '256000');
+    // Unified settings canvas inline global-limits controls + clear-session-limit with no active session
+    const settingsHandle1 = ctrl.openSettings();
+    settingsHandle1.getElementById('gm-default-preset').childNodes.find((b) => b.getAttribute('data-preset-value') === '256000').click();
+    assert.equal(settingsHandle1.getElementById('gm-default-input').value, '256000');
     const updatesBeforeClearNoSess = apiCalls.filter((c) => c.pathname === '/api/settings/update').length;
     ctrl.setTargetView(new El('div', doc));
-    settingsObj.spec.onAction({ actionId: 'clear-session-limit' });
+    settingsHandle1.getElementById('gm-clear-session-btn').click();
     await flush();
     assert.equal(apiCalls.filter((c) => c.pathname === '/api/settings/update').length, updatesBeforeClearNoSess);
-    assert.equal(findNode(settingsObj.tree, 'gm-feedback')?.variant, 'danger');
+    assert.equal(settingsHandle1.getElementById('set-feedback').getAttribute('data-variant'), 'danger');
 
     // Session switch from sess-a -> sess-b covers sessionChanged reset path and fetches sess-b
     const viewA = new El('div', doc);
@@ -870,38 +863,58 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
     assert.ok(barView.ctxBtn.textContent.includes('88.0K'));
 
     // Settings error rollbacks (toggleAddon, removeAddon runtime + persisted error, toggleAutoCompact error, autoCompactWhileRunning error)
-    ctrl.openSettings();
+    const settingsHandle2 = ctrl.openSettings();
+    const setFb = settingsHandle2.getElementById('set-feedback');
+    const addonButtons = settingsHandle2.getElementById('set-addons-list').querySelectorAll('button');
     failNext = true;
-    settingsObj.spec.onAction({ actionId: 'toggle-addon', payload: { id: 'cmd1', enabled: false, runtime: false } });
+    addonButtons[0].click(); // toggle cmd1
     await flush();
-    assert.equal(settingsObj.state.hasFeedback, true);
-    assert.equal(findNode(settingsObj.tree, 'set-feedback')?.variant, 'danger');
+    assert.equal(setFb.getAttribute('data-variant'), 'danger');
 
     assert.ok(addons.list().some((a) => a.id === 'rt1'));
-    settingsObj.spec.onAction({ actionId: 'remove-addon', payload: { id: 'rt1', runtime: true } });
+    const rtDelBtn = settingsHandle2
+      .getElementById('set-addons-list')
+      .childNodes.find((r) => r.textContent.includes('RT1'))
+      .querySelectorAll('button')
+      .find((b) => b.textContent === tr.delBtn);
+    rtDelBtn.click();
     assert.equal(addons.list().some((a) => a.id === 'rt1'), false, 'Runtime addon must be removed immediately');
 
     failNext = true;
-    settingsObj.spec.onAction({ actionId: 'remove-addon', payload: { id: 'cmd1', runtime: false } });
+    const cmdDelBtn = settingsHandle2
+      .getElementById('set-addons-list')
+      .childNodes.find((r) => r.textContent.includes('Cmd1'))
+      .querySelectorAll('button')
+      .find((b) => b.textContent === tr.delBtn);
+    cmdDelBtn.click();
     await flush();
     assert.ok(addons.list().some((a) => a.id === 'cmd1'), 'Failed persisted removal must retain addon');
-    assert.equal(findNode(settingsObj.tree, 'set-feedback')?.variant, 'danger');
+    assert.equal(setFb.getAttribute('data-variant'), 'danger');
 
     sharedState.autoCompactEnabled = true;
     failNext = true;
-    settingsObj.spec.onChange({ field: 'autoCompact', value: false });
+    settingsHandle2.getElementById('set-autocompact-toggle').click();
     await flush();
     assert.equal(sharedState.autoCompactEnabled, true, 'Failed autoCompact toggle must roll back');
-    assert.equal(settingsObj.state.autoCompact, true);
-    assert.equal(findNode(settingsObj.tree, 'set-feedback')?.variant, 'danger');
+    assert.equal(settingsHandle2.getElementById('set-autocompact-toggle').getAttribute('aria-checked'), 'true');
+    assert.equal(setFb.getAttribute('data-variant'), 'danger');
 
     sharedState.autoCompactWhileRunning = 'resume';
     failNext = true;
-    settingsObj.spec.onChange({ field: 'autoCompactWhileRunning', value: 'defer' });
+    settingsHandle2
+      .getElementById('set-autocompact-mode')
+      .childNodes.find((b) => b.getAttribute('data-ag-segment-value') === 'defer')
+      .click();
     await flush();
     assert.equal(sharedState.autoCompactWhileRunning, 'resume', 'Failed autoCompactWhileRunning change must roll back');
-    assert.equal(settingsObj.state.autoCompactWhileRunning, 'resume');
-    assert.equal(findNode(settingsObj.tree, 'set-feedback')?.variant, 'danger');
+    assert.equal(
+      settingsHandle2
+        .getElementById('set-autocompact-mode')
+        .childNodes.find((b) => b.getAttribute('data-ag-segment-value') === 'resume')
+        .getAttribute('aria-pressed'),
+      'true',
+    );
+    assert.equal(setFb.getAttribute('data-variant'), 'danger');
 
     // Remote-web controller without getRemoteBridgeState + unreachable snapshot error
     const remoteBarView = createBarView({ doc, i18n });
@@ -917,17 +930,17 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
       i18n,
       addons,
       barView: remoteBarView,
-      uiSchemas: createDeclarativeUiSchemas({ i18n }),
+      surfaceViews: createSurfaceViews({ doc, i18n }),
       hostPort: { ...hostPort, surface: 'remote-web', capabilities: { hasRemoteHostBridge: true } },
       sharedState: { ...sharedState, fallbackSessionId: 'rem-1' },
       isRemoteWeb: true,
     });
     try {
       await remoteCtrl.refreshSnapshot();
-      remoteCtrl.openSettings();
+      const remSettings = remoteCtrl.openSettings();
       remoteCtrl.render();
       assert.equal(settingsObj.opened, true);
-      assert.equal(findNode(settingsObj.tree, 'set-remote-bridge-badge')?.text, tr.remoteBridgeBadgeStandby);
+      assert.equal(remSettings.getElementById('set-remote-bridge-badge')?.textContent, tr.remoteBridgeBadgeStandby);
       assert.ok(remoteBarView.ctxBtn.textContent.includes('연결') || remoteBarView.ctxBtn.textContent.includes('재연결'));
     } finally {
       remoteCtrl.destroy();
@@ -1058,7 +1071,7 @@ test('COV-BOOTSTRAP: startAddonStatusbar DOM resolution, events, commands, Mutat
     i18n,
     addons,
     createBarViewFn: createBarView,
-    createDeclarativeUiSchemasFn: createDeclarativeUiSchemas,
+    createSurfaceViewsFn: createSurfaceViews,
     createBarControllerFn: createBarController,
     doc,
     win,
@@ -1175,7 +1188,7 @@ test('COV-BOOTSTRAP: startAddonStatusbar DOM resolution, events, commands, Mutat
     i18n: remoteI18n,
     addons: createAddonRegistry({ api, onChange() {} }),
     createBarViewFn: createBarView,
-    createDeclarativeUiSchemasFn: createDeclarativeUiSchemas,
+    createSurfaceViewsFn: createSurfaceViews,
     createBarControllerFn: createBarController,
     doc,
     win,

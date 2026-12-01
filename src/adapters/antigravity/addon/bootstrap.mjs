@@ -20,11 +20,12 @@ export function startAddonStatusbar({
   i18n,
   addons,
   createBarViewFn,
-  createDeclarativeUiSchemasFn,
+  createSurfaceViewsFn,
   createBarControllerFn,
   doc,
   win,
   cssText,
+  overlayCssText = '',
   styleId = 'statusbar-main',
   pollConfig = {},
   hasStaticInitialConnection = false,
@@ -143,10 +144,31 @@ export function startAddonStatusbar({
     } catch {}
   }
 
+  function injectOverlayStyle(containerEl) {
+    if (!containerEl || !overlayCssText || typeof hostPort.createStyleElementSafe !== 'function') {
+      return;
+    }
+    const root = typeof containerEl.getRootNode === 'function' ? containerEl.getRootNode() : null;
+    const target = root && typeof root.appendChild === 'function' ? root : containerEl;
+    if (typeof target.querySelector === 'function' && target.querySelector('[data-agy-surface-style="1"]')) {
+      return;
+    }
+    const styleEl = hostPort.createStyleElementSafe(overlayCssText);
+    if (!styleEl) return;
+    styleEl.setAttribute('data-agy-surface-style', '1');
+    target.appendChild(styleEl);
+  }
+
+  let controllerRef = null;
   applyThemeAndStyles();
   if (hostPort.theme && typeof hostPort.theme.onDidChange === 'function') {
     try {
-      unsubscribeTheme = hostPort.theme.onDidChange(() => applyThemeAndStyles());
+      unsubscribeTheme = hostPort.theme.onDidChange((snap) => {
+        applyThemeAndStyles();
+        if (controllerRef && typeof controllerRef.setTheme === 'function') {
+          controllerRef.setTheme(snap?.mode === 'light' ? 'light' : 'dark');
+        }
+      });
     } catch {}
   }
 
@@ -198,7 +220,10 @@ export function startAddonStatusbar({
   }
 
   const barView = createBarViewFn({ doc, i18n });
-  const uiSchemas = createDeclarativeUiSchemasFn({ i18n });
+  const surfaceViews =
+    typeof createSurfaceViewsFn === 'function'
+      ? createSurfaceViewsFn({ doc, i18n, injectOverlayStyle })
+      : null;
 
   function applySettingsPayload(settings, { fromUser = false } = {}) {
     if (!settings || typeof settings !== 'object') return;
@@ -273,7 +298,7 @@ export function startAddonStatusbar({
     i18n,
     addons,
     barView,
-    uiSchemas,
+    surfaceViews,
     hostPort,
     sharedState,
     isRemoteWeb,
@@ -287,6 +312,7 @@ export function startAddonStatusbar({
       scheduleSnapshotPoll();
     },
   });
+  controllerRef = controller;
 
   function applyHostSettingsBridgeSnapshot(snap, { triggerPoll = true } = {}) {
     if (disposed) return;

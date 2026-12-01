@@ -475,6 +475,8 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
         const host = isModal ? document.createElement('div') : el;
         if (isModal) el.appendChild(host);
         const sr = host.attachShadow({ mode: 'open' });
+        const shell = document.createElement('div');
+        shell.className = 'ag-ui-shell';
         let titleEl = null;
         let unsubHeaderLocale = null;
         if (opts.title || opts.showLocaleSwitch) {
@@ -482,7 +484,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
           header.className = 'ag-ui-header';
           titleEl = document.createElement('div');
           titleEl.className = 'ag-ui-title';
-          titleEl.textContent = String(opts.title || '');
+          titleEl.textContent = String(typeof opts.getTitle === 'function' ? opts.getTitle() : opts.title || '');
           header.appendChild(titleEl);
           if (opts.showLocaleSwitch) {
             const group = document.createElement('div');
@@ -509,13 +511,17 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
             unsubHeaderLocale = () => i18nListeners.delete(syncSwitch);
             header.appendChild(group);
           }
-          sr.appendChild(header);
+          shell.appendChild(header);
         }
         const body = document.createElement('div');
-        sr.appendChild(body);
+        body.className = 'ag-ui-body';
+        shell.appendChild(body);
+        sr.appendChild(shell);
         document.body.appendChild(el);
         setShadow(sr);
-        const renderer = createMiniSchemaRenderer(body, opts.tree, opts.state, opts.onChange, opts.onAction);
+        const renderer = opts.tree
+          ? createMiniSchemaRenderer(body, opts.tree, opts.state, opts.onChange, opts.onAction)
+          : null;
         if (isModal && typeof el.showModal === 'function') { try { el.showModal(); } catch {} }
         const close = () => {
           if (unsubHeaderLocale) { unsubHeaderLocale(); unsubHeaderLocale = null; }
@@ -532,11 +538,12 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
         });
         return {
           element: el,
-          update: renderer.update,
+          bodyEl: opts.tree ? null : body,
+          update: renderer ? renderer.update : () => {},
           setTitle(nextTitle) {
             if (titleEl && typeof nextTitle === 'string') titleEl.textContent = nextTitle;
           },
-          getElementById: renderer.getElementById,
+          getElementById: renderer ? renderer.getElementById : () => null,
           close,
         };
       }
@@ -590,17 +597,26 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
                   title: typeof spec.getTitle === 'function' ? spec.getTitle() : spec.title,
                   getTitle: spec.getTitle,
                   showLocaleSwitch: spec.showLocaleSwitch === true,
-                  tree: spec.getSchema ? spec.getSchema() : spec.schema,
-                  state: spec.getState ? spec.getState() : spec.state,
+                  tree: typeof spec.render === 'function' ? null : (spec.getSchema ? spec.getSchema() : spec.schema),
+                  state: typeof spec.render === 'function' ? null : (spec.getState ? spec.getState() : spec.state),
                   onChange: spec.onChange,
                   onAction: spec.onAction,
                   onClose() { active = null; if (spec.onClose) spec.onClose(); },
                 }, (sr) => { settingsShadow = sr; });
+                if (typeof spec.render === 'function' && active && active.bodyEl) {
+                  spec.render(active.bodyEl, active);
+                }
                 return active;
               },
               update(t, s) { if (active) active.update(t, s); },
               dispose() { if (active) active.close(); },
             };
+          },
+          createStyleElementSafe(cssText) {
+            const st = document.createElement('style');
+            st.setAttribute('data-addon-host-owner', 'antigravity-statusbar');
+            st.textContent = String(cssText || '');
+            return st;
           },
           openPopup(opts) {
             return openOverlay('popup', opts, (sr) => { popoverShadow = sr; });
@@ -866,7 +882,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
     })()`);
     assert.equal(peerDelegatedOk, true);
 
-    // 4. Tier-2 Context Popup: untrusted .click() blocked (SEC-01), trusted click opens popup, invalid 'abc' rejected, '32,000' saves cleanly
+    // 4. Tier-3 Quick Popover: untrusted .click() blocked (SEC-01), trusted click opens 2-tab popover, invalid 'abc' rejected, '32,000' saves cleanly
     await evalExpr("window.__e2eShadows.root.querySelector('.agy-inline-metric-btn').click()");
     await new Promise((r) => setTimeout(r, 150));
     assert.equal(
@@ -875,44 +891,58 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
       'SEC-01: untrusted .click() on ctxBtn must NOT open context popup',
     );
     await trustedClick("window.__e2eShadows.root.querySelector('.agy-inline-metric-btn')");
-    await waitFor("Boolean(window.__e2eShadows.popover?.querySelector('[data-ag-node-id=\"ctx-custom-input\"] input'))");
-    const inputType = await evalExpr("window.__e2eShadows.popover.querySelector('[data-ag-node-id=\"ctx-custom-input\"] input').type");
+    await waitFor("Boolean(window.__e2eShadows.popover?.querySelector('[data-ag-node-id=\"ctx-custom-input\"]'))");
+    const inputType = await evalExpr("window.__e2eShadows.popover.querySelector('[data-ag-node-id=\"ctx-custom-input\"]').type");
     assert.equal(inputType, 'text');
 
+    // SEC-01: untrusted .click() inside Tier-3 popover MUST be ignored
     await evalExpr(`(() => {
-      const inp = window.__e2eShadows.popover.querySelector('[data-ag-node-id="ctx-custom-input"] input');
+      const inp = window.__e2eShadows.popover.querySelector('[data-ag-node-id="ctx-custom-input"]');
       inp.focus();
       inp.value = 'abc';
       inp.dispatchEvent(new Event('input', { bubbles: true }));
       window.__e2eShadows.popover.querySelector('[data-ag-node-id="ctx-apply-btn"]').click();
     })()`);
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(
+      await evalExpr("window.__e2eShadows.popover.querySelector('[data-ag-node-id=\"ctx-feedback\"]').hidden"),
+      true,
+      'SEC-01: untrusted .click() on ctx-apply-btn must be ignored',
+    );
+
+    await trustedClick("window.__e2eShadows.popover.querySelector('[data-ag-node-id=\"ctx-apply-btn\"]')");
     await waitFor("window.__e2eShadows.popover.querySelector('[data-ag-node-id=\"ctx-feedback\"]')?.getAttribute('data-variant') === 'danger'");
     assert.equal(settingsUpdates.length, 0);
 
     await evalExpr(`(() => {
-      const inp = window.__e2eShadows.popover.querySelector('[data-ag-node-id="ctx-custom-input"] input');
+      const inp = window.__e2eShadows.popover.querySelector('[data-ag-node-id="ctx-custom-input"]');
       inp.value = '32,000';
       inp.dispatchEvent(new Event('input', { bubbles: true }));
-      window.__e2eShadows.popover.querySelector('[data-ag-node-id="ctx-apply-btn"]').click();
     })()`);
+    await trustedClick("window.__e2eShadows.popover.querySelector('[data-ag-node-id=\"ctx-apply-btn\"]')");
     await waitFor("window.__e2eShadows.popover.querySelector('[data-ag-node-id=\"ctx-feedback\"]')?.textContent?.includes('저장')");
     assert.deepEqual(settingsUpdates[0], { sessionLimit: { sessionId: 'sess-e2e-1', limit: 32_000 } });
 
-    // 5. Tier-1 Desktop Settings Page must NEVER render Remote Host Bridge or plugin-owned Remote Sidecar inputs
-    await evalExpr("window.__e2eShadows.popover.querySelector('[data-ag-node-id=\"ctx-open-settings-btn\"]').click()");
-    await waitFor("Boolean(window.__e2eShadows.settings)");
-    const desktopSettingsText = await evalExpr("window.__e2eShadows.settings.textContent");
-    assert.equal(desktopSettingsText.includes('원격 Sidecar 연결'), false);
-    assert.equal(desktopSettingsText.includes('원격 호스트 브리지'), false);
+    // Switch to Settings tab inside Quick Popover -> human-friendly '자동 연동' badge (no raw host.statusbar)
+    await trustedClick("window.__e2eShadows.popover.querySelector('[data-ag-node-id=\"pop-tab-settings\"]')");
+    await waitFor("window.__e2eShadows.popover.querySelector('[data-ag-node-id=\"pop-tab-settings\"]')?.getAttribute('aria-selected') === 'true'");
+    const quickSettingsText = await evalExpr("window.__e2eShadows.popover.textContent");
+    assert.equal(quickSettingsText.includes('자동 연동'), true);
+    assert.equal(quickSettingsText.includes('host.statusbar'), false);
 
-    // 6. Tier-1 Settings -> Global Limits switches IN-PLACE (zero modal-on-modal), retains Delete focus across 2+ polls, and navigates Back
-    await evalExpr("window.__e2eShadows.settings.querySelector('[data-ag-node-id=\"set-open-global-btn\"]').click()");
+    // 5. Tier-3 Unified Full Settings Canvas: opens from Quick Popover with ZERO nested modal, ZERO Remote Bridge on Desktop, and direct inline Global Limits
+    await trustedClick("window.__e2eShadows.popover.querySelector('[data-ag-node-id=\"set-open-global-btn\"]')");
     await waitFor("Boolean(window.__e2eShadows.settings?.querySelector('[data-ag-node-id=\"gm-models-list\"] button'))");
     assert.equal(
       await evalExpr("window.__e2eShadows.modal === null"),
       true,
-      'Opening Global Context Limits from Settings must switch in-place without opening a nested second modal',
+      'Opening Full Settings Canvas must not open a nested second modal',
     );
+    const desktopSettingsText = await evalExpr("window.__e2eShadows.settings.textContent");
+    assert.equal(desktopSettingsText.includes('원격 Sidecar 연결'), false);
+    assert.equal(desktopSettingsText.includes('원격 호스트 브리지'), false);
+
+    // 6. Inline Per-Model Delete button retains focus across 2+ live poll ticks & host header [한국어|EN] switch syncs title + canvas
     await evalExpr(`(() => {
       const delBtn = Array.from(window.__e2eShadows.settings.querySelectorAll('[data-ag-node-id="gm-models-list"] button'))
         .find((b) => b.textContent === '삭제');
@@ -924,22 +954,20 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
     assert.equal(
       await evalExpr("window.__e2eShadows.settings.activeElement === window.__focusedDelBtn && window.__focusedDelBtn.isConnected"),
       true,
-      'In-place Global Limits Delete button must retain focus across 2+ live poll ticks',
+      'Inline Per-Model Delete button must retain focus across 2+ live poll ticks',
     );
-    await evalExpr("window.__e2eShadows.settings.querySelector('[data-ag-node-id=\"gm-back-settings-btn\"]').click()");
-    await waitFor("Boolean(window.__e2eShadows.settings?.querySelector('[data-ag-node-id=\"set-open-global-btn\"]'))");
     assert.equal(
       await evalExpr("window.__e2eShadows.settings.querySelector('[data-ag-node-id=\"set-lang-select\"]') === null"),
       true,
       'Settings body must omit duplicate language selector (delegated to Extenra v3.3.2+ header toggle)',
     );
-    await evalExpr("window.__e2eShadows.settings.querySelector('[data-addon-host-control=\"locale-switch\"] [data-addon-host-lang=\"en\"]').click()");
+    await trustedClick("window.__e2eShadows.settings.querySelector('[data-addon-host-control=\"locale-switch\"] [data-addon-host-lang=\"en\"]')");
     await waitFor("window.__e2eShadows.settings.querySelector('.ag-ui-title')?.textContent === 'Statusbar' && window.__e2eShadows.settings.textContent.includes('Compaction')");
-    await evalExpr("window.__e2eShadows.settings.querySelector('[data-addon-host-control=\"locale-switch\"] [data-addon-host-lang=\"ko\"]').click()");
+    await trustedClick("window.__e2eShadows.settings.querySelector('[data-addon-host-control=\"locale-switch\"] [data-addon-host-lang=\"ko\"]')");
     await waitFor("window.__e2eShadows.settings.querySelector('.ag-ui-title')?.textContent === '상태바' && window.__e2eShadows.settings.textContent.includes('컴팩션 설정')");
 
-    // 6b. autoCompactWhileRunning Tier-2 segmented control persists 'defer' without stale snapshot clobber
-    await evalExpr("window.__e2eShadows.settings.querySelector('[data-ag-node-id=\"set-autocompact-mode\"] [data-ag-segment-value=\"defer\"]').click()");
+    // 6b. autoCompactWhileRunning segmented control persists 'defer' without stale snapshot clobber
+    await trustedClick("window.__e2eShadows.settings.querySelector('[data-ag-node-id=\"set-autocompact-mode\"] [data-ag-segment-value=\"defer\"]')");
     await waitFor("window.__e2eShadows.settings.querySelector('[data-ag-node-id=\"set-autocompact-mode\"] [data-ag-segment-value=\"defer\"]')?.getAttribute('aria-pressed') === 'true'");
     await waitForCondition(
       () => settingsUpdates.some((u) => u && u.autoCompactWhileRunning === 'defer'),

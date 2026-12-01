@@ -9,7 +9,7 @@ import { createAddonRegistry } from '../../src/adapters/antigravity/addon/addon-
 import { createBarController } from '../../src/adapters/antigravity/addon/bar-controller.mjs';
 import { createBarView } from '../../src/adapters/antigravity/addon/bar-view.mjs';
 import { createInlineI18n } from '../../src/adapters/antigravity/addon/i18n.mjs';
-import { createDeclarativeUiSchemas } from '../../src/adapters/antigravity/addon/ui-schemas.mjs';
+import { createSurfaceViews } from '../../src/adapters/antigravity/addon/surface-views.mjs';
 import { createSidecarServer } from '../../src/adapters/antigravity/sidecar-entry.mjs';
 import { createJsonSettingsStore } from '../../src/adapters/storage/json-settings-store.mjs';
 import { createStatusbarService } from '../../src/core/app/statusbar-service.mjs';
@@ -421,17 +421,8 @@ test('TC-GLOBAL-04 & TC-GLOBAL-05: Global Limit Modal (all-models + per-model + 
   const { doc, El } = createMockDom();
   const i18n = createInlineI18n('ko');
   const barView = createBarView({ doc, i18n });
-  const uiSchemas = createDeclarativeUiSchemas({ i18n });
+  const surfaceViews = createSurfaceViews({ doc, i18n });
 
-  const findNode = (tree, id) => {
-    if (!tree || typeof tree !== 'object') return null;
-    if (tree.id === id) return tree;
-    for (const ch of tree.children || []) {
-      const f = findNode(ch, id);
-      if (f) return f;
-    }
-    return null;
-  };
   let activePopup = null;
   let activeModal = null;
   const toasts = [];
@@ -440,30 +431,28 @@ test('TC-GLOBAL-04 & TC-GLOBAL-05: Global Limit Modal (all-models + per-model + 
       toasts.push(opts);
     },
     openPopup(opts) {
+      const bodyEl = new El('div', doc);
       const rec = {
         opts,
-        tree: opts.tree,
-        state: { ...(opts.state || {}) },
+        bodyEl,
         closed: false,
-        update(t, s) { rec.tree = t; rec.state = { ...(s || {}) }; },
         close() { rec.closed = true; activePopup = null; if (opts.onClose) opts.onClose(); },
       };
       activePopup = rec;
       return rec;
     },
     openModal(opts) {
+      const bodyEl = new El('div', doc);
       const rec = {
         opts,
-        tree: opts.tree,
-        state: { ...(opts.state || {}) },
+        bodyEl,
         closed: false,
-        update(t, s) { rec.tree = t; rec.state = { ...(s || {}) }; },
         close() { rec.closed = true; activeModal = null; if (opts.onClose) opts.onClose(); },
       };
       activeModal = rec;
       return rec;
     },
-    registerSettingsPage() { return { open() {}, update() {}, dispose() {} }; },
+    registerSettingsPage() { return { open() {}, dispose() {} }; },
   };
 
   const snapshotQueue = [];
@@ -535,7 +524,7 @@ test('TC-GLOBAL-04 & TC-GLOBAL-05: Global Limit Modal (all-models + per-model + 
     i18n,
     addons,
     barView,
-    uiSchemas,
+    surfaceViews,
     hostPort,
     sharedState,
     onSettingsChanged() {},
@@ -548,55 +537,67 @@ test('TC-GLOBAL-04 & TC-GLOBAL-05: Global Limit Modal (all-models + per-model + 
   await flush();
 
   // G-1: Typing value BEFORE switching scope preserves the value instead of wiping it
-  barView.ctxBtn.click();
-  assert.ok(activePopup);
-  activePopup.opts.onChange({ field: 'customLimit', value: '180000' });
-  activePopup.opts.onChange({ field: 'scope', value: 'default' });
-  assert.equal(activePopup.state.customLimit, '180000', 'G-1: Switching scope with dirty input must preserve value');
+  const popupHandle1 = ctrl.openContextPopup();
+  assert.ok(activePopup && popupHandle1);
+  const ctxInput = popupHandle1.getElementById('ctx-custom-input');
+  ctxInput.value = '180000';
+  ctxInput.dispatchEvent({ type: 'input', target: ctxInput });
+  const scopeButtons1 = popupHandle1.getElementById('ctx-scope-select').childNodes;
+  scopeButtons1.find((b) => b.getAttribute('data-ag-segment-value') === 'default').click();
+  assert.equal(ctxInput.value, '180000', 'G-1: Switching scope with dirty input must preserve value');
 
-  // Open Global Context Limit Modal from Tier-2 popup -> closes popup & opens Tier-2 modal
+  // Open Global Context Limit Modal -> closes popup & opens Tier-3 modal
   const prevPopup = activePopup;
-  activePopup.opts.onAction({ actionId: 'open-global-limits' });
+  const modalHandle = ctrl.openGlobalLimits();
   assert.equal(prevPopup.closed, true);
-  assert.ok(activeModal);
-  assert.equal(activeModal.state.hasSessionOverride, true);
+  assert.ok(activeModal && modalHandle);
+  assert.equal(modalHandle.getElementById('gm-override-sec').hidden, false);
 
   // Save all-models global default (200K) -> warns that current session override (256K) masks it
-  activeModal.opts.onChange({ field: 'defaultLimitInput', value: '200000' });
-  activeModal.opts.onAction({ actionId: 'save-default-limit' });
+  const defInp = modalHandle.getElementById('gm-default-input');
+  defInp.value = '200000';
+  defInp.dispatchEvent({ type: 'input', target: defInp });
+  modalHandle.getElementById('gm-default-apply-btn').click();
   await flush();
   assert.deepEqual(updatePayloads[updatePayloads.length - 1], { defaultCustomLimit: 200_000 });
-  const modalFb = findNode(activeModal.tree, 'gm-feedback').text;
+  const modalFb = modalHandle.getElementById('gm-feedback').textContent;
   assert.ok(modalFb.includes('256.0K'), 'Modal feedback must inform user when current session override masks global default');
 
   // Use current model button populates modelNameInput, then save per-model global limit
-  activeModal.opts.onAction({ actionId: 'use-current-model' });
-  assert.equal(activeModal.state.modelNameInput, 'Gemini 4 Neon (High)');
-  activeModal.opts.onChange({ field: 'modelLimitInput', value: '192000' });
-  activeModal.opts.onAction({ actionId: 'save-model-limit' });
+  modalHandle.getElementById('gm-use-current-model-btn').click();
+  assert.equal(modalHandle.getElementById('gm-model-name-input').value, 'Gemini 4 Neon (High)');
+  const mLimInp = modalHandle.getElementById('gm-model-limit-input');
+  mLimInp.value = '192000';
+  mLimInp.dispatchEvent({ type: 'input', target: mLimInp });
+  modalHandle.getElementById('gm-model-save-btn').click();
   await flush();
   assert.deepEqual(updatePayloads[updatePayloads.length - 1], {
     modelLimit: { model: 'Gemini 4 Neon (High)', limit: 192_000 },
   });
 
   // Clear current session override in one click -> override alert hides!
-  activeModal.opts.onAction({ actionId: 'clear-session-limit' });
+  modalHandle.getElementById('gm-clear-session-btn').click();
   await flush();
   assert.deepEqual(updatePayloads[updatePayloads.length - 1], {
     sessionLimit: { sessionId: 'sess-m', limit: null },
   });
-  assert.equal(activeModal.state.hasSessionOverride, false);
-  activeModal.close();
+  assert.equal(modalHandle.getElementById('gm-override-sec').hidden, true);
+  modalHandle.close();
 
   // G-1: Concurrent in-flight snapshot does NOT cause handleApplyLimit to inspect stale maxContextTokens
-  barView.ctxBtn.click();
+  const popupHandle2 = ctrl.openContextPopup();
   const deferredPoll = { defer: true, resolve: null };
   snapshotQueue.push(deferredPoll);
   const bgPollPromise = ctrl.refreshSnapshot();
   currentMaxTokens = 128_000;
-  activePopup.opts.onChange({ field: 'scope', value: 'session' });
-  activePopup.opts.onChange({ field: 'customLimit', value: '200000' });
-  activePopup.opts.onAction({ actionId: 'apply-limit' });
+  popupHandle2
+    .getElementById('ctx-scope-select')
+    .childNodes.find((b) => b.getAttribute('data-ag-segment-value') === 'session')
+    .click();
+  const ctxInp2 = popupHandle2.getElementById('ctx-custom-input');
+  ctxInp2.value = '200000';
+  ctxInp2.dispatchEvent({ type: 'input', target: ctxInp2 });
+  popupHandle2.getElementById('ctx-apply-btn').click();
   await flush(10);
   deferredPoll.resolve({
     sessionId: 'sess-m',
@@ -608,7 +609,7 @@ test('TC-GLOBAL-04 & TC-GLOBAL-05: Global Limit Modal (all-models + per-model + 
   });
   await bgPollPromise;
   await flush();
-  const clampedFb = findNode(activePopup.tree, 'ctx-feedback').text;
+  const clampedFb = popupHandle2.getElementById('ctx-feedback').textContent;
   assert.ok(clampedFb.includes('128.0K'), `Expected fresh 128.0K clamped toast, got: ${clampedFb}`);
 
   // A-3: Auto-compact failure surfaces via host toast without duplicating inline statusbar note

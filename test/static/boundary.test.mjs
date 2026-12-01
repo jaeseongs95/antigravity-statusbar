@@ -166,7 +166,7 @@ test('plugin.json, sidecars/statusbar/sidecar.json, and addon-manifest.v3.json d
     fs.readFileSync(path.join(REPO_ROOT, 'addon-manifest.v3.json'), 'utf8'),
   );
   assert.equal(pluginManifest.name, 'antigravity-statusbar');
-  assert.equal(pluginManifest.version, '3.5.5');
+  assert.equal(pluginManifest.version, '3.6.0');
   assert.equal(sidecarManifest.has_web_ui, false);
   assert.equal(sidecarManifest.ui_config, undefined);
 
@@ -177,7 +177,7 @@ test('plugin.json, sidecars/statusbar/sidecar.json, and addon-manifest.v3.json d
   assert.equal(addonManifest.schemaVersion, 3);
   assert.equal(addonManifest.apiVersion, 3);
   assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-  assert.equal(addonManifest.version, '3.5.5');
+  assert.equal(addonManifest.version, '3.6.0');
   assert.equal(addonManifest.trustLevel, 'trusted');
   assert.deepEqual(addonManifest.compatibility?.surfaces, ['desktop', 'remote-web']);
   assert.equal(addonManifest.compatibility?.minHostVersion, '3.3.2');
@@ -223,8 +223,9 @@ test('plugin.json, sidecars/statusbar/sidecar.json, and addon-manifest.v3.json d
   assert.equal(addonManifest.loadOrder, 50);
 });
 
-test('STATUSBAR_STYLES complies with addon-host v3 strict owner-CSS security rules', async () => {
+test('STATUSBAR_STYLES and OVERLAY_SURFACE_STYLES comply with addon-host v3 strict owner-CSS security rules', async () => {
   const { STATUSBAR_STYLES } = await import('../../src/adapters/antigravity/addon/styles.mjs');
+  const { OVERLAY_SURFACE_STYLES } = await import('../../src/adapters/antigravity/addon/surface-styles.mjs');
   const allowedAtRules = new Set([
     '@media',
     '@supports',
@@ -232,43 +233,47 @@ test('STATUSBAR_STYLES complies with addon-host v3 strict owner-CSS security rul
     '@-webkit-keyframes',
     '@layer',
   ]);
-  const atMatches = STATUSBAR_STYLES.match(/@[a-z-]+/gi) || [];
-  for (const rule of atMatches) {
-    assert.ok(
-      allowedAtRules.has(rule.toLowerCase()),
-      `Forbidden @-rule in STATUSBAR_STYLES: ${rule}`,
-    );
+  for (const [name, css] of [
+    ['STATUSBAR_STYLES', STATUSBAR_STYLES],
+    ['OVERLAY_SURFACE_STYLES', OVERLAY_SURFACE_STYLES],
+  ]) {
+    const atMatches = css.match(/@[a-z-]+/gi) || [];
+    for (const rule of atMatches) {
+      assert.ok(
+        allowedAtRules.has(rule.toLowerCase()),
+        `Forbidden @-rule in ${name}: ${rule}`,
+      );
+    }
+    assert.equal(/:\s*has\s*\(/i.test(css), false, `:has() is forbidden in ${name}`);
+    assert.equal(/&[^;{}]*[+~]/.test(css), false, `Nested sibling selector forbidden in ${name}`);
+    assert.equal(/<\s*\/\s*style/i.test(css), false, `Closing style tag forbidden in ${name}`);
+    const stack = [];
+    let quote = null;
+    for (let i = 0; i < css.length; i += 1) {
+      const ch = css[i];
+      if (quote) {
+        if (ch === '\\') {
+          i += 1;
+        } else if (ch === quote) {
+          quote = null;
+        }
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '{') {
+        stack.push('}');
+      } else if (ch === '(') {
+        stack.push(')');
+      } else if (ch === '[') {
+        stack.push(']');
+      } else if (ch === '}' || ch === ')' || ch === ']') {
+        assert.equal(stack.pop(), ch, `Unbalanced delimiter ${ch} in ${name} at offset ${i}`);
+      }
+    }
+    assert.equal(quote, null, `Unclosed string literal in ${name}`);
+    assert.equal(stack.length, 0, `Unclosed block delimiter in ${name}`);
   }
-  assert.equal(/:\s*has\s*\(/i.test(STATUSBAR_STYLES), false, ':has() is forbidden in owner CSS');
-  assert.equal(/&[^;{}]*[+~]/.test(STATUSBAR_STYLES), false, 'Nested sibling selector forbidden');
-  assert.equal(/<\s*\/\s*style/i.test(STATUSBAR_STYLES), false, 'Closing style tag forbidden');
   assert.equal(STATUSBAR_STYLES.includes('.agy-inline-popover'), false, 'Manual popover CSS must be removed in v3');
   assert.equal(STATUSBAR_STYLES.includes('.agy-inline-modal'), false, 'Manual modal CSS must be removed in v3');
-
-  const stack = [];
-  let quote = null;
-  for (let i = 0; i < STATUSBAR_STYLES.length; i += 1) {
-    const ch = STATUSBAR_STYLES[i];
-    if (quote) {
-      if (ch === '\\') {
-        i += 1;
-      } else if (ch === quote) {
-        quote = null;
-      }
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === '{') {
-      stack.push('}');
-    } else if (ch === '(') {
-      stack.push(')');
-    } else if (ch === '[') {
-      stack.push(']');
-    } else if (ch === '}' || ch === ')' || ch === ']') {
-      assert.equal(stack.pop(), ch, `Unbalanced delimiter ${ch} at offset ${i}`);
-    }
-  }
-  assert.equal(quote, null, 'Unclosed string literal in STATUSBAR_STYLES');
-  assert.equal(stack.length, 0, 'Unclosed block delimiter in STATUSBAR_STYLES');
 });

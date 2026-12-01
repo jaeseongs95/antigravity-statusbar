@@ -29,39 +29,43 @@ noActiveSession|No active session found|활성 세션을 찾을 수 없습니다
 settingsTitle|Statusbar|상태바
 tabContext|Context|컨텍스트
 tabSettings|Settings|설정
+contextUsageTitle|Context Usage|컨텍스트 사용량
 compactionSettingsTitle|Compaction|컴팩션 설정
 breakdownTitle|Token Breakdown|토큰 구성
-limitTitle|Session Context Limit|현재 세션 컨텍스트 한도
-limitHint|Overrides global limits for this session only. Auto-compacts when reached.|이 세션에만 우선 적용되며, 한도 도달 시 자동 /compact를 실행합니다.
-globalLimitBtn|Global…|전역 설정…
-globalLimitSettingsBtn|Global Context Limits…|전역 컨텍스트 한도 설정…
+breakdownEmpty|No token breakdown available yet.|표시할 토큰 구성 데이터가 아직 없습니다.
+limitTitle|Context Limit|컨텍스트 한도
+limitHint|Session limit applies to this chat only. Auto-compacts when reached.|현재 세션에만 우선 적용되며, 한도 도달 시 자동 /compact를 실행합니다.
+globalLimitBtn|Manage Limits →|전역·모델별 한도 관리 →
+globalLimitSettingsBtn|Manage Limits|한도 관리
 backToSettings|← Back to Settings|← 설정으로 돌아가기
-globalLimitsSummary|Default: {defaultVal} · Per-model overrides: {modelCount}|일괄 기본값: {defaultVal} · 모델별 개별 설정: {modelCount}개
-globalModalTitle|Global Context Limits|전역 컨텍스트 한도 설정
+globalLimitsSummary|Default {defaultVal} · {modelCount} model(s)|일괄 기본값 {defaultVal} · 모델별 {modelCount}개
+globalModalTitle|Global Context Limits|전역 컨텍스트 한도
+priorityLabel|Priority|우선순위
 priorityHint|Priority: This session > Per-model global > All-models default > Host default|우선순위: 현재 세션 > 모델별 전역 > 일괄 전역 > 호스트 기본값
 sessionOverrideWarning|This session has its own limit ({val}), overriding global settings.|현재 세션 개별 한도({val})가 전역 설정보다 우선 적용 중입니다.
 clearSessionLimit|Clear session limit|세션 한도 해제
-globalDefaultCardTitle|All-Models Global Default|일괄 전역 기본값 (모든 모델 공통)
-globalDefaultCardHint|Applied to sessions without a session or per-model limit.|세션 한도나 모델별 전역 한도가 없는 모든 세션에 적용됩니다.
-globalDefaultCurrent|Saved: {val}|저장됨: {val}
-globalDefaultUnset|Not set (uses host default)|미설정 (호스트 기본값 사용)
-modelLimitsCardTitle|Per-Model Global Limits|모델별 전역 한도
-modelLimitsCardHint|Overrides the all-models default for matching models.|일괄 전역 기본값보다 우선하며, 해당 모델을 쓰는 세션에 적용됩니다.
-useCurrentModel|Use current model|현재 모델 채우기
+globalDefaultCardTitle|All-Models Default|일괄 전역 기본값
+globalDefaultCardHint|Applied when neither session nor per-model limit is set.|세션·모델별 한도가 없는 모든 대화에 공통 적용됩니다.
+globalDefaultCurrent|Saved: {val}|적용 중: {val}
+globalDefaultUnset|Host default|호스트 기본값 사용 중
+modelLimitsCardTitle|Per-Model Limits|모델별 전역 한도
+modelLimitsCardHint|Overrides the all-models default for matching models.|일괄 기본값보다 우선하며 해당 모델 세션에 적용됩니다.
+useCurrentModel|Current model|현재 모델
 modelNamePlaceholder|Model name (e.g. Gemini 4 Neon (High))|모델명 (예: Gemini 4 Neon (High))
 selectPreset|Preset|프리셋
-modelEmpty|No per-model global limits configured.|등록된 모델별 전역 한도가 없습니다.
+defaultPresetChip|Default|기본값
+modelEmpty|No per-model limits configured yet.|등록된 모델별 전역 한도가 없습니다.
 invalidModelName|Enter a valid model name (1–128 characters).|모델명을 1~128자로 입력하세요.
 editBtn|Edit|수정
 autoCompactError|Auto-compact failed: {msg}|자동 컴팩션 실패: {msg}
 autoCompactLabel|Auto /compact on limit|한도 도달 시 자동 /compact
-autoCompactRunningModeLabel|When reaching limit while running|작업 중 한도 도달 시 동작
-autoCompactModeResume|Compact & auto-resume|즉시 압축 후 자동 재개
+autoCompactRunningModeLabel|When limit hits mid-turn|작업 중 한도 도달 시
+autoCompactModeResume|Compact & resume|즉시 압축 후 재개
 autoCompactModeDefer|Wait until idle|턴 완료 후 압축
-compactSilentNote|Always sends pure /compact with no trailing text so the agent never wastes extra tokens replying in chat.|요약 후 에이전트가 채팅에 응답하며 토큰을 추가 소모하지 않도록 항상 순수 /compact만 전송합니다.
+compactSilentNote|Sends pure /compact only so the agent never spends extra tokens replying.|순수 /compact만 전송해 요약 직후 불필요한 응답 토큰을 막습니다.
 save|Save|저장
 reset|Reset|초기화
-limitPlaceholder|Custom tokens (32,000 - 980,000)|직접 입력 (32,000 ~ 980,000)
+limitPlaceholder|32,000 – 980,000|32,000 ~ 980,000 직접 입력
 hostDefault|Host default|호스트 기본값
 scopeSession|This session|현재 세션
 scopeDefault|Global default|일괄 전역
@@ -70,11 +74,12 @@ applied|Saved|저장되었습니다.
 appliedClamped|Saved ({val}) — clamped to model max ({max})|{val} 저장됨 (모델 최대 {max}로 제한 적용)
 appliedMaskedBySession|Global default saved ({val}). Current session still uses its own limit ({sessionVal}).|전역 기본값({val}) 저장됨 · 현재 세션은 개별 한도({sessionVal})가 우선 적용 중입니다.
 limitStatusNormal|Active: {eff} ({source}) · Model max {max}|적용 중: {eff} ({source}) · 모델 최대 {max}
+limitStatusMaxOnly|Model max {max}|모델 최대 {max}
 limitStatusClamped|Set {custom} → clamped to model max {max}|{custom} 설정됨 → 모델 최대 {max}로 제한 적용됨
-sourceSession|this session|현재 세션
-sourceModel|model global|모델별 전역
-sourceDefault|global default|일괄 전역
-sourceHost|host default|호스트 기본값
+sourceSession|This session|현재 세션
+sourceModel|Model global|모델별 전역
+sourceDefault|Global default|일괄 전역
+sourceHost|Host default|호스트 기본값
 overModelMax|over {max} max|최대 {max} 초과
 invalidLimit|Enter 32,000–980,000 or leave blank for host default.|32,000~980,000 사이 숫자 또는 비움(기본값)을 입력하세요.
 steps|Steps|스텝
@@ -83,6 +88,7 @@ close|Close|닫기
 stale|stale|오래됨
 addonsTitle|Attached Add-ons|연결된 애드온
 addonEmpty|No add-ons attached. Ask an agent to attach a button.|연결된 애드온이 없습니다. 에이전트에게 버튼 추가를 요청하세요.
+addonLinked|Auto-linked|자동 연동
 addonOn|ON|켜짐
 addonOff|OFF|꺼짐
 delBtn|Remove|삭제
