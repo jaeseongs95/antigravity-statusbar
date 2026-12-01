@@ -2117,3 +2117,240 @@ test('TC-UNIT-08 (v3.7.0): Extenra v3.5.0 adoption — Light Mode boot getMode()
   assert.equal(standbyMountedTarget, anchorComposer);
   standbyRt.dispose();
 });
+
+test('TC-UNIT-09 (v3.7.1): nested subagent DOM isolation, *-tab-conversation support, hidden focused box guard, and Gemini family quota matching', async () => {
+  // 1. Nested unattributed subagent view inside a parent conversation-view MUST NOT leak parent's data-cascade-id
+  {
+    const { doc, El } = createUnitMockDom();
+    const mainView = new El('div', doc);
+    mainView.setAttribute('data-testid', 'conversation-view');
+    mainView.setAttribute('data-cascade-id', 'main-parent-id');
+
+    const nestedSub = new El('div', doc);
+    nestedSub.setAttribute('data-testid', 'subagent-tab-conversation');
+    const subBox = new El('div', doc);
+    subBox.setAttribute('data-testid', 'agent-input-box');
+    nestedSub.appendChild(subBox);
+    mainView.appendChild(nestedSub);
+    doc.body.appendChild(mainView);
+
+    const slotEl = new El('div', doc);
+    slotEl.setAttribute('data-addon-host-owner', 'antigravity-statusbar');
+    const fakeHost = createFakeV3HostPort({ surface: 'desktop', doc, El });
+    const hostPort = {
+      ...fakeHost.hostPort,
+      mountSlot(parentEl) {
+        parentEl.appendChild(slotEl);
+        return slotEl;
+      },
+      unmountSlot() {
+        slotEl.remove();
+        return true;
+      },
+    };
+    const requestedIds = [];
+    const api = {
+      isConnected: () => true,
+      abortAll() {},
+      async post(pathname, body) {
+        if (pathname === '/api/sessions') {
+          return { sessions: [{ sessionId: 'main-parent-id', isSubagent: false }] };
+        }
+        if (pathname === '/api/snapshot') {
+          requestedIds.push(body.sessionId);
+          return { sessionId: body.sessionId, usedTokens: 50000, effectiveLimit: 200000, maxContextTokens: 512000, usagePercent: 25 };
+        }
+        return {};
+      },
+    };
+    const rt = startAddonStatusbar({
+      hostPort,
+      api,
+      i18n: createInlineI18n('ko'),
+      addons: createAddonRegistry({ api, onChange() {} }),
+      createBarViewFn: createBarView,
+      createSurfaceViewsFn: createSurfaceViews,
+      createBarControllerFn: createBarController,
+      doc,
+      win: { location: { reload() {} } },
+      cssText: STATUSBAR_STYLES,
+      styleId: STATUSBAR_STYLE_ID,
+      pollConfig: { normalPollMs: 60000, quotaPollMs: 60000 },
+    });
+    try {
+      await flush(40);
+      assert.deepEqual(
+        requestedIds,
+        [],
+        'Unattributed nested subagent view must fail closed and never leak outer main-parent-id',
+      );
+    } finally {
+      rt.dispose();
+    }
+  }
+
+  // 2. Generalized *-tab-conversation (e.g. worker-tab-conversation) shows model pill, resolves own child ID,
+  //    and outer main conversation-view never steals nested subagent's data-cascade-id
+  {
+    const { doc, El } = createUnitMockDom();
+    const mainView = new El('div', doc);
+    mainView.setAttribute('data-testid', 'conversation-view');
+    const mainBox = new El('div', doc);
+    mainBox.setAttribute('data-testid', 'agent-input-box');
+    mainView.appendChild(mainBox);
+
+    const workerSub = new El('div', doc);
+    workerSub.setAttribute('data-testid', 'worker-tab-conversation');
+    const innerCarrier = new El('div', doc);
+    innerCarrier.setAttribute('data-cascade-id', 'worker-sub-42');
+    const workerBox = new El('div', doc);
+    workerBox.setAttribute('data-testid', 'agent-input-box');
+    workerSub.appendChild(innerCarrier);
+    workerSub.appendChild(workerBox);
+    mainView.appendChild(workerSub);
+    doc.body.appendChild(mainView);
+
+    const i18n = createInlineI18n('ko');
+    const barView = createBarView({ doc, i18n });
+    const surfaceViews = createSurfaceViews({ doc, i18n });
+    const fakeHost = createFakeV3HostPort({ surface: 'desktop', doc, El });
+    const seenIds = [];
+    const api = {
+      isConnected: () => true,
+      abortAll() {},
+      async post(pathname, body) {
+        if (pathname === '/api/snapshot') {
+          seenIds.push(body.sessionId);
+          return {
+            sessionId: body.sessionId,
+            isSubagent: body.sessionId === 'worker-sub-42',
+            modelName: 'Gemini 4 Neon (High)',
+            usedTokens: 64000,
+            effectiveLimit: 256000,
+            maxContextTokens: 512000,
+            usagePercent: 25,
+          };
+        }
+        return {};
+      },
+    };
+    const ctrl = createBarController({
+      api,
+      i18n,
+      addons: createAddonRegistry({ api, onChange() {} }),
+      barView,
+      surfaceViews,
+      hostPort: fakeHost.hostPort,
+      sharedState: {
+        autoCompactEnabled: true,
+        compactPrompt: '',
+        defaultCustomLimit: null,
+        modelLimits: [],
+        sessionLimits: new Map(),
+        quotaState: null,
+        fallbackSessionId: '',
+      },
+      onSettingsChanged() {},
+      onBurstRequested() {},
+    });
+    try {
+      // Main view without own cascade-id must NOT descend into nested worker-tab-conversation
+      ctrl.setTargetView(mainView);
+      await flush(20);
+      assert.deepEqual(seenIds, []);
+
+      // Switching target to worker-tab-conversation resolves worker-sub-42 and shows subagent model pill
+      ctrl.setTargetView(workerSub);
+      await flush(30);
+      assert.deepEqual(seenIds, ['worker-sub-42']);
+      assert.equal(barView.modelEl.style.display, '');
+      assert.equal(barView.modelEl.textContent, 'Gemini 4 Neon (High)');
+    } finally {
+      ctrl.destroy();
+    }
+  }
+
+  // 3. Hidden focused box does not steal mount from visible active box, and Hydrogen/Carbon match Gemini quota
+  {
+    const { doc, El } = createUnitMockDom();
+    const hiddenView = new El('div', doc);
+    hiddenView.setAttribute('data-testid', 'conversation-view');
+    hiddenView.setAttribute('data-cascade-id', 'sess-hidden-focus');
+    const hiddenBox = new El('div', doc);
+    hiddenBox.setAttribute('data-testid', 'agent-input-box');
+    hiddenBox.offsetParent = null;
+    hiddenBox.getClientRects = () => [];
+    const hiddenInput = new El('textarea', doc);
+    hiddenBox.appendChild(hiddenInput);
+    hiddenView.appendChild(hiddenBox);
+
+    const visibleView = new El('div', doc);
+    visibleView.setAttribute('data-testid', 'conversation-view');
+    visibleView.setAttribute('data-cascade-id', 'sess-visible-main');
+    const visibleBox = new El('div', doc);
+    visibleBox.setAttribute('data-testid', 'agent-input-box');
+    visibleView.appendChild(visibleBox);
+
+    doc.body.appendChild(hiddenView);
+    doc.body.appendChild(visibleView);
+    doc.activeElement = hiddenInput;
+
+    let mountedParent = null;
+    const slotEl = new El('div', doc);
+    slotEl.setAttribute('data-addon-host-owner', 'antigravity-statusbar');
+    const fakeHost = createFakeV3HostPort({ surface: 'desktop', doc, El });
+    const hostPort = {
+      ...fakeHost.hostPort,
+      mountSlot(parentEl) {
+        mountedParent = parentEl;
+        parentEl.appendChild(slotEl);
+        return slotEl;
+      },
+      unmountSlot() {
+        slotEl.remove();
+        return true;
+      },
+    };
+    const api = {
+      isConnected: () => true,
+      abortAll() {},
+      async post() {
+        return {};
+      },
+    };
+    const rt = startAddonStatusbar({
+      hostPort,
+      api,
+      i18n: createInlineI18n('ko'),
+      addons: createAddonRegistry({ api, onChange() {} }),
+      createBarViewFn: createBarView,
+      createSurfaceViewsFn: createSurfaceViews,
+      createBarControllerFn: createBarController,
+      doc,
+      win: { location: { reload() {} } },
+      cssText: STATUSBAR_STYLES,
+      styleId: STATUSBAR_STYLE_ID,
+      pollConfig: { normalPollMs: 60000, quotaPollMs: 60000 },
+    });
+    try {
+      assert.equal(mountedParent, visibleBox, 'Hidden focused box must not steal slot mount from visible box');
+    } finally {
+      rt.dispose();
+    }
+
+    // Quota group matching for Hydrogen & Carbon model variants
+    const barView = createBarView({ doc, i18n: createInlineI18n('ko') });
+    const quota = {
+      available: true,
+      stale: false,
+      groups: [
+        { label: 'Gemini Models', buckets: [{ window: '5h', remainingPercent: 64 }] },
+        { label: 'Claude and GPT models', buckets: [{ window: '5h', remainingPercent: 100 }] },
+      ],
+    };
+    barView.renderQuota(quota, 'Hydrogen High');
+    assert.ok(barView.quota5hEl.textContent.includes('64%'));
+    barView.renderQuota(quota, 'Carbon Medium');
+    assert.ok(barView.quota5hEl.textContent.includes('64%'));
+  }
+});

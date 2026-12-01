@@ -11,6 +11,7 @@ import {
   evaluateContextThreshold,
   pruneSessionOverrides,
   resolveEffectiveLimit,
+  resolveModelCustomLimit,
   validateCompactPrompt,
   validateCustomLimit,
   validateSessionId,
@@ -90,6 +91,20 @@ test('computeCacheHitPercent handles separated vs inclusive provider formulas', 
     computeCacheHitPercent({ cacheReadTokens: null, inputTokens: 100, inputIncludesCache: false }),
     null,
   );
+});
+
+test('resolveModelCustomLimit matches exact, case-insensitive, and parenthesis-normalized model labels', () => {
+  const limits = new Map([
+    ['Gemini 4 Neon High', { limit: 256_000, updatedAt: 10 }],
+    ['Claude Sonnet 4 (Thinking)', { limit: 128_000, updatedAt: 20 }],
+  ]);
+
+  assert.equal(resolveModelCustomLimit(limits, 'Gemini 4 Neon High'), 256_000);
+  assert.equal(resolveModelCustomLimit(limits, 'gemini 4 neon high'), 256_000);
+  assert.equal(resolveModelCustomLimit(limits, 'Gemini 4 Neon (High)'), 256_000);
+  assert.equal(resolveModelCustomLimit(limits, 'Claude Sonnet 4 Thinking'), 128_000);
+  assert.equal(resolveModelCustomLimit(limits, 'Gemini 4 Hydrogen (High)'), null);
+  assert.equal(resolveModelCustomLimit(limits, '   '), null);
 });
 
 test('statusbar-service enforces cross-session isolation (D-0033) and releases mutex immediately on dual failure (F5)', async () => {

@@ -262,13 +262,13 @@ export function mapTrajectorySummaries(resp) {
 }
 
 /**
- * Extracts the latest compacted step index from real Antigravity LS fields:
- * `compactedAtStepIndices` array (primary), or `lastCompactedStepIndex`/`compactedStepIndex` (fallback).
+ * Collects all compacted/checkpoint step indices reported by StreamAgentStateUpdates.
  *
  * @param {any} update
- * @returns {number | null}
+ * @returns {Set<number>}
  */
-export function extractLastCompactedStep(update) {
+function extractCompactedStepSet(update) {
+  const steps = new Set();
   const compactionInfo = update?.compactionInfo && typeof update.compactionInfo === 'object'
     ? update.compactionInfo
     : {};
@@ -279,22 +279,64 @@ export function extractLastCompactedStep(update) {
       ? update.compactedAtStepIndices
       : null;
 
-  if (indices && indices.length > 0) {
-    let maxStep = -1;
+  if (indices) {
     for (const raw of indices) {
       const val = toNonNegativeIntOrNull(raw);
-      if (val !== null && val > maxStep) {
-        maxStep = val;
-      }
-    }
-    if (maxStep >= 0) {
-      return maxStep;
+      if (val !== null) steps.add(val);
     }
   }
 
-  return toNonNegativeIntOrNull(
-    compactionInfo.lastCompactedStepIndex ?? compactionInfo.compactedStepIndex,
-  );
+  for (const raw of [compactionInfo.lastCompactedStepIndex, compactionInfo.compactedStepIndex]) {
+    const val = toNonNegativeIntOrNull(raw);
+    if (val !== null) steps.add(val);
+  }
+  return steps;
+}
+
+/**
+ * Extracts the latest compacted step index from real Antigravity LS fields:
+ * `compactedAtStepIndices` array (primary), or `lastCompactedStepIndex`/`compactedStepIndex` (fallback).
+ *
+ * @param {any} update
+ * @returns {number | null}
+ */
+export function extractLastCompactedStep(update) {
+  const steps = extractCompactedStepSet(update);
+  let maxStep = -1;
+  for (const val of steps) {
+    if (val > maxStep) {
+      maxStep = val;
+    }
+  }
+  return maxStep >= 0 ? maxStep : null;
+}
+
+function normalizeSkipStepSet(skipCheckpointSteps) {
+  if (skipCheckpointSteps instanceof Set) return skipCheckpointSteps;
+  if (Array.isArray(skipCheckpointSteps)) {
+    const out = new Set();
+    for (const raw of skipCheckpointSteps) {
+      const val = toNonNegativeIntOrNull(raw);
+      if (val !== null) out.add(val);
+    }
+    return out;
+  }
+  return null;
+}
+
+function isCheckpointSummaryMetadata(item, stepIdx, skipSet) {
+  if (!skipSet || skipSet.size === 0) return false;
+  if (Array.isArray(item?.stepIndices) && item.stepIndices.length > 0) {
+    const valid = [];
+    for (const raw of item.stepIndices) {
+      const n = toNonNegativeIntOrNull(raw);
+      if (n !== null) valid.push(n);
+    }
+    if (valid.length > 0) {
+      return valid.every((n) => skipSet.has(n));
+    }
+  }
+  return stepIdx !== null && skipSet.has(stepIdx);
 }
 
 /**
@@ -302,21 +344,36 @@ export function extractLastCompactedStep(update) {
  * Supports oneof `{ metadata: { case: 'chatModel', value } }`, `startStepIndex`, `modelDisplayName`,
  * and `chatStartMetadata.contextWindowMetadata.tokenBreakdown.groups` (F4).
  *
+ * Prefers actual conversation turns (non-checkpoint entries carrying `contextWindowMetadata`) for
+ * `modelName` so internal `/compact` summarization calls or auxiliary utility calls running on a
+ * different host model never hijack the displayed session/subagent model name.
+ *
  * @param {unknown[]} metadataList
+ * @param {{ skipCheckpointSteps?: Set<number> | number[] | null }} [opts]
  */
-export function extractLatestUsageMetadata(metadataList) {
+export function extractLatestUsageMetadata(metadataList, opts = {}) {
   if (!Array.isArray(metadataList) || metadataList.length === 0) {
     return null;
   }
 
+  const skipSet = normalizeSkipStepSet(opts?.skipCheckpointSteps);
+
   let bestUsage = null;
   let bestUsageStepIndex = null;
-  let bestModel = null;
+  let fallbackUsage = null;
+  let fallbackUsageStepIndex = null;
+  let bestConversationModel = null;
+  let bestNonCheckpointModel = null;
+  let fallbackAnyModel = null;
   let bestBreakdown = null;
+  let fallbackBreakdown = null;
   let bestStepIndex = null;
   let bestContextWindowEstimated = null;
   let bestContextWindowEstimatedStepIndex = null;
+  let fallbackContextWindowEstimated = null;
+  let fallbackContextWindowEstimatedStepIndex = null;
   let bestContextWindowMax = null;
+  let fallbackContextWindowMax = null;
 
   for (let i = metadataList.length - 1; i >= 0; i -= 1) {
     const item = metadataList[i];
@@ -339,39 +396,73 @@ export function extractLatestUsageMetadata(metadataList) {
       bestStepIndex = stepIdx;
     }
 
-    if (bestModel === null) {
-      const candidateModel =
-        (typeof chatModel.modelDisplayName === 'string' && chatModel.modelDisplayName.trim()) ||
-        (typeof chatModel.model === 'string' && chatModel.model.trim()) ||
-        (typeof chatModel.modelName === 'string' && chatModel.modelName.trim()) ||
-        null;
-      if (candidateModel) {
-        bestModel = candidateModel;
-      }
-    }
-
+    const isCheckpointCall = isCheckpointSummaryMetadata(item, stepIdx, skipSet);
     const cwm = chatModel?.chatStartMetadata?.contextWindowMetadata;
-    if (cwm && typeof cwm === 'object') {
-      if (bestContextWindowEstimated === null) {
-        const est = toNonNegativeIntOrNull(cwm.estimatedTokensUsed);
-        if (est !== null) {
-          bestContextWindowEstimated = est;
-          bestContextWindowEstimatedStepIndex = stepIdx;
-        }
+    const hasCwmObj = Boolean(cwm && typeof cwm === 'object');
+    const cwmEst = hasCwmObj ? toNonNegativeIntOrNull(cwm.estimatedTokensUsed) : null;
+    const cwmMax = hasCwmObj ? toNonNegativeIntOrNull(cwm.maxContextTokens) : null;
+    const cwmGroups = hasCwmObj && Array.isArray(cwm?.tokenBreakdown?.groups) && cwm.tokenBreakdown.groups.length > 0
+      ? cwm.tokenBreakdown.groups
+      : null;
+    const hasContextWindow = cwmEst !== null || cwmMax !== null || cwmGroups !== null;
+
+    const candidateModel =
+      (typeof chatModel.modelDisplayName === 'string' && chatModel.modelDisplayName.trim()) ||
+      (typeof chatModel.model === 'string' && chatModel.model.trim()) ||
+      (typeof chatModel.modelName === 'string' && chatModel.modelName.trim()) ||
+      null;
+    if (candidateModel) {
+      if (!isCheckpointCall && hasContextWindow && bestConversationModel === null) {
+        bestConversationModel = candidateModel;
       }
-      if (bestContextWindowMax === null) {
-        const max = toNonNegativeIntOrNull(cwm.maxContextTokens);
-        if (max !== null) {
-          bestContextWindowMax = max;
-        }
+      if (!isCheckpointCall && bestNonCheckpointModel === null) {
+        bestNonCheckpointModel = candidateModel;
+      }
+      if (fallbackAnyModel === null) {
+        fallbackAnyModel = candidateModel;
       }
     }
 
-    if (bestBreakdown === null) {
-      const groups = cwm?.tokenBreakdown?.groups;
-      if (Array.isArray(groups) && groups.length > 0) {
-        bestBreakdown = groups;
+    // Keep checkpoint-step summarization metadata strictly as a fallback when no non-checkpoint
+    // conversation turn exists in the tail window, so it never overrides conversation model/tokens.
+    if (isCheckpointCall) {
+      if (fallbackContextWindowEstimated === null && cwmEst !== null) {
+        fallbackContextWindowEstimated = cwmEst;
+        fallbackContextWindowEstimatedStepIndex = stepIdx;
       }
+      if (fallbackContextWindowMax === null && cwmMax !== null) {
+        fallbackContextWindowMax = cwmMax;
+      }
+      if (fallbackBreakdown === null && cwmGroups !== null) {
+        fallbackBreakdown = cwmGroups;
+      }
+      if (fallbackUsage === null && chatModel.usage && typeof chatModel.usage === 'object') {
+        const inputTokens = toNonNegativeIntOrNull(chatModel.usage.inputTokens);
+        const cacheReadTokens = toNonNegativeIntOrNull(chatModel.usage.cacheReadTokens);
+        if (inputTokens !== null || cacheReadTokens !== null) {
+          fallbackUsage = {
+            apiProvider: chatModel.usage.apiProvider ?? chatModel.apiProvider ?? null,
+            inputTokens,
+            cacheReadTokens,
+          };
+          fallbackUsageStepIndex = stepIdx;
+        }
+      }
+      continue;
+    }
+
+    if (hasCwmObj) {
+      if (bestContextWindowEstimated === null && cwmEst !== null) {
+        bestContextWindowEstimated = cwmEst;
+        bestContextWindowEstimatedStepIndex = stepIdx;
+      }
+      if (bestContextWindowMax === null && cwmMax !== null) {
+        bestContextWindowMax = cwmMax;
+      }
+    }
+
+    if (bestBreakdown === null && cwmGroups !== null) {
+      bestBreakdown = cwmGroups;
     }
 
     // NB4: Skip empty usage: {} objects so scan continues to an earlier item with actual token counts
@@ -390,7 +481,7 @@ export function extractLatestUsageMetadata(metadataList) {
 
     if (
       bestUsage &&
-      bestModel &&
+      bestConversationModel &&
       bestBreakdown &&
       bestContextWindowEstimated !== null &&
       bestContextWindowMax !== null
@@ -399,27 +490,40 @@ export function extractLatestUsageMetadata(metadataList) {
     }
   }
 
+  const bestModel = bestConversationModel ?? bestNonCheckpointModel ?? fallbackAnyModel;
+  const resolvedUsage = bestUsage ?? fallbackUsage;
+  const resolvedUsageStepIndex = bestUsage ? bestUsageStepIndex : fallbackUsageStepIndex;
+  const resolvedBreakdown = bestBreakdown ?? fallbackBreakdown;
+  const resolvedCwmEst =
+    bestContextWindowEstimated !== null ? bestContextWindowEstimated : fallbackContextWindowEstimated;
+  const resolvedCwmEstStep =
+    bestContextWindowEstimated !== null
+      ? bestContextWindowEstimatedStepIndex
+      : fallbackContextWindowEstimatedStepIndex;
+  const resolvedCwmMax =
+    bestContextWindowMax !== null ? bestContextWindowMax : fallbackContextWindowMax;
+
   if (
-    !bestUsage &&
+    !resolvedUsage &&
     !bestModel &&
-    !bestBreakdown &&
-    bestContextWindowEstimated === null &&
-    bestContextWindowMax === null
+    !resolvedBreakdown &&
+    resolvedCwmEst === null &&
+    resolvedCwmMax === null
   ) {
     return null;
   }
 
   return {
     modelName: bestModel,
-    apiProvider: bestUsage?.apiProvider ?? null,
-    inputTokens: bestUsage?.inputTokens ?? null,
-    cacheReadTokens: bestUsage?.cacheReadTokens ?? null,
+    apiProvider: resolvedUsage?.apiProvider ?? null,
+    inputTokens: resolvedUsage?.inputTokens ?? null,
+    cacheReadTokens: resolvedUsage?.cacheReadTokens ?? null,
     stepIndex: bestStepIndex,
-    tokenBreakdownGroups: bestBreakdown,
-    contextWindowEstimatedTokens: bestContextWindowEstimated,
-    contextWindowEstimatedStepIndex: bestContextWindowEstimatedStepIndex,
-    contextWindowMaxTokens: bestContextWindowMax,
-    usageStepIndex: bestUsageStepIndex,
+    tokenBreakdownGroups: resolvedBreakdown,
+    contextWindowEstimatedTokens: resolvedCwmEst,
+    contextWindowEstimatedStepIndex: resolvedCwmEstStep,
+    contextWindowMaxTokens: resolvedCwmMax,
+    usageStepIndex: resolvedUsageStepIndex,
   };
 }
 
@@ -429,11 +533,11 @@ export function extractLatestUsageMetadata(metadataList) {
  *
  * @param {unknown[]} tailSteps
  * @param {number} [stepOffset=0]
- * @returns {{ lastCompletedStep: number | null, summaryChars: number, inProgress: boolean }}
+ * @returns {{ lastCompletedStep: number | null, summaryChars: number, inProgress: boolean, checkpointSteps: number[] }}
  */
 export function extractTailCheckpoint(tailSteps, stepOffset = 0) {
   if (!Array.isArray(tailSteps) || tailSteps.length === 0) {
-    return { lastCompletedStep: null, summaryChars: 0, inProgress: false };
+    return { lastCompletedStep: null, summaryChars: 0, inProgress: false, checkpointSteps: [] };
   }
   const baseOffset =
     typeof stepOffset === 'number' && Number.isFinite(stepOffset) && stepOffset >= 0
@@ -443,6 +547,7 @@ export function extractTailCheckpoint(tailSteps, stepOffset = 0) {
   let lastCompletedStep = null;
   let summaryChars = 0;
   let inProgress = false;
+  const checkpointStepSet = new Set();
 
   for (let i = tailSteps.length - 1; i >= 0; i -= 1) {
     const step = tailSteps[i];
@@ -454,6 +559,20 @@ export function extractTailCheckpoint(tailSteps, stepOffset = 0) {
       (step.checkpoint && typeof step.checkpoint === 'object');
     if (!isCheckpoint) continue;
 
+    const explicitStep = toNonNegativeIntOrNull(
+      step.stepIndex ?? step.metadata?.sourceTrajectoryStepInfo?.stepIndex,
+    );
+    const includedEnd = toNonNegativeIntOrNull(step.checkpoint?.includedStepIndexEnd);
+    const positionalStep = toNonNegativeIntOrNull(baseOffset + i);
+    const resolvedStep =
+      explicitStep ??
+      (positionalStep !== null && includedEnd !== null
+        ? Math.max(positionalStep, includedEnd)
+        : positionalStep ?? includedEnd);
+    if (resolvedStep !== null) {
+      checkpointStepSet.add(resolvedStep);
+    }
+
     const status = String(step.status || '').toUpperCase();
     const isRunning =
       status.includes('RUNNING') || status.includes('PENDING') || status.includes('IN_PROGRESS');
@@ -464,33 +583,23 @@ export function extractTailCheckpoint(tailSteps, stepOffset = 0) {
 
     if (
       lastCompletedStep === null &&
-      (status.includes('DONE') || status.includes('COMPLETE') || !status)
+      (status.includes('DONE') || status.includes('COMPLETE') || !status) &&
+      resolvedStep !== null
     ) {
-      const explicitStep = toNonNegativeIntOrNull(
-        step.stepIndex ?? step.metadata?.sourceTrajectoryStepInfo?.stepIndex,
-      );
-      const includedEnd = toNonNegativeIntOrNull(step.checkpoint?.includedStepIndexEnd);
-      const positionalStep = toNonNegativeIntOrNull(baseOffset + i);
-      const resolvedStep =
-        explicitStep ??
-        (positionalStep !== null && includedEnd !== null
-          ? Math.max(positionalStep, includedEnd)
-          : positionalStep ?? includedEnd);
-      if (resolvedStep !== null) {
-        lastCompletedStep = resolvedStep;
-        summaryChars =
-          typeof step.checkpoint?.sessionSummary === 'string'
-            ? step.checkpoint.sessionSummary.length
-            : 0;
-      }
-    }
-
-    if (lastCompletedStep !== null && inProgress) {
-      break;
+      lastCompletedStep = resolvedStep;
+      summaryChars =
+        typeof step.checkpoint?.sessionSummary === 'string'
+          ? step.checkpoint.sessionSummary.length
+          : 0;
     }
   }
 
-  return { lastCompletedStep, summaryChars, inProgress };
+  return {
+    lastCompletedStep,
+    summaryChars,
+    inProgress,
+    checkpointSteps: Array.from(checkpointStepSet),
+  };
 }
 
 function isSystemOrToolGroupKey(rawKey) {
@@ -542,11 +651,21 @@ export function mapSessionTelemetry({
     ? update.contextWindowUsage
     : {};
 
-  const latestUsage = extractLatestUsageMetadata(generatorMetadata);
-  const lastMetaStepIndex = latestUsage ? latestUsage.stepIndex : null;
   const tailCheckpoint = extractTailCheckpoint(tailSteps, tailStepsOffset);
   const knownCpStep = toNonNegativeIntOrNull(knownCheckpoint?.lastCompletedStep);
   const knownCpSummaryChars = toNonNegativeIntOrNull(knownCheckpoint?.summaryChars) ?? 0;
+  const checkpointStepSet = extractCompactedStepSet(update);
+  for (const cpStep of tailCheckpoint.checkpointSteps) {
+    checkpointStepSet.add(cpStep);
+  }
+  if (knownCpStep !== null) {
+    checkpointStepSet.add(knownCpStep);
+  }
+
+  const latestUsage = extractLatestUsageMetadata(generatorMetadata, {
+    skipCheckpointSteps: checkpointStepSet,
+  });
+  const lastMetaStepIndex = latestUsage ? latestUsage.stepIndex : null;
   const effectiveCheckpointStep =
     tailCheckpoint.lastCompletedStep !== null && knownCpStep !== null
       ? Math.max(tailCheckpoint.lastCompletedStep, knownCpStep)

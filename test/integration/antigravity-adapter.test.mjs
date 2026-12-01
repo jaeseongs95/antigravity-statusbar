@@ -898,14 +898,14 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
     const preserved = await fs.readFile(path.join(dataDir, 'settings.json'), 'utf8');
     assert.equal(preserved, '{"locale":"ko"}');
     const manifest = JSON.parse(await fs.readFile(path.join(destDir, 'plugin.json'), 'utf8'));
-    assert.equal(manifest.version, '3.7.0');
+    assert.equal(manifest.version, '3.7.1');
     const addonManifest = JSON.parse(
       await fs.readFile(path.join(destDir, 'addon-manifest.v3.json'), 'utf8'),
     );
     assert.equal(addonManifest.schemaVersion, 3);
     assert.equal(addonManifest.apiVersion, 3);
     assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-    assert.equal(addonManifest.version, '3.7.0');
+    assert.equal(addonManifest.version, '3.7.1');
     assert.equal(addonManifest.trustLevel, 'trusted');
     assert.deepEqual(addonManifest.compatibility.surfaces, ['desktop', 'remote-web']);
     assert.deepEqual(addonManifest.compatibility.hostProfiles, [
@@ -1457,4 +1457,151 @@ test('TC-ADAPTER-SUBAGENT-NESTED-AND-ACTIVE (v3.4.7): detects nested trajectoryM
   const tDone = await adapter.getSessionTelemetry('sess-main');
   assert.equal(tDone.isSubagent, false);
   assert.equal(tDone.hasActiveSubagents, false);
+});
+
+test('TC-ADAPTER-MODEL-CHECKPOINT-ISOLATION (v3.7.1): checkpoint summarization and auxiliary calls never hijack conversation or subagent modelName', () => {
+  const mainTurn = {
+    stepIndices: [48530],
+    chatModel: {
+      modelDisplayName: 'Gemini 4 Neon (High)',
+      usage: {
+        apiProvider: 'API_PROVIDER_GOOGLE_GEMINI',
+        inputTokens: '4200',
+        cacheReadTokens: '355800',
+      },
+      chatStartMetadata: {
+        startStepIndex: 48000,
+        contextWindowMetadata: {
+          estimatedTokensUsed: 380_000,
+          maxContextTokens: 512_000,
+          tokenBreakdown: {
+            groups: [
+              { source: 'TOKEN_SOURCE_SYSTEM', numTokens: '26200' },
+              { source: 'TOKEN_TYPE_CHAT_MESSAGES', numTokens: '353800' },
+            ],
+          },
+        },
+      },
+    },
+  };
+
+  // 1. Oversized >4MB session right after /compact where checkpoint summarization call ran on another model
+  const checkpointSummaryOtherModel = {
+    stepIndices: [48532],
+    chatModel: {
+      modelDisplayName: 'Gemini 4 Hydrogen (High)',
+      usage: {
+        apiProvider: 'API_PROVIDER_GOOGLE_GEMINI',
+        inputTokens: '3382',
+        cacheReadTokens: '257818',
+      },
+      chatStartMetadata: {
+        startStepIndex: 48000,
+        contextWindowMetadata: {
+          estimatedTokensUsed: 261_200,
+          maxContextTokens: 512_000,
+        },
+      },
+    },
+  };
+
+  const postCompactMapped = mapSessionTelemetry({
+    requestedSessionId: 'sess-oversized-cp-model',
+    streamFrame: { update: { conversationId: 'sess-oversized-cp-model', status: 'CASCADE_RUN_STATUS_IDLE' } },
+    trajectorySummary: { summary: 'Lead', stepCount: 48534, status: 'CASCADE_RUN_STATUS_IDLE' },
+    generatorMetadata: [mainTurn, checkpointSummaryOtherModel],
+    tailStepsOffset: 48530,
+    tailSteps: [
+      { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE' },
+      { type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE' },
+      {
+        type: 'CORTEX_STEP_TYPE_CHECKPOINT',
+        status: 'CORTEX_STEP_STATUS_DONE',
+        metadata: { sourceTrajectoryStepInfo: { stepIndex: 48532 } },
+        checkpoint: { includedStepIndexEnd: 48532, sessionSummary: 'x'.repeat(15_300) },
+      },
+    ],
+  });
+  assert.equal(
+    postCompactMapped.modelName,
+    'Gemini 4 Neon (High)',
+    'Checkpoint summarization model must NEVER overwrite the main conversation modelName',
+  );
+  assert.equal(postCompactMapped.usedTokensSource, 'after_compaction');
+  assert.equal(postCompactMapped.usedTokens, 31_300);
+  assert.equal(postCompactMapped.cacheHitPercent, null);
+
+  // 2. Normal <4MB stream with compactedAtStepIndices (no tailSteps) and running checkpoint step
+  const streamCompacted = mapSessionTelemetry({
+    requestedSessionId: 'sess-stream-cp-model',
+    streamFrame: {
+      update: {
+        conversationId: 'sess-stream-cp-model',
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        compactionInfo: { compactedAtStepIndices: [48532] },
+        contextWindowUsage: {
+          estimatedTokensUsed: 31_300,
+          estimatedAfterCompaction: true,
+          maxContextTokens: 512_000,
+          lastStepIndex: 48532,
+        },
+      },
+    },
+    generatorMetadata: [mainTurn, checkpointSummaryOtherModel],
+  });
+  assert.equal(streamCompacted.modelName, 'Gemini 4 Neon (High)');
+  assert.equal(streamCompacted.usedTokens, 31_300);
+
+  // 3. Auxiliary chatModel call without contextWindowMetadata (e.g., title/utility call) on main & subagent
+  const auxiliaryCall = {
+    stepIndices: [48535],
+    chatModel: {
+      modelDisplayName: 'Gemini 4 Hydrogen (High)',
+      usage: {
+        apiProvider: 'API_PROVIDER_GOOGLE_GEMINI',
+        inputTokens: '800',
+        cacheReadTokens: '0',
+      },
+    },
+  };
+  const subagentWithAux = mapSessionTelemetry({
+    requestedSessionId: 'sess-sub-aux',
+    streamFrame: {
+      update: {
+        conversationId: 'sess-sub-aux',
+        status: 'CASCADE_RUN_STATUS_RUNNING',
+        metadata: { parentConversationId: 'sess-parent-1' },
+      },
+    },
+    generatorMetadata: [mainTurn, auxiliaryCall],
+    tailStepsOffset: 48535,
+    tailSteps: [
+      {
+        type: 'CORTEX_STEP_TYPE_CHECKPOINT',
+        status: 'CORTEX_STEP_STATUS_RUNNING',
+        stepIndex: 48536,
+      },
+    ],
+  });
+  assert.equal(subagentWithAux.isSubagent, true);
+  assert.equal(subagentWithAux.hostCompactionInProgress, true);
+  assert.equal(
+    subagentWithAux.modelName,
+    'Gemini 4 Neon (High)',
+    'Context-bearing conversation turn model must take precedence over auxiliary non-CWM calls',
+  );
+
+  // 4. Array skipCheckpointSteps + checkpoint-only fallback keeps honest model/usage when no other turn exists
+  const directSkip = extractLatestUsageMetadata([mainTurn, checkpointSummaryOtherModel], {
+    skipCheckpointSteps: [48532],
+  });
+  assert.equal(directSkip?.modelName, 'Gemini 4 Neon (High)');
+  assert.equal(directSkip?.contextWindowEstimatedTokens, 380_000);
+
+  const checkpointOnlyFallback = extractLatestUsageMetadata([checkpointSummaryOtherModel], {
+    skipCheckpointSteps: [48532],
+  });
+  assert.equal(checkpointOnlyFallback?.modelName, 'Gemini 4 Hydrogen (High)');
+  assert.equal(checkpointOnlyFallback?.contextWindowEstimatedTokens, 261_200);
+  assert.equal(checkpointOnlyFallback?.inputTokens, 3382);
 });
