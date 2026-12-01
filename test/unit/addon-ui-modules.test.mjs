@@ -2354,3 +2354,265 @@ test('TC-UNIT-09 (v3.7.1): nested subagent DOM isolation, *-tab-conversation sup
     assert.ok(barView.quota5hEl.textContent.includes('64%'));
   }
 });
+
+test('TC-UNIT-10 (v3.8.0): ctx.updates full lifecycle across Desktop, Remote Web, errors, trust approval, duplicate guards, and dispose', async () => {
+  const { doc, El } = createUnitMockDom();
+  const i18n = createInlineI18n('ko');
+
+  // 1. Legacy host without ctx.updates hides updates section cleanly
+  {
+    const legacyHost = createFakeV3HostPort({ surface: 'desktop', doc, El }).hostPort;
+    const barView = createBarView({ doc, i18n });
+    const surfaceViews = createSurfaceViews({ doc, i18n });
+    const ctrl = createBarController({
+      api: { post: async () => ({}), isConnected: () => true, abortAll() {} },
+      i18n,
+      addons: createAddonRegistry({ api: { post: async () => ({}) }, onChange() {} }),
+      barView,
+      surfaceViews,
+      hostPort: legacyHost,
+      sharedState: {
+        defaultCustomLimit: null,
+        modelLimits: [],
+        autoCompactEnabled: true,
+        autoCompactWhileRunning: 'resume',
+        quotaState: null,
+        fallbackSessionId: '',
+      },
+    });
+    const setHandle = ctrl.openSettings();
+    const sec = setHandle.getElementById('set-updates-sec');
+    assert.equal(sec.hidden, true, 'Updates section must stay hidden when host lacks ctx.updates');
+    assert.equal(await ctrl.checkUpdates({ notify: true }), null);
+    assert.equal(await ctrl.requestUpdate(), null);
+    ctrl.destroy();
+  }
+
+  // 2. Desktop host with full ctx.updates lifecycle
+  {
+    let statusCb = null;
+    let unsubCalled = false;
+    let checkCalls = 0;
+    let applyCalls = 0;
+    const openedUrls = [];
+    let checkResponder = async () => ({
+      ok: true,
+      supported: true,
+      currentVersion: '3.8.0',
+      latestVersion: '3.9.0',
+      updateAvailable: true,
+      releaseTag: 'v3.9.0',
+      releaseUrl: 'https://github.com/jaeseongs95/antigravity-statusbar/releases/tag/v3.9.0',
+      checkedAt: '2026-12-01T06:00:00Z',
+      pendingTrustApproval: false,
+      reason: null,
+    });
+    let applyResponder = async () => ({
+      ok: true,
+      supported: true,
+      applied: true,
+      version: '3.9.0',
+      requiresTrustApproval: true,
+      reason: null,
+    });
+
+    const host = {
+      ...createFakeV3HostPort({ surface: 'desktop', doc, El }).hostPort,
+      pluginVersion: '3.8.0',
+      openExternal: (url) => {
+        openedUrls.push(url);
+        return Promise.resolve({ ok: true, reason: null });
+      },
+      getUpdateStatus: async () => ({
+        ok: true,
+        supported: true,
+        currentVersion: '3.8.0',
+        latestVersion: '3.8.0',
+        updateAvailable: false,
+        releaseTag: 'v3.8.0',
+        releaseUrl: 'https://github.com/jaeseongs95/antigravity-statusbar/releases/tag/v3.8.0',
+        checkedAt: '2026-12-01T05:30:00Z',
+        pendingTrustApproval: false,
+        reason: null,
+      }),
+      checkForUpdate: async () => {
+        checkCalls += 1;
+        return checkResponder();
+      },
+      requestPluginUpdate: async () => {
+        applyCalls += 1;
+        return applyResponder();
+      },
+      onUpdateStatusChange: (cb) => {
+        statusCb = cb;
+        return () => {
+          unsubCalled = true;
+        };
+      },
+    };
+
+    const barView = createBarView({ doc, i18n });
+    const surfaceViews = createSurfaceViews({ doc, i18n });
+    const ctrl = createBarController({
+      api: { post: async () => ({}), isConnected: () => true, abortAll() {} },
+      i18n,
+      addons: createAddonRegistry({ api: { post: async () => ({}) }, onChange() {} }),
+      barView,
+      surfaceViews,
+      hostPort: host,
+      sharedState: {
+        defaultCustomLimit: null,
+        modelLimits: [],
+        autoCompactEnabled: true,
+        autoCompactWhileRunning: 'resume',
+        quotaState: null,
+        fallbackSessionId: '',
+      },
+    });
+
+    const setHandle = ctrl.openSettings();
+    await flush();
+
+    const sec = setHandle.getElementById('set-updates-sec');
+    const badge = setHandle.getElementById('set-update-badge');
+    const summary = setHandle.getElementById('set-update-summary');
+    const meta = setHandle.getElementById('set-update-meta');
+    const checkBtn = setHandle.getElementById('set-update-check-btn');
+    const applyBtn = setHandle.getElementById('set-update-apply-btn');
+    const releaseBtn = setHandle.getElementById('set-update-release-btn');
+
+    assert.equal(sec.hidden, false);
+    assert.ok(badge.textContent.includes('최신 버전'));
+    assert.ok(summary.textContent.includes('3.8.0'));
+    assert.equal(meta.hidden, false);
+    assert.equal(applyBtn.hidden, true);
+    assert.equal(releaseBtn.hidden, false);
+
+    // Untrusted click must be rejected fail-closed
+    checkBtn.dispatchEvent({ type: 'click', isTrusted: false });
+    await flush();
+    assert.equal(checkCalls, 0);
+
+    // Trusted click checks for update -> surfaces v3.9.0 apply button
+    checkBtn.dispatchEvent({ type: 'click', isTrusted: true });
+    await flush();
+    assert.equal(checkCalls, 1);
+    assert.ok(badge.textContent.includes('3.9.0'));
+    assert.equal(applyBtn.hidden, false);
+    assert.ok(applyBtn.textContent.includes('3.9.0'));
+
+    // Release notes button opens HTTPS release URL via hostPort.openExternal
+    releaseBtn.dispatchEvent({ type: 'click', isTrusted: true });
+    assert.deepEqual(openedUrls, [
+      'https://github.com/jaeseongs95/antigravity-statusbar/releases/tag/v3.9.0',
+    ]);
+
+    // Trusted apply click transitions to trust-approval-required state
+    applyBtn.dispatchEvent({ type: 'click', isTrusted: true });
+    await flush();
+    assert.equal(applyCalls, 1);
+    assert.ok(badge.textContent.includes('신뢰 승인 필요'));
+    assert.ok(summary.textContent.includes('3.9.0'));
+    assert.equal(applyBtn.hidden, true);
+
+    // Live onStatusChange event updates surface reactively
+    assert.equal(typeof statusCb, 'function');
+    statusCb({
+      ok: true,
+      supported: true,
+      currentVersion: '3.8.0',
+      latestVersion: '3.10.0',
+      updateAvailable: true,
+      releaseUrl: 'javascript:alert(1)',
+      pendingTrustApproval: false,
+      reason: null,
+    });
+    assert.ok(badge.textContent.includes('3.10.0'));
+    assert.equal(releaseBtn.hidden, true, 'Non-HTTPS release URL must never expose release notes button');
+
+    // Failed apply must show error state and never report success
+    applyResponder = async () => ({
+      ok: false,
+      supported: true,
+      applied: false,
+      reason: 'ERR_ASSET_CHECKSUM_MISMATCH',
+    });
+    await ctrl.requestUpdate();
+    assert.ok(badge.textContent.includes('확인 실패'));
+    assert.ok(summary.textContent.includes('ERR_ASSET_CHECKSUM_MISMATCH'));
+
+    // Failed check exception must show error feedback
+    checkResponder = async () => {
+      throw new Error('ERR_GITHUB_TIMEOUT');
+    };
+    await ctrl.checkUpdates({ notify: true });
+    assert.ok(summary.textContent.includes('ERR_GITHUB_TIMEOUT'));
+
+    // Clean disposal unsubscribes onUpdateStatusChange
+    ctrl.destroy();
+    assert.equal(unsubCalled, true);
+  }
+
+  // 3. Remote Web host returns supported: false / ERR_UPDATE_DESKTOP_ONLY
+  {
+    const remoteHost = {
+      ...createFakeV3HostPort({ surface: 'remote-web', doc, El }).hostPort,
+      pluginVersion: '3.8.0',
+      getUpdateStatus: async () => ({
+        ok: true,
+        supported: false,
+        currentVersion: '3.8.0',
+        latestVersion: null,
+        updateAvailable: false,
+        reason: 'ERR_UPDATE_DESKTOP_ONLY',
+      }),
+      checkForUpdate: async () => ({
+        ok: false,
+        supported: false,
+        updateAvailable: false,
+        reason: 'ERR_UPDATE_DESKTOP_ONLY',
+      }),
+      requestPluginUpdate: async () => ({
+        ok: false,
+        supported: false,
+        applied: false,
+        reason: 'ERR_UPDATE_DESKTOP_ONLY',
+      }),
+    };
+    const barView = createBarView({ doc, i18n });
+    const surfaceViews = createSurfaceViews({ doc, i18n });
+    const ctrl = createBarController({
+      api: { post: async () => ({}), isConnected: () => true, abortAll() {} },
+      i18n,
+      addons: createAddonRegistry({ api: { post: async () => ({}) }, onChange() {} }),
+      barView,
+      surfaceViews,
+      hostPort: remoteHost,
+      isRemoteWeb: true,
+      sharedState: {
+        defaultCustomLimit: null,
+        modelLimits: [],
+        autoCompactEnabled: true,
+        autoCompactWhileRunning: 'resume',
+        quotaState: null,
+        fallbackSessionId: '',
+      },
+    });
+    const popHandle = ctrl.openContextPopup(null, 'settings');
+    await flush();
+    const badge = popHandle.getElementById('set-update-badge');
+    const summary = popHandle.getElementById('set-update-summary');
+    const checkBtn = popHandle.getElementById('set-update-check-btn');
+    const applyBtn = popHandle.getElementById('set-update-apply-btn');
+    assert.ok(badge.textContent.includes('데스크톱 전용'));
+    assert.ok(summary.textContent.includes('데스크톱 앱'));
+    assert.equal(checkBtn.hidden, true);
+    assert.equal(applyBtn.hidden, true);
+
+    const checkRes = await ctrl.checkUpdates({ notify: true });
+    assert.equal(checkRes.reason, 'ERR_UPDATE_DESKTOP_ONLY');
+    const applyRes = await ctrl.requestUpdate();
+    assert.equal(applyRes.reason, 'ERR_UPDATE_DESKTOP_ONLY');
+    ctrl.destroy();
+  }
+});

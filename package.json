@@ -1,6 +1,6 @@
 {
   "name": "antigravity-statusbar",
-  "version": "3.7.1",
+  "version": "3.8.0",
   "description": "Official Antigravity Native Plugin (AddonManifest.v3 API-First Statusbar + Headless Native Sidecar) for real-time context usage, prompt cache hit rate, 5h/weekly quota, 4-tier context limits, guarded auto-compact & auto-resume, silent pure /compact, and host.statusbar delegation.",
   "type": "module",
   "engines": {
@@ -14,6 +14,7 @@
   "scripts": {
     "start": "node sidecars/statusbar/main.mjs",
     "build:renderer": "node scripts/build-renderer.mjs",
+    "pack:release": "node scripts/pack-release.mjs",
     "install-plugin": "node scripts/install-plugin.mjs",
     "sonar": "sonar-scanner-npm",
     "test:static": "node --test test/static/boundary.test.mjs",

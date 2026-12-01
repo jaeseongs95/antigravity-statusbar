@@ -4,7 +4,7 @@
   "apiVersion": 3,
   "pluginId": "antigravity-statusbar",
   "displayName": "Antigravity Statusbar",
-  "version": "3.7.1",
+  "version": "3.8.0",
   "trustLevel": "trusted",
   "compatibility": {
     "surfaces": [
@@ -16,7 +16,7 @@
       "antigravity-desktop",
       "antigravity-remote-web"
     ],
-    "minHostVersion": "3.3.2"
+    "minHostVersion": "3.7.0"
   },
   "capabilities": [
     "renderer"
@@ -76,6 +76,11 @@
   "settingsBridge": {
     "fileName": "antigravity-statusbar-runtime.json",
     "maxBytes": 16384
+  },
+  "update": {
+    "github": "jaeseongs95/antigravity-statusbar",
+    "checksumAsset": "SHA256SUMS.txt",
+    "channel": "stable"
   },
   "loadOrder": 50
 }

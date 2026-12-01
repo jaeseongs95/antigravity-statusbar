@@ -9,11 +9,13 @@ import { promisify } from 'node:util';
 
 import { buildStaticRenderer, parseBuildArgs } from '../../scripts/build-renderer.mjs';
 import { installPlugin, parseArgs, resolveInstallWorkParent } from '../../scripts/install-plugin.mjs';
+import { createDeterministicTarGz, packRelease, parsePackArgs } from '../../scripts/pack-release.mjs';
 import { runAddonCli } from '../../scripts/statusbar-addon.mjs';
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const BUILD_SCRIPT = path.join(REPO_ROOT, 'scripts', 'build-renderer.mjs');
+const PACK_SCRIPT = path.join(REPO_ROOT, 'scripts', 'pack-release.mjs');
 const INSTALL_SCRIPT = path.join(REPO_ROOT, 'scripts', 'install-plugin.mjs');
 const ADDON_CLI_SCRIPT = path.join(REPO_ROOT, 'scripts', 'statusbar-addon.mjs');
 
@@ -350,6 +352,102 @@ test('COV-SCRIPTS-03: scripts/statusbar-addon.mjs CLI flags, env data-dir, actio
     } else {
       process.env.ANTIGRAVITY_PLUGIN_DATA_DIR = prevEnvDir;
     }
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('COV-SCRIPTS-04: scripts/pack-release.mjs determinism, PAX long paths, CLI validation, and symlink/junction blocking', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ag-sb-pack-'));
+  try {
+    // 1. CLI arg validation (valid, missing, leading dash, UNC/mixed slash, reserved name)
+    const outDir = path.join(tmpDir, 'out');
+    assert.deepEqual(parsePackArgs(['--check', '--out-dir', outDir]), {
+      outDir: path.resolve(outDir),
+      check: true,
+    });
+    assert.throws(() => parsePackArgs(['--out-dir']), /valid directory path/);
+    assert.throws(() => parsePackArgs(['--out-dir', '--check']), /unsafe path/);
+    assert.throws(() => parsePackArgs(['--out-dir', '\\\\evil\\share']), /unsafe path/);
+    assert.throws(() => parsePackArgs(['--out-dir', '\\/evil/share']), /unsafe path/);
+    assert.throws(() => parsePackArgs(['--out-dir', 'foo/CON/bar']), /reserved device name/);
+
+    // 2. Deterministic tar.gz including >100-byte PAX path entry
+    const longPath = `antigravity-statusbar-v3.8.0/${'deep-nested-segment/'.repeat(6)}file.txt`;
+    assert.ok(Buffer.byteLength(longPath, 'utf8') > 100);
+    const gz1 = createDeterministicTarGz([
+      { relPath: longPath, data: Buffer.from('hello-pax\n', 'utf8') },
+      { relPath: 'antigravity-statusbar-v3.8.0/empty.txt', data: Buffer.alloc(0) },
+    ]);
+    const gz2 = createDeterministicTarGz([
+      { relPath: 'antigravity-statusbar-v3.8.0/empty.txt', data: Buffer.alloc(0) },
+      { relPath: longPath, data: Buffer.from('hello-pax\n', 'utf8') },
+    ]);
+    assert.deepEqual(gz1, gz2, 'createDeterministicTarGz must produce identical bytes regardless of input order');
+
+    // 3. Full packRelease check + disk write + CLI execution
+    const checkRes = await packRelease({ repoRoot: REPO_ROOT, outDir, check: true });
+    assert.equal(checkRes.ok, true);
+    assert.equal(checkRes.check, true);
+    assert.equal(checkRes.archiveName, `antigravity-statusbar-v${checkRes.version}.tar.gz`);
+    assert.equal(checkRes.checksumName, 'SHA256SUMS.txt');
+    assert.match(checkRes.archiveSha256, /^[0-9a-f]{64}$/);
+    assert.equal(checkRes.checksumContent, `${checkRes.archiveSha256}  ${checkRes.archiveName}\n`);
+
+    const writeRes = await packRelease({ repoRoot: REPO_ROOT, outDir, check: false });
+    assert.equal(writeRes.archiveSha256, checkRes.archiveSha256);
+    const diskChecksum = await fs.readFile(writeRes.checksumPath, 'utf8');
+    assert.equal(diskChecksum, checkRes.checksumContent);
+
+    const { stdout } = await execFileAsync(process.execPath, [PACK_SCRIPT, '--check'], {
+      cwd: REPO_ROOT,
+    });
+    const cliParsed = JSON.parse(stdout);
+    assert.equal(cliParsed.ok, true);
+    assert.equal(cliParsed.archiveSha256, checkRes.archiveSha256);
+
+    // 4. Fail-closed metadata & directory symlink/junction guards
+    const badRepo = path.join(tmpDir, 'bad-repo');
+    await fs.mkdir(badRepo, { recursive: true });
+    await fs.writeFile(path.join(badRepo, 'package.json'), '{"version":"1.0.0"}\n', 'utf8');
+    await fs.writeFile(path.join(badRepo, 'plugin.json'), '{"version":"2.0.0"}\n', 'utf8');
+    await fs.writeFile(
+      path.join(badRepo, 'addon-manifest.v3.json'),
+      '{"pluginId":"antigravity-statusbar","version":"1.0.0"}\n',
+      'utf8',
+    );
+    await assert.rejects(() => packRelease({ repoRoot: badRepo, outDir, check: true }), /ERR_VERSION_MISMATCH/);
+
+    await fs.writeFile(path.join(badRepo, 'plugin.json'), '{"version":"1.0.0"}\n', 'utf8');
+    await fs.writeFile(
+      path.join(badRepo, 'addon-manifest.v3.json'),
+      '{"pluginId":"other-plugin","version":"1.0.0"}\n',
+      'utf8',
+    );
+    await assert.rejects(() => packRelease({ repoRoot: badRepo, outDir, check: true }), /ERR_INVALID_PLUGIN_ID/);
+
+    // Junction/symlink inside included entry must be rejected (works unprivileged on Windows)
+    const symRepo = path.join(tmpDir, 'sym-repo');
+    const outsideDir = path.join(tmpDir, 'outside-secret');
+    await fs.mkdir(path.join(symRepo, 'src'), { recursive: true });
+    await fs.mkdir(outsideDir, { recursive: true });
+    await fs.writeFile(path.join(outsideDir, 'secret.txt'), 'secret', 'utf8');
+    await fs.writeFile(path.join(symRepo, 'package.json'), '{"version":"1.0.0"}\n', 'utf8');
+    await fs.writeFile(path.join(symRepo, 'plugin.json'), '{"version":"1.0.0"}\n', 'utf8');
+    await fs.writeFile(
+      path.join(symRepo, 'addon-manifest.v3.json'),
+      '{"pluginId":"antigravity-statusbar","version":"1.0.0"}\n',
+      'utf8',
+    );
+    await fs.symlink(
+      outsideDir,
+      path.join(symRepo, 'src', 'escape-link'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+    await assert.rejects(
+      () => packRelease({ repoRoot: symRepo, outDir, check: true }),
+      /ERR_SYMLINK_NOT_ALLOWED/,
+    );
+  } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });

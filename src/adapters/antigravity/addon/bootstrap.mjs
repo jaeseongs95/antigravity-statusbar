@@ -1012,6 +1012,16 @@ export function startAddonStatusbar({
           }
         },
       },
+      {
+        id: 'check-updates',
+        label: `${i18n.t().settingsTitle}: ${i18n.t().updateCheckBtn}`,
+        getLabel: () => `${i18n.t().settingsTitle}: ${i18n.t().updateCheckBtn}`,
+        run() {
+          if (!disposed && typeof controller.checkUpdates === 'function') {
+            void controller.checkUpdates({ notify: true });
+          }
+        },
+      },
     ];
     for (const cmd of commands) {
       try {

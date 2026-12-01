@@ -1139,10 +1139,10 @@ test('COV-BOOTSTRAP: startAddonStatusbar DOM resolution, events, commands, Mutat
     rt.mountToActiveBox();
     await flush();
 
-    // All 4 Tier-1 commands must invoke their respective actions
+    // All 5 Tier-1 commands must invoke their respective actions
     assert.deepEqual(
       Array.from(registeredCommands.keys()).sort(),
-      ['compact-now', 'open-global-limits', 'open-settings', 'refresh-quota'],
+      ['check-updates', 'compact-now', 'open-global-limits', 'open-settings', 'refresh-quota'],
     );
     const quotaBeforeCmd = netCalls.filter((c) => c.pathname === '/api/quota' && c.body?.forceRefresh === true).length;
     const compactBeforeCmd = netCalls.filter((c) => c.pathname === '/api/compact').length;

@@ -85,7 +85,32 @@ export function createBarController({
       feedback: '',
       feedbackIsErr: false,
     },
+    updateStatusUnsub: null,
+    updateState: {
+      loaded: false,
+      supported: !isRemoteWeb,
+      ok: true,
+      currentVersion: typeof hostPort?.pluginVersion === 'string' ? hostPort.pluginVersion : '',
+      latestVersion: '',
+      updateAvailable: false,
+      releaseTag: '',
+      releaseUrl: '',
+      checkedAt: '',
+      pendingTrustApproval: false,
+      reason: '',
+      checking: false,
+      applying: false,
+      appliedVersion: '',
+      requiresTrustApproval: false,
+    },
   };
+
+  const hasUpdatesApi = Boolean(
+    hostPort &&
+      (typeof hostPort.getUpdateStatus === 'function' ||
+        typeof hostPort.checkForUpdate === 'function' ||
+        typeof hostPort.requestPluginUpdate === 'function'),
+  );
 
   function resolveInitialThemeMode() {
     if (hostPort && hostPort.theme) {
@@ -472,6 +497,264 @@ export function createBarController({
     ];
   }
 
+  function refreshUpdateSurfaces() {
+    updateSettingsPageInPlace();
+    updateContextPopupInPlace();
+  }
+
+  function applyUpdateStatusPayload(rawPayload) {
+    if (!rawPayload || typeof rawPayload !== 'object') return;
+    const isKernelEvent = Object.hasOwn(rawPayload, 'plugin');
+    const payload = isKernelEvent ? rawPayload.plugin : rawPayload;
+    if (!payload || typeof payload !== 'object') return;
+    const u = state.updateState;
+    u.loaded = true;
+    if (typeof payload.supported === 'boolean') u.supported = payload.supported;
+    if (typeof payload.ok === 'boolean') u.ok = payload.ok;
+    if (typeof payload.currentVersion === 'string' && payload.currentVersion.trim()) {
+      u.currentVersion = payload.currentVersion.trim();
+    }
+    if (typeof payload.latestVersion === 'string') {
+      u.latestVersion = payload.latestVersion.trim();
+    }
+    if (typeof payload.updateAvailable === 'boolean') {
+      u.updateAvailable = payload.updateAvailable;
+    }
+    if (typeof payload.releaseTag === 'string') {
+      u.releaseTag = payload.releaseTag.trim();
+    }
+    if (typeof payload.releaseUrl === 'string') {
+      u.releaseUrl = payload.releaseUrl.trim();
+    }
+    if (typeof payload.checkedAt === 'string') {
+      u.checkedAt = payload.checkedAt.trim();
+    }
+    if (typeof payload.pendingTrustApproval === 'boolean') {
+      u.pendingTrustApproval = payload.pendingTrustApproval;
+    }
+    u.reason = typeof payload.reason === 'string' ? payload.reason.trim() : '';
+    if (u.updateAvailable && u.appliedVersion && u.latestVersion !== u.appliedVersion) {
+      u.appliedVersion = '';
+      u.requiresTrustApproval = false;
+    }
+    refreshUpdateSurfaces();
+  }
+
+  function buildUpdateSummary() {
+    const tr = i18n.t();
+    const u = state.updateState;
+    const hasHttpsRelease = Boolean(u.releaseUrl && u.releaseUrl.startsWith('https://'));
+    const canOpenReleaseNotes = Boolean(hasHttpsRelease && typeof hostPort?.openExternal === 'function');
+    const curVer = u.currentVersion || '--';
+    const metaText = u.checkedAt
+      ? i18n.formatTemplate(tr.updateLastChecked, { time: i18n.formatLocalDateTime(u.checkedAt) })
+      : '';
+
+    const base = {
+      visible: hasUpdatesApi,
+      supported: Boolean(u.supported),
+      checking: Boolean(u.checking),
+      applying: Boolean(u.applying),
+      latestVersion: u.latestVersion || '',
+      canApply: false,
+      canOpenReleaseNotes,
+      metaText,
+      badgeText: '',
+      badgeVariant: '',
+      summaryText: '',
+    };
+    if (!hasUpdatesApi) return base;
+
+    if (!u.supported || u.reason === 'ERR_UPDATE_DESKTOP_ONLY') {
+      return {
+        ...base,
+        supported: false,
+        badgeText: tr.updateBadgeDesktopOnly,
+        badgeVariant: '',
+        summaryText: tr.updateSummaryDesktopOnly,
+      };
+    }
+    if (u.appliedVersion) {
+      const needsTrust = Boolean(u.requiresTrustApproval || u.pendingTrustApproval);
+      return {
+        ...base,
+        badgeText: needsTrust ? tr.updateBadgeTrustRequired : tr.updateBadgeUpToDate,
+        badgeVariant: needsTrust ? 'warn' : 'success',
+        summaryText: i18n.formatTemplate(
+          needsTrust ? tr.updateSummaryAppliedTrust : tr.updateSummaryApplied,
+          { ver: u.appliedVersion },
+        ),
+      };
+    }
+    if (u.pendingTrustApproval) {
+      return {
+        ...base,
+        badgeText: tr.updateBadgeTrustRequired,
+        badgeVariant: 'warn',
+        summaryText: i18n.formatTemplate(tr.updateSummaryAppliedTrust, {
+          ver: u.latestVersion || curVer,
+        }),
+      };
+    }
+    if (!u.ok && u.reason) {
+      return {
+        ...base,
+        badgeText: tr.updateBadgeError,
+        badgeVariant: 'danger',
+        summaryText: i18n.formatTemplate(tr.updateSummaryError, { reason: u.reason }),
+      };
+    }
+    if (u.updateAvailable && u.latestVersion) {
+      return {
+        ...base,
+        badgeText: i18n.formatTemplate(tr.updateBadgeAvailable, { ver: u.latestVersion }),
+        badgeVariant: 'accent',
+        summaryText: i18n.formatTemplate(tr.updateSummaryAvailable, {
+          cur: curVer,
+          latest: u.latestVersion,
+        }),
+        canApply: true,
+      };
+    }
+    return {
+      ...base,
+      badgeText: tr.updateBadgeUpToDate,
+      badgeVariant: 'success',
+      summaryText: i18n.formatTemplate(tr.updateSummaryUpToDate, { ver: curVer }),
+    };
+  }
+
+  async function loadUpdateStatus() {
+    if (!hasUpdatesApi || typeof hostPort?.getUpdateStatus !== 'function' || state.disposed) {
+      return null;
+    }
+    try {
+      const res = await hostPort.getUpdateStatus();
+      if (state.disposed) return null;
+      applyUpdateStatusPayload(res);
+      return res;
+    } catch {
+      return null;
+    }
+  }
+
+  async function handleCheckUpdates({ notify = true } = {}) {
+    if (!hasUpdatesApi || typeof hostPort?.checkForUpdate !== 'function' || state.disposed) {
+      return null;
+    }
+    if (state.updateState.checking || state.updateState.applying) return null;
+    state.updateState.checking = true;
+    refreshUpdateSurfaces();
+    try {
+      const res = await hostPort.checkForUpdate();
+      if (state.disposed) return null;
+      applyUpdateStatusPayload(res);
+      if (notify) {
+        const tr = i18n.t();
+        if (res && (res.supported === false || res.reason === 'ERR_UPDATE_DESKTOP_ONLY')) {
+          setSettingsFeedback(tr.updateSummaryDesktopOnly, true);
+        } else if (!res || res.ok === false) {
+          setSettingsFeedback(
+            i18n.formatTemplate(tr.updateSummaryError, {
+              reason: (res && res.reason) || 'ERR_UPDATE_CHECK_FAILED',
+            }),
+            true,
+          );
+        } else if (res.updateAvailable && res.latestVersion) {
+          setSettingsFeedback(
+            i18n.formatTemplate(tr.updateCheckDoneAvailable, { ver: res.latestVersion }),
+            false,
+          );
+        } else {
+          setSettingsFeedback(
+            i18n.formatTemplate(tr.updateCheckDoneUpToDate, {
+              ver: res.currentVersion || state.updateState.currentVersion || '--',
+            }),
+            false,
+          );
+        }
+      }
+      return res;
+    } catch (err) {
+      if (!state.disposed && notify) {
+        const reason = err?.message || 'ERR_UPDATE_CHECK_FAILED';
+        state.updateState.ok = false;
+        state.updateState.reason = reason;
+        setSettingsFeedback(i18n.formatTemplate(i18n.t().updateSummaryError, { reason }), true);
+      }
+      return null;
+    } finally {
+      state.updateState.checking = false;
+      if (!state.disposed) refreshUpdateSurfaces();
+    }
+  }
+
+  async function handleRequestUpdate() {
+    if (!hasUpdatesApi || typeof hostPort?.requestPluginUpdate !== 'function' || state.disposed) {
+      return null;
+    }
+    if (state.updateState.checking || state.updateState.applying) return null;
+    state.updateState.applying = true;
+    refreshUpdateSurfaces();
+    try {
+      const res = await hostPort.requestPluginUpdate();
+      if (state.disposed) return null;
+      const tr = i18n.t();
+      if (res && (res.supported === false || res.reason === 'ERR_UPDATE_DESKTOP_ONLY')) {
+        state.updateState.supported = false;
+        state.updateState.reason = 'ERR_UPDATE_DESKTOP_ONLY';
+        setSettingsFeedback(tr.updateSummaryDesktopOnly, true);
+        return res;
+      }
+      if (res && res.ok && res.applied) {
+        const ver =
+          (typeof res.version === 'string' && res.version.trim()) ||
+          state.updateState.latestVersion ||
+          state.updateState.currentVersion ||
+          '';
+        const needsTrust = Boolean(res.requiresTrustApproval);
+        state.updateState.appliedVersion = ver;
+        state.updateState.requiresTrustApproval = needsTrust;
+        state.updateState.pendingTrustApproval = needsTrust;
+        state.updateState.updateAvailable = false;
+        state.updateState.ok = true;
+        state.updateState.reason = '';
+        setSettingsFeedback(
+          i18n.formatTemplate(
+            needsTrust ? tr.updateSummaryAppliedTrust : tr.updateSummaryApplied,
+            { ver },
+          ),
+          false,
+        );
+        return res;
+      }
+      const failReason = (res && res.reason) || 'ERR_PLUGIN_UPDATE_FAILED';
+      state.updateState.ok = false;
+      state.updateState.reason = failReason;
+      setSettingsFeedback(i18n.formatTemplate(tr.updateApplyFailed, { reason: failReason }), true);
+      return res;
+    } catch (err) {
+      if (!state.disposed) {
+        const reason = err?.message || 'ERR_PLUGIN_UPDATE_FAILED';
+        state.updateState.ok = false;
+        state.updateState.reason = reason;
+        setSettingsFeedback(i18n.formatTemplate(i18n.t().updateApplyFailed, { reason }), true);
+      }
+      return null;
+    } finally {
+      state.updateState.applying = false;
+      if (!state.disposed) refreshUpdateSurfaces();
+    }
+  }
+
+  function handleOpenReleaseNotes() {
+    const url = state.updateState.releaseUrl;
+    if (!url || !url.startsWith('https://') || typeof hostPort?.openExternal !== 'function') return;
+    try {
+      void Promise.resolve(hostPort.openExternal(url)).catch(() => {});
+    } catch {}
+  }
+
   function buildSurfaceData() {
     const remoteBridge = buildRemoteBridgeSummary();
     return {
@@ -503,6 +786,7 @@ export function createBarController({
       autoCompactWhileRunning:
         sharedState.autoCompactWhileRunning === 'defer' ? 'defer' : 'resume',
       addonsList: getCombinedAddonsForSettings(),
+      updateInfo: buildUpdateSummary(),
       settingsFeedback: state.settingsDraft.feedback,
       settingsFeedbackIsErr: state.settingsDraft.feedbackIsErr,
     };
@@ -785,6 +1069,9 @@ export function createBarController({
       handlers: {
         onTabChange: (tab) => {
           state.contextPopupTab = tab === 'settings' ? 'settings' : 'context';
+          if (state.contextPopupTab === 'settings' && !state.updateState.loaded) {
+            void loadUpdateStatus();
+          }
           syncExpandedBarState();
           if (typeof handle.reposition === 'function') handle.reposition();
         },
@@ -814,6 +1101,9 @@ export function createBarController({
         onSetAutoCompactWhileRunning: (nextMode) => void handleSetAutoCompactWhileRunning(nextMode),
         onToggleAddon: (id, enabled, runtime) => void handleToggleAddon(id, enabled, runtime),
         onRemoveAddon: (id, runtime) => void handleRemoveAddon(id, runtime),
+        onCheckUpdates: () => void handleCheckUpdates({ notify: true }),
+        onApplyUpdate: () => void handleRequestUpdate(),
+        onOpenReleaseNotes: () => handleOpenReleaseNotes(),
       },
     });
     const initData = buildSurfaceData();
@@ -825,6 +1115,9 @@ export function createBarController({
     view.update(initData);
     state.contextPopupHandle = handle;
     state.contextPopupView = view;
+    if (requestedTab === 'settings' && !state.updateState.loaded) {
+      void loadUpdateStatus();
+    }
     syncExpandedBarState();
     return wrapCanvasHandle(handle, view);
   }
@@ -908,6 +1201,9 @@ export function createBarController({
             onSetAutoCompactWhileRunning: (nextMode) => void handleSetAutoCompactWhileRunning(nextMode),
             onToggleAddon: (id, enabled, runtime) => void handleToggleAddon(id, enabled, runtime),
             onRemoveAddon: (id, runtime) => void handleRemoveAddon(id, runtime),
+            onCheckUpdates: () => void handleCheckUpdates({ notify: true }),
+            onApplyUpdate: () => void handleRequestUpdate(),
+            onOpenReleaseNotes: () => handleOpenReleaseNotes(),
           },
         });
         const initSettingsData = buildSurfaceData();
@@ -917,6 +1213,9 @@ export function createBarController({
         });
         view.update(initSettingsData);
         state.settingsPageView = view;
+        if (!state.updateState.loaded) {
+          void loadUpdateStatus();
+        }
         syncExpandedBarState();
       },
       onClose() {
@@ -1424,6 +1723,19 @@ export function createBarController({
 
   registerUnifiedSettingsPage();
 
+  if (typeof hostPort?.onUpdateStatusChange === 'function') {
+    try {
+      const unsub = hostPort.onUpdateStatusChange((nextStatus) => {
+        if (!state.disposed) {
+          applyUpdateStatusPayload(nextStatus);
+        }
+      });
+      if (typeof unsub === 'function') {
+        state.updateStatusUnsub = unsub;
+      }
+    } catch {}
+  }
+
   function setTargetView(viewEl) {
     const nextView = viewEl || null;
     const prevView = state.viewEl;
@@ -1454,6 +1766,12 @@ export function createBarController({
     if (state.popupFeedbackTimer) cancelTimeout(state.popupFeedbackTimer);
     if (state.modalFeedbackTimer) cancelTimeout(state.modalFeedbackTimer);
     if (state.settingsFeedbackTimer) cancelTimeout(state.settingsFeedbackTimer);
+    if (typeof state.updateStatusUnsub === 'function') {
+      try {
+        state.updateStatusUnsub();
+      } catch {}
+      state.updateStatusUnsub = null;
+    }
     if (state.abortCtrl) state.abortCtrl.abort();
     closeGlobalModal();
     closeContextPopup();
@@ -1490,6 +1808,8 @@ export function createBarController({
     openSettings,
     openGlobalLimits,
     triggerCompact: handleCompact,
+    checkUpdates: handleCheckUpdates,
+    requestUpdate: handleRequestUpdate,
     destroy,
   });
 }

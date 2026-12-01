@@ -244,9 +244,18 @@ function trackTemplateExprBrace(ch, templateBraceDepths) {
   }
 }
 
+const JS_NO_SPACE_AFTER = new Set(['(', '{', '[', ',', ';', ':', '=']);
+const JS_NO_SPACE_BEFORE = new Set([')', '}', ']', ',', ';', ':']);
+
 function consumeCodeChar(src, state) {
   const ch = src[state.i];
-  if (state.atLineStart && (ch === ' ' || ch === '\t')) {
+  if (ch === ' ' || ch === '\t') {
+    if (!state.atLineStart) {
+      const prev = state.out[state.out.length - 1] || '';
+      if (prev && prev !== ' ' && prev !== '\n' && !JS_NO_SPACE_AFTER.has(prev)) {
+        state.out += ' ';
+      }
+    }
     state.i += 1;
     return;
   }
@@ -274,6 +283,9 @@ function consumeCodeChar(src, state) {
   }
   if (ch === '/' && tryConsumeSlashToken(src, state)) {
     return;
+  }
+  if (JS_NO_SPACE_BEFORE.has(ch) && state.out.endsWith(' ')) {
+    state.out = state.out.slice(0, -1);
   }
   trackTemplateExprBrace(ch, state.templateBraceDepths);
   state.out += ch;

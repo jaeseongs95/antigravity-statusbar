@@ -1,3 +1,71 @@
+# v3.8.0 (2026-12-01)
+
+`antigravity-statusbar` `v3.8.0` integrates Extenra `v3.7.0` self-update support (`AddonManifest.v3.update` and `ctx.updates`) into the statusbar settings UI and introduces deterministic `.tar.gz` + `SHA256SUMS.txt` release archive packaging for strict trusted-source verification.
+
+## Highlights
+- **In-UI Self-Update Support (`ctx.updates`)**: Added an `Updates` card in both the quick popover `Settings` tab and the unified Settings canvas displaying the current version, live update status (`onStatusChange`), manual `Check for Updates`, one-click `Update`, release notes link (`openExternal`), and clear trust-approval / restart guidance on Desktop.
+- **Remote Web & Legacy Host Safety**: Gracefully detects Remote Web (`supported: false` / `ERR_UPDATE_DESKTOP_ONLY`) to show desktop-only status without broken action buttons, and hides the card cleanly on hosts without `ctx.updates`.
+- **Deterministic Release Archive & Checksums**: Added `scripts/pack-release.mjs` (`npm run pack:release`) generating reproducible `antigravity-statusbar-vX.Y.Z.tar.gz` bundles (embedding freshly built `runtime/statusbar-renderer.js`) and `SHA256SUMS.txt` compatible with Extenra's strict integrity verifier.
+- **Manifest Update Metadata & Command Palette**: Declared `update` metadata (`github: "jaeseongs95/antigravity-statusbar"`, `checksumAsset: "SHA256SUMS.txt"`, `channel: "stable"`) in `addon-manifest.v3.json` and registered the localized `check-updates` Tier-1 command.
+
+## Upgrading & Breaking Changes
+- **Minimum Host Version (`3.7.0`)**: `addon-manifest.v3.json` now declares `update` metadata and sets `compatibility.minHostVersion` to `"3.7.0"`. Upgrade Extenra to `v3.7.0` or newer before installing `v3.8.0`.
+- **One-time trust re-approval**: Because `addon-manifest.v3.json` and the static renderer bundle changed, run `extenra trust approve antigravity-statusbar` after upgrading to `v3.8.0` and restart Antigravity.
+
+## What's Changed
+
+### Added
+- `update` metadata (`github`, `checksumAsset`, `channel`) in `addon-manifest.v3.json` for Extenra `v3.7.0+` trusted-source update resolution.
+- `ctx.updates` (`getStatus`, `check`, `requestUpdate`, `onStatusChange`) and `ctx.env.openExternal` forwarding in the AddonContextV3 host adapter and segregated ports.
+- `Updates` card in the quick popover `Settings` tab and unified Settings canvas with full state coverage (up to date, update available, checking/updating busy guards, trust-approval/restart required, desktop-only on Remote Web, and explicit error reporting).
+- Localized `check-updates` Tier-1 command palette action.
+- Zero-dependency deterministic `.tar.gz` + `SHA256SUMS.txt` packager (`scripts/pack-release.mjs`, `npm run pack:release`) verified in 2-OS CI alongside `@extenra/sdk` `v3.7.0` parity checks.
+
+### Changed
+- Raised `compatibility.minHostVersion` in `addon-manifest.v3.json` from `"3.3.2"` to `"3.7.0"`.
+- Improved static renderer bundle JS whitespace compaction to keep the bundled renderer compact while preserving all string, template, and regex literals.
+
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.7.0`
+- **Release Assets**: `antigravity-statusbar-v3.8.0.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.7.1...v3.8.0
+
+---
+
+# v3.8.0 (2026-12-01)
+
+`antigravity-statusbar` `v3.8.0`은 Extenra `v3.7.0` 자동 업데이트 API(`AddonManifest.v3.update` 및 `ctx.updates`)를 상태바 설정 UI에 연동하고, Extenra의 엄격한 신뢰 자산 무결성 검증을 통과하는 결정론적 `.tar.gz` + `SHA256SUMS.txt` 릴리즈 패키징 파이프라인을 도입했습니다.
+
+## 핵심 변경사항
+- **설정 UI 내 업데이트 확인·적용 (`ctx.updates`)**: 퀵 팝오버 `설정` 탭과 통합 설정 캔버스에 `업데이트` 카드를 추가하여 현재 버전, 실시간 업데이트 상태(`onStatusChange`), `업데이트 확인`, 원클릭 `업데이트 적용`, `릴리즈 노트` 바로가기(`openExternal`), 데스크톱 신뢰 승인 및 재시작 안내를 제공합니다.
+- **원격 웹 및 하위 호스트 안전 폴백**: 원격 웹(`supported: false` / `ERR_UPDATE_DESKTOP_ONLY`)에서는 `데스크톱 전용` 상태만 안내하고 실행 불가 버튼을 숨기며, `ctx.updates` 미지원 환경에서는 카드를 안전하게 숨깁니다.
+- **결정론적 릴리즈 아카이브 및 체크섬 패키징**: 최신 `runtime/statusbar-renderer.js`를 포함한 재현 가능한 `antigravity-statusbar-vX.Y.Z.tar.gz`와 `SHA256SUMS.txt`를 생성하는 `scripts/pack-release.mjs`(`npm run pack:release`)를 추가했습니다.
+- **매니페스트 업데이트 메타데이터 및 명령 팔레트**: `addon-manifest.v3.json`에 `update` 메타데이터(`github: "jaeseongs95/antigravity-statusbar"`, `checksumAsset: "SHA256SUMS.txt"`, `channel: "stable"`)를 선언하고 다국어 `check-updates` 명령을 등록했습니다.
+
+## 업그레이드 안내 및 호환성 변경
+- **최소 호스트 버전 상향 (`3.7.0`)**: `addon-manifest.v3.json`에 `update` 메타데이터가 추가되어 `compatibility.minHostVersion`이 `"3.7.0"`으로 상향되었습니다. `v3.8.0` 설치 전 Extenra를 `v3.7.0` 이상으로 업그레이드해 주세요.
+- **1회 신뢰 재승인 필요**: `addon-manifest.v3.json`과 정적 렌더러 번들이 변경되었으므로 `v3.8.0` 업그레이드 후 `extenra trust approve antigravity-statusbar`를 1회 실행하고 Antigravity를 재시작해 주세요.
+
+## 상세 변경 내역
+
+### 추가됨
+- Extenra `v3.7.0+` 신뢰 소스 기반 업데이트 확인을 위해 `addon-manifest.v3.json`에 `update` 메타데이터(`github`, `checksumAsset`, `channel`) 선언.
+- AddonContextV3 호스트 어댑터 및 분리 포트에 `ctx.updates`(`getStatus`, `check`, `requestUpdate`, `onStatusChange`)와 `ctx.env.openExternal` 포워딩 추가.
+- 퀵 팝오버 `설정` 탭과 통합 설정 캔버스에 `업데이트` 카드 추가(최신 버전, 업데이트 가능, 확인/적용 중 중복 실행 차단, 신뢰 승인·재시작 안내, 원격 웹 데스크톱 전용 가드, 실패 사유 명시).
+- 명령 팔레트에 다국어 `check-updates`(`업데이트 확인`) Tier-1 명령 추가.
+- 무의존성 결정론적 `.tar.gz` + `SHA256SUMS.txt` 패키저(`scripts/pack-release.mjs`, `npm run pack:release`) 추가 및 `@extenra/sdk` `v3.7.0` 2-OS CI 검증 연동.
+
+### 변경됨
+- `addon-manifest.v3.json`의 `compatibility.minHostVersion`을 `"3.3.2"`에서 `"3.7.0"`으로 상향했습니다.
+- 정적 렌더러 번들의 안전한 공백 압축을 개선해 문자열·템플릿·정규식 리터럴을 그대로 보존하면서 번들 크기를 최적화했습니다.
+
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.7.0`
+- **릴리즈 자산**: `antigravity-statusbar-v3.8.0.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.7.1...v3.8.0
+
+---
+
 # v3.7.1 (2026-12-01)
 
 `antigravity-statusbar` `v3.7.1` fixes post-compaction model name mismatches on both main conversations and subagent views, hardens nested subagent DOM session isolation, and improves per-model context limit and quota matching across model label variants.

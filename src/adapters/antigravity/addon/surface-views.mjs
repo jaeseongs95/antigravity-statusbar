@@ -489,6 +489,108 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     return { el: sec, sync };
   }
 
+  function createUpdatesSection({ nodeMap, onCheckUpdates, onApplyUpdate, onOpenReleaseNotes } = {}) {
+    const sec = setNodeId(createEl('section', 'agy-card agy-card--compact'), 'set-updates-sec', nodeMap);
+    const head = createEl('div', 'agy-card-head');
+    const titleEl = createEl('h3', 'agy-card-title');
+    const badgeEl = setNodeId(createEl('span', 'agy-pill'), 'set-update-badge', nodeMap);
+    head.appendChild(titleEl);
+    head.appendChild(badgeEl);
+
+    const summaryEl = setNodeId(createEl('p', 'agy-card-desc'), 'set-update-summary', nodeMap);
+    const metaEl = setNodeId(createEl('p', 'agy-muted'), 'set-update-meta', nodeMap);
+    setHidden(metaEl, true);
+
+    const actionsRow = createEl('div', 'agy-row-actions');
+    const checkBtn = setNodeId(createEl('button', 'agy-btn agy-btn--sm'), 'set-update-check-btn', nodeMap);
+    checkBtn.type = 'button';
+    checkBtn.addEventListener('click', (ev) => {
+      if (!isTrustedEvent(ev)) return;
+      if (typeof onCheckUpdates === 'function') onCheckUpdates();
+    });
+
+    const applyBtn = setNodeId(
+      createEl('button', 'agy-btn agy-btn--sm agy-btn--primary'),
+      'set-update-apply-btn',
+      nodeMap,
+    );
+    applyBtn.type = 'button';
+    applyBtn.addEventListener('click', (ev) => {
+      if (!isTrustedEvent(ev)) return;
+      if (typeof onApplyUpdate === 'function') onApplyUpdate();
+    });
+    setHidden(applyBtn, true);
+
+    const releaseBtn = setNodeId(
+      createEl('button', 'agy-btn agy-btn--sm agy-btn--ghost'),
+      'set-update-release-btn',
+      nodeMap,
+    );
+    releaseBtn.type = 'button';
+    releaseBtn.addEventListener('click', (ev) => {
+      if (!isTrustedEvent(ev)) return;
+      if (typeof onOpenReleaseNotes === 'function') onOpenReleaseNotes();
+    });
+    setHidden(releaseBtn, true);
+
+    actionsRow.appendChild(checkBtn);
+    actionsRow.appendChild(applyBtn);
+    actionsRow.appendChild(releaseBtn);
+
+    sec.appendChild(head);
+    sec.appendChild(summaryEl);
+    sec.appendChild(metaEl);
+    sec.appendChild(actionsRow);
+    setHidden(sec, true);
+
+    function sync(updateInfo) {
+      const tr = i18n.t();
+      const visible = Boolean(updateInfo && updateInfo.visible);
+      setHidden(sec, !visible);
+      if (!visible) return;
+
+      setText(titleEl, tr.updatesTitle);
+      setText(badgeEl, updateInfo.badgeText || '');
+      const variant = updateInfo.badgeVariant || '';
+      badgeEl.className = variant ? `agy-pill agy-pill--${variant}` : 'agy-pill';
+      setText(summaryEl, updateInfo.summaryText || '');
+
+      const hasMeta = Boolean(updateInfo.metaText);
+      setHidden(metaEl, !hasMeta);
+      if (hasMeta) setText(metaEl, updateInfo.metaText);
+
+      const supported = Boolean(updateInfo.supported);
+      const busy = Boolean(updateInfo.checking || updateInfo.applying);
+
+      setHidden(checkBtn, !supported);
+      if (supported) {
+        setText(checkBtn, updateInfo.checking ? tr.updateChecking : tr.updateCheckBtn);
+        checkBtn.disabled = busy;
+      }
+
+      const showApply = Boolean(supported && updateInfo.canApply);
+      setHidden(applyBtn, !showApply);
+      if (showApply) {
+        setText(
+          applyBtn,
+          updateInfo.applying
+            ? tr.updateApplying
+            : i18n.formatTemplate(tr.updateApplyBtn, { ver: updateInfo.latestVersion || '' }),
+        );
+        applyBtn.disabled = busy;
+      }
+
+      const showRelease = Boolean(updateInfo.canOpenReleaseNotes);
+      setHidden(releaseBtn, !showRelease);
+      if (showRelease) {
+        setText(releaseBtn, tr.updateReleaseNotesBtn);
+      }
+      setHidden(actionsRow, !supported && !showRelease);
+    }
+
+    return { el: sec, sync };
+  }
+
   function createBreakdownList(nodeMap) {
     const listEl = setNodeId(createEl('div', 'agy-bd-list'), 'ctx-breakdown-list', nodeMap);
     const emptyEl = setNodeId(createEl('p', 'agy-card-desc'), 'ctx-bd-empty', nodeMap);
@@ -1029,6 +1131,14 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     });
     setPanel.appendChild(addonsSec.el);
 
+    const updatesSec = createUpdatesSection({
+      nodeMap,
+      onCheckUpdates: handlers.onCheckUpdates,
+      onApplyUpdate: handlers.onApplyUpdate,
+      onOpenReleaseNotes: handlers.onOpenReleaseNotes,
+    });
+    setPanel.appendChild(updatesSec.el);
+
     const setFeedback = createBanner('set-feedback', nodeMap);
     setPanel.appendChild(setFeedback.el);
     root.appendChild(setPanel);
@@ -1161,6 +1271,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
         autoCompactWhileRunning: data.autoCompactWhileRunning,
       });
       addonsSec.sync({ addonsList: data.addonsList || [] });
+      updatesSec.sync(data.updateInfo || null);
       setFeedback.sync({
         text: data.settingsFeedback || '',
         variant: data.settingsFeedbackIsErr ? 'danger' : 'success',
@@ -1241,6 +1352,16 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
         });
     if (addonsSec) root.appendChild(addonsSec.el);
 
+    const updatesSec = isGlobalOnly
+      ? null
+      : createUpdatesSection({
+          nodeMap,
+          onCheckUpdates: handlers.onCheckUpdates,
+          onApplyUpdate: handlers.onApplyUpdate,
+          onOpenReleaseNotes: handlers.onOpenReleaseNotes,
+        });
+    if (updatesSec) root.appendChild(updatesSec.el);
+
     const feedbackBanner = createBanner(isGlobalOnly ? 'gm-feedback' : 'set-feedback', nodeMap);
     root.appendChild(feedbackBanner.el);
 
@@ -1266,6 +1387,9 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       }
       if (addonsSec) {
         addonsSec.sync({ addonsList: data.addonsList || [] });
+      }
+      if (updatesSec) {
+        updatesSec.sync(data.updateInfo || null);
       }
       const fbText = isGlobalOnly ? data.modalFeedback || '' : data.settingsFeedback || data.modalFeedback || '';
       const fbErr = isGlobalOnly
