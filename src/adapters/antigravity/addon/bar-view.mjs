@@ -312,7 +312,7 @@ export function createBarView({ doc, i18n }) {
     const lowerModel = typeof modelName === 'string' ? modelName.toLowerCase() : '';
     if (!lowerModel) return groups;
     const isThirdParty = /(?:^|[^a-z0-9])(?:claude|gpt|openai|o1|o3|o4)(?:$|[^a-z0-9])/.test(lowerModel);
-    const isGemini = /(?:^|[^a-z0-9])(?:gemini|neon|orchestrator)(?:$|[^a-z0-9])/.test(lowerModel);
+    const isGemini = /(?:^|[^a-z0-9])(?:gemini|neon|hydrogen|carbon|orchestrator)(?:$|[^a-z0-9])/.test(lowerModel);
     if (isThirdParty) {
       const matched = groups.filter((g) =>
         /(?:^|[^a-z0-9])(?:claude|gpt|3p|openai)(?:$|[^a-z0-9])/i.test(String(g?.label || '')),

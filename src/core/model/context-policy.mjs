@@ -309,8 +309,13 @@ export function validateModelName(rawModelName) {
   return trimmed;
 }
 
+function normalizeModelLookupKey(name) {
+  return name.trim().toLowerCase().replace(/[()]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 /**
- * Looks up a per-model global custom limit (exact match first, case-insensitive fallback).
+ * Looks up a per-model global custom limit (exact match first, case-insensitive fallback,
+ * then parenthesis/whitespace-normalized fallback e.g. `Gemini 4 Neon High` <-> `Gemini 4 Neon (High)`).
  *
  * @param {Map<string, { limit: number, updatedAt: number }> | null | undefined} modelLimits
  * @param {string | null | undefined} modelName
@@ -329,6 +334,17 @@ export function resolveModelCustomLimit(modelLimits, modelName) {
   const needle = trimmed.toLowerCase();
   for (const [key, entry] of modelLimits.entries()) {
     if (key.toLowerCase() === needle && entry && typeof entry.limit === 'number') {
+      return entry.limit;
+    }
+  }
+  const normalizedNeedle = normalizeModelLookupKey(trimmed);
+  if (!normalizedNeedle) return null;
+  for (const [key, entry] of modelLimits.entries()) {
+    if (
+      normalizeModelLookupKey(key) === normalizedNeedle &&
+      entry &&
+      typeof entry.limit === 'number'
+    ) {
       return entry.limit;
     }
   }

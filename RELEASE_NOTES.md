@@ -1,3 +1,61 @@
+# v3.7.1 (2026-12-01)
+
+`antigravity-statusbar` `v3.7.1` fixes post-compaction model name mismatches on both main conversations and subagent views, hardens nested subagent DOM session isolation, and improves per-model context limit and quota matching across model label variants.
+
+## Highlights
+- **Accurate Model Name After `/compact`**: Prevents internal compaction summarization calls and non-conversation auxiliary LLM calls from overwriting the active conversation or subagent model name in the statusbar and context popover.
+- **Hardened Nested Subagent DOM Isolation**: Stops conversation/subagent boundary traversal so nested subagent views (`*-tab-conversation`) never inherit a parent conversation's session ID and main views never steal a nested subagent's session ID.
+- **Resilient Model Label & Quota Matching**: Matches composer-style and host-style model names (e.g., `Gemini 4 Neon High` and `Gemini 4 Neon (High)`) in per-model global context limits, and expands Gemini-family quota group matching to include `hydrogen` and `carbon` variants.
+- **Visible Focus Guard**: Prevents hidden composer inputs from stealing slot mounting after tab switches.
+
+## Upgrading & Breaking Changes
+- **One-time trust re-approval**: Because `addon-manifest.v3.json` (version) and the static renderer bundle changed, run `extenra trust approve antigravity-statusbar` after installing `v3.7.1`.
+- **Compatibility**: Requires Extenra `>= 3.3.2` (`v3.5.0` recommended) and Node.js `>= 20.0.0`.
+
+## What's Changed
+
+### Fixed
+- Preferred context-bearing conversation turns over checkpoint summarization calls and auxiliary metadata entries when resolving `modelName`, preventing stale or mismatched models from appearing right after `/compact` in main and subagent views.
+- Enforced bidirectional conversation-view boundary isolation in DOM session resolution so nested `*-tab-conversation` subagent views fail closed when unattributed and never cross-contaminate with parent conversation views.
+- Generalized subagent view recognition to all `*-tab-conversation` test IDs to match Extenra's `conversation-view` anchor profile.
+- Required visibility checks on focused composer boxes during active composer resolution so hidden tab inputs cannot hijack slot mounting.
+- Added parenthesis/whitespace-normalized fallback matching for per-model global context limits and included `hydrogen`/`carbon` tokens in Gemini quota group matching.
+
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2` (`v3.5.0` recommended)
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.7.0...v3.7.1
+
+---
+
+# v3.7.1 (2026-12-01)
+
+`antigravity-statusbar` `v3.7.1`은 메인 대화와 서브에이전트 뷰 모두에서 `/compact` 직후 모델명이 다르게 표시되던 문제를 수정하고, 중첩 서브에이전트 뷰의 DOM 세션 격리를 강화하며, 모델별 한도 및 쿼터 매칭 정확도를 개선했습니다.
+
+## 핵심 변경사항
+- **`/compact` 직후 모델명 불일치 수정**: 내부 컴팩션 요약 호출이나 컨텍스트 윈도우가 없는 보조 LLM 호출이 상태바·팝오버에 표시되는 메인 대화 및 서브에이전트 모델명을 덮어쓰지 않도록 수정했습니다.
+- **중첩 서브에이전트 DOM 세션 격리 강화**: 대화·서브에이전트 뷰 경계(`conversation-view`, `*-tab-conversation`)에서 세션 ID 탐색이 양방향으로 격리되어, 중첩 서브에이전트 뷰가 부모 세션 ID를 상속하거나 메인 뷰가 하위 서브에이전트 세션 ID를 잘못 읽어오는 문제를 차단했습니다.
+- **모델명 표기 변형 및 쿼터 매칭 개선**: 모델별 전역 한도 조회에서 괄호·공백 차이(예: `Gemini 4 Neon High` ↔ `Gemini 4 Neon (High)`)를 자동 매칭하고, Gemini 계열 쿼터 그룹 매칭에 `hydrogen`·`carbon` 변형을 포함했습니다.
+- **숨겨진 탭 포커스 마운트 방지**: 탭 전환 직후 숨겨진 입력창에 포커스가 남아 있더라도 보이는 활성 입력창에 정상 마운트되도록 보강했습니다.
+
+## 업그레이드 안내 및 호환성 변경
+- **1회 신뢰 재승인 필요**: `addon-manifest.v3.json`(버전)과 정적 렌더러 번들이 변경되었으므로 `v3.7.1` 설치 후 Extenra에서 `extenra trust approve antigravity-statusbar`를 1회 실행해 주세요.
+- **호환성**: Extenra `3.3.2` 이상(`v3.5.0` 권장), Node.js `20.0.0` 이상 필요.
+
+## 상세 변경 내역
+
+### 수정됨
+- 텔레메트리 모델명 추출 시 체크포인트 요약 호출 및 컨텍스트 메타데이터가 없는 보조 호출보다 실제 대화 턴의 모델을 우선하도록 개선해 메인·서브에이전트 모두에서 `/compact` 직후 모델명이 어긋나지 않도록 수정했습니다.
+- DOM 세션 ID 탐색 시 `conversation-view` 및 모든 `*-tab-conversation` 경계를 존중하도록 보강해, 중첩 서브에이전트 뷰와 부모 대화 뷰 간 세션 ID 교차 오염을 차단했습니다.
+- 서브에이전트 탭 인식을 Extenra 호스트 프로파일과 동일하게 모든 `*-tab-conversation` 패턴으로 일반화했습니다.
+- 활성 입력창 탐색 시 포커스된 요소가 실제로 화면에 표시 중인지 확인해 숨겨진 탭 입력창으로 슬롯이 이동하지 않도록 수정했습니다.
+- 모델별 전역 컨텍스트 한도 조회에 괄호·공백 정규화 폴백을 추가하고, Gemini 쿼터 그룹 매칭에 `hydrogen`·`carbon` 계열을 추가했습니다.
+
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2` (`v3.5.0` 권장)
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.7.0...v3.7.1
+
+---
+
 # v3.7.0 (2026-12-01)
 
 `antigravity-statusbar` `v3.7.0` adopts Extenra `v3.5.0` runtime APIs across Desktop and Remote Web, fixes initial Light Mode detection on startup, and reduces polling, timer, and style overhead with host-managed lifecycle primitives.

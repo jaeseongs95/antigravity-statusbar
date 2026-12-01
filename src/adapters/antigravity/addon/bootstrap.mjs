@@ -141,11 +141,9 @@ export function startAddonStatusbar({
     };
   }
 
-  const CONVERSATION_VIEW_TESTIDS = new Set([
-    'conversation-view',
-    'subagent-tab-conversation',
-    'side-question-tab-conversation',
-  ]);
+  function isConversationViewTestId(tid) {
+    return tid === 'conversation-view' || tid.endsWith('-tab-conversation');
+  }
 
   const sharedState = {
     autoCompactEnabled: true,
@@ -468,13 +466,17 @@ export function startAddonStatusbar({
 
   function isConversationViewEl(el) {
     if (!el || typeof el.getAttribute !== 'function') return false;
-    return CONVERSATION_VIEW_TESTIDS.has(el.getAttribute('data-testid'));
+    const tid = String(el.getAttribute('data-testid') || '').trim();
+    return Boolean(tid && isConversationViewTestId(tid));
   }
 
   function findClosestCascadeCarrier(startEl) {
     let cur = startEl && startEl.nodeType === 3 ? startEl.parentElement : startEl;
     while (cur && cur.nodeType === 1) {
       if (readCascadeId(cur)) return cur;
+      // Stop at the nearest conversation/subagent view boundary so a nested subagent view
+      // without its own data-cascade-id never leaks an outer parent conversation's ID.
+      if (isConversationViewEl(cur)) return null;
       cur = cur.parentElement;
     }
     return null;
@@ -497,11 +499,16 @@ export function startAddonStatusbar({
     let matchedView = null;
     let viewCount = 0;
 
-    function walk(node) {
+    function walk(node, insideView) {
       if (!node || !node.childNodes) return;
       for (let i = 0; i < node.childNodes.length; i += 1) {
         const ch = node.childNodes[i];
         if (!ch || ch.nodeType !== 1 || isOwnNode(ch)) continue;
+        const chIsView = isConversationViewEl(ch);
+        if (chIsView && insideView) {
+          // Do not descend into a nested subagent/tab conversation inside another conversation view.
+          continue;
+        }
         const cid = readCascadeId(ch);
         if (cid) {
           if (!firstCarrier) {
@@ -511,15 +518,15 @@ export function startAddonStatusbar({
             ambiguousCarrier = true;
           }
         }
-        if (isConversationViewEl(ch)) {
+        if (chIsView) {
           if (!matchedView) matchedView = ch;
           viewCount += 1;
         }
-        walk(ch);
+        walk(ch, insideView || chIsView);
       }
     }
 
-    walk(rootEl);
+    walk(rootEl, isConversationViewEl(rootEl));
     if (ambiguousCarrier) return null;
     if (firstCarrier) return firstCarrier;
     if (viewCount === 1 && matchedView) return matchedView;
@@ -567,7 +574,10 @@ export function startAddonStatusbar({
     }
     if (typeof viewEl.querySelector === 'function') {
       const boxInView = viewEl.querySelector('[data-testid="agent-input-box"]');
-      if (boxInView && boxes.includes(boxInView)) return boxInView;
+      if (boxInView && boxes.includes(boxInView)) {
+        const nearestView = findClosestConversationView(boxInView);
+        if (!nearestView || nearestView === viewEl) return boxInView;
+      }
     }
     return null;
   }
@@ -609,13 +619,13 @@ export function startAddonStatusbar({
         typeof focused.closest === 'function'
           ? focused.closest('[data-testid="agent-input-box"]')
           : null;
-      if (focusedBox && boxes.includes(focusedBox)) return focusedBox;
+      if (focusedBox && boxes.includes(focusedBox) && isElementVisible(focusedBox)) return focusedBox;
 
       const focusedView =
         findClosestConversationView(focused) || findClosestCascadeCarrier(focused);
       if (focusedView) {
         const boxInView = findBoxForView(focusedView, boxes);
-        if (boxInView) return boxInView;
+        if (boxInView && isElementVisible(boxInView)) return boxInView;
       }
     }
 

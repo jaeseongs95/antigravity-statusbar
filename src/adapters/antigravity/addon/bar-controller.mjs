@@ -236,15 +236,19 @@ export function createBarController({
     updateContextPopupInPlace();
   }
 
-  const SUBAGENT_VIEW_TESTIDS = new Set([
-    'subagent-tab-conversation',
-    'side-question-tab-conversation',
-  ]);
-  const CONVERSATION_VIEW_TESTIDS = new Set([
-    'conversation-view',
-    'subagent-tab-conversation',
-    'side-question-tab-conversation',
-  ]);
+  function isConversationViewTestId(tid) {
+    return tid === 'conversation-view' || tid.endsWith('-tab-conversation');
+  }
+
+  function isSubagentViewTestId(tid) {
+    return tid.endsWith('-tab-conversation');
+  }
+
+  function isConversationViewEl(el) {
+    if (!el || typeof el.getAttribute !== 'function') return false;
+    const tid = String(el.getAttribute('data-testid') || '').trim();
+    return Boolean(tid && isConversationViewTestId(tid));
+  }
 
   function readCascadeId(el) {
     if (!el || typeof el.getAttribute !== 'function') return '';
@@ -255,11 +259,11 @@ export function createBarController({
   function isIsolatedSubagentView(el) {
     let cur = el && el.nodeType === 3 ? el.parentElement : el;
     while (cur && cur.nodeType === 1) {
-      if (
-        typeof cur.getAttribute === 'function' &&
-        SUBAGENT_VIEW_TESTIDS.has(cur.getAttribute('data-testid'))
-      ) {
-        return true;
+      if (typeof cur.getAttribute === 'function') {
+        const tid = String(cur.getAttribute('data-testid') || '').trim();
+        if (tid && isConversationViewTestId(tid)) {
+          return isSubagentViewTestId(tid);
+        }
       }
       cur = cur.parentElement;
     }
@@ -272,13 +276,12 @@ export function createBarController({
     while (cur && cur.nodeType === 1) {
       const attr = readCascadeId(cur);
       if (attr) return attr;
+      // Stop at the nearest conversation/subagent view boundary so an unattributed nested
+      // subagent view never inherits an outer parent conversation's data-cascade-id.
+      if (isConversationViewEl(cur)) break;
       cur = cur.parentElement;
     }
-    if (
-      typeof state.viewEl.getAttribute === 'function' &&
-      CONVERSATION_VIEW_TESTIDS.has(state.viewEl.getAttribute('data-testid')) &&
-      state.viewEl.childNodes
-    ) {
+    if (isConversationViewEl(state.viewEl) && state.viewEl.childNodes) {
       let foundId = '';
       let ambiguous = false;
       const walk = (node) => {
@@ -286,6 +289,8 @@ export function createBarController({
         for (let i = 0; i < node.childNodes.length; i += 1) {
           const ch = node.childNodes[i];
           if (!ch || ch.nodeType !== 1) continue;
+          // Never descend into nested conversation/subagent views when resolving the parent's ID.
+          if (isConversationViewEl(ch)) continue;
           const cid = readCascadeId(ch);
           if (cid) {
             if (!foundId) foundId = cid;
