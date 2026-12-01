@@ -1769,29 +1769,47 @@ test('TC-UNIT-08 (v3.7.0): Extenra v3.5.0 adoption — Light Mode boot getMode()
   let capturedPlacement = null;
   let managedSetTimeoutCount = 0;
   let managedClearTimeoutCount = 0;
+  let nextTimerId = 1;
+  const pendingTimerFns = new Map();
   const fakeLightHost = createFakeV3HostPort({ surface: 'desktop', doc, El });
   const lightHostPort = {
     ...fakeLightHost.hostPort,
+    showToast: undefined,
     theme: {
       getMode: () => 'light',
       onDidChange: () => () => {},
     },
-    setTimeout(fn, ms) {
+    setTimeout(fn) {
       managedSetTimeoutCount += 1;
-      return setTimeout(fn, ms);
+      const id = nextTimerId++;
+      pendingTimerFns.set(id, fn);
+      return id;
     },
     clearTimeout(id) {
       managedClearTimeoutCount += 1;
-      clearTimeout(id);
+      pendingTimerFns.delete(id);
     },
     openPopup(opts) {
       capturedPlacement = opts.placement;
       return fakeLightHost.hostPort.openPopup(opts);
     },
   };
+  const flushManagedTimers = () => {
+    const fns = Array.from(pendingTimerFns.values());
+    pendingTimerFns.clear();
+    for (const fn of fns) fn();
+  };
   barView.ctxBtn.getBoundingClientRect = () => ({ left: 10, top: 20, width: 80, height: 24, right: 90, bottom: 44 });
+  const timerApi = {
+    isConnected: () => true,
+    isConfigured: () => true,
+    abortAll() {},
+    async post() {
+      return { autoCompact: true };
+    },
+  };
   const ctrl = createBarController({
-    api: netApi,
+    api: timerApi,
     i18n,
     addons,
     barView,
@@ -1813,11 +1831,40 @@ test('TC-UNIT-08 (v3.7.0): Extenra v3.5.0 adoption — Light Mode boot getMode()
   assert.deepEqual(capturedPlacement.anchorRect, { left: 10, top: 20, width: 80, height: 24, right: 90, bottom: 44 });
   const popSurface = pop.bodyEl.querySelector('.agy-surface');
   assert.equal(popSurface.getAttribute('data-agy-theme'), 'light', 'Must boot directly in light mode via theme.getMode()');
-  // Exercise managed setTimeout/clearTimeout via showNote + destroy
+  // Exercise managed setTimeout/clearTimeout replacement & expiry across note, popup, modal, and settings feedback
+  await ctrl.triggerCompact();
+  await ctrl.triggerCompact();
+  flushManagedTimers();
+  assert.equal(barView.barEl.querySelector('.agy-inline-status-note').textContent, '');
+
+  const limitInput = pop.getElementById('ctx-custom-input');
+  const applyBtn = pop.getElementById('ctx-apply-btn');
+  limitInput.value = '999';
+  limitInput.dispatchEvent({ type: 'input' });
+  applyBtn.click({ isTrusted: true });
+  applyBtn.click({ isTrusted: true });
+  flushManagedTimers();
+
+  const modal = ctrl.openGlobalLimits();
+  assert.ok(modal);
+  const saveModelBtn = modal.getElementById('gm-model-save-btn');
+  saveModelBtn.click({ isTrusted: true });
+  saveModelBtn.click({ isTrusted: true });
+  flushManagedTimers();
+
+  const settings = ctrl.openSettings();
+  assert.ok(settings);
+  const autoSwitch = settings.getElementById('set-autocompact-toggle');
+  autoSwitch.click({ isTrusted: true });
+  await flush(10);
+  autoSwitch.click({ isTrusted: true });
+  await flush(10);
+  flushManagedTimers();
+
   await ctrl.triggerCompact();
   ctrl.destroy();
-  assert.ok(managedSetTimeoutCount >= 0);
-  assert.ok(managedClearTimeoutCount >= 0);
+  assert.ok(managedSetTimeoutCount >= 8, `Expected managed timers to schedule, got ${managedSetTimeoutCount}`);
+  assert.ok(managedClearTimeoutCount >= 4, `Expected managed timers to cancel/replace, got ${managedClearTimeoutCount}`);
 
   // Legacy theme.get() fallback
   const legacyBarView = createBarView({ doc, i18n });
@@ -1849,11 +1896,12 @@ test('TC-UNIT-08 (v3.7.0): Extenra v3.5.0 adoption — Light Mode boot getMode()
   //    mountToActiveBox idempotency, getLanguage(), getRemoteBridgeState/onRemoteBridgeChange, DisposableStore & managed timers
   const { doc: doc35, El: El35 } = createUnitMockDom();
   const anchorView = new El35('div', doc35);
-  anchorView.setAttribute('data-cascade-id', 'sess-anchor-v35');
   const anchorComposer = new El35('div', doc35);
-  // Note: intentionally no [data-testid="agent-input-box"] so queryAnchor('active-composer') fallback triggers!
+  // Note: intentionally no [data-testid="agent-input-box"] and no [data-testid="conversation-view"]
+  // so both queryAnchor('active-composer') and queryAnchor('conversation-view') fallbacks trigger!
   anchorView.appendChild(anchorComposer);
   doc35.body.appendChild(anchorView);
+  const queriedAnchors = [];
 
   const slot35 = new El35('div', doc35);
   slot35.setAttribute('data-addon-host-owner', 'antigravity-statusbar');
@@ -1936,6 +1984,7 @@ test('TC-UNIT-08 (v3.7.0): Extenra v3.5.0 adoption — Light Mode boot getMode()
       return () => { bridgeCb = null; };
     },
     queryAnchor(key) {
+      queriedAnchors.push(key);
       if (key === 'active-composer') return anchorComposer;
       if (key === 'conversation-view') return anchorView;
       return null;
@@ -1988,6 +2037,8 @@ test('TC-UNIT-08 (v3.7.0): Extenra v3.5.0 adoption — Light Mode boot getMode()
     assert.equal(tokenCssCalls, 0, 'Extenra >= 3.5.0 relies on host auto-managed canvas tokens');
     assert.equal(injectStyleCount, 1);
     assert.equal(mountSlotCount, 1);
+    assert.ok(queriedAnchors.includes('active-composer'), 'Must query active-composer anchor fallback');
+    assert.ok(queriedAnchors.includes('conversation-view'), 'Must query conversation-view anchor fallback');
     // Repeated mountToActiveBox() on already healthy activeBoxEl must be a no-op for mountSlot
     assert.equal(v35Runtime.mountToActiveBox(), true);
     assert.equal(mountSlotCount, 1, 'Idempotent mountToActiveBox must skip redundant mountSlot');
