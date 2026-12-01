@@ -28,14 +28,16 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           path: antigravity-statusbar
+          persist-credentials: false
 
-      - name: Checkout @extenra/sdk sibling repository (v3.3.9)
+      - name: Checkout @extenra/sdk sibling repository (v3.4.0)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: jaeseongs95/extenra
-          ref: 03469d17156e4ee46452217a7812ec42e32e83a8 # v3.3.9
+          ref: 874222c17b14e0065c0eb4f3914bcff0fdb6f9f4 # v3.4.0
           path: extenra
           fetch-depth: 1
+          persist-credentials: false
 
       - name: Setup Node.js ${{ matrix.node }}
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
