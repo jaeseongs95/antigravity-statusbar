@@ -185,6 +185,7 @@ function assertSafeAssetFilename(rawName, errorCode) {
   if (
     !SAFE_ASSET_FILENAME_RE.test(name) ||
     name.includes('..') ||
+    name.endsWith('.') ||
     path.basename(name) !== name ||
     WINDOWS_RESERVED_RE.test(name)
   ) {
@@ -322,6 +323,9 @@ export async function packRelease({ repoRoot = REPO_ROOT, outDir = DEFAULT_OUT_D
       ? manifest.update.checksumAsset
       : 'SHA256SUMS.txt';
   const checksumName = assertSafeAssetFilename(rawChecksumAsset, 'ERR_INVALID_CHECKSUM_ASSET');
+  if (checksumName.toLowerCase() === archiveName.toLowerCase()) {
+    throw new Error(`ERR_CHECKSUM_ARCHIVE_COLLISION: ${checksumName}`);
+  }
   const checksumContent = `${archiveSha256}  ${archiveName}\n`;
 
   const archivePath = path.resolve(safeOutDir, archiveName);

@@ -3,7 +3,7 @@
  * Deterministic static renderer bundle builder for AddonManifest.v3.
  *
  * Emits the credential-free `runtime/statusbar-renderer.js` expected by
- * Extenra (`>= 3.3.2`) (`--build-addon-userscript` and Desktop trusted SHA-256 pinning).
+ * Extenra (`>= 3.7.0`) (`--build-addon-userscript` and Desktop trusted SHA-256 pinning).
  *
  * Usage:
  *   node scripts/build-renderer.mjs [--out <path>] [--check]
@@ -15,7 +15,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { renderAddonStaticBundle } from '../src/adapters/antigravity/addon/bundle-builder.mjs';
-import { isUnsafeWindowsOrUncPath, resolveSafeLocalPath } from '../src/adapters/antigravity/fs-safety.mjs';
+import {
+  assertNoSymlinkAncestors,
+  resolveSafeLocalPath,
+} from '../src/adapters/antigravity/fs-safety.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_OUT_PATH = path.join(REPO_ROOT, 'runtime', 'statusbar-renderer.js');
@@ -48,9 +51,8 @@ export function parseBuildArgs(argv) {
 }
 
 export async function buildStaticRenderer({ outPath = DEFAULT_OUT_PATH, check = false } = {}) {
-  if (isUnsafeWindowsOrUncPath(outPath)) {
-    throw new Error('--out requires a valid output file path.');
-  }
+  const safeOutPath = resolveSafeLocalPath(outPath, '--out requires a valid output file path.');
+  assertNoSymlinkAncestors(safeOutPath);
   const first = toLf(renderAddonStaticBundle());
   const second = toLf(renderAddonStaticBundle());
   const shaFirst = sha256Hex(first);
@@ -61,15 +63,16 @@ export async function buildStaticRenderer({ outPath = DEFAULT_OUT_PATH, check = 
   const result = {
     ok: true,
     check,
-    outPath,
+    outPath: safeOutPath,
     bytes: Buffer.byteLength(first, 'utf8'),
     sha256: shaFirst,
   };
   if (check) {
     return result;
   }
-  await fs.mkdir(path.dirname(outPath), { recursive: true });
-  await fs.writeFile(outPath, first, 'utf8');
+  await fs.mkdir(path.dirname(safeOutPath), { recursive: true });
+  assertNoSymlinkAncestors(safeOutPath);
+  await fs.writeFile(safeOutPath, first, 'utf8');
   return result;
 }
 

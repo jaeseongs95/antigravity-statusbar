@@ -1,11 +1,13 @@
 # v3.8.3 (2026-12-01)
 
-`antigravity-statusbar` `v3.8.3` is a UI polish patch release that fixes the inline Desktop Settings pane scrollbar styling, horizontal symmetry, page heading, and bottom scroll spacing across dark and light themes.
+`antigravity-statusbar` `v3.8.3` is a UI polish, security hardening, and documentation patch release that improves the inline Desktop Settings pane across dark and light themes, hardens build/install/release path validation, and aligns configuration documentation.
 
 ## Highlights
 - **Dark/Light Inline Settings Scrollbar**: Enforced theme-aware `color-scheme` and thin scrollbar styling on the inline Settings canvas so dark mode no longer shows a bright system light-mode scrollbar.
 - **Symmetric Full-Width Layout & Scroll Padding**: Expanded the Settings canvas cleanly within the inline Settings pane and fixed flexbox bottom-padding collapse so the bottom Updates card retains comfortable breathing room when scrolled.
 - **Localized Inline Settings Heading**: Added a dedicated localized page heading (`Statusbar` / `상태바`) when mounted inline inside Antigravity Settings while keeping standalone modals free of duplicate titles.
+- **Build, Install & Packaging Path Hardening**: Enforced ancestor-chain symlink/junction confinement during static renderer builds and plugin installation, plus stricter release asset filename validation and collision checks.
+- **Documentation Consistency**: Aligned configuration reference defaults and builder metadata with current runtime behavior and Extenra `>= 3.7.0`.
 
 ## Upgrading
 - **Drop-in Patch Upgrade**: Compatible with `v3.8.x` and Extenra `>= 3.7.0`. No configuration migration is required.
@@ -13,11 +15,18 @@
 
 ## What's Changed
 
+### Security
+- Enforced full ancestor-chain and leaf symbolic link / directory junction validation when building the static renderer bundle and installing the plugin, preventing writes outside the intended destination.
+- Rejected Windows trailing-dot asset filenames and archive/checksum filename collisions during release packaging.
+
 ### Fixed
 - Fixed bright light-mode default scrollbar rendering in the dark inline Settings pane by setting theme-aware `color-scheme` and thin scrollbar styles for dark and light modes.
 - Fixed asymmetric right-side whitespace in the inline Settings canvas and removed extra default paragraph margin on update metadata text.
 - Fixed flexbox bottom-padding collapse in the inline Settings scroll container so the bottom card is no longer flush-clipped when scrolled to the end.
 - Added a localized page heading in inline Settings mode so the active tab is clearly identified.
+
+### Changed
+- Updated the configuration reference (`autoCompact` default value) and renderer builder host-version notes to match current runtime defaults and Extenra `>= 3.7.0`.
 
 ## Compatibility & Full Changelog
 - **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.7.0`
@@ -28,12 +37,14 @@
 
 # v3.8.3 (2026-12-01)
 
-`antigravity-statusbar` `v3.8.3`은 데스크톱 인라인 설정 화면의 스크롤바 테마, 좌우 여백 대칭, 페이지 제목 및 하단 스크롤 여백을 다크·라이트 테마 전반에서 개선한 UI 패치 릴리즈입니다.
+`antigravity-statusbar` `v3.8.3`은 데스크톱 인라인 설정 화면의 다크·라이트 테마 UI를 개선하고, 빌드·설치·패키징 경로 보안을 강화하며, 설정 레퍼런스 문서를 최신 동작과 정렬한 패치 릴리즈입니다.
 
 ## 핵심 변경사항
 - **다크·라이트 테마 대응 인라인 설정 스크롤바**: 인라인 설정 캔버스에 테마별 `color-scheme`과 슬림 스크롤바 스타일을 적용해 다크 모드에서 밝은 시스템 기본 스크롤바가 노출되던 문제를 해결했습니다.
 - **대칭형 너비 배치 및 하단 스크롤 여백 보정**: 인라인 설정 패널 안에서 카드가 좌우 대칭으로 정렬되도록 너비를 조정하고, 플렉스 컨테이너 하단 여백이 무너지던 문제를 수정해 최하단 업데이트 카드가 잘리지 않고 여유 있게 표시되도록 개선했습니다.
 - **인라인 설정 전용 페이지 제목 추가**: Antigravity 설정 내부 인라인 탭으로 열릴 때 현재 언어에 맞는 `상태바` / `Statusbar` 제목을 표시하며, 독립 모달에서는 제목이 중복되지 않도록 유지했습니다.
+- **빌드·설치·패키징 경로 보안 강화**: 정적 렌더러 빌드 및 플러그인 설치 전반에 상위·말단 심볼릭 링크/정션 검증을 적용하고, 릴리즈 패키징의 파일명 검증과 아카이브/체크섬 충돌 차단을 보강했습니다.
+- **문서 정합성 개선**: 설정 레퍼런스의 기본값 표기와 빌드 스크립트 호스트 요구 버전 안내를 현재 런타임 동작 및 Extenra `>= 3.7.0` 기준으로 정렬했습니다.
 
 ## 업그레이드 안내
 - **호환 패치 업그레이드**: `v3.8.x` 및 Extenra `>= 3.7.0`과 호환되며 별도의 설정 마이그레이션이 필요하지 않습니다.
@@ -41,11 +52,18 @@
 
 ## 상세 변경 내역
 
+### 보안
+- 정적 렌더러 번들 빌드 및 플러그인 설치 과정에서 상위 디렉터리 전체와 대상 경로의 심볼릭 링크·디렉터리 정션 검증을 강제해 의도된 대상 경로 외부로 쓰기가 발생하지 않도록 보강했습니다.
+- 릴리즈 패키징 시 Windows 후행 점(`.`) 에셋 파일명과 아카이브·체크섬 파일명 충돌을 차단했습니다.
+
 ### 버그 수정
 - 다크 모드 인라인 설정 화면에서 밝은 라이트 모드 기본 스크롤바가 렌더링되던 문제를 테마 연동 `color-scheme` 및 슬림 스크롤바 스타일로 수정했습니다.
 - 인라인 설정 카드 우측에 생기던 불균형한 빈 여백과 업데이트 메타데이터 문단의 불필요한 기본 상하 여백을 제거했습니다.
 - 인라인 설정 스크롤 컨테이너의 플렉스 하단 패딩 축소로 인해 최하단 카드가 바닥에 붙어 잘리던 문제를 수정했습니다.
 - 인라인 설정 모드에서 현재 탭을 명확히 식별할 수 있도록 다국어 페이지 제목을 추가했습니다.
+
+### 변경
+- 설정 레퍼런스 문서(`autoCompact` 기본값)와 렌더러 빌드 스크립트의 호스트 버전 안내를 현재 런타임 기본값 및 Extenra `>= 3.7.0`에 맞게 갱신했습니다.
 
 ## 호환성 및 전체 변경 이력
 - **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.7.0`
