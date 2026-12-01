@@ -1193,12 +1193,26 @@ window.__measureInline = () => {
     const pageTarget = targets.find((tg) => tg.type === 'page');
     assert.ok(pageTarget?.webSocketDebuggerUrl);
     cdp = await connectCdpWebSocket(pageTarget.webSocketDebuggerUrl);
-    await new Promise((r) => setTimeout(r, 300));
+    const deadline = Date.now() + 10_000;
+    let ready = false;
+    while (Date.now() < deadline) {
+      const probe = await cdp.call('Runtime.evaluate', {
+        expression: 'typeof window.__measureInline === "function"',
+        returnByValue: true,
+      });
+      if (probe?.result?.value === true) {
+        ready = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.equal(ready, true, 'Inline settings E2E page must finish loading window.__measureInline');
 
     const evalRes = await cdp.call('Runtime.evaluate', {
       expression: 'JSON.stringify(window.__measureInline())',
       returnByValue: true,
     });
+    assert.equal(typeof evalRes?.result?.value, 'string', `Expected JSON payload from __measureInline, got ${JSON.stringify(evalRes)}`);
     const m = JSON.parse(evalRes.result.value);
     assert.equal(m.darkColorScheme, 'dark', 'Inline settings page must enforce dark color-scheme to prevent light-mode white scrollbar');
     assert.equal(m.lightColorScheme, 'light', 'Inline settings page must switch color-scheme to light in light theme');
