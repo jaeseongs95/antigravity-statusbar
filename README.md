@@ -22,13 +22,13 @@ flowchart LR
 - **Localized 5-Hour & Weekly Quota**: Shows remaining 5-hour quota with local `HH:mm` reset time and weekly quota tooltips, refreshing automatically on reset expiry, focus, or click.
 - **4-Tier Soft Context Limits (`32K`–`980K`)**: Resolves limits in priority order (`Session > Model > Global Default > Host Default`) without mutating global host engine flags.
 - **Subagent-Safe Auto-Compaction & Silent `/compact`**: Excludes subagent sessions from auto-compaction, defers parent auto-compaction while child subagents run, supports `resume` and `defer` running-turn modes, and sends pure `/compact` without extra chat reply turns.
-- **3-Tier Extenra `AddonManifest.v3` UI**: Integrates native Settings (with host header `[ 한국어 | EN ]` language switch), Context Details popup, Global Limits modal, and peer plugin status items via `host.statusbar`.
+- **3-Tier Extenra `AddonManifest.v3` UI & Built-in Updates**: Integrates native Settings (with host header `[ 한국어 | EN ]` language switch), Shadow DOM Context Details popover, Global Limits modal, Extenra `ctx.updates` update checks/installs, and peer plugin status items via `host.statusbar`.
 
 ## Prerequisites
 
 - **OS**: Windows, macOS, or Linux
 - **Runtime**: Node.js `>= 20.0.0`
-- **Host**: [Extenra](https://github.com/jaeseongs95/extenra) `>= 3.3.2` installed on Antigravity Desktop
+- **Host**: [Extenra](https://github.com/jaeseongs95/extenra) `>= 3.7.0` installed on Antigravity Desktop
 
 ## Installation
 

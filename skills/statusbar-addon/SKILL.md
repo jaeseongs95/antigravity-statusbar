@@ -47,7 +47,7 @@ Run from the installed plugin directory (`~/.gemini/config/plugins/antigravity-s
 
 ## 2. Extenra `AddonManifest.v3` Well-Known Service (`host.statusbar`) — Recommended for Peer Plugins
 
-Peer `AddonManifest.v3` plugins running under [Extenra](https://github.com/jaeseongs95/extenra) (`>= 3.3.2`) should declare `"statusItems": true` in `permissions.ui` and call `ctx.ui.registerStatusItem(...)`. Extenra automatically delegates those items to `antigravity-statusbar`'s `host.statusbar` well-known service (`registerItem` / `updateItem` / `removeItem`) across both Desktop and Remote Web:
+Peer `AddonManifest.v3` plugins running under [Extenra](https://github.com/jaeseongs95/extenra) (`>= 3.7.0`) should declare `"statusItems": true` in `permissions.ui` and call `ctx.ui.registerStatusItem(...)`. Extenra automatically delegates those items to `antigravity-statusbar`'s `host.statusbar` well-known service (`registerItem` / `updateItem` / `removeItem`, `allowedCallers: []`, `visibility: 'host-only'`) across both Desktop and Remote Web:
 
 ```js
 const item = ctx.ui.registerStatusItem({
@@ -70,4 +70,4 @@ item.dispose();
 
 As of `v3.5.2`, the legacy `window.statusbarAddons` global has been removed in favor of Extenra's capability-gated `ctx.ui.registerStatusItem(...)` (`host.statusbar`) API. Agents should continue using `scripts/statusbar-addon.mjs`.
 
-All persisted add-ons automatically appear in the Statusbar Settings (`⚙`) bridge, where the user can toggle them ON/OFF (persisted across restarts) or remove them (`host.statusbar` delegated items appear with a read-only `host.statusbar` badge).
+All persisted add-ons automatically appear in the Statusbar Settings (`⚙`) bridge, where the user can toggle them ON/OFF (persisted across restarts) or remove them (`host.statusbar` delegated items appear with a read-only `Auto-linked` / `자동 연동` badge).

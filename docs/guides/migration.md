@@ -6,8 +6,8 @@ This guide explains how to migrate peer plugins off the removed `window.statusba
 
 ## Prerequisites
 
-- [Extenra](https://github.com/jaeseongs95/extenra) `>= 3.3.2`
-- `antigravity-statusbar` `>= 3.5.2`
+- [Extenra](https://github.com/jaeseongs95/extenra) `>= 3.7.0`
+- `antigravity-statusbar` `>= 3.8.0` (peer `window.statusbarAddons` was removed in `v3.5.2`)
 
 ## Migrate peer plugins from `window.statusbarAddons`
 
