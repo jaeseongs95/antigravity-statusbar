@@ -48,6 +48,10 @@ export function createAddonHostAdapter(addonHost, slotSpec = 'antigravity-status
 
   const envObj = addonHost.env && typeof addonHost.env === 'object' ? addonHost.env : {};
   const surface = envObj.surface === 'remote-web' ? 'remote-web' : 'desktop';
+  const hostVersion =
+    typeof envObj.hostVersion === 'string' && envObj.hostVersion.trim()
+      ? envObj.hostVersion.trim()
+      : '';
   const capabilities = Object.freeze({
     get hasLocalLoopback() {
       return Boolean(addonHost.env?.capabilities?.hasLocalLoopback);
@@ -87,6 +91,7 @@ export function createAddonHostAdapter(addonHost, slotSpec = 'antigravity-status
     apiVersion: 3,
     schemaVersion: 3,
     surface,
+    hostVersion,
     get layoutMode() {
       return addonHost.env?.layoutMode || 'desktop';
     },
@@ -136,6 +141,39 @@ export function createAddonHostAdapter(addonHost, slotSpec = 'antigravity-status
   if (typeof addonHost.lifecycle.addManagedListener === 'function') {
     adapter.addManagedListener = (target, type, listener, opts) =>
       addonHost.lifecycle.addManagedListener(target, type, listener, opts);
+  }
+  if ('isVisible' in addonHost.lifecycle) {
+    adapter.isVisible = () => Boolean(addonHost.lifecycle.isVisible);
+  }
+  if (typeof addonHost.lifecycle.onVisibilityChange === 'function') {
+    adapter.onVisibilityChange = (cb) => addonHost.lifecycle.onVisibilityChange(cb);
+  }
+  if (typeof addonHost.lifecycle.setTimeout === 'function') {
+    adapter.setTimeout = (fn, delayMs) => addonHost.lifecycle.setTimeout(fn, delayMs);
+  }
+  if (typeof addonHost.lifecycle.clearTimeout === 'function') {
+    adapter.clearTimeout = (id) => addonHost.lifecycle.clearTimeout(id);
+  }
+  if (typeof addonHost.lifecycle.setInterval === 'function') {
+    adapter.setInterval = (fn, intervalMs) => addonHost.lifecycle.setInterval(fn, intervalMs);
+  }
+  if (typeof addonHost.lifecycle.clearInterval === 'function') {
+    adapter.clearInterval = (id) => addonHost.lifecycle.clearInterval(id);
+  }
+  if (typeof addonHost.lifecycle.createDisposableStore === 'function') {
+    adapter.createDisposableStore = () => addonHost.lifecycle.createDisposableStore();
+  }
+  if (typeof envObj.getRemoteBridgeState === 'function') {
+    adapter.getRemoteBridgeState = () => envObj.getRemoteBridgeState();
+  }
+  if (typeof envObj.onRemoteBridgeChange === 'function') {
+    adapter.onRemoteBridgeChange = (cb) => envObj.onRemoteBridgeChange(cb);
+  }
+  if (addonHost.dom && typeof addonHost.dom.queryAnchor === 'function') {
+    adapter.queryAnchor = (anchorKey) => addonHost.dom.queryAnchor(anchorKey);
+  }
+  if (addonHost.dom && typeof addonHost.dom.listAnchors === 'function') {
+    adapter.listAnchors = () => addonHost.dom.listAnchors();
   }
   if (typeof addonHost.ui.showToast === 'function') {
     adapter.showToast = (opts) => addonHost.ui.showToast(opts);

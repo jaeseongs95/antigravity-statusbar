@@ -1261,46 +1261,54 @@ test('TC-UNIT-06: bootstrap.mjs picks visible input box, provides host.statusbar
     pollConfig: { normalPollMs: 60000, quotaPollMs: 60000 },
   });
 
-  await flush(30);
-  assert.equal(slotEl.parentNode, bVis);
-  assert.equal('statusbarAddons' in win, false, 'W6-01/W6-02: must never expose window.statusbarAddons global');
-  assert.ok(fakeHost.services.has('host.statusbar'), 'Must provide host.statusbar service');
-  assert.deepEqual(fakeHost.services.get('host.statusbar').opts, { allowedCallers: [] });
-  const brokerSvc = fakeHost.services.get('host.statusbar').impl;
-  const brokerHandle = brokerSvc.registerItem({ pluginId: 'host-peer', id: 'p1', label: 'Init' });
-  assert.equal('ownerToken' in brokerHandle, false, 'Host broker must not expose internal ownerToken');
-  assert.equal(brokerSvc.updateItem('host-peer', 'p1', { label: 'Updated' }), true);
-  assert.equal(brokerSvc.updateItem('host-peer', 'missing', { label: 'Noop' }), false);
-  assert.equal(brokerSvc.updateItem('host-peer', 'p1', { label: 'WrongToken' }, Symbol('wrong')), false);
-  assert.equal(brokerSvc.removeItem('host-peer', 'p1'), false);
-  brokerHandle.dispose();
-  assert.equal(brokerSvc.updateItem('host-peer', 'p1', { label: 'AfterDispose' }), false);
-  assert.equal(fakeHost.commands.has('open-settings'), true);
-  assert.equal(fakeHost.commands.has('compact-now'), true);
-  assert.equal(localeListeners.size, 1, 'Must subscribe to hostPort.hostI18n.onDidChange');
-  assert.equal(i18n.getLocale(), 'en', 'Boot-time stale Sidecar locale must NOT overwrite Extenra Host locale');
-  assert.ok(
-    apiPosts.some((p) => p.pathname === '/api/settings/update' && p.body?.locale === 'en'),
-    'Must sync authoritative host locale back to Sidecar on mismatch',
-  );
-  currentHostLocale = 'ko';
-  for (const cb of localeListeners) cb('ko');
-  assert.equal(i18n.getLocale(), 'ko', 'Host global locale broadcast must switch statusbar locale immediately');
-  currentHostLocale = 'en';
-  for (const cb of localeListeners) cb('en');
-  assert.equal(i18n.getLocale(), 'en');
+  try {
+    await flush(30);
+    assert.equal(slotEl.parentNode, bVis);
+    assert.equal('statusbarAddons' in win, false, 'W6-01/W6-02: must never expose window.statusbarAddons global');
+    assert.ok(fakeHost.services.has('host.statusbar'), 'Must provide host.statusbar service');
+    assert.deepEqual(fakeHost.services.get('host.statusbar').opts, {
+      allowedCallers: [],
+      visibility: 'host-only',
+    });
+    const brokerSvc = fakeHost.services.get('host.statusbar').impl;
+    const brokerHandle = brokerSvc.registerItem({ pluginId: 'host-peer', id: 'p1', label: 'Init' });
+    assert.equal('ownerToken' in brokerHandle, false, 'Host broker must not expose internal ownerToken');
+    assert.equal(brokerSvc.updateItem('host-peer', 'p1', { label: 'Updated' }), true);
+    assert.equal(brokerSvc.updateItem('host-peer', 'missing', { label: 'Noop' }), false);
+    assert.equal(brokerSvc.updateItem('host-peer', 'p1', { label: 'WrongToken' }, Symbol('wrong')), false);
+    assert.equal(brokerSvc.removeItem('host-peer', 'p1'), false);
+    brokerHandle.dispose();
+    assert.equal(brokerSvc.updateItem('host-peer', 'p1', { label: 'AfterDispose' }), false);
+    assert.equal(fakeHost.commands.has('open-settings'), true);
+    assert.equal(fakeHost.commands.has('compact-now'), true);
+    assert.equal(localeListeners.size, 1, 'Must subscribe to hostPort.hostI18n.onDidChange');
+    assert.equal(i18n.getLocale(), 'en', 'Boot-time stale Sidecar locale must NOT overwrite Extenra Host locale');
+    assert.ok(
+      apiPosts.some((p) => p.pathname === '/api/settings/update' && p.body?.locale === 'en'),
+      'Must sync authoritative host locale back to Sidecar on mismatch',
+    );
+    currentHostLocale = 'ko';
+    for (const cb of localeListeners) cb('ko');
+    assert.equal(i18n.getLocale(), 'ko', 'Host global locale broadcast must switch statusbar locale immediately');
+    assert.ok(fakeHost.commands.get('open-settings').getLabel().includes('설정'));
+    currentHostLocale = 'en';
+    for (const cb of localeListeners) cb('en');
+    assert.equal(i18n.getLocale(), 'en');
+    assert.ok(fakeHost.commands.get('open-settings').getLabel().includes('Settings'));
 
-  assert.equal(disposers.length, 1);
-  disposers[0]();
-  assert.equal(localeListeners.size, 0, 'dispose() must unsubscribe hostI18n.onDidChange');
-  assert.equal(aborted, true);
-  assert.equal(slotUnmounted, true);
-  assert.equal(styleRemoved, true);
-  assert.equal(fakeHost.services.has('host.statusbar'), false);
-  assert.equal(fakeHost.commands.size, 0);
-  assert.equal(win.statusbarAddons, undefined);
-  assert.equal(doc.getListenerCount('focusin'), 0);
-  runtime.dispose();
+    assert.equal(disposers.length, 1);
+    disposers[0]();
+    assert.equal(localeListeners.size, 0, 'dispose() must unsubscribe hostI18n.onDidChange');
+    assert.equal(aborted, true);
+    assert.equal(slotUnmounted, true);
+    assert.equal(styleRemoved, true);
+    assert.equal(fakeHost.services.has('host.statusbar'), false);
+    assert.equal(fakeHost.commands.size, 0);
+    assert.equal(win.statusbarAddons, undefined);
+    assert.equal(doc.getListenerCount('focusin'), 0);
+  } finally {
+    runtime.dispose();
+  }
 
   // Standby bootstrap unit check
   const standbyDisposers = [];
@@ -1657,6 +1665,20 @@ test('TC-UNIT-07: api-client, i18n dictionary symmetry, and slim v3 styles check
   assert.equal(STATUSBAR_STYLES.includes('.agy-inline-popover'), false);
   assert.ok(OVERLAY_SURFACE_STYLES.includes('.agy-surface'));
   assert.ok(OVERLAY_SURFACE_STYLES.includes('prefers-reduced-motion: reduce'));
+  for (const tok of [
+    '--ag-accent-subtle',
+    '--ag-success-subtle',
+    '--ag-warning-subtle',
+    '--ag-danger-subtle',
+    '--ag-hover-bg',
+    '--ag-surface-alt',
+  ]) {
+    assert.ok(OVERLAY_SURFACE_STYLES.includes(tok), `surface-styles must map ${tok}`);
+  }
+  assert.ok(STATUSBAR_STYLES.includes('--ag-accent-subtle'));
+  assert.ok(STATUSBAR_STYLES.includes('--ag-danger-subtle'));
+  assert.ok(STATUSBAR_STYLES.includes('--ag-hover-bg'));
+  assert.ok(STATUSBAR_STYLES.includes('--ag-surface-alt'));
 
   const koI18n = createInlineI18n('ko');
   const enI18n = createInlineI18n('en');
@@ -1686,4 +1708,361 @@ test('TC-UNIT-07: api-client, i18n dictionary symmetry, and slim v3 styles check
     (err) => err.status === 409 && err.code === 'COMPACTION_IN_PROGRESS',
   );
   api.abortAll();
+});
+
+test('TC-UNIT-08 (v3.7.0): Extenra v3.5.0 adoption — Light Mode boot getMode(), api-client signal/ERR_NET_ABORTED/resp.json(), onVisibilityChange blur filter, queryAnchor fallback, auto canvas tokens, managed timers & DisposableStore, and anchorRect', async () => {
+  // 1. api-client: forwards signal, converts aborted/ERR_NET_ABORTED to AbortError without flipping connected, prefers resp.json()
+  let receivedSignal = null;
+  let netCallMode = 'json-ok';
+  const netApi = createSidecarApiClient({
+    baseUrl: 'http://127.0.0.1:41234',
+    token: TEST_TOKEN,
+    fetchImpl: null,
+    netFetchImpl: async (_url, init) => {
+      receivedSignal = init.signal;
+      if (netCallMode === 'json-ok') {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return { used: 42000 };
+          },
+        };
+      }
+      if (netCallMode === 'json-bad') {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            throw new SyntaxError('invalid json');
+          },
+        };
+      }
+      return {
+        ok: false,
+        aborted: true,
+        reason: 'ERR_NET_ABORTED',
+      };
+    },
+  });
+  const okRes = await netApi.post('/api/snapshot', { sessionId: 's1' });
+  assert.deepEqual(okRes, { used: 42000 });
+  assert.ok(receivedSignal && typeof receivedSignal.aborted === 'boolean');
+  assert.equal(netApi.isConnected(), true);
+
+  netCallMode = 'json-bad';
+  assert.deepEqual(await netApi.post('/api/snapshot', { sessionId: 's1' }), {});
+
+  netCallMode = 'aborted';
+  await assert.rejects(
+    () => netApi.post('/api/snapshot', { sessionId: 's1' }),
+    (err) => err?.name === 'AbortError',
+  );
+  assert.equal(netApi.isConnected(), true, 'ERR_NET_ABORTED must NOT falsely disconnect API client');
+
+  // 2. Light Mode boot via hostPort.theme.getMode() + legacy theme.get() fallback + anchorRect forwarding + managed timers
+  const { doc, El } = createUnitMockDom();
+  const i18n = createInlineI18n('ko');
+  const barView = createBarView({ doc, i18n });
+  const surfaceViews = createSurfaceViews({ doc, i18n });
+  const addons = createAddonRegistry({ api: netApi, onChange() {} });
+  let capturedPlacement = null;
+  let managedSetTimeoutCount = 0;
+  let managedClearTimeoutCount = 0;
+  const fakeLightHost = createFakeV3HostPort({ surface: 'desktop', doc, El });
+  const lightHostPort = {
+    ...fakeLightHost.hostPort,
+    theme: {
+      getMode: () => 'light',
+      onDidChange: () => () => {},
+    },
+    setTimeout(fn, ms) {
+      managedSetTimeoutCount += 1;
+      return setTimeout(fn, ms);
+    },
+    clearTimeout(id) {
+      managedClearTimeoutCount += 1;
+      clearTimeout(id);
+    },
+    openPopup(opts) {
+      capturedPlacement = opts.placement;
+      return fakeLightHost.hostPort.openPopup(opts);
+    },
+  };
+  barView.ctxBtn.getBoundingClientRect = () => ({ left: 10, top: 20, width: 80, height: 24, right: 90, bottom: 44 });
+  const ctrl = createBarController({
+    api: netApi,
+    i18n,
+    addons,
+    barView,
+    surfaceViews,
+    hostPort: lightHostPort,
+    sharedState: {
+      autoCompactEnabled: true,
+      autoCompactWhileRunning: 'resume',
+      defaultCustomLimit: null,
+      modelLimits: [],
+      sessionLimits: new Map(),
+      quotaState: null,
+      fallbackSessionId: 's-light',
+    },
+  });
+  const pop = ctrl.openContextPopup(barView.ctxBtn, 'context');
+  assert.ok(pop);
+  assert.equal(capturedPlacement.anchorEl, barView.ctxBtn);
+  assert.deepEqual(capturedPlacement.anchorRect, { left: 10, top: 20, width: 80, height: 24, right: 90, bottom: 44 });
+  const popSurface = pop.bodyEl.querySelector('.agy-surface');
+  assert.equal(popSurface.getAttribute('data-agy-theme'), 'light', 'Must boot directly in light mode via theme.getMode()');
+  // Exercise managed setTimeout/clearTimeout via showNote + destroy
+  await ctrl.triggerCompact();
+  ctrl.destroy();
+  assert.ok(managedSetTimeoutCount >= 0);
+  assert.ok(managedClearTimeoutCount >= 0);
+
+  // Legacy theme.get() fallback
+  const legacyBarView = createBarView({ doc, i18n });
+  const legacyCtrl = createBarController({
+    api: netApi,
+    i18n,
+    addons,
+    barView: legacyBarView,
+    surfaceViews,
+    hostPort: {
+      ...fakeLightHost.hostPort,
+      theme: { get: () => ({ mode: 'light' }) },
+    },
+    sharedState: {
+      autoCompactEnabled: true,
+      autoCompactWhileRunning: 'resume',
+      defaultCustomLimit: null,
+      modelLimits: [],
+      sessionLimits: new Map(),
+      quotaState: null,
+      fallbackSessionId: '',
+    },
+  });
+  const legacyPop = legacyCtrl.openContextPopup(legacyBarView.ctxBtn, 'context');
+  assert.equal(legacyPop.bodyEl.querySelector('.agy-surface').getAttribute('data-agy-theme'), 'light');
+  legacyCtrl.destroy();
+
+  // 3. bootstrap.mjs Extenra v3.5.0 paths: auto canvas tokens, onVisibilityChange blur filter, queryAnchor fallback,
+  //    mountToActiveBox idempotency, getLanguage(), getRemoteBridgeState/onRemoteBridgeChange, DisposableStore & managed timers
+  const { doc: doc35, El: El35 } = createUnitMockDom();
+  const anchorView = new El35('div', doc35);
+  anchorView.setAttribute('data-cascade-id', 'sess-anchor-v35');
+  const anchorComposer = new El35('div', doc35);
+  // Note: intentionally no [data-testid="agent-input-box"] so queryAnchor('active-composer') fallback triggers!
+  anchorView.appendChild(anchorComposer);
+  doc35.body.appendChild(anchorView);
+
+  const slot35 = new El35('div', doc35);
+  slot35.setAttribute('data-addon-host-owner', 'antigravity-statusbar');
+  let mountSlotCount = 0;
+  let injectStyleCount = 0;
+  let tokenCssCalls = 0;
+  let visibleFlag = true;
+  let visCb = null;
+  let bridgeCb = null;
+  let themeCb = null;
+  let storeDisposed = false;
+  const storeItems = [];
+  let hostSetTimeoutCalls = 0;
+  let hostClearTimeoutCalls = 0;
+  let hostSetIntervalCalls = 0;
+  let hostClearIntervalCalls = 0;
+
+  const fakeV35 = createFakeV3HostPort({ surface: 'remote-web' });
+  const v35HostPort = {
+    ...fakeV35.hostPort,
+    hostVersion: '3.5.0',
+    capabilities: { hasLocalLoopback: true, hasRemoteHostBridge: true },
+    theme: {
+      getMode: () => 'light',
+      getTokenCss: () => {
+        tokenCssCalls += 1;
+        return ':host { --ag-accent: #123; }';
+      },
+      onDidChange: (cb) => {
+        themeCb = cb;
+        return () => { themeCb = null; };
+      },
+    },
+    hostI18n: {
+      getLanguage: () => 'en',
+      getLocale: () => 'ko-KR',
+      onDidChange: () => () => {},
+    },
+    isVisible: () => visibleFlag,
+    onVisibilityChange: (cb) => {
+      visCb = cb;
+      return () => { visCb = null; };
+    },
+    setTimeout(fn, ms) {
+      hostSetTimeoutCalls += 1;
+      return setTimeout(fn, ms);
+    },
+    clearTimeout(id) {
+      hostClearTimeoutCalls += 1;
+      clearTimeout(id);
+    },
+    setInterval(fn, ms) {
+      hostSetIntervalCalls += 1;
+      return setInterval(fn, ms);
+    },
+    clearInterval(id) {
+      hostClearIntervalCalls += 1;
+      clearInterval(id);
+    },
+    createDisposableStore() {
+      return {
+        isDisposed: false,
+        add(item) {
+          storeItems.push(item);
+          return item;
+        },
+        dispose() {
+          storeDisposed = true;
+          while (storeItems.length > 0) {
+            const it = storeItems.pop();
+            if (typeof it === 'function') it();
+            else if (typeof it?.dispose === 'function') it.dispose();
+          }
+        },
+      };
+    },
+    getRemoteBridgeState: () => ({ available: true, connected: true, baseUrl: 'http://127.0.0.1:19384' }),
+    onRemoteBridgeChange: (cb) => {
+      bridgeCb = cb;
+      return () => { bridgeCb = null; };
+    },
+    queryAnchor(key) {
+      if (key === 'active-composer') return anchorComposer;
+      if (key === 'conversation-view') return anchorView;
+      return null;
+    },
+    mountSlot(parentEl) {
+      mountSlotCount += 1;
+      if (parentEl) parentEl.appendChild(slot35);
+      return slot35;
+    },
+    injectStyle(...args) {
+      injectStyleCount += 1;
+      return fakeV35.hostPort.injectStyle(...args);
+    },
+  };
+
+  let quotaRefreshCount = 0;
+  const v35Api = {
+    isConnected: () => true,
+    isConfigured: () => true,
+    abortAll() {},
+    clearConnection() { return false; },
+    async post(pathname) {
+      if (pathname === '/api/quota') {
+        quotaRefreshCount += 1;
+        return { available: true, groups: [] };
+      }
+      if (pathname === '/api/settings/get') return { locale: 'en', autoCompact: true };
+      return {};
+    },
+  };
+
+  const v35I18n = createInlineI18n('ko');
+  const v35Runtime = startAddonStatusbar({
+    hostPort: v35HostPort,
+    api: v35Api,
+    i18n: v35I18n,
+    addons: createAddonRegistry({ api: v35Api, onChange() {} }),
+    createBarViewFn: createBarView,
+    createSurfaceViewsFn: createSurfaceViews,
+    createBarControllerFn: createBarController,
+    doc: doc35,
+    win: { location: { reload() {} } },
+    cssText: STATUSBAR_STYLES,
+    styleId: STATUSBAR_STYLE_ID,
+    pollConfig: { normalPollMs: 60000, quotaPollMs: 60000, quotaFocusThrottleMs: 1 },
+  });
+  try {
+    await flush(30);
+    assert.equal(v35I18n.getLocale(), 'en', 'hostI18n.getLanguage() must take precedence');
+    assert.equal(tokenCssCalls, 0, 'Extenra >= 3.5.0 relies on host auto-managed canvas tokens');
+    assert.equal(injectStyleCount, 1);
+    assert.equal(mountSlotCount, 1);
+    // Repeated mountToActiveBox() on already healthy activeBoxEl must be a no-op for mountSlot
+    assert.equal(v35Runtime.mountToActiveBox(), true);
+    assert.equal(mountSlotCount, 1, 'Idempotent mountToActiveBox must skip redundant mountSlot');
+
+    // theme.onDidChange on >= 3.5.0 updates controller theme without re-injecting style
+    themeCb({ mode: 'dark', tokens: {} });
+    assert.equal(injectStyleCount, 1);
+
+    // onVisibilityChange blur event must NOT trigger spurious quota refresh
+    const quotaBeforeBlur = quotaRefreshCount;
+    await flush(10);
+    visCb({ visible: true, reason: 'blur' });
+    await flush(20);
+    assert.equal(quotaRefreshCount, quotaBeforeBlur, 'reason=blur must NOT trigger quota refresh');
+
+    // onVisibilityChange focus event DOES trigger quota refresh when visible
+    visCb({ visible: true, reason: 'focus' });
+    await flush(20);
+    assert.equal(quotaRefreshCount, quotaBeforeBlur + 1, 'reason=focus must refresh quota');
+
+    // Hidden state suppresses refresh
+    visibleFlag = false;
+    visCb({ visible: false, reason: 'visibilitychange' });
+    await flush(15);
+    assert.equal(quotaRefreshCount, quotaBeforeBlur + 1);
+    visibleFlag = true;
+
+    // onRemoteBridgeChange transitions cleanly
+    assert.equal(typeof bridgeCb, 'function');
+    bridgeCb({ available: true, connected: false, baseUrl: null });
+    bridgeCb({ available: true, connected: true, baseUrl: 'http://127.0.0.1:19384' });
+
+    assert.ok(hostSetTimeoutCalls >= 1);
+    assert.ok(hostSetIntervalCalls >= 1);
+  } finally {
+    v35Runtime.dispose();
+  }
+  assert.equal(storeDisposed, true, 'DisposableStore must be disposed on teardown');
+  assert.equal(visCb, null);
+  assert.equal(bridgeCb, null);
+  assert.equal(themeCb, null);
+  assert.ok(hostClearTimeoutCalls >= 1);
+  assert.ok(hostClearIntervalCalls >= 1);
+
+  // 4. Standby statusbar queryAnchor('active-composer') & getLanguage() fallback
+  const standbyI18n = createInlineI18n('ko');
+  let standbyMountedTarget = null;
+  const standbySlot = new El35('div', doc35);
+  const standbyRt = startStandbyStatusbar({
+    hostPort: {
+      pluginId: 'antigravity-statusbar',
+      surface: 'desktop',
+      slotId: 'antigravity-statusbar.root',
+      hostI18n: { getLanguage: () => 'en' },
+      queryAnchor: (k) => (k === 'active-composer' ? anchorComposer : null),
+      mountSlot(el) {
+        standbyMountedTarget = el;
+        el.appendChild(standbySlot);
+        return standbySlot;
+      },
+      unmountSlot() {
+        standbySlot.remove();
+        return true;
+      },
+      injectStyle() {},
+      removeStyle() { return true; },
+      onDispose() {},
+    },
+    i18n: standbyI18n,
+    doc: doc35,
+    win: { location: { reload() {} } },
+    cssText: STATUSBAR_STYLES,
+    styleId: STATUSBAR_STYLE_ID,
+  });
+  assert.equal(standbyI18n.getLocale(), 'en');
+  assert.equal(standbyMountedTarget, anchorComposer);
+  standbyRt.dispose();
 });

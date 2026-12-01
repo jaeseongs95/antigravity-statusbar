@@ -1,3 +1,77 @@
+# v3.7.0 (2026-12-01)
+
+`antigravity-statusbar` `v3.7.0` adopts Extenra `v3.5.0` runtime APIs across Desktop and Remote Web, fixes initial Light Mode detection on startup, and reduces polling, timer, and style overhead with host-managed lifecycle primitives.
+
+## Highlights
+- **Light Mode Initial Boot Fix**: Fixed initial theme detection to use `ctx.theme.getMode()` so popovers, modals, and the unified settings canvas render in Light Mode immediately when Antigravity starts in Light Mode.
+- **Extenra `v3.5.0` Host Lifecycle & Networking**: Adopted host-managed timers (`setTimeout`/`setInterval`), `createDisposableStore`, `onVisibilityChange` (filtering window `blur` events to prevent unnecessary quota refreshes), live `AbortSignal` forwarding on `ctx.net.fetch`, and `resp.json()` parsing.
+- **Typed Remote Bridge, Semantic Anchors & Dynamic Labels**: Adopted `ctx.env.getRemoteBridgeState()` / `onRemoteBridgeChange()`, semantic DOM anchor fallbacks (`active-composer`, `conversation-view`), `ctx.i18n.getLanguage()`, dynamic `getLabel` command palette labels, `visibility: 'host-only'` for `host.statusbar`, and Extenra `v3.5.0` semantic CSS tokens.
+- **Reduced DOM & Style Churn**: Skipped redundant `mountSlot()` calls when already mounted cleanly on the active composer and deferred canvas token injection to Extenra `v3.5.0`'s automatic Shadow DOM token sync.
+
+## Upgrading & Breaking Changes
+- **One-time trust re-approval**: Because `addon-manifest.v3.json` (version & semantic anchors) and the static renderer bundle changed, run `extenra trust approve antigravity-statusbar` after installing `v3.7.0`.
+- **Compatibility**: Requires Extenra `>= 3.3.2` (fully verified on Extenra `v3.5.0` with graceful feature-detection fallbacks) and Node.js `>= 20.0.0`.
+
+## What's Changed
+
+### Added
+- Support for Extenra `v3.5.0` `env.hostVersion`, `env.getRemoteBridgeState()`, `env.onRemoteBridgeChange()`, `dom.queryAnchor()`, `dom.listAnchors()`, `i18n.getLanguage()`, `lifecycle.isVisible`, `lifecycle.onVisibilityChange()`, managed timers, and `createDisposableStore()`.
+- Semantic DOM anchors (`active-composer`, `conversation-view`) declared in `addon-manifest.v3.json` as resilient fallbacks alongside multi-pane composer detection.
+- Dynamic `getLabel` callbacks for all four registered commands (`open-settings`, `open-global-limits`, `refresh-quota`, `compact-now`) and `anchorRect` forwarding alongside `anchorEl` for Shadow DOM popovers.
+
+### Changed
+- `host.statusbar` service registration now explicitly declares `visibility: 'host-only'` alongside `allowedCallers: []`.
+- Inline statusbar and overlay surface styles now map subtle tint, hover, and alternate surface colors to Extenra `v3.5.0` `--ag-*-subtle`, `--ag-hover-bg`, and `--ag-surface-alt` tokens.
+- Sidecar API client forwards `AbortSignal` to `ctx.net.fetch`, treats `aborted` / `ERR_NET_ABORTED` responses as clean cancellations without flipping connection state, and prefers `resp.json()`.
+- On Extenra `>= 3.5.0`, relies on host-managed `mountCanvas` live token sync instead of manually prepending and re-injecting token CSS on theme changes.
+
+### Fixed
+- Fixed initial Light Mode detection in `bar-controller.mjs` (`ctx.theme.getMode()` instead of non-existent `theme.get()`).
+- Prevented redundant `mountSlot()` calls when the active composer slot is already healthy.
+
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2` (`v3.5.0` recommended)
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.6.0...v3.7.0
+
+---
+
+# v3.7.0 (2026-12-01)
+
+`antigravity-statusbar` `v3.7.0`은 Desktop과 Remote Web 전반에 Extenra `v3.5.0` 런타임 API를 전면 채택하고, 시작 시 라이트 모드 초기 감지 버그를 수정하며, 호스트 관리 수명주기 API로 타이머·폴링·스타일 오버헤드를 줄였습니다.
+
+## 핵심 변경사항
+- **라이트 모드 초기 부팅 버그 수정**: 초기 테마 조회를 `ctx.theme.getMode()`로 수정해 Antigravity를 라이트 모드로 시작할 때 팝오버·모달·통합 설정 화면이 즉시 라이트 테마로 렌더링됩니다.
+- **Extenra `v3.5.0` 수명주기 및 네트워크 채택**: 호스트 관리 타이머(`setTimeout`/`setInterval`), `createDisposableStore`, `onVisibilityChange`(창 `blur` 이벤트를 필터링해 불필요한 쿼터 새로고침 방지), `ctx.net.fetch` 실시간 `AbortSignal` 전달 및 `resp.json()` 파싱을 적용했습니다.
+- **타입드 리모트 브리지·시맨틱 앵커·동적 명령 라벨**: `ctx.env.getRemoteBridgeState()` / `onRemoteBridgeChange()`, 시맨틱 DOM 앵커 폴백(`active-composer`, `conversation-view`), `ctx.i18n.getLanguage()`, 명령 팔레트 동적 `getLabel`, `host.statusbar`의 `visibility: 'host-only'` 및 Extenra `v3.5.0` 시맨틱 CSS 토큰을 채택했습니다.
+- **불필요한 DOM·스타일 재주입 제거**: 활성 입력창에 이미 정상 마운트된 경우 중복 `mountSlot()` 호출을 생략하고, Extenra `v3.5.0` 이상에서는 호스트의 `mountCanvas` 자동 토큰 동기화를 활용합니다.
+
+## 업그레이드 안내 및 호환성 변경
+- **1회 신뢰 재승인 필요**: `addon-manifest.v3.json`(버전 및 시맨틱 앵커 권한)과 정적 렌더러 번들이 변경되었으므로 `v3.7.0` 설치 후 Extenra에서 `extenra trust approve antigravity-statusbar`를 1회 실행해 주세요.
+- **호환성**: Extenra `3.3.2` 이상(`v3.5.0` 검증 완료, 하위 버전 기능 감지 폴백 유지), Node.js `20.0.0` 이상 필요.
+
+## 상세 변경 내역
+
+### 추가됨
+- Extenra `v3.5.0`의 `env.hostVersion`, `env.getRemoteBridgeState()`, `env.onRemoteBridgeChange()`, `dom.queryAnchor()`, `dom.listAnchors()`, `i18n.getLanguage()`, `lifecycle.isVisible`, `lifecycle.onVisibilityChange()`, 호스트 관리 타이머 및 `createDisposableStore()` 지원.
+- `addon-manifest.v3.json`에 멀티 패널 감지 폴백용 시맨틱 DOM 앵커(`active-composer`, `conversation-view`) 선언.
+- 등록된 4개 명령(`open-settings`, `open-global-limits`, `refresh-quota`, `compact-now`)의 언어 변경 대응 동적 `getLabel` 콜백 및 Shadow DOM 팝오버용 `anchorRect` 전달(`anchorEl` 유지).
+
+### 변경됨
+- `host.statusbar` 서비스 등록 시 `allowedCallers: []`와 함께 `visibility: 'host-only'`를 명시합니다.
+- 인라인 상태바 및 오버레이 스타일시트의 보조 배경·호버·강조 색상을 Extenra `v3.5.0` `--ag-*-subtle`, `--ag-hover-bg`, `--ag-surface-alt` 토큰과 연동했습니다.
+- Sidecar API 클라이언트가 `ctx.net.fetch`에 `AbortSignal`을 전달하고 `aborted` / `ERR_NET_ABORTED` 응답을 연결 끊김으로 오인하지 않도록 처리하며 `resp.json()`을 우선 사용합니다.
+- Extenra `3.5.0` 이상에서는 테마 변경 시 토큰 CSS를 수동 재결합·재주입하지 않고 호스트의 자동 Shadow DOM 토큰 동기화를 사용합니다.
+
+### 수정됨
+- `bar-controller.mjs`에서 존재하지 않던 `theme.get()` 호출로 인해 라이트 모드 시작 시 다크 테마로 고정되던 문제를 `ctx.theme.getMode()`로 수정했습니다.
+- 활성 입력창 슬롯이 이미 정상 연결된 상태에서 발생하던 중복 `mountSlot()` 호출을 방지했습니다.
+
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.3.2` (`v3.5.0` 권장)
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.6.0...v3.7.0
+
+---
+
 # v3.6.0 (2026-12-01)
 
 `antigravity-statusbar` `v3.6.0` redesigns the statusbar popover and settings UI on Extenra `AddonContextV3` Tier-3 Shadow Canvas surfaces for a cohesive native-obsidian look, unified two-tab quick access, and zero-hop global limit management.

@@ -88,15 +88,31 @@ export function createBarController({
   };
 
   function resolveInitialThemeMode() {
-    if (hostPort && hostPort.theme && typeof hostPort.theme.get === 'function') {
+    if (hostPort && hostPort.theme) {
       try {
-        const snap = hostPort.theme.get();
-        if (snap && snap.mode === 'light') return 'light';
+        if (typeof hostPort.theme.getMode === 'function') {
+          return hostPort.theme.getMode() === 'light' ? 'light' : 'dark';
+        }
+        if (typeof hostPort.theme.get === 'function') {
+          const snap = hostPort.theme.get();
+          if (snap && snap.mode === 'light') return 'light';
+        }
       } catch {}
     }
     return 'dark';
   }
   state.themeMode = resolveInitialThemeMode();
+
+  const scheduleTimeout = (fn, ms) =>
+    typeof hostPort?.setTimeout === 'function' ? hostPort.setTimeout(fn, ms) : setTimeout(fn, ms);
+  const cancelTimeout = (id) => {
+    if (id === null || id === undefined) return;
+    if (typeof hostPort?.clearTimeout === 'function') {
+      hostPort.clearTimeout(id);
+    } else {
+      clearTimeout(id);
+    }
+  };
 
   function isApiConfigured() {
     return typeof api.isConfigured === 'function' ? Boolean(api.isConfigured()) : true;
@@ -139,7 +155,7 @@ export function createBarController({
 
   function showNote(text, durationMs = 4000, toastVariant = null) {
     if (state.noteTimer) {
-      clearTimeout(state.noteTimer);
+      cancelTimeout(state.noteTimer);
       state.noteTimer = null;
     }
     if (text && toastVariant && emitToast(text, toastVariant, durationMs)) {
@@ -148,7 +164,7 @@ export function createBarController({
     }
     barView.setNote(text);
     if (text && durationMs > 0) {
-      state.noteTimer = setTimeout(() => {
+      state.noteTimer = scheduleTimeout(() => {
         state.noteTimer = null;
         if (!state.disposed) barView.setNote('');
       }, durationMs);
@@ -157,14 +173,14 @@ export function createBarController({
 
   function setPopupFeedback(text, isErr = false) {
     if (state.popupFeedbackTimer) {
-      clearTimeout(state.popupFeedbackTimer);
+      cancelTimeout(state.popupFeedbackTimer);
       state.popupFeedbackTimer = null;
     }
     state.popupDraft.feedback = text || '';
     state.popupDraft.feedbackIsErr = Boolean(isErr);
     if (text) {
       emitToast(text, isErr ? 'danger' : 'success', 3500);
-      state.popupFeedbackTimer = setTimeout(() => {
+      state.popupFeedbackTimer = scheduleTimeout(() => {
         state.popupFeedbackTimer = null;
         if (!state.disposed) {
           state.popupDraft.feedback = '';
@@ -178,14 +194,14 @@ export function createBarController({
 
   function setModalFeedback(text, isErr = false) {
     if (state.modalFeedbackTimer) {
-      clearTimeout(state.modalFeedbackTimer);
+      cancelTimeout(state.modalFeedbackTimer);
       state.modalFeedbackTimer = null;
     }
     state.modalDraft.feedback = text || '';
     state.modalDraft.feedbackIsErr = Boolean(isErr);
     if (text) {
       emitToast(text, isErr ? 'danger' : 'success', 4000);
-      state.modalFeedbackTimer = setTimeout(() => {
+      state.modalFeedbackTimer = scheduleTimeout(() => {
         state.modalFeedbackTimer = null;
         if (!state.disposed) {
           state.modalDraft.feedback = '';
@@ -199,14 +215,14 @@ export function createBarController({
 
   function setSettingsFeedback(text, isErr = false) {
     if (state.settingsFeedbackTimer) {
-      clearTimeout(state.settingsFeedbackTimer);
+      cancelTimeout(state.settingsFeedbackTimer);
       state.settingsFeedbackTimer = null;
     }
     state.settingsDraft.feedback = text || '';
     state.settingsDraft.feedbackIsErr = Boolean(isErr);
     if (text) {
       emitToast(text, isErr ? 'danger' : 'success', 3500);
-      state.settingsFeedbackTimer = setTimeout(() => {
+      state.settingsFeedbackTimer = scheduleTimeout(() => {
         state.settingsFeedbackTimer = null;
         if (!state.disposed) {
           state.settingsDraft.feedback = '';
@@ -704,16 +720,41 @@ export function createBarController({
 
     const prefer = requestedTab === 'settings' ? 'top-end' : 'top-start';
     const resolvedAnchor = anchorEl || (requestedTab === 'settings' ? barView.settingsBtn : barView.ctxBtn);
+    let anchorRect = null;
+    if (resolvedAnchor && typeof resolvedAnchor.getBoundingClientRect === 'function') {
+      try {
+        const rect = resolvedAnchor.getBoundingClientRect();
+        if (
+          rect &&
+          Number.isFinite(rect.width) &&
+          Number.isFinite(rect.height) &&
+          (rect.width > 0 || rect.height > 0)
+        ) {
+          anchorRect = {
+            left: rect.left,
+            top: rect.top,
+            width: rect.width,
+            height: rect.height,
+            right: rect.right,
+            bottom: rect.bottom,
+          };
+        }
+      } catch {}
+    }
+    const placement = {
+      zone: 'anchor',
+      anchorEl: resolvedAnchor,
+      prefer,
+      width: 404,
+    };
+    if (anchorRect) {
+      placement.anchorRect = anchorRect;
+    }
     const handle = hostPort.openPopup({
       title: i18n.t().settingsTitle,
       getTitle: () => i18n.t().settingsTitle,
       showLocaleSwitch: true,
-      placement: {
-        zone: 'anchor',
-        anchorEl: resolvedAnchor,
-        prefer,
-        width: 404,
-      },
+      placement,
       closeOnOutsideClick: true,
       onClose() {
         const view = state.contextPopupView;
@@ -1404,10 +1445,10 @@ export function createBarController({
   function destroy() {
     if (state.disposed) return;
     state.disposed = true;
-    if (state.noteTimer) clearTimeout(state.noteTimer);
-    if (state.popupFeedbackTimer) clearTimeout(state.popupFeedbackTimer);
-    if (state.modalFeedbackTimer) clearTimeout(state.modalFeedbackTimer);
-    if (state.settingsFeedbackTimer) clearTimeout(state.settingsFeedbackTimer);
+    if (state.noteTimer) cancelTimeout(state.noteTimer);
+    if (state.popupFeedbackTimer) cancelTimeout(state.popupFeedbackTimer);
+    if (state.modalFeedbackTimer) cancelTimeout(state.modalFeedbackTimer);
+    if (state.settingsFeedbackTimer) cancelTimeout(state.settingsFeedbackTimer);
     if (state.abortCtrl) state.abortCtrl.abort();
     closeGlobalModal();
     closeContextPopup();

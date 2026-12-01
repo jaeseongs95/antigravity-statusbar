@@ -113,20 +113,32 @@ export function createSidecarApiClient({
         'x-statusbar-token': targetToken,
       },
       body: payloadText,
+      signal,
     });
-    if (signal && signal.aborted) {
+    if ((signal && signal.aborted) || resp?.aborted === true || resp?.reason === 'ERR_NET_ABORTED') {
       const abortErr = new Error('aborted');
       abortErr.name = 'AbortError';
       throw abortErr;
     }
     const status = typeof resp?.status === 'number' ? resp.status : 0;
-    const rawText = typeof resp?.bodyText === 'string' ? resp.bodyText : '';
     let json = {};
-    if (rawText) {
+    if (typeof resp?.json === 'function') {
       try {
-        json = JSON.parse(rawText);
+        const parsed = await resp.json();
+        if (parsed && typeof parsed === 'object') {
+          json = parsed;
+        }
       } catch {
         json = {};
+      }
+    } else {
+      const rawText = typeof resp?.bodyText === 'string' ? resp.bodyText : '';
+      if (rawText) {
+        try {
+          json = JSON.parse(rawText);
+        } catch {
+          json = {};
+        }
       }
     }
     if (!resp || resp.ok === false || (status > 0 && (status < 200 || status >= 300))) {
