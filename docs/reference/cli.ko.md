@@ -44,6 +44,26 @@ node scripts/build-renderer.mjs [--out <path>] [--check]
 | `0` | 번들 생성 또는 검증 성공; `stdout`으로 JSON 메타데이터(`ok`, `check`, `outPath`, `bytes`, `sha256`) 출력. |
 | `1` | 잘못된 플래그, 비결정론적 출력(`ERR_NON_DETERMINISTIC_RENDERER_BUNDLE`) 또는 파일 쓰기 오류. |
 
+## `scripts/pack-release.mjs`
+
+Extenra `v3.7.0+` 무결성 검증 업데이트용 크로스 OS 결정론적 릴리즈 아카이브(`antigravity-statusbar-v<version>.tar.gz`)와 체크섬 파일(`SHA256SUMS.txt`)을 생성하거나 검증합니다.
+
+```bash
+node scripts/pack-release.mjs [--out-dir <dir>] [--check]
+```
+
+| 플래그 | 자료형 | 기본값 | 설명 |
+| --- | --- | --- | --- |
+| `--out-dir <dir>` | path | `dist/release` | 출력 디렉터리 (`-` 시작 경로, 널 바이트, UNC·장치·드라이브 상대 경로 및 심볼릭링크·정션 조상 거부). |
+| `--check` | boolean | `false` | 디스크에 쓰지 않고 메모리에서 아카이브 결정성을 이중 검증한 뒤 메타데이터를 출력합니다. |
+
+### 종료 코드
+
+| 코드 | 의미 |
+| :---: | --- |
+| `0` | 아카이브 및 체크섬 파일 생성 또는 검증 성공; `stdout`으로 JSON 메타데이터(`ok`, `check`, `version`, `fileCount`, `archiveName`, `archivePath`, `archiveBytes`, `archiveSha256`, `checksumName`, `checksumPath`, `checksumContent`) 출력. |
+| `1` | 잘못된 플래그, 비안전·심볼릭 경로, 매니페스트 버전 불일치, 유효하지 않은 아카이브 엔트리·체크섬 파일명 또는 비결정론적 출력 오류. |
+
 ## `scripts/statusbar-addon.mjs`
 
 파일 잠금으로 보호되는 `data/settings.json`에서 영속 커스텀 버튼과 런타임 버튼 비활성화 목록을 관리합니다.
@@ -89,5 +109,6 @@ node scripts/statusbar-addon.mjs <action> [flags]
 | --- | --- | --- |
 | `npm start` | `node sidecars/statusbar/main.mjs` | 헤드리스 로컬 Sidecar를 직접 실행합니다. |
 | `npm run build:renderer` | `node scripts/build-renderer.mjs` | `runtime/statusbar-renderer.js`를 다시 빌드합니다. |
+| `npm run pack:release` | `node scripts/pack-release.mjs` | 결정론적 릴리즈 `.tar.gz` 아카이브와 `SHA256SUMS.txt`를 생성합니다. |
 | `npm run install-plugin` | `node scripts/install-plugin.mjs` | 기본 플러그인 디렉터리에 플러그인을 설치합니다. |
 | `npm test` | `node --test ...` | 정적·단위·통합·보안·실브라우저 E2E 테스트 전체를 실행합니다. |

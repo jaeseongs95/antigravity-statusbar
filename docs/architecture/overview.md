@@ -12,13 +12,14 @@
 flowchart TB
   subgraph Renderer["Extenra Isolated Renderer (Shadow DOM)"]
     Bar["Tier-3 Inline Statusbar Canvas"]
-    Overlays["Tier-1/2 Declarative Settings, Popup & Modal"]
+    Overlays["Tier-1/2 Settings, Popover & Modal"]
     Broker["host.statusbar Private Broker"]
   end
 
   subgraph Host["Extenra Host (Desktop / Remote Web Bridge)"]
     Net["ctx.net.fetch (localLoopback)"]
     SB["ctx.settingsBridge"]
+    Upd["ctx.updates (Desktop Updates)"]
     SIR["Internal Status Item Registry"]
   end
 
@@ -31,6 +32,7 @@ flowchart TB
 
   Bar --> Net
   Overlays --> Net
+  Overlays --> Upd
   Bar --> SB
   SIR --> Broker
   Net --> HTTP
@@ -48,16 +50,16 @@ flowchart TB
 
 ### 3-Tier API-First UI
 
-- **Tier 1 (Host-managed pages & actions)**: Registers a unified Settings page (delegating language switching to Extenra's header `[ 한국어 | EN ]` toggle), global commands (`open-settings`, `open-global-limits`, `refresh-quota`, `compact-now`), and host toast notifications.
-- **Tier 2 (Declarative overlays)**: Renders the Context Details popup and Global Context Limits modal from declarative schemas with ID-based in-place updates so focused inputs never reset during live telemetry polls.
+- **Tier 1 (Host-managed pages & actions)**: Registers a unified Settings page (delegating language switching to Extenra's header `[ 한국어 | EN ]` toggle and exposing `ctx.updates` status, check, and apply controls on Desktop), global commands (`open-settings`, `open-global-limits`, `refresh-quota`, `compact-now`, `check-updates`), and host toast notifications.
+- **Tier 2 (Host-hosted overlays & modals)**: Renders the Context Details / Settings popover and Global Context Limits modal inside Extenra-hosted overlay surfaces with ID-based in-place DOM updates so focused inputs never reset during live telemetry polls.
 - **Tier 3 (Inline canvas)**: Mounts an exclusive Shadow DOM statusbar beneath the chat input box styled strictly through Extenra's `--ag-*` semantic theme tokens.
 
 ## Trust Boundaries
 
 - **Host-to-renderer boundary**: `runtime/statusbar-renderer.js` is built deterministically without embedded credentials and verified via SHA-256 trust pinning before loading. Runtime loopback credentials live exclusively in `ctx.settingsBridge` (atomic `0o600` file on Desktop; Host Bridge on Remote Web) and revert to `standby` on Sidecar shutdown.
-- **Renderer-to-peer boundary**: The statusbar runs inside an exclusive Shadow DOM slot, exposes no shared `window` API globals, requires genuine user interaction on all interactive controls, and accepts peer status items exclusively through Extenra's host-internal `host.statusbar` broker (`allowedCallers: []`) with bounded capacities and read-only click geometry.
+- **Renderer-to-peer boundary**: The statusbar runs inside an exclusive Shadow DOM slot, exposes no shared `window` API globals, requires genuine user interaction on all interactive controls, and accepts peer status items exclusively through Extenra's host-internal `host.statusbar` broker (`allowedCallers: []`, `visibility: 'host-only'`) with bounded capacities and read-only click geometry.
 - **Renderer-to-Sidecar boundary**: All Sidecar network requests route strictly through Extenra's `ctx.net.fetch` broker and fail closed (`ERR_NET_UNAVAILABLE`) when unavailable. The Sidecar binds exclusively to `127.0.0.1`, enforces exact bound-port `Host` and `Origin` checks, rejects non-`POST` `/api/*` requests, verifies a 256-bit token in constant time, and caps JSON payloads at `16 KB`.
-- **Filesystem confinement boundary**: Runtime publication and plugin installation reject symbolic links, junctions, path traversal, reserved host filenames, and null bytes before writing.
+- **Filesystem confinement boundary**: Runtime publication, settings storage, plugin installation, and release packaging (`scripts/pack-release.mjs`) reject symbolic links, NTFS junctions across ancestor directories, path traversal, UNC/device/drive-relative paths, reserved host filenames, and null bytes before reading or writing.
 
 ## Design Trade-offs
 

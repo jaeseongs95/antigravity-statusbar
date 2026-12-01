@@ -1,3 +1,67 @@
+# v3.8.2 (2026-12-01)
+
+`antigravity-statusbar` `v3.8.2` is a security, reproducibility, and documentation maintenance patch release that hardens release packaging path validation, guarantees cross-OS deterministic `.tar.gz` archives, and aligns all user-facing documentation with Extenra `>= 3.7.0`.
+
+## Highlights
+- **Hardened Release Packaging**: Enforced full ancestor-chain symlink/junction checks, strict archive entry and checksum asset validation, and consistent safe-path verification for both CLI and programmatic packaging runs.
+- **Cross-OS Reproducible Archives**: Pinned standard GZIP header timestamp and OS fields so Windows, macOS, and Linux produce byte-for-byte identical release `.tar.gz` archives and `SHA256SUMS.txt` digests.
+- **Documentation & Policy Alignment**: Updated README, guides, references, security policy, and skill documentation to match Extenra `>= 3.7.0`, built-in updates, and current release packaging workflows.
+
+## Upgrading
+- **Drop-in Patch Upgrade**: Compatible with `v3.8.x` and Extenra `>= 3.7.0`. No configuration migration is required.
+- **Trust Re-Approval**: Because packaged addon files changed in `v3.8.2`, run `extenra trust approve antigravity-statusbar` after upgrading and restart Antigravity.
+
+## What's Changed
+
+### Security
+- Enforced ancestor-chain symbolic link and directory junction verification and strict destination containment throughout release archive packaging.
+- Applied strict allowlist validation to release manifest entry and checksum asset filenames and verified manifest files before reading.
+
+### Fixed
+- Fixed platform-dependent GZIP header metadata during release packaging so release archives are reproducible across Windows, macOS, and Linux.
+
+### Changed
+- Aligned README, guides, CLI/configuration/architecture references, security policy, and skill documentation with Extenra `>= 3.7.0` requirements and `v3.8.x` capabilities.
+
+## Compatibility & Full Changelog
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.7.0`
+- **Release Assets**: `antigravity-statusbar-v3.8.2.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.8.1...v3.8.2
+
+---
+
+# v3.8.2 (2026-12-01)
+
+`antigravity-statusbar` `v3.8.2`는 릴리즈 패키징 경로 검증을 강화하고 크로스 OS 결정론적 `.tar.gz` 아카이브 생성을 보장하며, 모든 사용자 문서를 Extenra `>= 3.7.0` 기준으로 정합화한 보안·재현성·문서 유지보수 패치 릴리즈입니다.
+
+## 핵심 변경사항
+- **릴리즈 패키징 보안 강화**: CLI 및 프로그래밍 호출 전반에 상위 디렉터리 전체 심볼릭 링크·정션 검증, 엄격한 아카이브 엔트리·체크섬 파일명 검증 및 안전 경로 검증을 일관되게 적용했습니다.
+- **크로스 OS 재현 가능 아카이브**: GZIP 헤더의 표준 타임스탬프 및 OS 필드를 고정하여 Windows·macOS·Linux 환경에서 바이트 단위로 동일한 `.tar.gz` 아카이브와 `SHA256SUMS.txt` 해시를 생성합니다.
+- **문서 및 보안 정책 정합화**: README, 가이드, 레퍼런스, 보안 정책 및 스킬 문서를 Extenra `>= 3.7.0` 최소 요구사항, 내장 업데이트 및 릴리즈 패키징 워크플로에 맞게 최신화했습니다.
+
+## 업그레이드 안내
+- **호환 패치 업그레이드**: `v3.8.x` 및 Extenra `>= 3.7.0`과 호환되며 별도의 설정 마이그레이션이 필요하지 않습니다.
+- **신뢰 재승인 필요**: `v3.8.2`에서 패키징된 애드온 파일이 변경되었으므로 업그레이드 후 `extenra trust approve antigravity-statusbar`를 실행하고 Antigravity를 재시작해 주세요.
+
+## 상세 변경 내역
+
+### 보안
+- 릴리즈 아카이브 패키징 전반에 상위 디렉터리 체인 심볼릭 링크·정션 검증과 엄격한 출력 경로 격리를 적용했습니다.
+- 릴리즈 매니페스트의 엔트리 경로 및 체크섬 파일명에 엄격한 허용 목록 검증을 적용하고 매니페스트 읽기 전 파일 안전성을 검증하도록 보강했습니다.
+
+### 버그 수정
+- 릴리즈 패키징 시 운영체제에 따라 달라지던 GZIP 헤더 메타데이터를 고정해 Windows·macOS·Linux 간 동일한 체크섬을 생성하도록 수정했습니다.
+
+### 변경사항
+- README, 가이드, CLI·설정·아키텍처 레퍼런스, 보안 정책 및 스킬 문서를 Extenra `>= 3.7.0` 요구사항과 `v3.8.x` 기능에 맞게 일괄 갱신했습니다.
+
+## 호환성 및 전체 변경 이력
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.7.0`
+- **릴리즈 산출물**: `antigravity-statusbar-v3.8.2.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.8.1...v3.8.2
+
+---
+
 # v3.8.1 (2026-12-01)
 
 `antigravity-statusbar` `v3.8.1` is a security and maintenance patch release that strengthens filesystem path containment across runtime publishing, local settings storage, and CLI tooling, and standardizes historical release documentation.

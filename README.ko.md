@@ -22,13 +22,13 @@ flowchart LR
 - **로컬 시각 기반 5시간·주간 한도**: 5시간 잔여 한도와 로컬 `HH:mm` 초기화 시각, 주간 한도 툴팁을 표시하며 초기화 경과·포커스·클릭 시 자동 갱신합니다.
 - **4단계 소프트 컨텍스트 한도 (`32K`–`980K`)**: 전역 호스트 엔진 플래그를 변경하지 않고 `현재 세션 > 모델별 전역 > 일괄 전역 > 호스트 기본값` 우선순위로 한도를 적용합니다.
 - **서브에이전트 보호 자동 압축 및 무응답 `/compact`**: 서브에이전트 세션을 자동 압축에서 제외하고 자식 서브에이전트 실행 중에는 부모 세션 자동 압축을 지연하며, `resume`·`defer` 모드와 추가 응답 턴 없는 순수 `/compact`를 지원합니다.
-- **3-Tier Extenra `AddonManifest.v3` UI**: 호스트 설정 헤더 `[ 한국어 | EN ]` 언어 전환과 연동되는 통합 설정 페이지, 컨텍스트 상세 팝업, 전역 한도 모달, `host.statusbar` 기반 피어 플러그인 상태 항목을 제공합니다.
+- **3-Tier Extenra `AddonManifest.v3` UI 및 내장 업데이트**: 호스트 설정 헤더 `[ 한국어 | EN ]` 언어 전환과 연동되는 통합 설정 페이지, Shadow DOM 컨텍스트 상세 팝오버, 전역 한도 모달, Extenra `ctx.updates` 기반 업데이트 확인·적용 및 `host.statusbar` 피어 플러그인 상태 항목을 제공합니다.
 
 ## 사전 요구사항
 
 - **운영체제**: Windows, macOS 또는 Linux
 - **런타임**: Node.js `20.0.0` 이상
-- **호스트**: Antigravity 데스크톱에 설치된 [Extenra](https://github.com/jaeseongs95/extenra) `3.3.2` 이상
+- **호스트**: Antigravity 데스크톱에 설치된 [Extenra](https://github.com/jaeseongs95/extenra) `3.7.0` 이상
 
 ## 설치
 

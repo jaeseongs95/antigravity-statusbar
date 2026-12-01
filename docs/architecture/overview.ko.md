@@ -12,13 +12,14 @@
 flowchart TB
   subgraph Renderer["Extenra 격리 렌더러 (Shadow DOM)"]
     Bar["Tier-3 인라인 상태바 캔버스"]
-    Overlays["Tier-1/2 선언형 설정 · 팝업 · 모달"]
+    Overlays["Tier-1/2 설정 · 팝오버 · 모달"]
     Broker["host.statusbar 비공개 브로커"]
   end
 
   subgraph Host["Extenra 호스트 (데스크톱 · 원격 웹 브리지)"]
     Net["ctx.net.fetch (localLoopback)"]
     SB["ctx.settingsBridge"]
+    Upd["ctx.updates (데스크톱 업데이트)"]
     SIR["내부 상태 항목 레지스트리"]
   end
 
@@ -31,6 +32,7 @@ flowchart TB
 
   Bar --> Net
   Overlays --> Net
+  Overlays --> Upd
   Bar --> SB
   SIR --> Broker
   Net --> HTTP
@@ -48,16 +50,16 @@ flowchart TB
 
 ### 3-Tier API-First UI
 
-- **Tier 1 (호스트 관리 페이지·명령)**: Extenra 헤더 `[ 한국어 | EN ]` 토글과 연동되는 통합 설정 페이지, 전역 명령(`open-settings`, `open-global-limits`, `refresh-quota`, `compact-now`), 토스트 알림을 등록합니다.
-- **Tier 2 (선언형 오버레이)**: 컨텍스트 상세 팝업과 전역 컨텍스트 한도 모달을 선언형 스키마와 ID 기반 인플레이스 패치로 렌더링하여 실시간 폴링 중에도 포커스된 입력칸이 초기화되지 않도록 유지합니다.
+- **Tier 1 (호스트 관리 페이지·명령)**: Extenra 헤더 `[ 한국어 | EN ]` 토글과 연동되는 통합 설정 페이지(데스크톱 `ctx.updates` 상태·확인·적용 카드 포함), 전역 명령(`open-settings`, `open-global-limits`, `refresh-quota`, `compact-now`, `check-updates`), 토스트 알림을 등록합니다.
+- **Tier 2 (호스트 관리 오버레이·모달)**: 컨텍스트 상세·설정 팝오버와 전역 컨텍스트 한도 모달을 Extenra 호스트 오버레이 서피스에서 ID 기반 인플레이스 DOM 갱신으로 렌더링하여 실시간 폴링 중에도 포커스된 입력칸이 초기화되지 않도록 유지합니다.
 - **Tier 3 (인라인 캔버스)**: Extenra의 `--ag-*` 시맨틱 테마 토큰만 사용하는 배타적 Shadow DOM 상태바를 채팅 입력창 아래에 마운트합니다.
 
 ## 신뢰 경계
 
 - **호스트–렌더러 경계**: `runtime/statusbar-renderer.js`는 자격증명이 없는 결정론적 파일로 빌드되어 로드 전 SHA-256 신뢰 핀으로 검증됩니다. 실행 시점 루프백 연결 정보는 `ctx.settingsBridge`(데스크톱 원자적 `0o600` 파일, 원격 웹 Host Bridge)로만 전달되며 Sidecar 종료 시 `standby`로 회수됩니다.
-- **렌더러–피어 플러그인 경계**: 상태바는 배타적 Shadow DOM 슬롯에서 동작하며 공유 `window` API 전역을 노출하지 않습니다. 모든 제어 버튼은 실제 사용자 입력만 허용하며, 피어 상태 항목은 Extenra 호스트 내부 `host.statusbar` 브로커(`allowedCallers: []`)를 통해 수량 제한과 읽기 전용 좌표 정보만으로 연동됩니다.
+- **렌더러–피어 플러그인 경계**: 상태바는 배타적 Shadow DOM 슬롯에서 동작하며 공유 `window` API 전역을 노출하지 않습니다. 모든 제어 버튼은 실제 사용자 입력만 허용하며, 피어 상태 항목은 Extenra 호스트 내부 `host.statusbar` 브로커(`allowedCallers: []`, `visibility: 'host-only'`)를 통해 수량 제한과 읽기 전용 좌표 정보만으로 연동됩니다.
 - **렌더러–Sidecar 경계**: 모든 Sidecar 네트워크 요청은 Extenra의 `ctx.net.fetch` 브로커만 사용하며 미제공 시 안전하게 차단(`ERR_NET_UNAVAILABLE`)됩니다. Sidecar는 `127.0.0.1` 전용으로 바인딩되며 정확한 바인딩 포트 `Host`·`Origin` 검증, `/api/*` `POST` 전용, 상수 시간 256비트 토큰 검증 및 `16 KB` 본문 상한을 강제합니다.
-- **파일시스템 격리 경계**: 런타임 게시와 플러그인 설치는 쓰기 전에 심볼릭링크, 디렉터리 정션, 경로 이탈, 예약된 호스트 파일명 및 널 바이트를 차단합니다.
+- **파일시스템 격리 경계**: 런타임 게시, 설정 저장소, 플러그인 설치 및 릴리즈 패키징(`scripts/pack-release.mjs`)은 읽기·쓰기 전에 심볼릭링크, 조상 디렉터리 NTFS 정션, 경로 이탈, UNC·장치·드라이브 상대 경로, 예약된 호스트 파일명 및 널 바이트를 차단합니다.
 
 ## 설계 트레이드오프
 

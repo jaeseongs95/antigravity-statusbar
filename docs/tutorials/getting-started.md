@@ -8,7 +8,7 @@ In this tutorial, you install `antigravity-statusbar`, register and approve it i
 
 - Windows, macOS, or Linux
 - Node.js `>= 20.0.0`
-- Antigravity Desktop with [Extenra](https://github.com/jaeseongs95/extenra) `>= 3.3.2` installed
+- Antigravity Desktop with [Extenra](https://github.com/jaeseongs95/extenra) `>= 3.7.0` installed
 
 ## Step 1: Install the plugin
 

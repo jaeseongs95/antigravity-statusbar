@@ -6,6 +6,13 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import zlib from 'node:zlib';
+
+import {
+  createDeterministicTarGz,
+  packRelease,
+  parsePackArgs,
+} from '../../scripts/pack-release.mjs';
 
 import { createAddonRegistry } from '../../src/adapters/antigravity/addon/addon-bridge.mjs';
 import { createBarController } from '../../src/adapters/antigravity/addon/bar-controller.mjs';
@@ -1085,6 +1092,233 @@ test('TC-SEC-09: ancestor symlink/junction confinement and safe local path enfor
       [],
       'Fail-closed: json-settings-store must NOT create directories or settings inside junction target',
     );
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('TC-SEC-10: pack-release confinement (outDir/repoRoot ancestors, checksumAsset traversal, rendererScript TarSlip, direct-API path/symlink guards), GZIP OS-byte determinism, and docs/hygiene sync', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agy-sec10-'));
+  try {
+    const realTmpDir = fsSync.realpathSync(tmpDir);
+    const outsideDir = path.join(realTmpDir, 'outside-victim');
+    await fs.mkdir(outsideDir, { recursive: true });
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+
+    // 1. outDir itself and nonexistent nested subdir under junction must fail closed with ZERO writes outside
+    const outJunction = path.join(realTmpDir, 'out-junction');
+    await fs.symlink(outsideDir, outJunction, linkType);
+    const nestedOutUnderJunction = path.join(outJunction, 'nested', 'release');
+    await assert.rejects(
+      () => packRelease({ repoRoot: REPO_ROOT, outDir: outJunction, check: false }),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+    await assert.rejects(
+      () => packRelease({ repoRoot: REPO_ROOT, outDir: nestedOutUnderJunction, check: false }),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+    assert.deepEqual(await fs.readdir(outsideDir), [], 'packRelease must NOT write inside junction outDir');
+
+    // 2. Direct packRelease() API & CLI must reject UNC, mixed-slash UNC, single-slash device, drive-relative, and DOS reserved paths
+    const unsafePaths = [
+      '\\\\attacker\\share\\out',
+      '//attacker/share/out',
+      '\\/attacker/share/out',
+      '/\\attacker\\share\\out',
+      '\\\\?\\C:\\temp\\out',
+      '\\?\\C:\\temp\\out',
+      '\\\\.\\pipe\\out',
+      'C:relative\\out',
+      'out/CON/sub',
+    ];
+    for (const badPath of unsafePaths) {
+      assert.throws(() => parsePackArgs(['--out-dir', badPath]), /unsafe path/, `CLI must reject: ${badPath}`);
+      await assert.rejects(
+        () => packRelease({ repoRoot: REPO_ROOT, outDir: badPath, check: true }),
+        /ERR_UNSAFE_OUT_DIR/,
+        `Direct packRelease outDir must reject: ${badPath}`,
+      );
+      await assert.rejects(
+        () => packRelease({ repoRoot: badPath, outDir: path.join(realTmpDir, 'safe-out'), check: true }),
+        /ERR_UNSAFE_REPO_ROOT/,
+        `Direct packRelease repoRoot must reject: ${badPath}`,
+      );
+    }
+
+    // 3. Helper to build isolated mock repo for manifest tampering & symlink tests
+    async function makeMockRepo(name, manifestObj) {
+      const repoDir = path.join(realTmpDir, name);
+      await fs.mkdir(repoDir, { recursive: true });
+      await fs.writeFile(path.join(repoDir, 'package.json'), '{"version":"1.0.0"}\n', 'utf8');
+      await fs.writeFile(path.join(repoDir, 'plugin.json'), '{"version":"1.0.0"}\n', 'utf8');
+      if (manifestObj !== null) {
+        await fs.writeFile(
+          path.join(repoDir, 'addon-manifest.v3.json'),
+          `${JSON.stringify(manifestObj, null, 2)}\n`,
+          'utf8',
+        );
+      }
+      return repoDir;
+    }
+
+    const safeOut = path.join(realTmpDir, 'safe-out');
+
+    // 3a. Symlink/junction repoRoot or manifest entry must be rejected BEFORE JSON read
+    const repoJunction = path.join(realTmpDir, 'repo-junction');
+    await fs.symlink(outsideDir, repoJunction, linkType);
+    await assert.rejects(
+      () => packRelease({ repoRoot: repoJunction, outDir: safeOut, check: true }),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+
+    const symManifestRepo = await makeMockRepo('sym-manifest-repo', null);
+    await fs.symlink(outsideDir, path.join(symManifestRepo, 'addon-manifest.v3.json'), linkType);
+    await assert.rejects(
+      () => packRelease({ repoRoot: symManifestRepo, outDir: safeOut, check: true }),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+
+    const missingManifestRepo = await makeMockRepo('missing-manifest-repo', null);
+    await assert.rejects(
+      () => packRelease({ repoRoot: missingManifestRepo, outDir: safeOut, check: true }),
+      /ERR_INVALID_MANIFEST_FILE/,
+    );
+
+    // 3b. manifest.update.checksumAsset traversal / non-filename / reserved / non-string must fail closed
+    for (const badChecksum of [
+      '../../outside.txt',
+      '..\\outside.txt',
+      'sub/SHA256SUMS.txt',
+      'C:evil.txt',
+      'CON.txt',
+      'sums:ads',
+      '.hidden',
+      'a..b.txt',
+      '',
+      123,
+    ]) {
+      const repo = await makeMockRepo(`bad-checksum-${Math.random().toString(36).slice(2, 8)}`, {
+        pluginId: 'antigravity-statusbar',
+        version: '1.0.0',
+        entry: { rendererScript: 'runtime/statusbar-renderer.js' },
+        update: { checksumAsset: badChecksum },
+      });
+      await assert.rejects(
+        () => packRelease({ repoRoot: repo, outDir: safeOut, check: false }),
+        /ERR_INVALID_CHECKSUM_ASSET/,
+        `Must reject unsafe checksumAsset: ${String(badChecksum)}`,
+      );
+    }
+
+    // 3c. manifest.entry.rendererScript TarSlip / backslash / colon / reserved / duplicate must fail closed
+    for (const badRenderer of [
+      '../../evil.js',
+      '/etc/passwd',
+      'C:/evil.js',
+      'runtime\\evil.js',
+      'runtime/CON.js',
+      'runtime/a:b.js',
+      'runtime//evil.js',
+      'runtime/./evil.js',
+      'runtime/trailing.',
+      '',
+      42,
+    ]) {
+      const repo = await makeMockRepo(`bad-renderer-${Math.random().toString(36).slice(2, 8)}`, {
+        pluginId: 'antigravity-statusbar',
+        version: '1.0.0',
+        entry: { rendererScript: badRenderer },
+      });
+      await assert.rejects(
+        () => packRelease({ repoRoot: repo, outDir: safeOut, check: true }),
+        /ERR_INVALID_RENDERER_SCRIPT/,
+        `Must reject unsafe rendererScript: ${String(badRenderer)}`,
+      );
+    }
+
+    const dupRendererRepo = await makeMockRepo('dup-renderer-repo', {
+      pluginId: 'antigravity-statusbar',
+      version: '1.0.0',
+      entry: { rendererScript: 'package.json' },
+    });
+    await assert.rejects(
+      () => packRelease({ repoRoot: dupRendererRepo, outDir: safeOut, check: true }),
+      /ERR_DUPLICATE_ARCHIVE_ENTRY/,
+    );
+
+    // Direct createDeterministicTarGz defense-in-depth against TarSlip entries
+    assert.throws(
+      () => createDeterministicTarGz([{ relPath: '../escape.txt', data: 'nope' }]),
+      /ERR_INVALID_TAR_ENTRY/,
+    );
+    assert.throws(
+      () => createDeterministicTarGz([{ relPath: 123, data: 'nope' }]),
+      /ERR_INVALID_TAR_ENTRY/,
+    );
+
+    // 4. Cross-OS GZIP header determinism (RFC 1952: MTIME=0 bytes 4..7, OS=0x03 Unix byte 9) & gunzip round-trip
+    const packOut = path.join(realTmpDir, 'valid-release');
+    const packRes = await packRelease({ repoRoot: REPO_ROOT, outDir: packOut, check: false });
+    const archiveBytes = await fs.readFile(packRes.archivePath);
+    assert.equal(archiveBytes[0], 0x1f);
+    assert.equal(archiveBytes[1], 0x8b);
+    assert.equal(archiveBytes.readUInt32LE(4), 0, 'GZIP header MTIME must be pinned to 0');
+    assert.equal(archiveBytes[9], 0x03, 'GZIP header OS byte must be pinned to 0x03 (Unix) for cross-OS determinism');
+    const tarBytes = zlib.gunzipSync(archiveBytes);
+    assert.ok(tarBytes.toString('utf8').includes(`antigravity-statusbar-v${packRes.version}/addon-manifest.v3.json`));
+    assert.ok(tarBytes.toString('utf8').includes(`antigravity-statusbar-v${packRes.version}/runtime/statusbar-renderer.js`));
+
+    // 5. Documentation, security policy, JSDoc, and RELEASE_NOTES hygiene regression checks
+    const manifestJson = JSON.parse(await fs.readFile(path.join(REPO_ROOT, 'addon-manifest.v3.json'), 'utf8'));
+    const minHost = manifestJson.compatibility.minHostVersion;
+    assert.equal(minHost, '3.7.0');
+
+    const docsRequiringMinHost = [
+      'README.md',
+      'README.ko.md',
+      'skills/statusbar-addon/SKILL.md',
+      'docs/reference/configuration.md',
+      'docs/reference/configuration.ko.md',
+      'docs/guides/installation.md',
+      'docs/guides/installation.ko.md',
+      'docs/guides/migration.md',
+      'docs/guides/migration.ko.md',
+      'docs/tutorials/getting-started.md',
+      'docs/tutorials/getting-started.ko.md',
+    ];
+    for (const relDoc of docsRequiringMinHost) {
+      const content = await fs.readFile(path.join(REPO_ROOT, relDoc), 'utf8');
+      assert.ok(content.includes(minHost), `${relDoc} must reference minHostVersion ${minHost}`);
+      assert.ok(!content.includes('3.3.2'), `${relDoc} must not retain stale Extenra 3.3.2 requirement`);
+    }
+
+    for (const relSec of ['SECURITY.md', 'SECURITY.ko.md']) {
+      const content = await fs.readFile(path.join(REPO_ROOT, relSec), 'utf8');
+      assert.ok(content.includes('3.8.x'), `${relSec} must list 3.8.x as supported`);
+      assert.ok(!content.includes('3.5.x'), `${relSec} must not retain stale 3.5.x supported line`);
+    }
+
+    for (const relCli of ['docs/reference/cli.md', 'docs/reference/cli.ko.md']) {
+      const content = await fs.readFile(path.join(REPO_ROOT, relCli), 'utf8');
+      assert.ok(content.includes('scripts/pack-release.mjs'), `${relCli} must document scripts/pack-release.mjs`);
+      assert.ok(content.includes('pack:release'), `${relCli} must document npm run pack:release`);
+    }
+
+    for (const relOverview of ['docs/architecture/overview.md', 'docs/architecture/overview.ko.md']) {
+      const content = await fs.readFile(path.join(REPO_ROOT, relOverview), 'utf8');
+      assert.ok(content.includes('check-updates'), `${relOverview} must document check-updates command`);
+      assert.ok(content.includes('ctx.updates'), `${relOverview} must document ctx.updates`);
+    }
+
+    const bootstrapSrc = await fs.readFile(
+      path.join(REPO_ROOT, 'src/adapters/antigravity/addon/bootstrap.mjs'),
+      'utf8',
+    );
+    assert.ok(!bootstrapSrc.includes('allowedCallers: ["*"]'), 'bootstrap.mjs JSDoc must not claim allowedCallers: ["*"]');
+    assert.ok(bootstrapSrc.includes('check-updates'), 'bootstrap.mjs JSDoc must include check-updates');
+
+    const releaseNotes = await fs.readFile(path.join(REPO_ROOT, 'RELEASE_NOTES.md'), 'utf8');
+    assert.ok(!/[a-zA-Z]:\\gemini\\|C:\\Users\\/i.test(releaseNotes), 'RELEASE_NOTES.md must not expose local developer paths');
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }

@@ -7,7 +7,7 @@
 ## 사전 요구사항
 
 - Node.js `20.0.0` 이상
-- Antigravity 데스크톱에 설치된 [Extenra](https://github.com/jaeseongs95/extenra) `3.3.2` 이상
+- Antigravity 데스크톱에 설치된 [Extenra](https://github.com/jaeseongs95/extenra) `3.7.0` 이상
 - Antigravity 플러그인 디렉터리(기본값 `~/.gemini/config/plugins`) 쓰기 권한
 
 ## 데스크톱 설치 또는 업그레이드
@@ -44,6 +44,10 @@
    ```
 
 5. Antigravity 데스크톱을 재시작하고 **Plugins Manager**에서 **Antigravity Statusbar**가 활성화되어 있는지 확인합니다.
+
+## 데스크톱 내장 업데이트 (Extenra `v3.7.0+`)
+
+Extenra `v3.7.0+` 환경에 설치된 경우 **설정 → 상태바 → 업데이트** 카드나 `check-updates` 명령으로 GitHub 릴리즈(`antigravity-statusbar-v<version>.tar.gz` + `SHA256SUMS.txt` 무결성 검증)를 직접 확인하고 적용할 수 있습니다. 업데이트로 `runtime/statusbar-renderer.js` 해시가 변경된 경우 `node bin/addon-host.js trust approve antigravity-statusbar` 실행 후 Antigravity 데스크톱을 다시 로드합니다.
 
 ## 원격 웹 페어링 (선택)
 

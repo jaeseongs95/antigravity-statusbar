@@ -24,6 +24,7 @@ import zlib from 'node:zlib';
 
 import { renderAddonStaticBundle } from '../src/adapters/antigravity/addon/bundle-builder.mjs';
 import {
+  assertNoSymlinkAncestors,
   resolveSafeLocalPath,
   WINDOWS_DOS_DEVICE_RE,
 } from '../src/adapters/antigravity/fs-safety.mjs';
@@ -32,6 +33,8 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 const DEFAULT_OUT_DIR = path.join(REPO_ROOT, 'dist', 'release');
 const PLUGIN_ID = 'antigravity-statusbar';
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const SAFE_ASSET_FILENAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const SAFE_ARCHIVE_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
 const WINDOWS_RESERVED_RE = WINDOWS_DOS_DEVICE_RE;
 
 const RELEASE_ENTRIES = Object.freeze([
@@ -174,13 +177,53 @@ function padTarBlocks(buf) {
   return Buffer.concat([buf, Buffer.alloc(512 - rem, 0)]);
 }
 
+function assertSafeAssetFilename(rawName, errorCode) {
+  if (typeof rawName !== 'string') {
+    throw new Error(`${errorCode}: invalid filename`);
+  }
+  const name = rawName.trim();
+  if (
+    !SAFE_ASSET_FILENAME_RE.test(name) ||
+    name.includes('..') ||
+    path.basename(name) !== name ||
+    WINDOWS_RESERVED_RE.test(name)
+  ) {
+    throw new Error(`${errorCode}: ${name}`);
+  }
+  return name;
+}
+
+function assertSafeArchiveRelPath(rawRel, errorCode = 'ERR_INVALID_ARCHIVE_PATH') {
+  if (typeof rawRel !== 'string') {
+    throw new Error(`${errorCode}: non-string path`);
+  }
+  const trimmed = rawRel.trim();
+  if (!trimmed || trimmed.includes('\0') || trimmed.includes('\\') || trimmed.includes(':') || trimmed.startsWith('/')) {
+    throw new Error(`${errorCode}: ${trimmed}`);
+  }
+  const segments = trimmed.split('/');
+  for (const seg of segments) {
+    if (
+      !seg ||
+      seg === '.' ||
+      seg === '..' ||
+      seg.endsWith('.') ||
+      !SAFE_ARCHIVE_SEGMENT_RE.test(seg) ||
+      WINDOWS_RESERVED_RE.test(seg)
+    ) {
+      throw new Error(`${errorCode}: ${trimmed}`);
+    }
+  }
+  return segments.join('/');
+}
+
 export function createDeterministicTarGz(entries) {
   const sorted = [...entries].sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0));
   const chunks = [];
 
   for (const ent of sorted) {
     const data = Buffer.isBuffer(ent.data) ? ent.data : Buffer.from(ent.data || '');
-    const entryName = ent.relPath;
+    const entryName = assertSafeArchiveRelPath(ent.relPath, 'ERR_INVALID_TAR_ENTRY');
     if (Buffer.byteLength(entryName, 'utf8') > 100) {
       const paxPayload = buildPaxRecord('path', entryName);
       chunks.push(buildTarHeader('PaxHeaders.0/entry', paxPayload.length, 'x'));
@@ -194,18 +237,38 @@ export function createDeterministicTarGz(entries) {
 
   chunks.push(Buffer.alloc(1024, 0));
   const tarBuf = Buffer.concat(chunks);
-  return zlib.gzipSync(tarBuf, { level: 9, mtime: 0 });
+  const gzipBuf = zlib.gzipSync(tarBuf, { level: 9, mtime: 0 });
+  // Pin RFC 1952 GZIP header MTIME (bytes 4..7 = 0) and OS byte (byte 9 = 0x03 Unix)
+  // so Windows (0x0a) and Linux (0x03) emit identical bit-for-bit archives.
+  gzipBuf[4] = 0x00;
+  gzipBuf[5] = 0x00;
+  gzipBuf[6] = 0x00;
+  gzipBuf[7] = 0x00;
+  gzipBuf[9] = 0x03;
+  return gzipBuf;
 }
 
-async function readJsonFile(filePath) {
-  const raw = await fs.readFile(filePath, 'utf8');
+async function readSafeRepoJsonFile(repoRoot, relFile) {
+  const fullPath = path.resolve(repoRoot, relFile);
+  assertWithinRoot(repoRoot, fullPath);
+  assertNoSymlinkAncestors(fullPath);
+  const st = await lstatSafe(fullPath);
+  if (!st || !st.isFile()) {
+    throw new Error(`ERR_INVALID_MANIFEST_FILE: ${relFile}`);
+  }
+  const raw = await fs.readFile(fullPath, 'utf8');
   return JSON.parse(raw);
 }
 
 export async function packRelease({ repoRoot = REPO_ROOT, outDir = DEFAULT_OUT_DIR, check = false } = {}) {
-  const pkg = await readJsonFile(path.join(repoRoot, 'package.json'));
-  const pluginMeta = await readJsonFile(path.join(repoRoot, 'plugin.json'));
-  const manifest = await readJsonFile(path.join(repoRoot, 'addon-manifest.v3.json'));
+  const safeRepoRoot = resolveSafeLocalPath(repoRoot, 'ERR_UNSAFE_REPO_ROOT');
+  const safeOutDir = resolveSafeLocalPath(outDir, 'ERR_UNSAFE_OUT_DIR');
+  assertNoSymlinkAncestors(safeRepoRoot);
+  assertNoSymlinkAncestors(safeOutDir);
+
+  const pkg = await readSafeRepoJsonFile(safeRepoRoot, 'package.json');
+  const pluginMeta = await readSafeRepoJsonFile(safeRepoRoot, 'plugin.json');
+  const manifest = await readSafeRepoJsonFile(safeRepoRoot, 'addon-manifest.v3.json');
 
   const version = String(manifest.version || '').trim();
   if (!SEMVER_RE.test(version)) {
@@ -222,11 +285,19 @@ export async function packRelease({ repoRoot = REPO_ROOT, outDir = DEFAULT_OUT_D
 
   const files = [];
   for (const entryRel of RELEASE_ENTRIES) {
-    await collectFilesFromEntry(repoRoot, entryRel, files);
+    await collectFilesFromEntry(safeRepoRoot, entryRel, files);
   }
 
   const rendererBundle = String(renderAddonStaticBundle() || '').replace(/\r\n/g, '\n');
-  const rendererRel = String(manifest.entry?.rendererScript || 'runtime/statusbar-renderer.js').replaceAll('\\', '/');
+  const rawRendererRel =
+    manifest.entry && Object.hasOwn(manifest.entry, 'rendererScript') && manifest.entry.rendererScript != null
+      ? manifest.entry.rendererScript
+      : 'runtime/statusbar-renderer.js';
+  const rendererRel = assertSafeArchiveRelPath(rawRendererRel, 'ERR_INVALID_RENDERER_SCRIPT');
+  assertWithinRoot(safeRepoRoot, path.resolve(safeRepoRoot, rendererRel));
+  if (files.some((f) => f.relPath === rendererRel)) {
+    throw new Error(`ERR_DUPLICATE_ARCHIVE_ENTRY: ${rendererRel}`);
+  }
   files.push({
     relPath: rendererRel,
     data: Buffer.from(rendererBundle, 'utf8'),
@@ -245,17 +316,22 @@ export async function packRelease({ repoRoot = REPO_ROOT, outDir = DEFAULT_OUT_D
     throw new Error('ERR_NON_DETERMINISTIC_RELEASE_ARCHIVE');
   }
 
-  const archiveName = `${PLUGIN_ID}-v${version}.tar.gz`;
-  const checksumName =
-    (manifest.update && typeof manifest.update.checksumAsset === 'string' && manifest.update.checksumAsset.trim()) ||
-    'SHA256SUMS.txt';
+  const archiveName = assertSafeAssetFilename(`${PLUGIN_ID}-v${version}.tar.gz`, 'ERR_INVALID_ARCHIVE_NAME');
+  const rawChecksumAsset =
+    manifest.update && Object.hasOwn(manifest.update, 'checksumAsset') && manifest.update.checksumAsset != null
+      ? manifest.update.checksumAsset
+      : 'SHA256SUMS.txt';
+  const checksumName = assertSafeAssetFilename(rawChecksumAsset, 'ERR_INVALID_CHECKSUM_ASSET');
   const checksumContent = `${archiveSha256}  ${archiveName}\n`;
 
-  const archivePath = path.join(outDir, archiveName);
-  const checksumPath = path.join(outDir, checksumName);
+  const archivePath = path.resolve(safeOutDir, archiveName);
+  const checksumPath = path.resolve(safeOutDir, checksumName);
+  assertWithinRoot(safeOutDir, archivePath);
+  assertWithinRoot(safeOutDir, checksumPath);
 
   if (!check) {
-    await fs.mkdir(outDir, { recursive: true });
+    await fs.mkdir(safeOutDir, { recursive: true });
+    assertNoSymlinkAncestors(safeOutDir);
     const existingArchive = await lstatSafe(archivePath);
     if (existingArchive && existingArchive.isSymbolicLink()) {
       throw new Error(`ERR_SYMLINK_NOT_ALLOWED: ${archivePath}`);

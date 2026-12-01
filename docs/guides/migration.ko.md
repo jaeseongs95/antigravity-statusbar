@@ -6,8 +6,8 @@
 
 ## 사전 요구사항
 
-- [Extenra](https://github.com/jaeseongs95/extenra) `3.3.2` 이상
-- `antigravity-statusbar` `3.5.2` 이상
+- [Extenra](https://github.com/jaeseongs95/extenra) `3.7.0` 이상
+- `antigravity-statusbar` `3.8.0` 이상 (피어 `window.statusbarAddons` 전역은 `v3.5.2`에서 제거됨)
 
 ## 피어 플러그인을 `window.statusbarAddons`에서 이전하기
 

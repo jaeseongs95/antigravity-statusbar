@@ -3,13 +3,16 @@
  *
  * API-First Architecture:
  * - Branches strictly on `hostPort.surface === 'remote-web'` (NEVER raw `hostProfileId`).
- * - Uses Native Host v3.1.1 centralized Remote Host Bridge on Remote Web (`hasRemoteHostBridge`,
- *   `hasLocalLoopback`, `host:remote-bridge-changed`, `ctx.settingsBridge`, `ctx.net.fetch`),
- *   identical to Desktop's `localLoopback` + `settingsBridge` path (zero plugin-owned remote URL/token storage).
- * - Provides well-known service `host.statusbar` (`allowedCallers: ["*"]`) via `ctx.services.provide`
- *   so other plugins calling `ctx.ui.registerStatusItem(...)` render seamlessly on this statusbar.
- * - Registers Tier-1 commands (`open-settings`, `open-global-limits`, `refresh-quota`, `compact-now`)
- *   and Tier-1 unified settings page across both Desktop and Remote Web.
+ * - Uses Extenra's centralized Remote Host Bridge on Remote Web (`hasRemoteHostBridge`,
+ *   `hasLocalLoopback`, `onRemoteBridgeChange` / `host:remote-bridge-changed`, `ctx.settingsBridge`,
+ *   `ctx.net.fetch`), identical to Desktop's `localLoopback` + `settingsBridge` path
+ *   (zero plugin-owned remote URL/token storage).
+ * - Provides well-known service `host.statusbar` (`allowedCallers: []`, `visibility: 'host-only'`)
+ *   via `ctx.services.provide` so Extenra's internal status-item registry delegates peer
+ *   `ctx.ui.registerStatusItem(...)` items onto this statusbar.
+ * - Registers Tier-1 commands (`open-settings`, `open-global-limits`, `refresh-quota`,
+ *   `compact-now`, `check-updates`) and Tier-1 unified settings page (including Extenra v3.7.0+
+ *   `ctx.updates` status/check/apply integration) across Desktop and Remote Web.
  * - Syncs `ctx.theme` (`getTokenCss()` + `onDidChange`) into the Tier-3 statusbar canvas style.
  * - Uses `ctx.lifecycle.signal` (`AbortSignal`), `addManagedListener`, and `onDispose` for cleanup.
  */

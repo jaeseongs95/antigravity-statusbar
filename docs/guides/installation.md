@@ -7,7 +7,7 @@ This guide shows how to install or upgrade `antigravity-statusbar` on Antigravit
 ## Prerequisites
 
 - Node.js `>= 20.0.0`
-- [Extenra](https://github.com/jaeseongs95/extenra) `>= 3.3.2` installed on Antigravity Desktop
+- [Extenra](https://github.com/jaeseongs95/extenra) `>= 3.7.0` installed on Antigravity Desktop
 - Write access to your Antigravity plugins directory (default `~/.gemini/config/plugins`)
 
 ## Desktop installation or upgrade
@@ -44,6 +44,10 @@ This guide shows how to install or upgrade `antigravity-statusbar` on Antigravit
    ```
 
 5. Restart Antigravity Desktop and ensure **Antigravity Statusbar** is enabled in **Plugins Manager**.
+
+## Built-in updates on Desktop (Extenra `v3.7.0+`)
+
+Once installed on Extenra `v3.7.0+`, you can check for and apply official signed/checksum-verified GitHub Releases (`antigravity-statusbar-v<version>.tar.gz` + `SHA256SUMS.txt`) directly from **Settings → Statusbar → Updates** or via the `check-updates` command. After an update changes `runtime/statusbar-renderer.js`, run `node bin/addon-host.js trust approve antigravity-statusbar` and reload Antigravity Desktop.
 
 ## Remote Web pairing (optional)
 
