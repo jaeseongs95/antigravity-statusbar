@@ -2736,3 +2736,106 @@ test('TC-UNIT-10 (v3.8.0): ctx.updates full lifecycle across Desktop, Remote Web
     ctrl.destroy();
   }
 });
+
+test('inline settings surface styles & heading contract: dark/light color-scheme, thin scrollbar, symmetric width, flex bottom breathing room, and inline-only page title', () => {
+  // 1. Stylesheet contract against Extenra mountInlinePage Shadow DOM (`:host { all: initial; }`)
+  assert.match(OVERLAY_SURFACE_STYLES, /:host\s*\{[^}]*color-scheme:\s*dark;/);
+  assert.match(OVERLAY_SURFACE_STYLES, /\.ag-inline-page\s*\{[^}]*color-scheme:\s*dark;[^}]*scrollbar-width:\s*thin;/s);
+  assert.match(OVERLAY_SURFACE_STYLES, /\.ag-inline-page::-webkit-scrollbar\s*\{[^}]*width:\s*6px;/s);
+  assert.match(OVERLAY_SURFACE_STYLES, /\.ag-inline-page\[data-agy-theme="light"\]\s*\{[^}]*color-scheme:\s*light;/s);
+  assert.match(OVERLAY_SURFACE_STYLES, /\.ag-inline-page--canvas\s*\{[^}]*width:\s*100%;[^}]*max-width:\s*100%;/s);
+  assert.match(OVERLAY_SURFACE_STYLES, /\.ag-inline-body\s*\{[^}]*flex:\s*0 0 auto;[^}]*min-height:\s*auto;/s);
+  assert.match(OVERLAY_SURFACE_STYLES, /\.agy-surface--settings\s*\{[^}]*width:\s*100%;[^}]*max-width:\s*920px;/s);
+  assert.match(OVERLAY_SURFACE_STYLES, /\.agy-muted\s*\{[^}]*margin:\s*0;/s);
+
+  const { doc, El } = createUnitMockDom();
+  const i18n = createInlineI18n('ko');
+  const surfaceViews = createSurfaceViews({ doc, i18n });
+
+  // 2. Inline settings canvas renders localized title & propagates dark/light theme to parent .ag-inline-page
+  const inlinePage = new El('div', doc);
+  inlinePage.className = 'ag-inline-page ag-inline-page--canvas';
+  const inlineBody = new El('div', doc);
+  inlineBody.className = 'ag-inline-body';
+  inlinePage.appendChild(inlineBody);
+
+  const inlineView = surfaceViews.mountSettingsCanvas(inlineBody, {
+    themeMode: 'dark',
+    mode: 'full',
+    isInlineSettings: true,
+    isRemoteWeb: false,
+    handlers: {},
+  });
+  inlineView.update({});
+  assert.ok(inlineView.getElementById('set-inline-head'), 'Inline settings canvas must render page head');
+  assert.equal(inlineView.getElementById('set-inline-title')?.textContent, '상태바');
+  assert.equal(inlinePage.getAttribute('data-agy-theme'), 'dark');
+
+  i18n.setLocale('en');
+  inlineView.update({});
+  assert.equal(inlineView.getElementById('set-inline-title')?.textContent, 'Statusbar');
+
+  inlineView.setTheme('light');
+  assert.equal(inlinePage.getAttribute('data-agy-theme'), 'light');
+  assert.equal(inlineView.rootEl.getAttribute('data-agy-theme'), 'light');
+  inlineView.dispose();
+
+  // 3. Standalone modal & global-only canvas must NOT duplicate modal chrome title
+  const modalBody = new El('div', doc);
+  const modalView = surfaceViews.mountSettingsCanvas(modalBody, {
+    themeMode: 'dark',
+    mode: 'full',
+    isInlineSettings: false,
+  });
+  modalView.update({});
+  assert.equal(modalView.getElementById('set-inline-head'), null);
+  assert.equal(modalView.getElementById('set-inline-title'), null);
+  modalView.dispose();
+
+  const globalView = surfaceViews.mountSettingsCanvas(modalBody, {
+    themeMode: 'dark',
+    mode: 'global-only',
+    isInlineSettings: true,
+  });
+  globalView.update({});
+  assert.equal(globalView.getElementById('set-inline-head'), null);
+  globalView.dispose();
+
+  // 4. Controller passes isInlineSettings strictly from overlayHandle.surfaceMode === 'inline-settings'
+  i18n.setLocale('ko');
+  let registeredSpec = null;
+  const host = {
+    ...createFakeV3HostPort({ surface: 'desktop', doc, El }).hostPort,
+    registerSettingsPage(spec) {
+      registeredSpec = spec;
+      return { open() { return null; }, dispose() {} };
+    },
+  };
+  const ctrl = createBarController({
+    api: { post: async () => ({}), isConnected: () => true, abortAll() {} },
+    i18n,
+    addons: createAddonRegistry({ api: { post: async () => ({}) }, onChange() {} }),
+    barView: createBarView({ doc, i18n }),
+    surfaceViews,
+    hostPort: host,
+    sharedState: {
+      defaultCustomLimit: null,
+      modelLimits: [],
+      autoCompactEnabled: true,
+      autoCompactWhileRunning: 'resume',
+      quotaState: null,
+      fallbackSessionId: '',
+    },
+  });
+  assert.ok(registeredSpec && typeof registeredSpec.render === 'function');
+
+  const inlineCanvas = new El('div', doc);
+  registeredSpec.render(inlineCanvas, { surfaceMode: 'inline-settings' });
+  assert.ok(inlineCanvas.querySelector('[data-ag-node-id="set-inline-title"]'));
+  assert.equal(inlineCanvas.querySelector('[data-ag-node-id="set-inline-title"]')?.textContent, '상태바');
+
+  const modalCanvas = new El('div', doc);
+  registeredSpec.render(modalCanvas, { surfaceMode: 'modal' });
+  assert.equal(modalCanvas.querySelector('[data-ag-node-id="set-inline-title"]'), null);
+  ctrl.destroy();
+});

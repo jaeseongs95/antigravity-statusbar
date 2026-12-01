@@ -1191,9 +1191,13 @@ export function createBarController({
         state.settingsPageOverlayHandle = overlayHandle || null;
         syncModalDefaultDraft(true);
         if (!canvasRoot || !surfaceViews) return;
+        const isInlineSettings = Boolean(
+          overlayHandle && overlayHandle.surfaceMode === 'inline-settings',
+        );
         const view = surfaceViews.mountSettingsCanvas(canvasRoot, {
           themeMode: state.themeMode,
           mode: 'full',
+          isInlineSettings,
           isRemoteWeb,
           handlers: {
             ...buildGlobalLimitHandlers(),
