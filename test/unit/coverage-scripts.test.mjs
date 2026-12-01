@@ -408,6 +408,15 @@ test('COV-SCRIPTS-04: scripts/pack-release.mjs determinism, PAX long paths, CLI 
     // 4. Fail-closed metadata & directory symlink/junction guards
     const badRepo = path.join(tmpDir, 'bad-repo');
     await fs.mkdir(badRepo, { recursive: true });
+    await fs.writeFile(path.join(badRepo, 'package.json'), '{"version":"not-semver"}\n', 'utf8');
+    await fs.writeFile(path.join(badRepo, 'plugin.json'), '{"version":"not-semver"}\n', 'utf8');
+    await fs.writeFile(
+      path.join(badRepo, 'addon-manifest.v3.json'),
+      '{"pluginId":"antigravity-statusbar","version":"not-semver"}\n',
+      'utf8',
+    );
+    await assert.rejects(() => packRelease({ repoRoot: badRepo, outDir, check: true }), /ERR_INVALID_RELEASE_VERSION/);
+
     await fs.writeFile(path.join(badRepo, 'package.json'), '{"version":"1.0.0"}\n', 'utf8');
     await fs.writeFile(path.join(badRepo, 'plugin.json'), '{"version":"2.0.0"}\n', 'utf8');
     await fs.writeFile(
@@ -445,6 +454,30 @@ test('COV-SCRIPTS-04: scripts/pack-release.mjs determinism, PAX long paths, CLI 
     );
     await assert.rejects(
       () => packRelease({ repoRoot: symRepo, outDir, check: true }),
+      /ERR_SYMLINK_NOT_ALLOWED/,
+    );
+
+    // Output path that is an existing junction/symlink must be rejected before writeFile
+    const symOutDir = path.join(tmpDir, 'sym-out');
+    await fs.mkdir(symOutDir, { recursive: true });
+    await fs.symlink(
+      outsideDir,
+      path.join(symOutDir, checkRes.archiveName),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+    await assert.rejects(
+      () => packRelease({ repoRoot: REPO_ROOT, outDir: symOutDir, check: false }),
+      /ERR_SYMLINK_NOT_ALLOWED/,
+    );
+    const symChecksumOutDir = path.join(tmpDir, 'sym-checksum-out');
+    await fs.mkdir(symChecksumOutDir, { recursive: true });
+    await fs.symlink(
+      outsideDir,
+      path.join(symChecksumOutDir, checkRes.checksumName),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+    await assert.rejects(
+      () => packRelease({ repoRoot: REPO_ROOT, outDir: symChecksumOutDir, check: false }),
       /ERR_SYMLINK_NOT_ALLOWED/,
     );
   } finally {
