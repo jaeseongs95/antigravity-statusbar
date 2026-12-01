@@ -9,6 +9,9 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { renderAddonRendererBundle } from '../../src/adapters/antigravity/addon/bundle-builder.mjs';
+import { createInlineI18n } from '../../src/adapters/antigravity/addon/i18n.mjs';
+import { OVERLAY_SURFACE_STYLES } from '../../src/adapters/antigravity/addon/surface-styles.mjs';
+import { createSurfaceViews } from '../../src/adapters/antigravity/addon/surface-views.mjs';
 import { createSidecarServer } from '../../src/adapters/antigravity/sidecar-entry.mjs';
 
 function findHeadlessBrowser() {
@@ -1004,6 +1007,228 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
     harnessServer.closeAllConnections?.();
     await new Promise((resolve) => harnessServer.close(resolve));
     await sidecar.close();
+    await fsp.rm(userDataDir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test('TC-UI-INLINE-01: real Headless Chromium verifies inline Settings Shadow DOM dark/light scrollbar color-scheme, symmetric card layout, inline title, and bottom scroll padding', async (t) => {
+  const browserPath = findHeadlessBrowser();
+  if (!browserPath) {
+    if (process.env.CI === 'true') {
+      assert.fail('Headless Chromium/Chrome/Edge is required on CI runners');
+    }
+    t.skip('No local Chromium/Chrome/Edge binary installed on this host');
+    return;
+  }
+
+  // Replicates Extenra mountInlinePage Shadow DOM host CSS (`:host { all: initial; }` + `.ag-inline-page--canvas` + `.ag-inline-body`)
+  const hostInlinePaneCss = `
+    :host { all: initial; display: block; width: 100%; height: 100%; box-sizing: border-box; }
+    *, *::before, *::after { box-sizing: border-box; }
+    .ag-inline-page { display: flex; flex-direction: column; gap: 16px; padding: 24px 32px 28px 28px; max-width: 880px; height: 100%; overflow-y: auto; }
+    .ag-inline-page--canvas { padding: 18px 28px 28px 28px; max-width: 1040px; gap: 12px; }
+    .ag-inline-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-right: 36px; }
+    .ag-inline-header--compact { padding-bottom: 6px; border-bottom: none; }
+    .ag-inline-body { display: flex; flex-direction: column; gap: 12px; flex: 1 1 auto; min-height: 0; }
+  `;
+
+  const html = `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #050506; overflow: hidden; }
+  #pane { width: 810px; height: 760px; background: #0d0f14; overflow: hidden; }
+</style>
+</head>
+<body>
+<div id="pane"></div>
+<script>
+const createInlineI18n = ${createInlineI18n.toString()};
+const createSurfaceViews = ${createSurfaceViews.toString()};
+const HOST_INLINE_CSS = ${JSON.stringify(hostInlinePaneCss)};
+const OVERLAY_SURFACE_STYLES = ${JSON.stringify(OVERLAY_SURFACE_STYLES)};
+
+const pane = document.getElementById('pane');
+const hostEl = document.createElement('div');
+hostEl.style.width = '100%';
+hostEl.style.height = '100%';
+hostEl.style.overflow = 'hidden';
+const sr = hostEl.attachShadow({ mode: 'open' });
+pane.appendChild(hostEl);
+
+const hostStyle = document.createElement('style');
+hostStyle.textContent = HOST_INLINE_CSS;
+sr.appendChild(hostStyle);
+
+const pageWrap = document.createElement('div');
+pageWrap.className = 'ag-inline-page ag-inline-page--canvas';
+const header = document.createElement('div');
+header.className = 'ag-inline-header ag-inline-header--compact';
+const bodyEl = document.createElement('div');
+bodyEl.className = 'ag-inline-body';
+pageWrap.append(header, bodyEl);
+sr.appendChild(pageWrap);
+
+const i18n = createInlineI18n('ko');
+const views = createSurfaceViews({
+  doc: document,
+  i18n,
+  injectOverlayStyle(containerEl) {
+    const root = containerEl.getRootNode();
+    const s = document.createElement('style');
+    s.setAttribute('data-agy-surface-style', '1');
+    s.textContent = OVERLAY_SURFACE_STYLES;
+    root.appendChild(s);
+  },
+});
+
+const view = views.mountSettingsCanvas(bodyEl, {
+  themeMode: 'dark',
+  mode: 'full',
+  isInlineSettings: true,
+  isRemoteWeb: false,
+  handlers: {},
+});
+view.update({
+  defaultCustomLimit: 512000,
+  defaultLimitInput: '512000',
+  defaultPreset: '512000',
+  modelLimits: [],
+  currentModelName: 'Gemini 4 Neon (High)',
+  autoCompact: true,
+  autoCompactWhileRunning: 'resume',
+  addonsList: [{ id: 'peer:1', label: 'Peer', source: 'peer', delegated: true, enabled: true }],
+  updateInfo: {
+    visible: true,
+    supported: true,
+    checking: false,
+    applying: false,
+    badgeText: '최신 버전',
+    badgeVariant: 'success',
+    summaryText: '현재 v3.8.3 · 최신 버전입니다.',
+    metaText: '마지막 확인 2026-12-01 19:35',
+    canApply: false,
+    canOpenReleaseNotes: false,
+  },
+});
+
+window.__measureInline = () => {
+  const pageRect = pageWrap.getBoundingClientRect();
+  const cardRect = view.getElementById('gm-default-sec').getBoundingClientRect();
+  const updMeta = view.getElementById('set-update-meta');
+  const pageStyle = getComputedStyle(pageWrap);
+  const metaStyle = getComputedStyle(updMeta);
+  pageWrap.scrollTop = pageWrap.scrollHeight;
+  const updAfterScroll = view.getElementById('set-updates-sec').getBoundingClientRect();
+  const darkColorScheme = pageStyle.colorScheme;
+  const darkScrollbarWidth = pageStyle.scrollbarWidth;
+
+  view.setTheme('light');
+  const lightColorScheme = getComputedStyle(pageWrap).colorScheme;
+  view.setTheme('dark');
+
+  return {
+    darkColorScheme,
+    lightColorScheme,
+    darkScrollbarWidth,
+    cardLeft: Math.round(cardRect.left),
+    rightGap: Math.round(pageWrap.clientWidth - cardRect.right),
+    titleText: view.getElementById('set-inline-title')?.textContent || '',
+    metaMarginTop: metaStyle.marginTop,
+    metaMarginBottom: metaStyle.marginBottom,
+    bottomBreathingRoom: Math.round(pageRect.bottom - updAfterScroll.bottom),
+  };
+};
+</script>
+</body>
+</html>`;
+
+  const harnessServer = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(html);
+  });
+  await new Promise((resolve) => harnessServer.listen(0, '127.0.0.1', resolve));
+  const harnessPort = harnessServer.address().port;
+  const userDataDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'agy-inline-e2e-'));
+  const browser = spawn(
+    browserPath,
+    [
+      '--headless=new',
+      '--disable-gpu',
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--remote-debugging-port=0',
+      `--user-data-dir=${userDataDir}`,
+      '--window-size=840,800',
+      `http://127.0.0.1:${harnessPort}/`,
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+
+  let cdp = null;
+  try {
+    let wsUrl = '';
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('CDP startup timeout')), 25_000);
+      const onData = (d) => {
+        const m = /DevTools listening on (ws:\/\/[^\s]+)/.exec(d.toString());
+        if (m) {
+          clearTimeout(timer);
+          wsUrl = m[1];
+          resolve();
+        }
+      };
+      browser.stderr.on('data', onData);
+      browser.stdout.on('data', onData);
+    });
+    const cdpPort = new URL(wsUrl).port;
+    const targets = await new Promise((resolve, reject) => {
+      http.get(`http://127.0.0.1:${cdpPort}/json`, (res) => {
+        let body = '';
+        res.on('data', (c) => (body += c));
+        res.on('end', () => resolve(JSON.parse(body)));
+      }).on('error', reject);
+    });
+    const pageTarget = targets.find((tg) => tg.type === 'page');
+    assert.ok(pageTarget?.webSocketDebuggerUrl);
+    cdp = await connectCdpWebSocket(pageTarget.webSocketDebuggerUrl);
+    await new Promise((r) => setTimeout(r, 300));
+
+    const evalRes = await cdp.call('Runtime.evaluate', {
+      expression: 'JSON.stringify(window.__measureInline())',
+      returnByValue: true,
+    });
+    const m = JSON.parse(evalRes.result.value);
+    assert.equal(m.darkColorScheme, 'dark', 'Inline settings page must enforce dark color-scheme to prevent light-mode white scrollbar');
+    assert.equal(m.lightColorScheme, 'light', 'Inline settings page must switch color-scheme to light in light theme');
+    assert.equal(m.darkScrollbarWidth, 'thin', 'Inline settings page must use thin scrollbar styling');
+    assert.ok(
+      Math.abs(m.cardLeft - m.rightGap) <= 2,
+      `Cards must align symmetrically inside inline pane (left=${m.cardLeft}, rightGap=${m.rightGap})`,
+    );
+    assert.equal(m.titleText, '상태바', 'Inline settings page must display localized page heading');
+    assert.equal(m.metaMarginTop, '0px');
+    assert.equal(m.metaMarginBottom, '0px');
+    assert.ok(
+      m.bottomBreathingRoom >= 20,
+      `Bottom Updates card must retain >=20px bottom breathing room after scroll (got ${m.bottomBreathingRoom}px)`,
+    );
+  } finally {
+    cdp?.close();
+    browser.kill('SIGTERM');
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        try { browser.kill('SIGKILL'); } catch {}
+        resolve();
+      }, 2_000);
+      browser.once('exit', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+    harnessServer.closeAllConnections?.();
+    await new Promise((resolve) => harnessServer.close(resolve));
     await fsp.rm(userDataDir, { recursive: true, force: true }).catch(() => {});
   }
 });

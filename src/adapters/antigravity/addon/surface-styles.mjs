@@ -10,6 +10,7 @@
 
 export const OVERLAY_SURFACE_STYLES = `
 :host {
+  color-scheme: dark;
   --agy-bg: #0d0f14;
   --agy-surface: #14171f;
   --agy-surface-2: var(--ag-surface-alt, rgba(255, 255, 255, 0.035));
@@ -37,6 +38,7 @@ export const OVERLAY_SURFACE_STYLES = `
 }
 
 .ag-ui-shell {
+  color-scheme: dark;
   background: var(--agy-bg);
   border: 1px solid var(--agy-border-strong);
   border-radius: 12px;
@@ -44,17 +46,64 @@ export const OVERLAY_SURFACE_STYLES = `
 }
 
 .ag-ui-shell[data-agy-theme="light"] {
-  --agy-bg: #ffffff;
-  --agy-surface: #f8fafc;
-  --agy-surface-2: rgba(15, 23, 42, 0.03);
-  --agy-surface-hover: rgba(15, 23, 42, 0.06);
-  --agy-input-bg: #ffffff;
-  --agy-border: rgba(15, 23, 42, 0.1);
-  --agy-border-strong: rgba(15, 23, 42, 0.16);
-  --agy-text: #0f172a;
-  --agy-text-sec: #475569;
-  --agy-text-muted: #64748b;
   box-shadow: 0 16px 36px rgba(15, 23, 42, 0.16), 0 0 0 1px rgba(15, 23, 42, 0.06);
+}
+
+.ag-inline-page {
+  color-scheme: dark;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ag-scrollbar-thumb, rgba(148, 163, 184, 0.28)) transparent;
+}
+
+.ag-inline-page::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.ag-inline-page::-webkit-scrollbar-track,
+.ag-inline-page::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.ag-inline-page::-webkit-scrollbar-thumb {
+  background: var(--ag-scrollbar-thumb, rgba(148, 163, 184, 0.28));
+  border-radius: 999px;
+}
+
+.ag-inline-page::-webkit-scrollbar-thumb:hover {
+  background: var(--ag-scrollbar-thumb-hover, rgba(148, 163, 184, 0.46));
+}
+
+.ag-inline-page[data-agy-theme="light"] {
+  color-scheme: light;
+  scrollbar-color: rgba(15, 23, 42, 0.22) transparent;
+}
+
+.ag-inline-page[data-agy-theme="light"]::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.22);
+}
+
+.ag-inline-page[data-agy-theme="light"]::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 23, 42, 0.38);
+}
+
+.ag-inline-page--canvas {
+  width: 100%;
+  max-width: 100%;
+  padding: 18px 24px 28px 24px;
+  gap: 10px;
+}
+
+.ag-inline-header--compact {
+  padding-right: 40px;
+  padding-bottom: 4px;
+}
+
+.ag-inline-body {
+  flex: 0 0 auto;
+  min-height: auto;
+  width: 100%;
+  padding-bottom: 12px;
 }
 
 .ag-ui-header {
@@ -82,13 +131,21 @@ export const OVERLAY_SURFACE_STYLES = `
   white-space: nowrap;
 }
 
-.ag-ui-shell[data-agy-theme="light"] .ag-ui-lang-switch {
+.ag-ui-shell[data-agy-theme="light"] .ag-ui-lang-switch,
+.ag-inline-page[data-agy-theme="light"] .ag-ui-lang-switch {
   border-color: var(--agy-border-strong);
   background: var(--agy-surface);
 }
 
-.ag-ui-shell[data-agy-theme="light"] .ag-ui-lang-btn:not([aria-pressed="true"]) {
+.ag-ui-shell[data-agy-theme="light"] .ag-ui-lang-btn:not([aria-pressed="true"]),
+.ag-inline-page[data-agy-theme="light"] .ag-ui-lang-btn:not([aria-pressed="true"]) {
   color: var(--agy-text-sec);
+}
+
+.ag-inline-page[data-agy-theme="light"] .ag-ui-attribution {
+  color: var(--agy-text-muted);
+  background: var(--agy-surface-2);
+  border-color: var(--agy-border);
 }
 
 .ag-ui-shell[data-agy-theme="light"] .ag-ui-close {
@@ -119,7 +176,10 @@ export const OVERLAY_SURFACE_STYLES = `
   box-sizing: border-box;
 }
 
+.ag-ui-shell[data-agy-theme="light"],
+.ag-inline-page[data-agy-theme="light"],
 .agy-surface[data-agy-theme="light"] {
+  color-scheme: light;
   --agy-bg: #ffffff;
   --agy-surface: #f8fafc;
   --agy-surface-2: var(--ag-surface-alt, rgba(15, 23, 42, 0.03));
@@ -147,8 +207,26 @@ export const OVERLAY_SURFACE_STYLES = `
 }
 
 .agy-surface--settings {
-  max-width: 720px;
+  width: 100%;
+  max-width: 920px;
   gap: 12px;
+}
+
+.agy-inline-page-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--agy-border);
+}
+
+.agy-inline-page-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--agy-text);
 }
 
 .agy-tabs {
@@ -264,6 +342,7 @@ export const OVERLAY_SURFACE_STYLES = `
 }
 
 .agy-muted {
+  margin: 0;
   font-size: 11.5px;
   color: var(--agy-text-muted);
 }

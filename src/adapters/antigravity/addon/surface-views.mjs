@@ -1299,7 +1299,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
   function mountSettingsCanvas(
     containerEl,
-    { themeMode = 'dark', mode = 'full', isRemoteWeb = false, handlers = {} } = {},
+    { themeMode = 'dark', mode = 'full', isInlineSettings = false, isRemoteWeb = false, handlers = {} } = {},
   ) {
     applySurfaceStyle(containerEl);
     clearChildren(containerEl);
@@ -1308,6 +1308,14 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     const isGlobalOnly = mode === 'global-only';
     const root = createEl('div', 'agy-surface agy-surface--settings');
     applyTheme(containerEl, root, themeMode);
+
+    let inlineTitleEl = null;
+    if (!isGlobalOnly && isInlineSettings) {
+      const pageHead = setNodeId(createEl('div', 'agy-inline-page-head'), 'set-inline-head', nodeMap);
+      inlineTitleEl = setNodeId(createEl('h2', 'agy-inline-page-title'), 'set-inline-title', nodeMap);
+      pageHead.appendChild(inlineTitleEl);
+      root.appendChild(pageHead);
+    }
 
     const remoteSec = !isGlobalOnly && isRemoteWeb ? createRemoteBridgeSection(nodeMap) : null;
     if (remoteSec) root.appendChild(remoteSec.el);
@@ -1368,6 +1376,9 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     containerEl.appendChild(root);
 
     function update(data) {
+      if (inlineTitleEl) {
+        setText(inlineTitleEl, i18n.t().settingsTitle);
+      }
       priorityBar.sync();
       globalSections.sync(data);
       if (remoteSec) {
