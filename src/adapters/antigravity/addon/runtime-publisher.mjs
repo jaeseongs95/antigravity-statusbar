@@ -184,7 +184,6 @@ export function createSettingsBridgePublisher({
   }
 
   function isOwnedByAnotherLiveInstance(verifiedTarget) {
-    if (!lastPublishedToken) return false;
     try {
       const st = fs.lstatSync(verifiedTarget);
       if (!st.isFile() || st.isSymbolicLink() || st.size > 64 * 1024) return false;
@@ -202,6 +201,18 @@ export function createSettingsBridgePublisher({
     }
   }
 
+  let opChain = Promise.resolve();
+  let tornDown = false;
+
+  function enqueue(task) {
+    const next = opChain.then(task, task);
+    opChain = next.then(
+      () => {},
+      () => {},
+    );
+    return next;
+  }
+
   async function writeAtomically(payloadText) {
     resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
     fs.mkdirSync(path.resolve(hostDataDir), { recursive: true, mode: 0o700 });
@@ -212,20 +223,31 @@ export function createSettingsBridgePublisher({
 
   async function publish({ baseUrl, token }) {
     const payloadText = buildActivePayload({ baseUrl, token });
-    const written = await writeAtomically(payloadText);
-    lastPublishedToken = token;
-    return written;
+    return enqueue(async () => {
+      if (tornDown) {
+        return resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
+      }
+      const written = await writeAtomically(payloadText);
+      lastPublishedToken = token;
+      return written;
+    });
   }
 
   async function teardown() {
-    const verifiedTarget = resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
-    if (isOwnedByAnotherLiveInstance(verifiedTarget)) {
-      return verifiedTarget;
-    }
-    return writeAtomically(buildStandbyPayload());
+    tornDown = true;
+    return enqueue(async () => {
+      const verifiedTarget = resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
+      if (isOwnedByAnotherLiveInstance(verifiedTarget)) {
+        return verifiedTarget;
+      }
+      const written = await writeAtomically(buildStandbyPayload());
+      lastPublishedToken = null;
+      return written;
+    });
   }
 
   function teardownSync() {
+    tornDown = true;
     const preVerified = resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
     if (isOwnedByAnotherLiveInstance(preVerified)) {
       return preVerified;
@@ -236,6 +258,7 @@ export function createSettingsBridgePublisher({
       return verifiedTarget;
     }
     writeFileAtomic.sync(verifiedTarget, buildStandbyPayload(), { encoding: 'utf8', mode: 0o600 });
+    lastPublishedToken = null;
     return verifiedTarget;
   }
 

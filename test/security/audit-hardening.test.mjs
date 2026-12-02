@@ -1640,3 +1640,110 @@ test('TC-SEC-12 (v3.9.0): NTFS ADS colon rejection, trailing-space DOS device by
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('TC-SEC-16 (v3.11.1): leaf settings.json symlink/junction confinement, archive path collision checks, and leading-separator colon rejection', async () => {
+  // 1. fs-safety: leading-separator /C:/ and \C:\ forms must be rejected while C:\ remains valid
+  assert.equal(isUnsafeWindowsOrUncPath('/C:/tmp/out.js'), true);
+  assert.equal(isUnsafeWindowsOrUncPath('\\C:\\tmp\\out.js'), true);
+  assert.equal(isUnsafeWindowsOrUncPath('C:\\tmp\\out.js'), false);
+
+  // 2. pack-release: createDeterministicTarGz rejects archive-wide case-insensitive duplicates and file-vs-dir prefix collisions
+  assert.throws(
+    () =>
+      createDeterministicTarGz([
+        { relPath: 'README.md', data: 'a' },
+        { relPath: 'readme.md', data: 'b' },
+      ]),
+    /ERR_DUPLICATE_ARCHIVE_ENTRY/,
+  );
+  assert.throws(
+    () =>
+      createDeterministicTarGz([
+        { relPath: 'src', data: 'a' },
+        { relPath: 'src/a.js', data: 'b' },
+      ]),
+    /ERR_ARCHIVE_PATH_COLLISION/,
+  );
+  assert.throws(
+    () =>
+      createDeterministicTarGz([
+        { relPath: 'src/a.js', data: 'b' },
+        { relPath: 'SRC', data: 'a' },
+      ]),
+    /ERR_ARCHIVE_PATH_COLLISION/,
+  );
+  assert.throws(
+    () =>
+      createDeterministicTarGz([
+        { relPath: 'package.json', data: '{}' },
+        { relPath: 'package.json/evil.js', data: 'x' },
+      ]),
+    /ERR_ARCHIVE_PATH_COLLISION/,
+  );
+
+  // 3. json-settings-store: leaf settings.json lstat symlink, non-file, realpath escape, and OS junction/symlink checks
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'statusbar-leaf-confinement-'));
+  try {
+    const dataDir = path.join(tmpDir, 'data');
+    const outsideDir = path.join(tmpDir, 'outside');
+    await fs.mkdir(dataDir, { recursive: true });
+    await fs.mkdir(outsideDir, { recursive: true });
+    const outsideSecret = path.join(outsideDir, 'secret.json');
+    await fs.writeFile(outsideSecret, '{"locale":"en"}\n', 'utf8');
+
+    // 3a. Mocked lstat symlink rejection (works identically across OSes regardless of privileges)
+    const symStore = createJsonSettingsStore({
+      dataDir,
+      fsOps: {
+        ...fs,
+        lstat: async () => ({ isSymbolicLink: () => true, isFile: () => false }),
+      },
+    });
+    await assert.rejects(() => symStore.read(), /ERR_SYMLINK_FORBIDDEN/);
+    await assert.rejects(() => symStore.update({ autoCompact: false }), /ERR_SYMLINK_FORBIDDEN/);
+
+    // 3b. Mocked non-regular file (e.g. FIFO/dir) rejection
+    const nonFileStore = createJsonSettingsStore({
+      dataDir,
+      fsOps: {
+        ...fs,
+        lstat: async () => ({ isSymbolicLink: () => false, isFile: () => false }),
+      },
+    });
+    await assert.rejects(() => nonFileStore.read(), /ERR_SYMLINK_FORBIDDEN/);
+
+    // 3c. Mocked realpath boundary escape rejection
+    const escapeStore = createJsonSettingsStore({
+      dataDir,
+      fsOps: {
+        ...fs,
+        lstat: async () => ({ isSymbolicLink: () => false, isFile: () => true }),
+        realpath: async (p) => (p.endsWith('settings.json') ? outsideSecret : fs.realpath(p)),
+      },
+    });
+    await assert.rejects(() => escapeStore.read(), /ERR_SYMLINK_FORBIDDEN/);
+
+    // 3d. Real OS symlink (POSIX/elevated Windows) or NTFS junction (unprivileged Windows) at leaf settings.json
+    const realLeafDir = path.join(tmpDir, 'real-leaf-data');
+    await fs.mkdir(realLeafDir, { recursive: true });
+    const realLeafSettings = path.join(realLeafDir, 'settings.json');
+    let osLeafVerified = false;
+    try {
+      await fs.symlink(outsideSecret, realLeafSettings);
+      const osStore = createJsonSettingsStore({ dataDir: realLeafDir });
+      await assert.rejects(() => osStore.read(), /ERR_SYMLINK_FORBIDDEN/);
+      await assert.rejects(() => osStore.update({ autoCompact: false }), /ERR_SYMLINK_FORBIDDEN/);
+      osLeafVerified = true;
+    } catch (err) {
+      if (!err || (err.code !== 'EPERM' && err.code !== 'EACCES')) throw err;
+      await fs.symlink(outsideDir, realLeafSettings, 'junction');
+      const osStore = createJsonSettingsStore({ dataDir: realLeafDir });
+      await assert.rejects(() => osStore.read(), /ERR_SYMLINK_FORBIDDEN/);
+      await assert.rejects(() => osStore.update({ autoCompact: false }), /ERR_SYMLINK_FORBIDDEN/);
+      osLeafVerified = true;
+    }
+    assert.equal(osLeafVerified, true, 'Real OS leaf symlink/junction rejection must execute');
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});

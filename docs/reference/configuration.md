@@ -18,7 +18,7 @@ This document is the single source of truth for environment variables, `settings
 | `ANTIGRAVITY_CSRF_TOKEN` | Auto-discovered | Non-empty string | CSRF token for Language Server Connect RPC calls (alias: `ANTIGRAVITY_LS_CSRF_TOKEN`). |
 | `ANTIGRAVITY_AGENTAPI_EXE` | Auto-discovered | Local non-UNC executable path | Optional explicit path to the `agentapi` binary used for fallback dispatch. |
 | `STATUSBAR_ENABLE_STATIC_UI` | `0` (disabled) | `'1'` enables | Enables static web UI asset serving on the Sidecar (disabled by default in headless production mode). |
-| `STATUSBAR_FRAME_ANCESTORS` | `'none'` | CSP `frame-ancestors` directive | Override for the `frame-ancestors` Content Security Policy directive when static UI is enabled. |
+| `STATUSBAR_FRAME_ANCESTORS` | `'self' vscode-webview: vscode-file: file: http://127.0.0.1:* http://localhost:*` | CSP `frame-ancestors` directive | Override for the `frame-ancestors` Content Security Policy directive when static UI is enabled. |
 | `STATUSBAR_DISABLE_ADDON_PUBLISH` | `0` (enabled) | `'1'` disables | Skips publishing runtime loopback metadata to `settingsBridge`. |
 
 ## `settings.json` schema
@@ -59,5 +59,5 @@ Stored atomically (`0o600`, `fsync: true`) at `<ANTIGRAVITY_PLUGIN_DATA_DIR>/set
 | `permissions.services.provide` | `[{ "name": "host.statusbar", "allowedCallers": [] }]` | Provides `host.statusbar` strictly to Extenra's internal status item registry. |
 | `permissions.net.localLoopback` | `["antigravity-sidecar"]` | Grants host-brokered `ctx.net.fetch` loopback access and host-owned `ctx.net.resolvePort` lease discovery. |
 | `settingsBridge` | `{ "fileName": "antigravity-statusbar-runtime.json", "maxBytes": 16384 }` | Host-managed file bridge delivering active loopback URL and token on Desktop. |
-| `update` | `{ "github": "jaeseongs95/antigravity-statusbar", "checksumAsset": "SHA256SUMS.txt", "channel": "stable" }` | Extenra `v3.8.3+` GitHub release update metadata verified against `SHA256SUMS.txt`. |
+| `update` | `{ "github": "jaeseongs95/antigravity-statusbar", "checksumAsset": "SHA256SUMS.txt", "channel": "stable" }` | Extenra `v3.9.3+` GitHub release update metadata verified against `SHA256SUMS.txt`. |
 | `uiSlots[0]` | `slot: "status-bar", exclusive: true, shadow: true` | Isolated Shadow DOM inline statusbar slot. |

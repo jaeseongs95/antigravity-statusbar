@@ -903,14 +903,14 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
     const preserved = await fs.readFile(path.join(dataDir, 'settings.json'), 'utf8');
     assert.equal(preserved, '{"locale":"ko"}');
     const manifest = JSON.parse(await fs.readFile(path.join(destDir, 'plugin.json'), 'utf8'));
-    assert.equal(manifest.version, '3.11.0');
+    assert.equal(manifest.version, '3.11.1');
     const addonManifest = JSON.parse(
       await fs.readFile(path.join(destDir, 'addon-manifest.v3.json'), 'utf8'),
     );
     assert.equal(addonManifest.schemaVersion, 3);
     assert.equal(addonManifest.apiVersion, 3);
     assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-    assert.equal(addonManifest.version, '3.11.0');
+    assert.equal(addonManifest.version, '3.11.1');
     assert.equal(addonManifest.trustLevel, 'trusted');
     assert.deepEqual(addonManifest.compatibility.surfaces, ['desktop', 'remote-web']);
     assert.deepEqual(addonManifest.compatibility.hostProfiles, [
@@ -1870,5 +1870,62 @@ test('TC-ADDON-15 (v3.10.0): Sidecar binds Extenra v3.9.0 host-owned port lease,
   } finally {
     if (startedPubFail) await startedPubFail.stop();
     await fs.rm(tmpPubFail, { recursive: true, force: true });
+  }
+
+  // 6. Initial EADDRINUSE fallback must NOT lock lastFingerprint: once the leased port frees up,
+  //    the next non-forced reconcileHostLease({ force: false }) with the same fingerprint rebinds cleanly
+  const tmpFallback = await fs.mkdtemp(path.join(os.tmpdir(), 'statusbar-lease-eaddrinuse-'));
+  const fbHostDir = path.join(tmpFallback, 'host-data');
+  const fbDataDir = path.join(tmpFallback, 'plugin-data');
+  await fs.mkdir(fbHostDir, { recursive: true });
+  await fs.mkdir(fbDataDir, { recursive: true });
+  const fbLeasePort = await allocateFreeEphemeralPort();
+  await writePortLeaseFile(fbHostDir, {
+    port: fbLeasePort,
+    leaseId: 'lease-eaddrinuse-012345',
+    leaseToken: 'lease-eaddrinuse-token-0123456789',
+  });
+  let fbBlocker = http.createServer((_req, res) => res.end('busy'));
+  await new Promise((resolve) => fbBlocker.listen(fbLeasePort, '127.0.0.1', resolve));
+  let startedFb = null;
+  try {
+    startedFb = await startSidecar(
+      {
+        ANTIGRAVITY_SIDECAR_UI_TOKEN: sidecarToken,
+        ANTIGRAVITY_ADDON_HOST_DATA_DIR: fbHostDir,
+        ANTIGRAVITY_PLUGIN_DATA_DIR: fbDataDir,
+        ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
+        ANTIGRAVITY_CSRF_TOKEN: 'csrf-fb',
+        STATUSBAR_DISABLE_ADDON_PUBLISH: '1',
+        STATUSBAR_SWEEP_INTERVAL_MS: '600000',
+        STATUSBAR_LEASE_SYNC_INTERVAL_MS: '600000',
+      },
+      {
+        watchStdin: false,
+        statHostPortLeaseFingerprint: () => 'constant-fp-v1',
+      },
+    );
+    assert.notEqual(startedFb.port, fbLeasePort, 'Sidecar must fall back to ephemeral port on initial EADDRINUSE');
+    assert.equal(startedFb.getActiveLease(), null);
+
+    // Free the leased port without changing the lease file fingerprint
+    fbBlocker.closeAllConnections?.();
+    await new Promise((resolve) => fbBlocker.close(resolve));
+    fbBlocker = null;
+
+    const recovered = await startedFb.reconcileHostLease({ force: false });
+    assert.equal(recovered, true, 'Non-forced reconcileHostLease must recover after initial EADDRINUSE fallback');
+    assert.equal(startedFb.port, fbLeasePort);
+    assert.equal(startedFb.getActiveLease()?.leaseId, 'lease-eaddrinuse-012345');
+
+    // Once bound to the host-leased port, unchanged fingerprint short-circuits cleanly
+    assert.equal(await startedFb.reconcileHostLease({ force: false }), false);
+  } finally {
+    if (fbBlocker) {
+      fbBlocker.closeAllConnections?.();
+      await new Promise((resolve) => fbBlocker.close(resolve));
+    }
+    if (startedFb) await startedFb.stop();
+    await fs.rm(tmpFallback, { recursive: true, force: true });
   }
 });

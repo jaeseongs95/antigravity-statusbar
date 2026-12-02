@@ -218,13 +218,43 @@ function assertSafeArchiveRelPath(rawRel, errorCode = 'ERR_INVALID_ARCHIVE_PATH'
   return segments.join('/');
 }
 
+function assertNoArchivePathCollisions(relPaths) {
+  const seenFiles = new Set();
+  const seenDirs = new Set();
+  for (const relPath of relPaths) {
+    const lower = relPath.toLowerCase();
+    if (seenFiles.has(lower)) {
+      throw new Error(`ERR_DUPLICATE_ARCHIVE_ENTRY: ${relPath}`);
+    }
+    if (seenDirs.has(lower)) {
+      throw new Error(`ERR_ARCHIVE_PATH_COLLISION: ${relPath}`);
+    }
+    const parts = lower.split('/');
+    let prefix = '';
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      prefix = prefix ? `${prefix}/${parts[i]}` : parts[i];
+      if (seenFiles.has(prefix)) {
+        throw new Error(`ERR_ARCHIVE_PATH_COLLISION: ${relPath}`);
+      }
+      seenDirs.add(prefix);
+    }
+    seenFiles.add(lower);
+  }
+}
+
 export function createDeterministicTarGz(entries) {
-  const sorted = [...entries].sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0));
+  const normalized = entries.map((ent) => ({
+    entryName: assertSafeArchiveRelPath(ent.relPath, 'ERR_INVALID_TAR_ENTRY'),
+    data: Buffer.isBuffer(ent.data) ? ent.data : Buffer.from(ent.data || ''),
+  }));
+  assertNoArchivePathCollisions(normalized.map((item) => item.entryName));
+  const sorted = [...normalized].sort((a, b) =>
+    a.entryName < b.entryName ? -1 : a.entryName > b.entryName ? 1 : 0,
+  );
   const chunks = [];
 
   for (const ent of sorted) {
-    const data = Buffer.isBuffer(ent.data) ? ent.data : Buffer.from(ent.data || '');
-    const entryName = assertSafeArchiveRelPath(ent.relPath, 'ERR_INVALID_TAR_ENTRY');
+    const { data, entryName } = ent;
     if (Buffer.byteLength(entryName, 'utf8') > 100) {
       const paxPayload = buildPaxRecord('path', entryName);
       chunks.push(buildTarHeader('PaxHeaders.0/entry', paxPayload.length, 'x'));
@@ -296,14 +326,11 @@ export async function packRelease({ repoRoot = REPO_ROOT, outDir = DEFAULT_OUT_D
       : 'runtime/statusbar-renderer.js';
   const rendererRel = assertSafeArchiveRelPath(rawRendererRel, 'ERR_INVALID_RENDERER_SCRIPT');
   assertWithinRoot(safeRepoRoot, path.resolve(safeRepoRoot, rendererRel));
-  const rendererRelLower = rendererRel.toLowerCase();
-  if (files.some((f) => f.relPath.toLowerCase() === rendererRelLower)) {
-    throw new Error(`ERR_DUPLICATE_ARCHIVE_ENTRY: ${rendererRel}`);
-  }
   files.push({
     relPath: rendererRel,
     data: Buffer.from(rendererBundle, 'utf8'),
   });
+  assertNoArchivePathCollisions(files.map((f) => f.relPath));
 
   const archivePrefix = `${PLUGIN_ID}-v${version}`;
   const prefixedEntries = files.map((f) => ({

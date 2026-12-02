@@ -45,9 +45,9 @@
 
 5. Antigravity 데스크톱을 재시작하고 **Plugins Manager**에서 **Antigravity Statusbar**가 활성화되어 있는지 확인합니다.
 
-## 데스크톱 내장 업데이트 (Extenra `v3.8.3+`)
+## 데스크톱 내장 업데이트 (Extenra `v3.9.3+`)
 
-Extenra `v3.8.3+` 환경에 설치된 경우 **설정 → 상태바 → 업데이트** 카드나 `check-updates` 명령으로 체크섬 검증 GitHub 릴리즈(`antigravity-statusbar-v<version>.tar.gz` + `SHA256SUMS.txt`)를 확인할 수 있습니다. `antigravity-statusbar`는 `trusted` 애드온이므로 Extenra `v3.8.2+`에서는 호스트의 명시적 승인이 필요하며, **데스크톱 설정 → 애드온 관리**에서 업데이트를 승인·설치한 뒤 렌더러 번들 해시가 변경된 경우 `node bin/addon-host.js trust approve antigravity-statusbar` 실행 후 Antigravity 데스크톱을 다시 로드합니다.
+Extenra `v3.9.3+` 환경에 설치된 경우 **설정 → 상태바 → 업데이트** 카드나 `check-updates` 명령으로 체크섬 검증 GitHub 릴리즈(`antigravity-statusbar-v<version>.tar.gz` + `SHA256SUMS.txt`)를 확인할 수 있습니다. `antigravity-statusbar`는 `trusted` 애드온이므로 Extenra에서 호스트의 명시적 승인이 필요하며, **데스크톱 설정 → 애드온 관리**에서 업데이트를 승인·설치한 뒤 렌더러 번들 해시가 변경된 경우 `node bin/addon-host.js trust approve antigravity-statusbar` 실행 후 Antigravity 데스크톱을 다시 로드합니다.
 
 ## 원격 웹 페어링 (선택)
 

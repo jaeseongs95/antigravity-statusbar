@@ -61,10 +61,11 @@ export function isUnsafeWindowsOrUncPath(rawPath) {
   if (WINDOWS_DRIVE_RELATIVE_RE.test(trimmed)) return true;
   if (path.win32.normalize(trimmed).startsWith('\\\\')) return true;
 
+  const hasLeadingSep = /^[\\/]/.test(trimmed);
   const segments = trimmed.split(/[\\/]+/).filter(Boolean);
   for (let i = 0; i < segments.length; i += 1) {
     const seg = segments[i];
-    if (i === 0 && WINDOWS_DRIVE_PREFIX_RE.test(seg)) continue;
+    if (i === 0 && !hasLeadingSep && WINDOWS_DRIVE_PREFIX_RE.test(seg)) continue;
     if (seg.includes(':')) return true;
     if (isWindowsReservedDeviceSegment(seg)) return true;
   }

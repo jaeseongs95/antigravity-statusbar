@@ -18,7 +18,7 @@
 | `ANTIGRAVITY_CSRF_TOKEN` | 자동 탐색 | 비어 있지 않은 문자열 | Language Server Connect RPC 호출용 CSRF 토큰(별칭: `ANTIGRAVITY_LS_CSRF_TOKEN`). |
 | `ANTIGRAVITY_AGENTAPI_EXE` | 자동 탐색 | UNC가 아닌 로컬 실행 파일 경로 | 폴백 전송에 사용할 `agentapi` 바이너리 명시 경로. |
 | `STATUSBAR_ENABLE_STATIC_UI` | `0` (비활성) | `'1'` 지정 시 활성 | Sidecar 정적 웹 UI 서빙 활성화 여부(프로덕션 헤드리스 모드에서는 기본 비활성). |
-| `STATUSBAR_FRAME_ANCESTORS` | `'none'` | CSP `frame-ancestors` 지시어 | 정적 UI 활성화 시 `frame-ancestors` CSP 정책 재정의. |
+| `STATUSBAR_FRAME_ANCESTORS` | `'self' vscode-webview: vscode-file: file: http://127.0.0.1:* http://localhost:*` | CSP `frame-ancestors` 지시어 | 정적 UI 활성화 시 `frame-ancestors` CSP 정책 재정의. |
 | `STATUSBAR_DISABLE_ADDON_PUBLISH` | `0` (활성) | `'1'` 지정 시 비활성 | `settingsBridge` 런타임 메타데이터 게시를 비활성화합니다. |
 
 ## `settings.json` 스키마
@@ -59,5 +59,5 @@
 | `permissions.services.provide` | `[{ "name": "host.statusbar", "allowedCallers": [] }]` | Extenra 내부 상태 항목 레지스트리 전용으로 `host.statusbar` 서비스 제공. |
 | `permissions.net.localLoopback` | `["antigravity-sidecar"]` | 호스트 중계 `ctx.net.fetch` 루프백 통신 권한 및 호스트 소유 `ctx.net.resolvePort` 리스 조회 권한 부여. |
 | `settingsBridge` | `{ "fileName": "antigravity-statusbar-runtime.json", "maxBytes": 16384 }` | 데스크톱 활성 루프백 URL·토큰을 전달하는 호스트 관리 파일 브리지. |
-| `update` | `{ "github": "jaeseongs95/antigravity-statusbar", "checksumAsset": "SHA256SUMS.txt", "channel": "stable" }` | `SHA256SUMS.txt` 무결성 검증을 사용하는 Extenra `v3.8.3+` GitHub 릴리즈 업데이트 메타데이터. |
+| `update` | `{ "github": "jaeseongs95/antigravity-statusbar", "checksumAsset": "SHA256SUMS.txt", "channel": "stable" }` | `SHA256SUMS.txt` 무결성 검증을 사용하는 Extenra `v3.9.3+` GitHub 릴리즈 업데이트 메타데이터. |
 | `uiSlots[0]` | `slot: "status-bar", exclusive: true, shadow: true` | 격리된 Shadow DOM 인라인 상태바 슬롯. |
