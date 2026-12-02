@@ -63,7 +63,7 @@ test('TC-ADDON-01: addon-manifest.v3.json conforms strictly to AddonManifest.v3 
   assert.equal(manifest.pluginId, 'antigravity-statusbar');
   assert.equal(manifest.displayName, 'Antigravity Statusbar');
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
-  assert.equal(manifest.version, '3.11.0');
+  assert.equal(manifest.version, '3.11.1');
   assert.equal(manifest.trustLevel, 'trusted');
   assert.deepEqual(manifest.settingsBridge, {
     fileName: DEFAULT_SETTINGS_BRIDGE_FILE,
@@ -868,11 +868,34 @@ test('TC-ADDON-14 (v3.10.0): addon-host-adapter forwards ctx.net port allocation
     assert.equal(current.mode, 'active');
     assert.equal(current.token, tokenB);
 
+    // Unpublished secondary instance C (lastPublishedToken === null) must NEVER clobber active B
+    const pubC = createSettingsBridgePublisher({ hostDataDir: tmpDir });
+    await pubC.teardown();
+    current = JSON.parse(await fs.readFile(bridgePath, 'utf8'));
+    assert.equal(current.mode, 'active');
+    assert.equal(current.token, tokenB);
+    pubC.teardownSync();
+    current = JSON.parse(await fs.readFile(bridgePath, 'utf8'));
+    assert.equal(current.mode, 'active');
+    assert.equal(current.token, tokenB);
+
     // Live instance B calls teardown() -> cleanly transitions back to standby
     await pubB.teardown();
     current = JSON.parse(await fs.readFile(bridgePath, 'utf8'));
     assert.equal(current.mode, 'standby');
     assert.equal(current.baseUrl, null);
+    assert.equal(current.token, null);
+
+    // Serialized publish + teardown race: teardown queued behind in-flight publish leaves standby,
+    // and any subsequent publish after teardown is ignored
+    const pubRace = createSettingsBridgePublisher({ hostDataDir: tmpDir });
+    const raceToken = 'sidecar-race-instance-token-32-ch';
+    const p1 = pubRace.publish({ baseUrl: 'http://127.0.0.1:49212', token: raceToken });
+    const t1 = pubRace.teardown();
+    const pLate = pubRace.publish({ baseUrl: 'http://127.0.0.1:49213', token: raceToken });
+    await Promise.all([p1, t1, pLate]);
+    current = JSON.parse(await fs.readFile(bridgePath, 'utf8'));
+    assert.equal(current.mode, 'standby');
     assert.equal(current.token, null);
 
     // If runtime bridge file was externally corrupted or removed, teardown recovers cleanly to standby

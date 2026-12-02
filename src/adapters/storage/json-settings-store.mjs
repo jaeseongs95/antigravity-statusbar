@@ -172,6 +172,7 @@ export function createJsonSettingsStore({
   clock = () => Date.now(),
   staleLockMs = DEFAULT_STALE_LOCK_MS,
   lockRetries = DEFAULT_LOCK_RETRIES,
+  fsOps = fs,
 }) {
   let resolvedDir;
   try {
@@ -220,8 +221,31 @@ export function createJsonSettingsStore({
 
   async function ensureDir() {
     assertNoSymlinkAncestors(resolvedDir);
-    await fs.mkdir(resolvedDir, { recursive: true, mode: 0o700 });
+    await fsOps.mkdir(resolvedDir, { recursive: true, mode: 0o700 });
     assertNoSymlinkAncestors(resolvedDir);
+  }
+
+  async function assertSafeSettingsLeaf() {
+    assertNoSymlinkAncestors(resolvedDir);
+    let lst;
+    try {
+      lst = await fsOps.lstat(settingsPath);
+    } catch (err) {
+      if (err?.code === 'ENOENT') return null;
+      throw err;
+    }
+    if (lst.isSymbolicLink() || !lst.isFile()) {
+      throw new Error('ERR_SYMLINK_FORBIDDEN');
+    }
+    const [realDir, realLeaf] = await Promise.all([
+      fsOps.realpath(resolvedDir),
+      fsOps.realpath(settingsPath),
+    ]);
+    const rel = path.relative(realDir, realLeaf);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || rel.includes(path.sep)) {
+      throw new Error('ERR_SYMLINK_FORBIDDEN');
+    }
+    return lst;
   }
 
   async function withLock(fn) {
@@ -271,9 +295,13 @@ export function createJsonSettingsStore({
   }
 
   async function readStateUnlocked({ backupCorrupt = false } = {}) {
+    const leafStat = await assertSafeSettingsLeaf();
+    if (!leafStat) {
+      return createDefaultState();
+    }
     let rawText;
     try {
-      rawText = await fs.readFile(settingsPath, 'utf8');
+      rawText = await fsOps.readFile(settingsPath, 'utf8');
     } catch (err) {
       if (err?.code === 'ENOENT') {
         return createDefaultState();
@@ -290,13 +318,14 @@ export function createJsonSettingsStore({
     } catch {
       if (backupCorrupt) {
         const corruptPath = `${settingsPath}.corrupt.${Date.now()}`;
-        await fs.rename(settingsPath, corruptPath).catch(() => {});
+        await fsOps.rename(settingsPath, corruptPath).catch(() => {});
       }
       return createDefaultState();
     }
   }
 
   async function writeStateUnlocked(state) {
+    await assertSafeSettingsLeaf();
     const payload = serializeState(state);
     try {
       await writeFileAtomic(settingsPath, payload, {
@@ -318,20 +347,22 @@ export function createJsonSettingsStore({
     lockPath,
 
     async read() {
-      assertNoSymlinkAncestors(resolvedDir);
       let st;
       try {
-        st = await fs.stat(settingsPath);
+        st = await assertSafeSettingsLeaf();
       } catch (err) {
-        if (err?.code === 'ENOENT') {
-          readCache = null;
-          return clonePublicSettings(createDefaultState());
+        if (err?.message === 'ERR_SYMLINK_FORBIDDEN') {
+          throw err;
         }
         throw new DomainError(
           ERROR_CODES.STORAGE_IO_ERROR,
           500,
           `Failed to read settings: ${err?.message || String(err)}`,
         );
+      }
+      if (!st) {
+        readCache = null;
+        return clonePublicSettings(createDefaultState());
       }
       if (statMatchesCache(st, readCache)) {
         return clonePublicSettings(readCache.state);

@@ -429,6 +429,9 @@ export function startAddonStatusbar({
       burstUntil = Date.now() + MAX_BURST_MS;
       scheduleSnapshotPoll();
     },
+    onRemoteHostDisconnected() {
+      handleRemoteHostDisconnected();
+    },
   });
   controllerRef = controller;
 
@@ -460,6 +463,26 @@ export function startAddonStatusbar({
     return reason === 'ERR_REMOTE_HOST_NOT_CONNECTED' || reason === 'ERR_REMOTE_HOST_DISPOSED';
   }
 
+  function handleRemoteHostDisconnected() {
+    if (disposed || !isRemoteWeb) return;
+    remoteBridgeState.eventConnected = false;
+    lastBridgeBaseUrl = '';
+    lastBridgeToken = '';
+    resolvedHostOrigin = '';
+    if (isFn(api.abortAll)) api.abortAll();
+    if (isFn(api.clearConnection)) api.clearConnection();
+    sharedState.quotaState = null;
+    if (controllerRef && isFn(controllerRef.resetConnectionState)) {
+      controllerRef.resetConnectionState();
+    }
+  }
+
+  function maybeHandleRemoteDisconnect(reason) {
+    if (!isRemoteWeb || !isRemoteBridgeDisconnectedReason(reason)) return false;
+    handleRemoteHostDisconnected();
+    return true;
+  }
+
   function resolveHostSidecarOrigin({ triggerPoll = true } = {}) {
     if (
       disposed ||
@@ -474,10 +497,7 @@ export function startAddonStatusbar({
       .then(() => hostPort.resolvePort(LOOPBACK_TARGET))
       .then((lease) => {
         if (disposed) return '';
-        if (isRemoteWeb && lease && lease.ok === false && isRemoteBridgeDisconnectedReason(lease.reason)) {
-          remoteBridgeState.eventConnected = false;
-          resolvedHostOrigin = '';
-          controller.render();
+        if (lease && lease.ok === false && maybeHandleRemoteDisconnect(lease.reason)) {
           return '';
         }
         const nextOrigin =
@@ -585,18 +605,8 @@ export function startAddonStatusbar({
       }
       syncHostPortAndPoll();
     } else {
-      lastBridgeBaseUrl = '';
-      lastBridgeToken = '';
-      resolvedHostOrigin = '';
-      api.abortAll();
-      if (isFn(api.clearConnection)) {
-        api.clearConnection();
-      }
-      if (isFn(controller.resetConnectionState)) {
-        controller.resetConnectionState();
-      } else {
-        controller.render();
-      }
+      handleRemoteHostDisconnected();
+      controller.render();
     }
   }
 
@@ -919,7 +929,9 @@ export function startAddonStatusbar({
     try {
       const payload = forceRefresh ? { forceRefresh: true } : {};
       sharedState.quotaState = await api.post('/api/quota', payload, hostPort.lifecycleSignal || undefined);
-    } catch {} finally {
+    } catch (err) {
+      maybeHandleRemoteDisconnect(err?.code);
+    } finally {
       quotaInFlight = false;
       if (!disposed) controller.render();
     }
@@ -976,7 +988,9 @@ export function startAddonStatusbar({
               }
             }
           })
-          .catch(() => {}))
+          .catch((err) => {
+            maybeHandleRemoteDisconnect(err?.code);
+          }))
       : Promise.resolve();
     await Promise.all([snapshotPromise, sessionsPromise]);
   }
@@ -987,7 +1001,9 @@ export function startAddonStatusbar({
       const settings = await api.post('/api/settings/get', {}, hostPort.lifecycleSignal || undefined);
       applySettingsPayload(settings);
       controller.render();
-    } catch {}
+    } catch (err) {
+      if (maybeHandleRemoteDisconnect(err?.code)) return;
+    }
     const shouldForce = hasExpiredQuotaBucket(sharedState.quotaState, Date.now());
     await refreshQuotaNow({ forceRefresh: shouldForce });
   }
@@ -1175,83 +1191,43 @@ export function startAddonStatusbar({
 
   // Register Tier-1 commands across both Desktop and Remote Web
   if (isFn(hostPort.registerCommand)) {
+    const mkCmd = (id, getSuffix, run) => ({
+      id,
+      getLabel: () => `${i18n.t().settingsTitle}: ${getSuffix()}`,
+      run,
+    });
     const commands = [
-      {
-        id: 'open-settings',
-        label: `${i18n.t().settingsTitle}: ${i18n.t().tabSettings}`,
-        getLabel: () => `${i18n.t().settingsTitle}: ${i18n.t().tabSettings}`,
-        run() {
-          if (!disposed) controller.openSettings();
-        },
-      },
-      {
-        id: 'open-global-limits',
-        label: `${i18n.t().settingsTitle}: ${i18n.t().globalLimitBtn}`,
-        getLabel: () => `${i18n.t().settingsTitle}: ${i18n.t().globalLimitBtn}`,
-        run() {
-          if (!disposed) controller.openGlobalLimits();
-        },
-      },
-      {
-        id: 'refresh-quota',
-        label: `${i18n.t().settingsTitle}: ${i18n.t().reloadNow}`,
-        getLabel: () => `${i18n.t().settingsTitle}: ${i18n.t().reloadNow}`,
-        run() {
-          if (!disposed && canPollSidecar()) {
-            void refreshQuotaNow({ forceRefresh: true });
-          }
-        },
-      },
-      {
-        id: 'compact-now',
-        label: `${i18n.t().settingsTitle}: /compact`,
-        getLabel: () => `${i18n.t().settingsTitle}: /compact`,
-        run() {
-          if (!disposed && canPollSidecar() && isFn(controller.triggerCompact)) {
-            controller.triggerCompact();
-          }
-        },
-      },
-      {
-        id: 'check-updates',
-        label: `${i18n.t().settingsTitle}: ${i18n.t().updateCheckBtn}`,
-        getLabel: () => `${i18n.t().settingsTitle}: ${i18n.t().updateCheckBtn}`,
-        run() {
-          if (!disposed && isFn(controller.checkUpdates)) {
-            void controller.checkUpdates({ notify: true });
-          }
-        },
-      },
+      mkCmd('open-settings', () => i18n.t().tabSettings, () => !disposed && controller.openSettings()),
+      mkCmd('open-global-limits', () => i18n.t().globalLimitBtn, () => !disposed && controller.openGlobalLimits()),
+      mkCmd('refresh-quota', () => i18n.t().reloadNow, () => {
+        if (!disposed && canPollSidecar()) void refreshQuotaNow({ forceRefresh: true });
+      }),
+      mkCmd('compact-now', () => '/compact', () => {
+        if (!disposed && canPollSidecar() && isFn(controller.triggerCompact)) controller.triggerCompact();
+      }),
+      mkCmd('check-updates', () => i18n.t().updateCheckBtn, () => {
+        if (!disposed && isFn(controller.checkUpdates)) void controller.checkUpdates({ notify: true });
+      }),
     ];
     if (isRemoteWeb && isFn(hostPort.openHostBridgeDialog)) {
-      commands.push({
-        id: 'open-host-bridge',
-        label: `${i18n.t().settingsTitle}: ${i18n.t().remoteBridgeOpenBtn}`,
-        getLabel: () => `${i18n.t().settingsTitle}: ${i18n.t().remoteBridgeOpenBtn}`,
-        run() {
-          if (!disposed && isFn(controller.openHostBridgeDialog)) {
-            controller.openHostBridgeDialog();
-          }
-        },
-      });
+      commands.push(
+        mkCmd('open-host-bridge', () => i18n.t().remoteBridgeOpenBtn, () => {
+          if (!disposed && isFn(controller.openHostBridgeDialog)) controller.openHostBridgeDialog();
+        }),
+      );
     }
     if (isFn(hostPort.writeClipboardText)) {
-      commands.push({
-        id: 'copy-summary',
-        label: `${i18n.t().settingsTitle}: ${i18n.t().copySummaryBtn}`,
-        getLabel: () => `${i18n.t().settingsTitle}: ${i18n.t().copySummaryBtn}`,
-        run() {
-          if (!disposed && isFn(controller.copySummary)) {
-            void controller.copySummary();
-          }
-        },
-      });
+      commands.push(
+        mkCmd('copy-summary', () => i18n.t().copySummaryBtn, () => {
+          if (!disposed && isFn(controller.copySummary)) void controller.copySummary();
+        }),
+      );
     }
     for (const cmd of commands) {
       try {
         trackDisposable(
           hostPort.registerCommand(cmd.id, {
-            label: cmd.label,
+            label: cmd.getLabel(),
             getLabel: cmd.getLabel,
             run: cmd.run,
           }),

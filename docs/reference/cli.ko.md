@@ -46,7 +46,7 @@ node scripts/build-renderer.mjs [--out <path>] [--check]
 
 ## `scripts/pack-release.mjs`
 
-Extenra `v3.8.3+` 무결성 검증 업데이트용 크로스 OS 결정론적 릴리즈 아카이브(`antigravity-statusbar-v<version>.tar.gz`)와 체크섬 파일(`SHA256SUMS.txt`)을 생성하거나 검증합니다.
+Extenra `v3.9.3+` 무결성 검증 업데이트용 크로스 OS 결정론적 릴리즈 아카이브(`antigravity-statusbar-v<version>.tar.gz`)와 체크섬 파일(`SHA256SUMS.txt`)을 생성하거나 검증합니다.
 
 ```bash
 node scripts/pack-release.mjs [--out-dir <dir>] [--check]

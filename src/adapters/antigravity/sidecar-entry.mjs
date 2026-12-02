@@ -716,7 +716,7 @@ function createHostLeaseReconciler({
       lease: nextLease,
     });
     const pub = getPublisher();
-    if (pub) {
+    if (pub && !isShuttingDown()) {
       try {
         await pub.publish({ baseUrl: nextInfo.url, token });
       } catch (pubErr) {
@@ -821,8 +821,8 @@ export async function startSidecar(env = process.env, deps = {}) {
       : statHostPortLeaseFingerprint;
 
   const explicitEnvPort = resolveExplicitSidecarPort(env);
-  const initialLease = explicitEnvPort === null ? readLeaseFn({ hostDataDir }) : null;
   const initialFingerprint = explicitEnvPort === null ? statLeaseFn({ hostDataDir }) : null;
+  const initialLease = explicitEnvPort === null ? readLeaseFn({ hostDataDir }) : null;
   const preferredPort = explicitEnvPort ?? initialLease?.port ?? DEFAULT_SIDECAR_PORT;
 
   const runtimeState = {
@@ -908,7 +908,10 @@ export async function startSidecar(env = process.env, deps = {}) {
           },
           getPublisher: () => rendererPublisher,
           isShuttingDown: () => shuttingDown,
-          initialFingerprint,
+          initialFingerprint:
+            initialBind.lease !== null && runtimeState.port === initialBind.lease.port
+              ? initialFingerprint
+              : null,
         })
       : async () => false;
 

@@ -2197,3 +2197,219 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
     remoteHost.disposePlugin('antigravity-statusbar');
   }
 });
+
+test('TC-V3-PARITY-12 (v3.11.1): Remote Web resolvePort and poller ERR_REMOTE_HOST_DISPOSED fail closed (clears stale snapshot, quotaState, credentials, and halts polling)', async (t) => {
+  const sdk = loadAddonsSdk();
+  if (!sdk || typeof sdk.createTestHost !== 'function') {
+    if (process.env.REQUIRE_ADDONS_SDK === '1') {
+      assert.fail('REQUIRE_ADDONS_SDK=1 set, but @extenra/sdk could not be loaded');
+    }
+    t.skip('@extenra/sdk sibling repo is not present on this CI runner');
+    return;
+  }
+
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+  let bridgeDisposed = false;
+  let postDisposeFetchCount = 0;
+
+  const remoteHost = sdk.createTestHost({
+    surface: 'remote-web',
+    hostVersion: '3.9.3',
+    remoteBridgeConnected: true,
+    locale: 'ko',
+    themeMode: 'dark',
+    initialPortAllocations: {
+      'antigravity-statusbar': { 'antigravity-sidecar': 49230 },
+    },
+    initialSettings: {
+      'antigravity-statusbar': {
+        status: 'ok',
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49230', token: TEST_TOKEN },
+      },
+    },
+    netHandler: (_pluginId, url) => {
+      if (bridgeDisposed) {
+        postDisposeFetchCount += 1;
+        return { ok: false, reason: 'ERR_REMOTE_HOST_DISPOSED' };
+      }
+      const parsed = new URL(url);
+      if (parsed.pathname === '/api/snapshot') {
+        return {
+          ok: true,
+          status: 200,
+          bodyText: JSON.stringify({
+            sessionId: 'sess-disposed-check',
+            modelName: 'Gemini 4 Neon',
+            usedTokens: 64000,
+            effectiveLimit: 256000,
+            usagePercent: 25,
+            cacheHitPercent: 90,
+            status: 'IDLE',
+          }),
+        };
+      }
+      if (parsed.pathname === '/api/quota') {
+        return {
+          ok: true,
+          status: 200,
+          bodyText: JSON.stringify({ available: true, groups: [{ fiveHourPercent: 85, weeklyPercent: 70 }] }),
+        };
+      }
+      return { ok: true, status: 200, bodyText: '{}' };
+    },
+  });
+
+  try {
+    appendConversationInputBox(remoteHost.doc, 'sess-disposed-check');
+    let app = null;
+    await remoteHost.mountPlugin(manifest, (addonCtx) => {
+      const wrappedCtx = {
+        ...addonCtx,
+        net: {
+          ...addonCtx.net,
+          async resolvePort(target) {
+            if (bridgeDisposed) {
+              return Object.freeze({ ok: false, target, reason: 'ERR_REMOTE_HOST_DISPOSED' });
+            }
+            return addonCtx.net.resolvePort(target);
+          },
+        },
+      };
+      app = setupStatusbarV3(wrappedCtx, {
+        doc: remoteHost.doc,
+        win: remoteHost.win,
+        pollConfig: { normalPollMs: 30, quotaPollMs: 60000, portResolveRetryMs: 10 },
+      });
+    });
+    await flush(60);
+
+    // Precondition: live snapshot + quota loaded and API configured
+    assert.equal(app.api.isConfigured(), true);
+    const prePop = app.runtime.openContextPopup(null, 'context');
+    assert.ok(prePop.getElementById('ctx-hero-card').textContent.includes('25%'));
+    prePop.close();
+
+    // 1. Live polling hits ERR_REMOTE_HOST_DISPOSED -> clears credentials, snapshot, quota, and halts polling
+    bridgeDisposed = true;
+    await flush(90);
+
+    assert.equal(app.api.isConfigured(), false, 'ERR_REMOTE_HOST_DISPOSED must clear in-memory API credentials');
+    const postPop = app.runtime.openContextPopup(null, 'context');
+    assert.equal(postPop.getElementById('ctx-hero-card').textContent.includes('25%'), false, 'Stale context percentage must be cleared');
+    postPop.close();
+    const settingsHandle = app.runtime.openSettings();
+    const badge = settingsHandle.getElementById('set-remote-bridge-badge');
+    assert.ok(badge && badge.textContent.includes('미연결'), 'Settings badge must display Host Bridge offline');
+    settingsHandle.close();
+
+    // Background polling must remain halted while disconnected
+    postDisposeFetchCount = 0;
+    await flush(90);
+    assert.equal(postDisposeFetchCount, 0, 'No further Sidecar fetches may fire after fail-closed transition');
+  } finally {
+    remoteHost.disposePlugin('antigravity-statusbar');
+  }
+
+  // 2. resolvePort() returning ERR_REMOTE_HOST_DISPOSED after a live session clears credentials & stale state immediately
+  let failResolveNow = false;
+  let capturedOnSettings = null;
+  let postResolveFetchCount = 0;
+  const resolveHost = sdk.createTestHost({
+    surface: 'remote-web',
+    hostVersion: '3.9.3',
+    remoteBridgeConnected: true,
+    locale: 'ko',
+    themeMode: 'dark',
+    initialPortAllocations: {
+      'antigravity-statusbar': { 'antigravity-sidecar': 49231 },
+    },
+    initialSettings: {
+      'antigravity-statusbar': {
+        status: 'ok',
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49231', token: TEST_TOKEN },
+      },
+    },
+    netHandler: (_pluginId, url) => {
+      if (failResolveNow) {
+        postResolveFetchCount += 1;
+      }
+      const parsed = new URL(url);
+      if (parsed.pathname === '/api/snapshot') {
+        return {
+          ok: true,
+          status: 200,
+          bodyText: JSON.stringify({
+            sessionId: 'sess-resolve-dispose',
+            modelName: 'Gemini 4 Neon',
+            usedTokens: 96000,
+            effectiveLimit: 256000,
+            usagePercent: 38,
+            cacheHitPercent: 91,
+            status: 'IDLE',
+          }),
+        };
+      }
+      if (parsed.pathname === '/api/quota') {
+        return {
+          ok: true,
+          status: 200,
+          bodyText: JSON.stringify({ available: true, groups: [{ fiveHourPercent: 77, weeklyPercent: 55 }] }),
+        };
+      }
+      return { ok: true, status: 200, bodyText: '{}' };
+    },
+  });
+  try {
+    appendConversationInputBox(resolveHost.doc, 'sess-resolve-dispose');
+    let resApp = null;
+    await resolveHost.mountPlugin(manifest, (addonCtx) => {
+      const origOnDidChange = addonCtx.settingsBridge.onDidChange.bind(addonCtx.settingsBridge);
+      const wrappedCtx = {
+        ...addonCtx,
+        settingsBridge: {
+          ...addonCtx.settingsBridge,
+          onDidChange(cb) {
+            capturedOnSettings = cb;
+            return origOnDidChange(cb);
+          },
+        },
+        net: {
+          ...addonCtx.net,
+          async resolvePort(target) {
+            if (failResolveNow) {
+              return Object.freeze({ ok: false, target, reason: 'ERR_REMOTE_HOST_DISPOSED' });
+            }
+            return addonCtx.net.resolvePort(target);
+          },
+        },
+      };
+      resApp = setupStatusbarV3(wrappedCtx, {
+        doc: resolveHost.doc,
+        win: resolveHost.win,
+        pollConfig: { normalPollMs: 30, quotaPollMs: 60000, portResolveRetryMs: 10 },
+      });
+    });
+    await flush(60);
+    assert.equal(resApp.api.isConfigured(), true);
+    const livePop = resApp.runtime.openContextPopup(null, 'context');
+    assert.ok(livePop.getElementById('ctx-hero-card').textContent.includes('38%'));
+    livePop.close();
+
+    // Trigger settingsBridge active update while resolvePort returns ERR_REMOTE_HOST_DISPOSED
+    failResolveNow = true;
+    capturedOnSettings({
+      status: 'ok',
+      data: { mode: 'active', baseUrl: 'http://127.0.0.1:49231', token: TEST_TOKEN },
+    });
+    await flush(40);
+    assert.equal(resApp.api.isConfigured(), false, 'resolvePort ERR_REMOTE_HOST_DISPOSED must clear API credentials');
+    const clearedPop = resApp.runtime.openContextPopup(null, 'context');
+    assert.equal(clearedPop.getElementById('ctx-hero-card').textContent.includes('38%'), false, 'resolvePort ERR_REMOTE_HOST_DISPOSED must clear stale snapshot');
+    clearedPop.close();
+    postResolveFetchCount = 0;
+    await flush(80);
+    assert.equal(postResolveFetchCount, 0, 'resolvePort ERR_REMOTE_HOST_DISPOSED must halt background polling');
+  } finally {
+    resolveHost.disposePlugin('antigravity-statusbar');
+  }
+});

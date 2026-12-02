@@ -22,6 +22,7 @@ export function createBarController({
   getRemoteBridgeState = null,
   onSettingsChanged,
   onBurstRequested,
+  onRemoteHostDisconnected = null,
   presets,
 }) {
   const isFn = (v) => typeof v === 'function';
@@ -1777,14 +1778,17 @@ export function createBarController({
         state.consecutiveSnapshotFailures += 1;
         state.lastConnectionError = err;
         if (isRemoteWeb && isRemoteHostDisconnectedCode(err?.code)) {
+          const alreadyNotified = state.notifiedRemoteDisconnect;
+          if (isFn(onRemoteHostDisconnected)) onRemoteHostDisconnected();
           state.snapshot = null;
-          if (!state.notifiedRemoteDisconnect) {
+          state.lastConnectionError = err;
+          sharedState.quotaState = null;
+          if (!alreadyNotified) {
             state.notifiedRemoteDisconnect = true;
             const tr = i18n.t();
-            const action =
-              isFn(hostPort?.openHostBridgeDialog)
-                ? { label: tr.remoteBridgeOpenBtn, onClick: () => handleOpenHostBridgeDialog() }
-                : null;
+            const action = isFn(hostPort?.openHostBridgeDialog)
+              ? { label: tr.remoteBridgeOpenBtn, onClick: () => handleOpenHostBridgeDialog() }
+              : null;
             emitToast(tr.remoteBridgeBadgeOffline, 'warning', 5000, action);
           }
           render();

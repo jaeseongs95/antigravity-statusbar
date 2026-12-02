@@ -75,7 +75,7 @@ For Remote Web usage and full setup verification, see [Getting Started](docs/tut
 | --- | :---: | --- | --- |
 | `ANTIGRAVITY_PLUGIN_DATA_DIR` | No | `~/.gemini/config/plugins/antigravity-statusbar/data` | Directory storing `settings.json` |
 | `ANTIGRAVITY_ADDON_HOST_DATA_DIR` | No | `~/.gemini/antigravity` | Host data directory for `settingsBridge` runtime metadata |
-| `STATUSBAR_SIDECAR_PORT` | No | `18910` | Preferred loopback TCP port (`1024`–`65535`, or `0` for OS-assigned ephemeral) |
+| `STATUSBAR_SIDECAR_PORT` | No | Host-allocated lease (fallback `18910`) | Explicit loopback port override (`1024`–`65535`, or `0` for OS-assigned ephemeral); unset binds Extenra `v3.9.3+` host-allocated lease |
 
 See [Configuration Reference](docs/reference/configuration.md) for all environment variables, `settings.json` fields, and limits.
 

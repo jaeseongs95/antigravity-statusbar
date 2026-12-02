@@ -1,3 +1,75 @@
+# v3.11.1 (2026-12-02)
+
+`antigravity-statusbar` `v3.11.1` is a reliability and security hardening patch release addressing Sidecar host-lease recovery after transient port conflicts, runtime bridge teardown serialization, Remote Web fail-closed disconnect cleanup, leaf settings confinement, release archive collision checks, cross-platform path validation, and documentation consistency.
+
+## Highlights
+- **Automatic Recovery from Transient Sidecar Port Conflicts**: Sidecar startup now records host-lease state before binding and retries host-allocated port rebinding automatically after an initial fallback, preventing isolation on an ephemeral port.
+- **Race-Safe Runtime Bridge Teardown**: Serialized runtime bridge publish/teardown operations and tightened ownership verification so exiting or unpublished secondary instances never overwrite another live Sidecar's active connection state.
+- **Unified Remote Web Fail-Closed Cleanup & Storage/Archive Hardening**: Unified Remote Web disconnect transitions to clear stale telemetry, quota state, and in-memory credentials immediately, while strengthening settings file confinement, cross-platform path validation, and archive entry collision checks.
+
+## Upgrading & Compatibility
+- **Minimum Host Version**: Requires **Extenra `>= 3.9.3`**.
+- **Trust Re-Approval**: Because the static renderer bundle changed in `v3.11.1`, approve trust (`extenra trust approve antigravity-statusbar` or Desktop Settings → Addon Manager) and restart Antigravity after upgrading.
+
+## What's Changed
+
+### Security
+- Enforced leaf-level symbolic link, junction, and canonical boundary verification when reading or writing local settings files.
+- Strengthened release packaging to reject case-insensitive duplicate archive entries and file-versus-directory path collisions across the entire archive.
+- Hardened cross-platform local path validation against leading-separator drive-prefix forms.
+
+### Fixed
+- Fixed Sidecar host-lease reconciliation after transient startup port conflicts so the Sidecar automatically rebinds to the host-allocated loopback port once available.
+- Fixed runtime bridge ownership checks and serialized async publish/teardown operations to prevent secondary instances from overwriting active bridge state or leaving stale credentials on shutdown.
+- Fixed Remote Web disconnect handling during host port discovery and live polling to clear stale context/quota snapshots, drop in-memory connection credentials, and halt background polling until reconnected.
+
+### Documentation
+- Corrected the documented default value of `STATUSBAR_FRAME_ANCESTORS` in the configuration reference to match the runtime default.
+- Synchronized `STATUSBAR_SIDECAR_PORT` defaults and minimum Extenra version notes across `README` and reference guides, and aligned release note section ordering.
+
+## Compatibility & Verification
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.3`
+- **Release Assets**: `antigravity-statusbar-v3.11.1.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.11.0...v3.11.1
+
+---
+
+# v3.11.1 (2026-12-02)
+
+`antigravity-statusbar` `v3.11.1`은 일시적 포트 충돌 이후 Sidecar 호스트 리스 자동 복구, 런타임 브리지 종료 직렬화, 원격 웹 단절 시 상태·자격증명 일괄 초기화, 설정 파일 격리 및 아카이브 충돌 차단, 크로스플랫폼 경로 검증 및 문서 정합성을 개선한 안정성·보안 패치 릴리즈입니다.
+
+## 핵심 변경사항
+- **초기 포트 충돌 이후 호스트 리스 자동 복구**: Sidecar 기동 시 일시적 포트 점유로 임시 포트에 폴백하더라도 이후 리스 동기화 주기에 호스트 할당 포트로 자동 재바인딩되도록 개선했습니다.
+- **런타임 브리지 종료 경합 방지**: 비동기 게시·종료 작업을 직렬화하고 소유권 검증을 강화해, 미발행 또는 보조 인스턴스가 종료될 때 실행 중인 다른 Sidecar의 활성 브리지 상태를 덮어쓰지 않도록 보호했습니다.
+- **원격 웹 단절 시 일괄 초기화 및 저장소·아카이브 보안 강화**: 원격 웹 단절 오류를 단일 안전 차단 경로로 통합해 오래된 스냅샷·쿼터·메모리 자격증명을 즉시 정리하고, 설정 파일 경계 검증·아카이브 경로 충돌 검사·크로스플랫폼 경로 검증을 강화했습니다.
+
+## 업그레이드 안내 및 호환성
+- **최소 호스트 버전**: **Extenra `3.9.3` 이상**이 필요합니다.
+- **신뢰 핀 재승인**: `v3.11.1`에서 정적 렌더러 번들이 갱신되므로 업그레이드 후 신뢰 승인(`extenra trust approve antigravity-statusbar` 또는 데스크톱 설정 → 애드온 관리)을 실행하고 Antigravity를 재시작하세요.
+
+## 상세 변경 내역
+
+### 보안 (Security)
+- 로컬 설정 파일 읽기·쓰기 시 리프 파일 수준의 심볼릭링크·정션 및 정규 경로 경계 검증을 적용했습니다.
+- 릴리즈 아카이브 생성 시 전체 엔트리에 대한 대소문자 무시 중복 및 파일-디렉터리 접두사 충돌을 차단했습니다.
+- 크로스플랫폼 로컬 경로 검증에서 선행 구분자가 포함된 드라이브 접두사 형태를 차단하도록 보강했습니다.
+
+### 수정 (Fixed)
+- Sidecar 기동 중 일시적 포트 충돌로 임시 포트에 폴백한 뒤 호스트 할당 포트가 해제되면 다음 동기화 주기에 자동 재바인딩되도록 수정했습니다.
+- 런타임 브리지 소유권 확인과 비동기 게시·종료 직렬화를 적용해 보조 인스턴스 종료 시 활성 브리지 덮어쓰기와 종료 후 자격증명 잔존을 방지했습니다.
+- 원격 웹 호스트 포트 조회 및 폴링 중 단절 응답 수신 시 이전 컨텍스트·쿼터 표시와 메모리 자격증명을 즉시 초기화하고 재연결 전까지 폴링을 중단하도록 수정했습니다.
+
+### 문서 (Documentation)
+- 설정 레퍼런스의 `STATUSBAR_FRAME_ANCESTORS` 기본값 표기를 실제 런타임 기본값과 일치시켰습니다.
+- `README` 및 문서 전반의 `STATUSBAR_SIDECAR_PORT` 기본값과 최소 Extenra 버전 안내를 현행화하고 릴리즈 노트 섹션 순서를 정리했습니다.
+
+## 호환성 및 검증
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.3`
+- **릴리즈 산출물**: `antigravity-statusbar-v3.11.1.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.11.0...v3.11.1
+
+---
+
 # v3.11.0 (2026-12-02)
 
 `antigravity-statusbar` `v3.11.0` completes adoption of Extenra's official renderer UI, DOM, lifecycle, file, clipboard, and redaction APIs—adding one-click Remote Web Host Bridge connection (`ctx.ui.openHostBridgeDialog` + `open-host-bridge` command + disconnect toast action), host-managed DOM observation (`ctx.dom.observeMutations` + `ctx.dom.isElementInsideIgnored` + `ctx.lifecycle.whenDomReady`), destructive delete confirmation (`ctx.ui.confirm`), settings JSON backup/restore (`ctx.files.exportText`/`importText`), one-click status summary copy (`ctx.clipboard.writeText`), and automatic UI feedback redaction (`ctx.security.redactText`).
@@ -199,6 +271,10 @@
 
 ## What's Changed
 
+### Security
+- Enforced strict local path and symlink confinement when reading host-owned port lease files.
+- Added constant-time verification of host-injected loopback lease credentials on brokered local API requests.
+
 ### Added
 - Added Extenra `v3.9.0` port allocation API support (`ctx.net.resolvePort`, `allocatePort`, `releasePort`, `listPorts`) in the renderer host adapter and automatic host-origin resolution across Desktop and Remote Web.
 - Added host-owned port lease discovery and automatic hot-rebind support in the local headless Sidecar, with configurable lease sync interval (`STATUSBAR_LEASE_SYNC_INTERVAL_MS`).
@@ -211,10 +287,6 @@
 - Fixed reconnection stalls when the preferred loopback port is already held by another process by binding and routing strictly through the host-allocated port lease.
 - Prevented an exiting older Sidecar instance from resetting an active newer Sidecar's runtime bridge state back to `standby`.
 - Fixed non-conversation screens (Home, Project List, and new-conversation composers on Desktop and Remote Web) from displaying an unrelated session's context, cache, or `/compact` button; session-scoped metrics now appear only inside an active conversation while global quota and toolbar controls remain visible.
-
-### Security
-- Enforced strict local path and symlink confinement when reading host-owned port lease files.
-- Added constant-time verification of host-injected loopback lease credentials on brokered local API requests.
 
 ## Compatibility & Verification
 - **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.0`
@@ -238,6 +310,10 @@
 
 ## 상세 변경 내역
 
+### 보안 (Security)
+- 호스트 소유 포트 리스 파일 조회 시 엄격한 로컬 경로 및 심볼릭링크 격리 검증을 적용했습니다.
+- 호스트 브로커 경유 로컬 API 요청에서 호스트가 주입한 루프백 리스 자격증명의 상수 시간 검증을 추가했습니다.
+
 ### 추가 (Added)
 - 렌더러 호스트 어댑터에 Extenra `v3.9.0` 포트 할당 API(`ctx.net.resolvePort`, `allocatePort`, `releasePort`, `listPorts`)를 연동하고 데스크톱·원격 웹 양쪽에서 호스트 할당 오리진을 자동 조회하도록 추가했습니다.
 - 로컬 헤드리스 Sidecar에 호스트 소유 포트 리스 탐색 및 자동 핫 리바인드 기능과 리스 감시 주기 설정(`STATUSBAR_LEASE_SYNC_INTERVAL_MS`)을 추가했습니다.
@@ -250,10 +326,6 @@
 - 기본 루프백 포트가 다른 프로세스에 점유된 경우 발생하던 재연결 고착 현상을 호스트 할당 포트 리스 기반 바인딩·라우팅으로 해결했습니다.
 - 종료되는 이전 Sidecar 인스턴스가 실행 중인 새 Sidecar의 런타임 브리지 상태를 `standby`로 초기화하지 않도록 수정했습니다.
 - 대화가 열리지 않은 화면(데스크톱·원격 웹의 홈·프로젝트 목록·새 대화 입력창)에서 무관한 배경 세션의 컨텍스트·캐시·`compact` 버튼이 표시되던 문제를 수정했습니다. 이제 세션 지표는 활성 대화 내부에서만 표시되며, 전역 한도와 도구 버튼은 그대로 유지됩니다.
-
-### 보안 (Security)
-- 호스트 소유 포트 리스 파일 조회 시 엄격한 로컬 경로 및 심볼릭링크 격리 검증을 적용했습니다.
-- 호스트 브로커 경유 로컬 API 요청에서 호스트가 주입한 루프백 리스 자격증명의 상수 시간 검증을 추가했습니다.
 
 ## 호환성 및 검증
 - **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.0`
