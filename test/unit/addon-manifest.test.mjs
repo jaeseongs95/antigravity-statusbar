@@ -63,7 +63,7 @@ test('TC-ADDON-01: addon-manifest.v3.json conforms strictly to AddonManifest.v3 
   assert.equal(manifest.pluginId, 'antigravity-statusbar');
   assert.equal(manifest.displayName, 'Antigravity Statusbar');
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
-  assert.equal(manifest.version, '3.9.0');
+  assert.equal(manifest.version, '3.10.0');
   assert.equal(manifest.trustLevel, 'trusted');
   assert.deepEqual(manifest.settingsBridge, {
     fileName: DEFAULT_SETTINGS_BRIDGE_FILE,
@@ -94,7 +94,7 @@ test('TC-ADDON-01: addon-manifest.v3.json conforms strictly to AddonManifest.v3 
     surfaces: ['desktop', 'remote-web'],
     hostProfile: 'antigravity-desktop',
     hostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
-    minHostVersion: '3.8.3',
+    minHostVersion: '3.9.0',
   });
   assert.deepEqual(manifest.capabilities, ['renderer']);
   assert.deepEqual(manifest.entry, {
@@ -684,6 +684,101 @@ test('TC-ADDON-13 (v3.0.0): build-renderer.mjs emits deterministic credential-fr
     assert.ok(content.includes('registerCommand'), 'v3 bundle must register Tier-1 commands');
     assert.equal(/hostProfileId/.test(content), false, 'v3 bundle must not inspect raw hostProfileId');
     assert.equal(/GM_xmlhttpRequest/.test(content), false, 'v3 bundle must not probe GM_xmlhttpRequest directly');
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('TC-ADDON-14 (v3.10.0): addon-host-adapter forwards ctx.net port allocation APIs, ports.mjs validates them, and runtime-publisher teardown is race-safe across live Sidecar instances', async () => {
+  // 1. addon-host-adapter forwards Extenra v3.9.0 ctx.net port allocation methods & ports.mjs enforces function types
+  const calls = [];
+  const v3Ctx = {
+    apiVersion: 3,
+    meta: { pluginId: 'antigravity-statusbar', version: '3.10.0' },
+    env: { surface: 'desktop', hostVersion: '3.9.0', layoutMode: 'desktop', capabilities: { hasLocalLoopback: true } },
+    ui: {
+      mountCanvas: () => ({}),
+      injectStyle: () => {},
+      removeStyle: () => {},
+    },
+    dom: { unmountSlot: () => true },
+    lifecycle: { onDispose: () => {} },
+    net: {
+      fetch: async (url) => ({ ok: true, url }),
+      resolvePort: async (target) => {
+        calls.push(['resolvePort', target]);
+        return { ok: true, host: '127.0.0.1', port: 49201, origin: 'http://127.0.0.1:49201' };
+      },
+      allocatePort: async (target, opts) => {
+        calls.push(['allocatePort', target, opts]);
+        return { ok: true, host: '127.0.0.1', port: 49202, origin: 'http://127.0.0.1:49202' };
+      },
+      releasePort: async (target) => {
+        calls.push(['releasePort', target]);
+        return { ok: true, released: true };
+      },
+      listPorts: async () => {
+        calls.push(['listPorts']);
+        return { ok: true, ports: [] };
+      },
+    },
+  };
+  const adapted = assertRendererHostPort(createAddonHostAdapter(v3Ctx));
+  const resolved = await adapted.resolvePort('antigravity-sidecar');
+  assert.equal(resolved.port, 49201);
+  const allocated = await adapted.allocatePort('antigravity-sidecar', { forceRotate: true });
+  assert.equal(allocated.port, 49202);
+  const released = await adapted.releasePort('antigravity-sidecar');
+  assert.equal(released.released, true);
+  const listed = await adapted.listPorts();
+  assert.equal(listed.ok, true);
+  assert.deepEqual(calls, [
+    ['resolvePort', 'antigravity-sidecar'],
+    ['allocatePort', 'antigravity-sidecar', { forceRotate: true }],
+    ['releasePort', 'antigravity-sidecar'],
+    ['listPorts'],
+  ]);
+
+  assert.throws(
+    () => assertRendererHostPort({ ...adapted, resolvePort: 'not-a-fn' }),
+    /ERR_INVALID_RENDERER_HOST_PORT:invalid_resolvePort/,
+  );
+
+  // 2. Race-safe settingsBridge teardown: stale publisher A never clobbers live publisher B
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'statusbar-race-teardown-'));
+  try {
+    const pubA = createSettingsBridgePublisher({ hostDataDir: tmpDir });
+    const pubB = createSettingsBridgePublisher({ hostDataDir: tmpDir });
+    const tokenA = 'sidecar-instance-a-token-32-chars';
+    const tokenB = 'sidecar-instance-b-token-32-chars';
+
+    const bridgePath = await pubA.publish({ baseUrl: 'http://127.0.0.1:49210', token: tokenA });
+    await pubB.publish({ baseUrl: 'http://127.0.0.1:49211', token: tokenB });
+
+    // Exiting older instance A calls both teardown() and teardownSync() -> B's active state must survive
+    await pubA.teardown();
+    let current = JSON.parse(await fs.readFile(bridgePath, 'utf8'));
+    assert.equal(current.mode, 'active');
+    assert.equal(current.baseUrl, 'http://127.0.0.1:49211');
+    assert.equal(current.token, tokenB);
+
+    pubA.teardownSync();
+    current = JSON.parse(await fs.readFile(bridgePath, 'utf8'));
+    assert.equal(current.mode, 'active');
+    assert.equal(current.token, tokenB);
+
+    // Live instance B calls teardown() -> cleanly transitions back to standby
+    await pubB.teardown();
+    current = JSON.parse(await fs.readFile(bridgePath, 'utf8'));
+    assert.equal(current.mode, 'standby');
+    assert.equal(current.baseUrl, null);
+    assert.equal(current.token, null);
+
+    // If runtime bridge file was externally corrupted or removed, teardown recovers cleanly to standby
+    await fs.writeFile(bridgePath, '{corrupt', 'utf8');
+    await pubA.teardown();
+    current = JSON.parse(await fs.readFile(bridgePath, 'utf8'));
+    assert.equal(current.mode, 'standby');
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }

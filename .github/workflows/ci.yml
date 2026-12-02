@@ -30,11 +30,11 @@ jobs:
           path: antigravity-statusbar
           persist-credentials: false
 
-      - name: Checkout @extenra/sdk sibling repository (v3.8.3)
+      - name: Checkout @extenra/sdk sibling repository (v3.9.0)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: jaeseongs95/extenra
-          ref: 4995f1097d50e4e07c9839e3383455a1280e75a2 # v3.8.3
+          ref: be194c34c31105128567b3e64d7e6e64755248a5 # v3.9.0
           path: extenra
           fetch-depth: 1
           persist-credentials: false

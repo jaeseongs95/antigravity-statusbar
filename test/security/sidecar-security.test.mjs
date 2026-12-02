@@ -10,6 +10,12 @@ import {
   renderAddonStandbyStub,
   renderAddonStaticBundle,
 } from '../../src/adapters/antigravity/addon/bundle-builder.mjs';
+import {
+  MAX_LEASE_FILE_BYTES,
+  readHostPortLease,
+  resolveConfinedPortLeaseFile,
+  statHostPortLeaseFingerprint,
+} from '../../src/adapters/antigravity/addon/port-lease-reader.mjs';
 import { createSidecarServer } from '../../src/adapters/antigravity/sidecar-entry.mjs';
 import { createJsonSettingsStore } from '../../src/adapters/storage/json-settings-store.mjs';
 import { createStatusbarService } from '../../src/core/app/statusbar-service.mjs';
@@ -551,5 +557,386 @@ test('POST /api/addons/upsert, /toggle, /remove enforce auth, Origin, method, va
   } finally {
     await sidecar.close();
     await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('TC-LEASE-SEC-01 (v3.10.0): port-lease-reader enforces path/symlink/schema confinement and Sidecar verifies broker lease headers with zero-race refresh', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'statusbar-lease-sec-'));
+  const realTmpDir = await fs.realpath(tmpDir);
+  try {
+    // 1. Missing hostDataDir & missing lease dir/file return null cleanly
+    const missingBase = path.join(realTmpDir, 'does-not-exist');
+    assert.equal(resolveConfinedPortLeaseFile(missingBase).exists, false);
+    assert.equal(readHostPortLease({ hostDataDir: realTmpDir }), null);
+    assert.equal(statHostPortLeaseFingerprint({ hostDataDir: realTmpDir }), null);
+    assert.equal(statHostPortLeaseFingerprint({ hostDataDir: '\\\\evil\\share' }), null);
+    assert.equal(resolveConfinedPortLeaseFile(realTmpDir).exists, false);
+
+    // 2. Rejects unsafe UNC / device / DOS-reserved paths and invalid pluginId / target
+    for (const unsafeDir of ['\\\\evil\\share\\data', '\\/evil/share', 'C:\\tmp\\CON\\data', '']) {
+      assert.throws(() => resolveConfinedPortLeaseFile(unsafeDir), /ERR_INVALID_HOST_DATA_DIR/);
+      assert.equal(readHostPortLease({ hostDataDir: unsafeDir }), null);
+    }
+    for (const badPlugin of ['../escape', 'CON', 'BadCaps', 'a/b']) {
+      assert.throws(() => resolveConfinedPortLeaseFile(realTmpDir, badPlugin), /ERR_INVALID_PLUGIN_ID/);
+      assert.equal(readHostPortLease({ hostDataDir: realTmpDir, pluginId: badPlugin }), null);
+    }
+    assert.equal(readHostPortLease({ hostDataDir: realTmpDir, target: '../bad' }), null);
+
+    // 3. Deterministic mock fsApi symlink, non-directory, non-file, oversize, and realpath escape checks
+    const makeStat = ({ isSym = false, isDir = false, isFile = false, size = 128 } = {}) => ({
+      isSymbolicLink: () => isSym,
+      isDirectory: () => isDir,
+      isFile: () => isFile,
+      size,
+      mtimeMs: 1000,
+    });
+    const fakeBase = path.resolve(realTmpDir, 'mock-host');
+    const fakeLeasesDir = path.join(fakeBase, 'port-leases');
+    const fakeLeaseFile = path.join(fakeLeasesDir, 'antigravity-statusbar.json');
+
+    assert.throws(
+      () =>
+        resolveConfinedPortLeaseFile(fakeBase, 'antigravity-statusbar', {
+          lstatSync: (p) => (p === fakeBase ? makeStat({ isSym: true }) : makeStat({ isDir: true })),
+          realpathSync: (p) => p,
+        }),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+    assert.throws(
+      () =>
+        resolveConfinedPortLeaseFile(fakeBase, 'antigravity-statusbar', {
+          lstatSync: (p) =>
+            p === fakeLeasesDir
+              ? makeStat({ isSym: true })
+              : makeStat({ isDir: true }),
+          realpathSync: (p) => p,
+        }),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+    assert.throws(
+      () =>
+        resolveConfinedPortLeaseFile(fakeBase, 'antigravity-statusbar', {
+          lstatSync: (p) =>
+            p === fakeLeaseFile
+              ? makeStat({ isSym: true })
+              : makeStat({ isDir: true }),
+          realpathSync: (p) => p,
+        }),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+    assert.throws(
+      () =>
+        resolveConfinedPortLeaseFile(fakeBase, 'antigravity-statusbar', {
+          lstatSync: (p) =>
+            p === fakeLeaseFile
+              ? makeStat({ isFile: true, size: MAX_LEASE_FILE_BYTES + 1 })
+              : makeStat({ isDir: true }),
+          realpathSync: (p) => p,
+        }),
+      /ERR_PORT_LEASE_FILE_TOO_LARGE/,
+    );
+    assert.throws(
+      () =>
+        resolveConfinedPortLeaseFile(fakeBase, 'antigravity-statusbar', {
+          lstatSync: (p) =>
+            p === fakeLeaseFile
+              ? makeStat({ isFile: true, size: 64 })
+              : makeStat({ isDir: true }),
+          realpathSync: (p) => (p === fakeLeaseFile ? path.join(realTmpDir, 'escaped.json') : p),
+        }),
+      /ERR_PORT_LEASE_ESCAPES_HOST_DATA_DIR/,
+    );
+    assert.throws(
+      () =>
+        resolveConfinedPortLeaseFile(fakeBase, 'antigravity-statusbar', {
+          lstatSync: (p) => (p === fakeBase ? makeStat({ isFile: true }) : makeStat({ isDir: true })),
+          realpathSync: (p) => p,
+        }),
+      /ERR_INVALID_HOST_DATA_DIR/,
+    );
+    assert.throws(
+      () =>
+        resolveConfinedPortLeaseFile(fakeBase, 'antigravity-statusbar', {
+          lstatSync: (p) => (p === fakeLeasesDir ? makeStat({ isFile: true }) : makeStat({ isDir: true })),
+          realpathSync: (p) => p,
+        }),
+      /ERR_INVALID_PORT_LEASES_DIR/,
+    );
+    assert.throws(
+      () =>
+        resolveConfinedPortLeaseFile(fakeBase, 'antigravity-statusbar', {
+          lstatSync: (p) => (p === fakeLeaseFile ? makeStat({ isDir: true }) : makeStat({ isDir: true })),
+          realpathSync: (p) => p,
+        }),
+      /ERR_INVALID_PORT_LEASE_FILE/,
+    );
+    assert.throws(
+      () =>
+        resolveConfinedPortLeaseFile(fakeBase, 'antigravity-statusbar', {
+          lstatSync: () => makeStat({ isDir: true }),
+          realpathSync: (p) => (p === fakeLeasesDir ? path.join(realTmpDir, 'escaped-dir') : p),
+        }),
+      /ERR_PORT_LEASE_ESCAPES_HOST_DATA_DIR/,
+    );
+    // TOCTOU growth between lstatSync and readFileSync (> MAX_LEASE_FILE_BYTES) fails closed
+    assert.equal(
+      readHostPortLease({
+        hostDataDir: fakeBase,
+        fsApi: {
+          lstatSync: (p) => (p === fakeLeaseFile ? makeStat({ isFile: true, size: 64 }) : makeStat({ isDir: true })),
+          realpathSync: (p) => p,
+          readFileSync: () => 'x'.repeat(MAX_LEASE_FILE_BYTES + 16),
+        },
+      }),
+      null,
+    );
+
+    // 4. Valid lease file parsing + malformed / tampered payloads fail closed
+    const leasesDir = path.join(realTmpDir, 'port-leases');
+    await fs.mkdir(leasesDir, { recursive: true });
+    const leasePath = path.join(leasesDir, 'antigravity-statusbar.json');
+
+    const badPayloads = [
+      '{not-json',
+      '[]',
+      'null',
+      JSON.stringify({ schemaVersion: 2, pluginId: 'antigravity-statusbar', targets: {} }),
+      JSON.stringify({ schemaVersion: 1, pluginId: 'other-plugin', targets: {} }),
+      JSON.stringify({ schemaVersion: 1, pluginId: 'antigravity-statusbar', targets: null }),
+      JSON.stringify({ schemaVersion: 1, pluginId: 'antigravity-statusbar', targets: {} }),
+      JSON.stringify({ schemaVersion: 1, pluginId: 'antigravity-statusbar', targets: { 'antigravity-sidecar': null } }),
+      JSON.stringify({
+        schemaVersion: 1,
+        pluginId: 'antigravity-statusbar',
+        targets: {
+          'antigravity-sidecar': {
+            host: '127.0.0.1',
+            port: 49201,
+            origin: 'http://127.0.0.1:49201',
+            leaseId: 12345,
+            leaseToken: null,
+          },
+        },
+      }),
+      JSON.stringify({
+        schemaVersion: 1,
+        pluginId: 'antigravity-statusbar',
+        targets: {
+          'antigravity-sidecar': {
+            host: '0.0.0.0',
+            port: 49201,
+            origin: 'http://127.0.0.1:49201',
+            leaseId: 'lease-id-1234',
+            leaseToken: 'lease-token-valid-16-chars-ok',
+          },
+        },
+      }),
+      JSON.stringify({
+        schemaVersion: 1,
+        pluginId: 'antigravity-statusbar',
+        targets: {
+          'antigravity-sidecar': {
+            host: '127.0.0.1',
+            port: 80,
+            origin: 'http://127.0.0.1:80',
+            leaseId: 'lease-id-1234',
+            leaseToken: 'lease-token-valid-16-chars-ok',
+          },
+        },
+      }),
+      JSON.stringify({
+        schemaVersion: 1,
+        pluginId: 'antigravity-statusbar',
+        targets: {
+          'antigravity-sidecar': {
+            host: '127.0.0.1',
+            port: 49201,
+            origin: 'http://127.0.0.1:49999',
+            leaseId: 'lease-id-1234',
+            leaseToken: 'lease-token-valid-16-chars-ok',
+          },
+        },
+      }),
+      JSON.stringify({
+        schemaVersion: 1,
+        pluginId: 'antigravity-statusbar',
+        targets: {
+          'antigravity-sidecar': {
+            host: '127.0.0.1',
+            port: 49201,
+            origin: 'http://127.0.0.1:49201',
+            leaseId: 'short',
+            leaseToken: 'short',
+          },
+        },
+      }),
+    ];
+    for (const raw of badPayloads) {
+      await fs.writeFile(leasePath, raw, 'utf8');
+      assert.equal(readHostPortLease({ hostDataDir: realTmpDir }), null);
+    }
+
+    const minimalLeaseDoc = {
+      schemaVersion: 1,
+      pluginId: 'antigravity-statusbar',
+      targets: {
+        'antigravity-sidecar': {
+          host: '127.0.0.1',
+          port: 49205,
+          origin: 'http://127.0.0.1:49205',
+          leaseId: 'lease-id-minimal-123456',
+          leaseToken: 'lease-token-minimal-0123456789abcdef',
+        },
+      },
+    };
+    await fs.writeFile(leasePath, JSON.stringify(minimalLeaseDoc), 'utf8');
+    const parsedMinimal = readHostPortLease({ hostDataDir: realTmpDir });
+    assert.ok(parsedMinimal);
+    assert.equal(parsedMinimal.preferredPort, null);
+    assert.equal(parsedMinimal.allocatedAt, null);
+    assert.equal(parsedMinimal.hostPid, null);
+    assert.equal(parsedMinimal.hostInstanceId, null);
+
+    const validLeaseDoc = {
+      schemaVersion: 1,
+      hostPid: process.pid,
+      hostInstanceId: 'inst-abc123',
+      pluginId: 'antigravity-statusbar',
+      updatedAt: '2026-12-02T05:00:00.000Z',
+      targets: {
+        'antigravity-sidecar': {
+          host: '127.0.0.1',
+          port: 49201,
+          origin: 'http://127.0.0.1:49201',
+          leaseId: 'lease-id-0123456789abcdef',
+          leaseToken: 'lease-token-0123456789abcdef0123456789abcdef',
+          preferredPort: 18910,
+          fallbackUsed: true,
+          allocatedAt: '2026-12-02T05:00:00.000Z',
+        },
+      },
+    };
+    await fs.writeFile(leasePath, JSON.stringify(validLeaseDoc, null, 2), 'utf8');
+    const parsedLease = readHostPortLease({ hostDataDir: realTmpDir });
+    assert.ok(parsedLease);
+    assert.equal(parsedLease.port, 49201);
+    assert.equal(parsedLease.origin, 'http://127.0.0.1:49201');
+    assert.equal(parsedLease.fallbackUsed, true);
+    assert.equal(parsedLease.preferredPort, 18910);
+    assert.ok(statHostPortLeaseFingerprint({ hostDataDir: realTmpDir }));
+
+    // 5. Sidecar HTTP server broker lease verification & zero-race onLeaseMismatch refresh
+    let rotatedLease = null;
+    const sidecar = createSidecarServer({
+      token: TEST_TOKEN,
+      service: createFakeService(),
+      port: 0,
+      enableStaticUi: false,
+      hostLease: parsedLease,
+      onLeaseMismatch: () => rotatedLease,
+    });
+    const { port } = await sidecar.listen();
+    try {
+      const baseHeaders = {
+        host: `127.0.0.1:${port}`,
+        origin: `http://127.0.0.1:${port}`,
+        'x-statusbar-token': TEST_TOKEN,
+        'content-type': 'application/json',
+      };
+
+      // Valid broker headers -> 200
+      const okBroker = await rawHttpRequest({
+        port,
+        method: 'POST',
+        path: '/api/sessions',
+        headers: {
+          ...baseHeaders,
+          'x-addon-host-broker': '1',
+          'x-addon-host-plugin': 'antigravity-statusbar',
+          'x-addon-host-port-target': 'antigravity-sidecar',
+          'x-addon-host-lease-id': parsedLease.leaseId,
+          'x-addon-host-lease-token': parsedLease.leaseToken,
+        },
+        body: '{}',
+      });
+      assert.equal(okBroker.status, 200);
+
+      // Wrong/missing/forged lease headers when X-Addon-Host-Broker: 1 -> 403 FORBIDDEN_LEASE
+      for (const badExtra of [
+        { 'x-addon-host-broker': '1' },
+        {
+          'x-addon-host-broker': '1',
+          'x-addon-host-plugin': 'other-plugin',
+          'x-addon-host-port-target': 'antigravity-sidecar',
+          'x-addon-host-lease-id': parsedLease.leaseId,
+          'x-addon-host-lease-token': parsedLease.leaseToken,
+        },
+        {
+          'x-addon-host-broker': '1',
+          'x-addon-host-plugin': 'antigravity-statusbar',
+          'x-addon-host-port-target': 'antigravity-sidecar',
+          'x-addon-host-lease-id': parsedLease.leaseId,
+          'x-addon-host-lease-token': 'forged-lease-token-of-valid-length-123',
+        },
+      ]) {
+        const denied = await rawHttpRequest({
+          port,
+          method: 'POST',
+          path: '/api/sessions',
+          headers: { ...baseHeaders, ...badExtra },
+          body: '{}',
+        });
+        assert.equal(denied.status, 403);
+        assert.equal(JSON.parse(denied.body).error.code, 'FORBIDDEN_LEASE');
+      }
+
+      // Zero-race same-port rotation via onLeaseMismatch -> first request with rotated lease succeeds immediately
+      rotatedLease = {
+        ...parsedLease,
+        leaseId: 'lease-id-rotated-9876543210',
+        leaseToken: 'lease-token-rotated-9876543210fedcba9876543210',
+      };
+      const rotatedRes = await rawHttpRequest({
+        port,
+        method: 'POST',
+        path: '/api/sessions',
+        headers: {
+          ...baseHeaders,
+          'x-addon-host-broker': '1',
+          'x-addon-host-plugin': 'antigravity-statusbar',
+          'x-addon-host-port-target': 'antigravity-sidecar',
+          'x-addon-host-lease-id': rotatedLease.leaseId,
+          'x-addon-host-lease-token': rotatedLease.leaseToken,
+        },
+        body: '{}',
+      });
+      assert.equal(rotatedRes.status, 200);
+
+      // Direct non-broker local API call with valid token still succeeds
+      const directRes = await rawHttpRequest({
+        port,
+        method: 'POST',
+        path: '/api/sessions',
+        headers: baseHeaders,
+        body: '{}',
+      });
+      assert.equal(directRes.status, 200);
+
+      // Invalid/partial lease passed to setHostLease clears active lease safely (fail-open only for non-lease state)
+      sidecar.setHostLease({ pluginId: null, target: 123, leaseId: 456, leaseToken: null });
+      const afterClearedLease = await rawHttpRequest({
+        port,
+        method: 'POST',
+        path: '/api/sessions',
+        headers: { ...baseHeaders, 'x-addon-host-broker': '1' },
+        body: '{}',
+      });
+      assert.equal(afterClearedLease.status, 200);
+    } finally {
+      await sidecar.close();
+    }
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });

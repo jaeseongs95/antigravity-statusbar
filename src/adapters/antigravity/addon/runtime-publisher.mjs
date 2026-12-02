@@ -145,6 +145,7 @@ export function createSettingsBridgePublisher({
 }) {
   // Fail-closed validation at construction time
   resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
+  let lastPublishedToken = null;
 
   function buildActivePayload({ baseUrl, token }) {
     const m = typeof baseUrl === 'string' ? LOOPBACK_URL_RE.exec(baseUrl.trim()) : null;
@@ -182,6 +183,25 @@ export function createSettingsBridgePublisher({
     )}\n`;
   }
 
+  function isOwnedByAnotherLiveInstance(verifiedTarget) {
+    if (!lastPublishedToken) return false;
+    try {
+      const st = fs.lstatSync(verifiedTarget);
+      if (!st.isFile() || st.isSymbolicLink() || st.size > 64 * 1024) return false;
+      const parsed = JSON.parse(fs.readFileSync(verifiedTarget, 'utf8'));
+      return Boolean(
+        parsed &&
+          typeof parsed === 'object' &&
+          parsed.mode === 'active' &&
+          typeof parsed.token === 'string' &&
+          parsed.token.length >= MIN_TOKEN_LENGTH &&
+          parsed.token !== lastPublishedToken,
+      );
+    } catch {
+      return false;
+    }
+  }
+
   async function writeAtomically(payloadText) {
     resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
     fs.mkdirSync(path.resolve(hostDataDir), { recursive: true });
@@ -191,17 +211,30 @@ export function createSettingsBridgePublisher({
   }
 
   async function publish({ baseUrl, token }) {
-    return writeAtomically(buildActivePayload({ baseUrl, token }));
+    const payloadText = buildActivePayload({ baseUrl, token });
+    const written = await writeAtomically(payloadText);
+    lastPublishedToken = token;
+    return written;
   }
 
   async function teardown() {
+    const verifiedTarget = resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
+    if (isOwnedByAnotherLiveInstance(verifiedTarget)) {
+      return verifiedTarget;
+    }
     return writeAtomically(buildStandbyPayload());
   }
 
   function teardownSync() {
-    resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
+    const preVerified = resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
+    if (isOwnedByAnotherLiveInstance(preVerified)) {
+      return preVerified;
+    }
     fs.mkdirSync(path.resolve(hostDataDir), { recursive: true });
     const verifiedTarget = resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
+    if (isOwnedByAnotherLiveInstance(verifiedTarget)) {
+      return verifiedTarget;
+    }
     writeFileAtomic.sync(verifiedTarget, buildStandbyPayload(), { encoding: 'utf8', mode: 0o600 });
     return verifiedTarget;
   }

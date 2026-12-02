@@ -11,7 +11,12 @@ import { fileURLToPath } from 'node:url';
 import { installPlugin, parseArgs } from '../../scripts/install-plugin.mjs';
 import { createAntigravityCompactionAdapter, resolveSafeAgentApiExe } from '../../src/adapters/antigravity/compaction-adapter.mjs';
 import { createLsTransport, encodeConnectFrame, parseLoopbackLsAddress } from '../../src/adapters/antigravity/ls-transport.mjs';
-import { createSidecarServer, resolvePreferredSidecarPort, startSidecar } from '../../src/adapters/antigravity/sidecar-entry.mjs';
+import {
+  createSidecarServer,
+  resolveExplicitSidecarPort,
+  resolvePreferredSidecarPort,
+  startSidecar,
+} from '../../src/adapters/antigravity/sidecar-entry.mjs';
 import {
   createAntigravityTelemetryAdapter,
   extractLatestUsageMetadata,
@@ -898,14 +903,14 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
     const preserved = await fs.readFile(path.join(dataDir, 'settings.json'), 'utf8');
     assert.equal(preserved, '{"locale":"ko"}');
     const manifest = JSON.parse(await fs.readFile(path.join(destDir, 'plugin.json'), 'utf8'));
-    assert.equal(manifest.version, '3.9.0');
+    assert.equal(manifest.version, '3.10.0');
     const addonManifest = JSON.parse(
       await fs.readFile(path.join(destDir, 'addon-manifest.v3.json'), 'utf8'),
     );
     assert.equal(addonManifest.schemaVersion, 3);
     assert.equal(addonManifest.apiVersion, 3);
     assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-    assert.equal(addonManifest.version, '3.9.0');
+    assert.equal(addonManifest.version, '3.10.0');
     assert.equal(addonManifest.trustLevel, 'trusted');
     assert.deepEqual(addonManifest.compatibility.surfaces, ['desktop', 'remote-web']);
     assert.deepEqual(addonManifest.compatibility.hostProfiles, [
@@ -913,7 +918,7 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
       'antigravity-remote-web',
     ]);
     assert.equal(addonManifest.compatibility.excludeHostProfiles, undefined);
-    assert.equal(addonManifest.compatibility.minHostVersion, '3.8.3');
+    assert.equal(addonManifest.compatibility.minHostVersion, '3.9.0');
     assert.deepEqual(addonManifest.permissions.net, {
       localLoopback: ['antigravity-sidecar'],
     });
@@ -1604,4 +1609,266 @@ test('TC-ADAPTER-MODEL-CHECKPOINT-ISOLATION (v3.7.1): checkpoint summarization a
   assert.equal(checkpointOnlyFallback?.modelName, 'Gemini 4 Hydrogen (High)');
   assert.equal(checkpointOnlyFallback?.contextWindowEstimatedTokens, 261_200);
   assert.equal(checkpointOnlyFallback?.inputTokens, 3382);
+});
+
+async function allocateFreeEphemeralPort() {
+  const srv = http.createServer((_req, res) => res.end());
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const { port } = srv.address();
+  await new Promise((resolve) => srv.close(resolve));
+  return port;
+}
+
+async function writePortLeaseFile(hostDataDir, { port, leaseId, leaseToken }) {
+  const leasesDir = path.join(hostDataDir, 'port-leases');
+  await fs.mkdir(leasesDir, { recursive: true });
+  const payload = {
+    schemaVersion: 1,
+    hostPid: process.pid,
+    hostInstanceId: 'test-host-inst',
+    pluginId: 'antigravity-statusbar',
+    updatedAt: new Date().toISOString(),
+    targets: {
+      'antigravity-sidecar': {
+        host: '127.0.0.1',
+        port,
+        origin: `http://127.0.0.1:${port}`,
+        leaseId,
+        leaseToken,
+        preferredPort: 18910,
+        fallbackUsed: port !== 18910,
+        allocatedAt: new Date().toISOString(),
+      },
+    },
+  };
+  await fs.writeFile(
+    path.join(leasesDir, 'antigravity-statusbar.json'),
+    `${JSON.stringify(payload, null, 2)}\n`,
+    'utf8',
+  );
+}
+
+test('TC-ADDON-15 (v3.10.0): Sidecar binds Extenra v3.9.0 host-owned port lease, hot-rebinds on lease rotation, updates credentials in-place, and survives transient EADDRINUSE', async () => {
+  assert.equal(resolveExplicitSidecarPort({}), null);
+  assert.equal(resolveExplicitSidecarPort({ STATUSBAR_SIDECAR_PORT: '0' }), 0);
+  assert.equal(resolveExplicitSidecarPort({ STATUSBAR_SIDECAR_PORT: '49250' }), 49250);
+  assert.equal(resolveExplicitSidecarPort({ STATUSBAR_SIDECAR_PORT: '80' }), null);
+
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'statusbar-host-lease-int-'));
+  const hostDataDir = path.join(tmpRoot, 'host-data');
+  const dataDir = path.join(tmpRoot, 'plugin-data');
+  await fs.mkdir(hostDataDir, { recursive: true });
+  await fs.mkdir(dataDir, { recursive: true });
+
+  const port1 = await allocateFreeEphemeralPort();
+  const port2 = await allocateFreeEphemeralPort();
+  const lease1 = {
+    port: port1,
+    leaseId: 'lease-int-1-0123456789',
+    leaseToken: 'lease-int-token-1-0123456789abcdef',
+  };
+  await writePortLeaseFile(hostDataDir, lease1);
+
+  const sidecarToken = 'sidecar-lease-int-token-32-chars';
+  let started = null;
+  let blocker = null;
+  try {
+    // 1. Starts directly on host-allocated port1 (ignoring default 18910)
+    started = await startSidecar(
+      {
+        ANTIGRAVITY_SIDECAR_UI_TOKEN: sidecarToken,
+        ANTIGRAVITY_ADDON_HOST_DATA_DIR: hostDataDir,
+        ANTIGRAVITY_PLUGIN_DATA_DIR: dataDir,
+        ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
+        ANTIGRAVITY_CSRF_TOKEN: 'csrf-lease-test',
+        STATUSBAR_SWEEP_INTERVAL_MS: '600000',
+        STATUSBAR_LEASE_SYNC_INTERVAL_MS: '200',
+      },
+      { watchStdin: false },
+    );
+    assert.equal(started.port, port1);
+    assert.equal(started.url, `http://127.0.0.1:${port1}`);
+    assert.equal(started.getActiveLease()?.leaseId, lease1.leaseId);
+    // No-op reconcile on unchanged lease returns false
+    assert.equal(await started.reconcileHostLease({ force: true }), false);
+    await new Promise((resolve) => setTimeout(resolve, 230));
+
+    const bridge1 = JSON.parse(
+      await fs.readFile(path.join(hostDataDir, 'antigravity-statusbar-runtime.json'), 'utf8'),
+    );
+    assert.equal(bridge1.baseUrl, `http://127.0.0.1:${port1}`);
+
+    // 2. Same-port lease credential rotation updates active lease in-place without changing port
+    const lease1b = {
+      port: port1,
+      leaseId: 'lease-int-1b-9876543210',
+      leaseToken: 'lease-int-token-1b-fedcba9876543210',
+    };
+    await writePortLeaseFile(hostDataDir, lease1b);
+    const updatedInPlace = await started.reconcileHostLease({ force: true });
+    assert.equal(updatedInPlace, true);
+    assert.equal(started.port, port1);
+    assert.equal(started.getActiveLease()?.leaseId, lease1b.leaseId);
+
+    // 3. Transient EADDRINUSE on port2 keeps port1 alive; once port2 frees, hot-rebind succeeds atomically
+    blocker = http.createServer((_req, res) => res.end());
+    await new Promise((resolve) => blocker.listen(port2, '127.0.0.1', resolve));
+
+    const lease2 = {
+      port: port2,
+      leaseId: 'lease-int-2-abcdef012345',
+      leaseToken: 'lease-int-token-2-abcdef0123456789',
+    };
+    await writePortLeaseFile(hostDataDir, lease2);
+    const blockedRebind = await started.reconcileHostLease({ force: true });
+    assert.equal(blockedRebind, false, 'Transient EADDRINUSE must keep previous server alive');
+    assert.equal(started.port, port1);
+
+    await new Promise((resolve) => blocker.close(resolve));
+    blocker = null;
+
+    const rebound = await started.reconcileHostLease({ force: true });
+    assert.equal(rebound, true, 'Once target lease port is free, Sidecar must hot-rebind atomically');
+    assert.equal(started.port, port2);
+    assert.equal(started.url, `http://127.0.0.1:${port2}`);
+    assert.equal(started.getActiveLease()?.leaseId, lease2.leaseId);
+
+    const bridge2 = JSON.parse(
+      await fs.readFile(path.join(hostDataDir, 'antigravity-statusbar-runtime.json'), 'utf8'),
+    );
+    assert.equal(bridge2.baseUrl, `http://127.0.0.1:${port2}`);
+
+    // Verify brokered POST on newly bound port2 succeeds with lease2 headers and rejects lease1 headers
+    const postToPort2 = (leaseHeaders) =>
+      new Promise((resolve, reject) => {
+        const req = http.request(
+          {
+            hostname: '127.0.0.1',
+            port: port2,
+            method: 'POST',
+            path: '/api/settings/get',
+            headers: {
+              host: `127.0.0.1:${port2}`,
+              origin: `http://127.0.0.1:${port2}`,
+              'content-type': 'application/json',
+              'x-statusbar-token': sidecarToken,
+              'x-addon-host-broker': '1',
+              'x-addon-host-plugin': 'antigravity-statusbar',
+              'x-addon-host-port-target': 'antigravity-sidecar',
+              ...leaseHeaders,
+            },
+          },
+          (res) => {
+            res.resume();
+            res.on('end', () => resolve(res.statusCode));
+          },
+        );
+        req.on('error', reject);
+        req.end('{}');
+      });
+
+    assert.equal(
+      await postToPort2({
+        'x-addon-host-lease-id': lease2.leaseId,
+        'x-addon-host-lease-token': lease2.leaseToken,
+      }),
+      200,
+    );
+    assert.equal(
+      await postToPort2({
+        'x-addon-host-lease-id': lease1.leaseId,
+        'x-addon-host-lease-token': lease1.leaseToken,
+      }),
+      403,
+    );
+
+    // Zero-race same-port credential rotation detected directly via onLeaseMismatch before timer fires
+    const lease2b = {
+      port: port2,
+      leaseId: 'lease-int-2b-1122334455',
+      leaseToken: 'lease-int-token-2b-1122334455667788',
+    };
+    await writePortLeaseFile(hostDataDir, lease2b);
+    assert.equal(
+      await postToPort2({
+        'x-addon-host-lease-id': lease2b.leaseId,
+        'x-addon-host-lease-token': lease2b.leaseToken,
+      }),
+      200,
+    );
+    assert.equal(started.getActiveLease()?.leaseId, lease2b.leaseId);
+
+    // 4. Removing lease file clears active host lease cleanly
+    await fs.unlink(path.join(hostDataDir, 'port-leases', 'antigravity-statusbar.json'));
+    // Unmatched broker credentials after lease deletion return 403 (onLeaseMismatch -> null)
+    assert.equal(
+      await postToPort2({
+        'x-addon-host-lease-id': lease1.leaseId,
+        'x-addon-host-lease-token': lease1.leaseToken,
+      }),
+      403,
+    );
+    const clearedRes = await started.reconcileHostLease({ force: true });
+    assert.equal(clearedRes, false);
+    assert.equal(started.getActiveLease(), null);
+  } finally {
+    if (blocker) {
+      blocker.closeAllConnections?.();
+      await new Promise((resolve) => blocker.close(resolve));
+    }
+    if (started) await started.stop();
+    await fs.rm(tmpRoot, { recursive: true, force: true });
+  }
+
+  // 5. Non-fatal publisher failure during hot-rebind still swaps Sidecar cleanly
+  const tmpPubFail = await fs.mkdtemp(path.join(os.tmpdir(), 'statusbar-lease-pubfail-'));
+  const pubHostDir = path.join(tmpPubFail, 'host-data');
+  const pubDataDir = path.join(tmpPubFail, 'plugin-data');
+  await fs.mkdir(pubHostDir, { recursive: true });
+  await fs.mkdir(pubDataDir, { recursive: true });
+  const pA = await allocateFreeEphemeralPort();
+  const pB = await allocateFreeEphemeralPort();
+  await writePortLeaseFile(pubHostDir, {
+    port: pA,
+    leaseId: 'lease-pubfail-a-012345',
+    leaseToken: 'lease-pubfail-token-a-0123456789',
+  });
+  let publishCalls = 0;
+  let startedPubFail = null;
+  try {
+    startedPubFail = await startSidecar(
+      {
+        ANTIGRAVITY_SIDECAR_UI_TOKEN: sidecarToken,
+        ANTIGRAVITY_ADDON_HOST_DATA_DIR: pubHostDir,
+        ANTIGRAVITY_PLUGIN_DATA_DIR: pubDataDir,
+        ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
+        ANTIGRAVITY_CSRF_TOKEN: 'csrf-pubfail',
+        STATUSBAR_SWEEP_INTERVAL_MS: '600000',
+        STATUSBAR_LEASE_SYNC_INTERVAL_MS: '600000',
+      },
+      {
+        watchStdin: false,
+        rendererPublisher: {
+          async publish() {
+            publishCalls += 1;
+            if (publishCalls > 1) throw new Error('EACCES_SIMULATED');
+            return 'ok';
+          },
+          async teardown() {},
+          teardownSync() {},
+        },
+      },
+    );
+    assert.equal(startedPubFail.port, pA);
+    await writePortLeaseFile(pubHostDir, {
+      port: pB,
+      leaseId: 'lease-pubfail-b-012345',
+      leaseToken: 'lease-pubfail-token-b-0123456789',
+    });
+    assert.equal(await startedPubFail.reconcileHostLease({ force: true }), true);
+    assert.equal(startedPubFail.port, pB);
+  } finally {
+    if (startedPubFail) await startedPubFail.stop();
+    await fs.rm(tmpPubFail, { recursive: true, force: true });
+  }
 });

@@ -1,3 +1,81 @@
+# v3.10.0 (2026-12-02)
+
+`antigravity-statusbar` `v3.10.0` adopts **Extenra `v3.9.0`'s Host-Owned Loopback Port Allocation Layer** (`minHostVersion: "3.9.0"`), eliminating hardcoded loopback port collisions across restarts and parallel sessions while strengthening broker lease authentication and runtime lifecycle safety.
+
+## Highlights
+- **Host-Owned Dynamic Loopback Port Allocation (Extenra `v3.9.0`)**: Delegated loopback port ownership strictly to the Extenra host. Both Desktop and Remote Web renderers resolve the authoritative loopback origin via `ctx.net.resolvePort('antigravity-sidecar')` and self-heal automatically if the host rotates the port lease.
+- **Zero-Downtime Sidecar Lease Binding & Hot-Rebind**: The headless Sidecar reads its host-assigned port lease on startup and watches for lease creation or rotation, atomically re-binding to the host-allocated loopback port and refreshing `settingsBridge` without manual restarts—even when the preferred default port is already occupied.
+- **Defense-in-Depth Lease Verification & Race-Safe Shutdown**: Verified host-injected loopback lease credentials in constant time on brokered API requests and guarded runtime bridge teardown so an exiting previous Sidecar instance never overwrites a live Sidecar's active connection state.
+
+## Upgrading & Compatibility
+- **Minimum Host Version**: Requires **Extenra `>= 3.9.0`** (upgraded from `3.8.3`). Upgrade Extenra Desktop first (`node ./bin/addon-host.js --upgrade`), then install or update `antigravity-statusbar` `v3.10.0`.
+- **Trust Re-Approval**: Because the static renderer bundle changed in `v3.10.0`, approve trust (`extenra trust approve antigravity-statusbar` or from Desktop Settings → Addon Manager) and restart Antigravity.
+
+## What's Changed
+
+### Added
+- Added Extenra `v3.9.0` port allocation API support (`ctx.net.resolvePort`, `allocatePort`, `releasePort`, `listPorts`) in the renderer host adapter and automatic host-origin resolution across Desktop and Remote Web.
+- Added host-owned port lease discovery and automatic hot-rebind support in the local headless Sidecar, with configurable lease sync interval (`STATUSBAR_LEASE_SYNC_INTERVAL_MS`).
+
+### Changed
+- Raised `compatibility.minHostVersion` to `"3.9.0"` across the manifest, CI pipeline, SDK parity tests, and bilingual documentation.
+- Tightened deterministic static renderer compaction while keeping the credential-free bundle well within the size budget.
+
+### Fixed
+- Fixed reconnection stalls when the preferred loopback port is already held by another process by binding and routing strictly through the host-allocated port lease.
+- Prevented an exiting older Sidecar instance from resetting an active newer Sidecar's runtime bridge state back to `standby`.
+- Fixed non-conversation screens (Home, Project List, and new-conversation composers on Desktop and Remote Web) from displaying an unrelated session's context, cache, or `/compact` button; session-scoped metrics now appear only inside an active conversation while global quota and toolbar controls remain visible.
+
+### Security
+- Enforced strict local path and symlink confinement when reading host-owned port lease files.
+- Added constant-time verification of host-injected loopback lease credentials on brokered local API requests.
+
+## Compatibility & Verification
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.0`
+- **Release Assets**: `antigravity-statusbar-v3.10.0.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.9.0...v3.10.0
+
+---
+
+# v3.10.0 (2026-12-02)
+
+`antigravity-statusbar` `v3.10.0`은 **Extenra `v3.9.0`의 호스트 소유 동적 루프백 포트 할당 계층**(`minHostVersion: "3.9.0"`)을 전면 적용해 재시작·중복 프로세스 환경의 고정 포트 충돌을 근본적으로 해소하고, 브로커 리스 인증과 런타임 종료 안전성을 강화한 릴리즈입니다.
+
+## 핵심 변경사항
+- **호스트 소유 동적 루프백 포트 할당 적용 (Extenra `v3.9.0`)**: 루프백 포트 할당 권한을 Extenra 호스트에 완전히 위임했습니다. 데스크톱과 원격 웹 렌더러 모두 `ctx.net.resolvePort('antigravity-sidecar')`로 호스트 할당 오리진을 조회하며 호스트가 포트 리스를 회전해도 자동으로 복구합니다.
+- **Sidecar 무중단 리스 바인딩 및 핫 리바인드**: 헤드리스 Sidecar가 기동 시 호스트 할당 포트 리스를 읽어 바인딩하고, 기동 순서 차이나 리스 회전 시 새 호스트 할당 포트로 원자적 재바인딩 후 `settingsBridge`를 자동 갱신하므로 기본 포트가 점유된 상태에서도 재연결 고착 없이 동작합니다.
+- **심층 리스 검증 및 종료 경합 방지**: 호스트 브로커 경유 로컬 API 요청에 대해 호스트 주입 리스 자격증명을 상수 시간으로 검증하고, 종료되는 이전 Sidecar가 실행 중인 새 Sidecar의 런타임 브리지 상태를 `standby`로 덮어쓰지 않도록 보호했습니다.
+
+## 업그레이드 안내 및 호환성
+- **최소 호스트 버전**: **Extenra `3.9.0` 이상**이 필요합니다(`3.8.3`에서 상향). 먼저 Extenra 데스크톱을 업그레이드(`node ./bin/addon-host.js --upgrade`)한 뒤 `antigravity-statusbar` `v3.10.0`을 설치 또는 업데이트하세요.
+- **신뢰 핀 재승인**: `v3.10.0`에서 정적 렌더러 번들이 갱신되므로 업그레이드 후 신뢰 승인(`extenra trust approve antigravity-statusbar` 또는 데스크톱 설정 → 애드온 관리)을 실행하고 Antigravity를 재시작하세요.
+
+## 상세 변경 내역
+
+### 추가 (Added)
+- 렌더러 호스트 어댑터에 Extenra `v3.9.0` 포트 할당 API(`ctx.net.resolvePort`, `allocatePort`, `releasePort`, `listPorts`)를 연동하고 데스크톱·원격 웹 양쪽에서 호스트 할당 오리진을 자동 조회하도록 추가했습니다.
+- 로컬 헤드리스 Sidecar에 호스트 소유 포트 리스 탐색 및 자동 핫 리바인드 기능과 리스 감시 주기 설정(`STATUSBAR_LEASE_SYNC_INTERVAL_MS`)을 추가했습니다.
+
+### 변경 (Changed)
+- 매니페스트, CI 파이프라인, SDK 정합성 테스트 및 영·한 문서 전반의 `compatibility.minHostVersion`을 `"3.9.0"`으로 상향했습니다.
+- 자격증명이 없는 결정론적 정적 렌더러 번들 압축을 개선해 크기 예산 내 충분한 여유를 확보했습니다.
+
+### 수정 (Fixed)
+- 기본 루프백 포트가 다른 프로세스에 점유된 경우 발생하던 재연결 고착 현상을 호스트 할당 포트 리스 기반 바인딩·라우팅으로 해결했습니다.
+- 종료되는 이전 Sidecar 인스턴스가 실행 중인 새 Sidecar의 런타임 브리지 상태를 `standby`로 초기화하지 않도록 수정했습니다.
+- 대화가 열리지 않은 화면(데스크톱·원격 웹의 홈·프로젝트 목록·새 대화 입력창)에서 무관한 배경 세션의 컨텍스트·캐시·`compact` 버튼이 표시되던 문제를 수정했습니다. 이제 세션 지표는 활성 대화 내부에서만 표시되며, 전역 한도와 도구 버튼은 그대로 유지됩니다.
+
+### 보안 (Security)
+- 호스트 소유 포트 리스 파일 조회 시 엄격한 로컬 경로 및 심볼릭링크 격리 검증을 적용했습니다.
+- 호스트 브로커 경유 로컬 API 요청에서 호스트가 주입한 루프백 리스 자격증명의 상수 시간 검증을 추가했습니다.
+
+## 호환성 및 검증
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.0`
+- **릴리즈 산출물**: `antigravity-statusbar-v3.10.0.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.9.0...v3.10.0
+
+---
+
 # v3.9.0 (2026-12-02)
 
 `antigravity-statusbar` `v3.9.0` upgrades host compatibility and runtime UX to align with **Extenra `v3.8.3`** (`minHostVersion: "3.8.3"`), adds host-approved update guidance for trusted addons, refines overlay safe-area and scrollbar styling, and strengthens cross-platform path validation during builds, installation, and release packaging.

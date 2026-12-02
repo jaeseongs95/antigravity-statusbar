@@ -218,8 +218,22 @@ export function createAddonHostAdapter(addonHost, slotSpec = 'antigravity-status
   if (typeof addonHost.ui.registerSettingsPage === 'function') {
     adapter.registerSettingsPage = (spec) => addonHost.ui.registerSettingsPage(spec);
   }
-  if (addonHost.net && typeof addonHost.net.fetch === 'function') {
-    adapter.netFetch = (url, init) => addonHost.net.fetch(url, init);
+  if (addonHost.net && typeof addonHost.net === 'object') {
+    if (typeof addonHost.net.fetch === 'function') {
+      adapter.netFetch = (url, init) => addonHost.net.fetch(url, init);
+    }
+    if (typeof addonHost.net.resolvePort === 'function') {
+      adapter.resolvePort = (target) => addonHost.net.resolvePort(target);
+    }
+    if (typeof addonHost.net.allocatePort === 'function') {
+      adapter.allocatePort = (target, opts) => addonHost.net.allocatePort(target, opts);
+    }
+    if (typeof addonHost.net.releasePort === 'function') {
+      adapter.releasePort = (target) => addonHost.net.releasePort(target);
+    }
+    if (typeof addonHost.net.listPorts === 'function') {
+      adapter.listPorts = () => addonHost.net.listPorts();
+    }
   }
 
   // Forward Extenra v3.0.3+ settingsBridge namespace (trusted plugins declaring settingsBridge)

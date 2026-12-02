@@ -203,8 +203,13 @@ export function createBarView({ doc, i18n }) {
     );
     const isCompactingNow = Boolean(compacting || isBackendCompacting);
     const effectiveConfigured = Boolean(configured && (!isRemoteWeb || remoteBridgeConnected));
+    const hideSessionMetrics = Boolean(!hasSession && !snap && effectiveConfigured && connected);
+    ctxBtn.style.display = hideSessionMetrics ? 'none' : '';
+    sep1.style.display = hideSessionMetrics ? 'none' : '';
+    cacheEl.style.display = hideSessionMetrics ? 'none' : '';
+    sep2.style.display = hideSessionMetrics ? 'none' : '';
     compactBtn.disabled = isCompactingNow || !hasSession || !effectiveConfigured;
-    compactBtn.style.display = hasCompactionBadge ? 'none' : '';
+    compactBtn.style.display = hasCompactionBadge || hideSessionMetrics ? 'none' : '';
     setText(compactBtn, isCompactingNow && !hasCompactionBadge ? tr.compacting : tr.compact);
     compactBtn.title = '/compact';
     settingsBtn.setAttribute('aria-label', tr.settingsTitle);
@@ -567,6 +572,10 @@ export function createBarView({ doc, i18n }) {
 
   function setReconnecting() {
     lastSnapshotRenderKey = '';
+    ctxBtn.style.display = '';
+    sep1.style.display = '';
+    cacheEl.style.display = '';
+    sep2.style.display = '';
     setText(ctxTextEl, i18n.t().reconnecting);
   }
 
