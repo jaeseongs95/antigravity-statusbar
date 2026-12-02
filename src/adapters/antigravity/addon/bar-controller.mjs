@@ -166,6 +166,10 @@ export function createBarController({
     return typeof api.isConfigured === 'function' ? Boolean(api.isConfigured()) : true;
   }
 
+  function isRemoteHostDisconnectedCode(code) {
+    return code === 'ERR_REMOTE_HOST_NOT_CONNECTED' || code === 'ERR_REMOTE_HOST_DISPOSED';
+  }
+
   function readRemoteBridgeState() {
     if (!isRemoteWeb) {
       return { connected: true, baseUrl: '' };
@@ -179,7 +183,7 @@ export function createBarController({
             ),
             baseUrl: '',
           };
-    const errDisconnected = state.lastConnectionError?.code === 'ERR_REMOTE_HOST_NOT_CONNECTED';
+    const errDisconnected = isRemoteHostDisconnectedCode(state.lastConnectionError?.code);
     return {
       connected: Boolean(baseState?.connected) && !errDisconnected,
       baseUrl: typeof baseState?.baseUrl === 'string' ? baseState.baseUrl.trim() : '',
@@ -1568,7 +1572,7 @@ export function createBarController({
         if (state.disposed || err?.name === 'AbortError' || err?.message === 'aborted') return;
         state.consecutiveSnapshotFailures += 1;
         state.lastConnectionError = err;
-        if (isRemoteWeb && err?.code === 'ERR_REMOTE_HOST_NOT_CONNECTED') {
+        if (isRemoteWeb && isRemoteHostDisconnectedCode(err?.code)) {
           state.snapshot = null;
           render();
         } else {

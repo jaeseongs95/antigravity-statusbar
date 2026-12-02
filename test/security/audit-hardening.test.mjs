@@ -41,6 +41,7 @@ import {
 import {
   assertNoSymlinkAncestors,
   isUnsafeWindowsOrUncPath,
+  isWindowsReservedDeviceSegment,
   resolveSafeLocalPath,
 } from '../../src/adapters/antigravity/fs-safety.mjs';
 import { createAntigravityTelemetryAdapter } from '../../src/adapters/antigravity/telemetry-mapper.mjs';
@@ -1274,7 +1275,7 @@ test('TC-SEC-10: pack-release confinement (outDir/repoRoot ancestors, checksumAs
     // 5. Documentation, security policy, JSDoc, and RELEASE_NOTES hygiene regression checks
     const manifestJson = JSON.parse(await fs.readFile(path.join(REPO_ROOT, 'addon-manifest.v3.json'), 'utf8'));
     const minHost = manifestJson.compatibility.minHostVersion;
-    assert.equal(minHost, '3.9.0');
+    assert.equal(minHost, '3.9.2');
 
     const docsRequiringMinHost = [
       'README.md',
@@ -1483,7 +1484,7 @@ test('TC-SEC-11: install-plugin & build-renderer ancestor/leaf symlink confineme
 
     // 4. scripts/build-renderer.mjs header comment Extenra version parity
     const buildRendererSrc = await fs.readFile(path.join(REPO_ROOT, 'scripts/build-renderer.mjs'), 'utf8');
-    assert.ok(buildRendererSrc.includes('>= 3.9.0'), 'scripts/build-renderer.mjs must document Extenra >= 3.9.0');
+    assert.ok(buildRendererSrc.includes('>= 3.9.2'), 'scripts/build-renderer.mjs must document Extenra >= 3.9.2');
     assert.ok(!buildRendererSrc.includes('3.3.2'), 'scripts/build-renderer.mjs must not retain stale Extenra 3.3.2');
 
     // 5. docs/reference/configuration*.md autoCompact default matches runtime store default (true)
@@ -1610,13 +1611,31 @@ test('TC-SEC-12 (v3.9.0): NTFS ADS colon rejection, trailing-space DOS device by
     );
     assert.equal(installStatCalls.length, 0);
 
-    // 5. bundle-builder.mjs header JSDoc Extenra version parity
+    // 5. bundle-builder.mjs header JSDoc Extenra version parity & v3.9.2 fs-safety boundary guards
     const bundleBuilderSrc = await fs.readFile(
       path.join(REPO_ROOT, 'src/adapters/antigravity/addon/bundle-builder.mjs'),
       'utf8',
     );
-    assert.ok(bundleBuilderSrc.includes('>= 3.9.0'), 'bundle-builder.mjs must document Extenra >= 3.9.0');
+    assert.ok(bundleBuilderSrc.includes('>= 3.9.2'), 'bundle-builder.mjs must document Extenra >= 3.9.2');
     assert.ok(!bundleBuilderSrc.includes('3.3.2'), 'bundle-builder.mjs must not retain stale Extenra 3.3.2');
+
+    // Extenra v3.9.2 fs-safety parity: trailing-dot/space DOS devices, normalized UNC, and hop cap
+    assert.equal(isWindowsReservedDeviceSegment(null), false);
+    assert.equal(isWindowsReservedDeviceSegment('...   '), false);
+    assert.equal(isWindowsReservedDeviceSegment('CON..'), true);
+    assert.equal(isWindowsReservedDeviceSegment('NUL . .'), true);
+    assert.equal(isWindowsReservedDeviceSegment('COM1 .txt.'), true);
+    assert.equal(isWindowsReservedDeviceSegment('config.json'), false);
+    assert.equal(isUnsafeWindowsOrUncPath('C:\\tmp\\CON..\\a.js'), true);
+    assert.equal(isUnsafeWindowsOrUncPath('C:\\tmp\\NUL . .\\a.js'), true);
+    assert.equal(isUnsafeWindowsOrUncPath('\\\\server\\share\\file.json'), true);
+
+    const deepPath = `/${Array.from({ length: 260 }, (_, idx) => `d${idx}`).join('/')}`;
+    assert.throws(
+      () => assertNoSymlinkAncestors(deepPath, { lstatSync: () => ({ isSymbolicLink: () => false }) }, 'linux'),
+      /ERR_PATH_TOO_DEEP/,
+      'assertNoSymlinkAncestors must fail closed beyond MAX_ANCESTOR_HOPS',
+    );
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }

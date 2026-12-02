@@ -11,15 +11,44 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const WINDOWS_DOS_DEVICE_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\s*(?:\.|:|$))/i;
+const WINDOWS_RESERVED_BASE_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
 const LEADING_UNC_OR_DEVICE_RE = /^(?:[\\/]{2}|[\\/][?.][\\/])/;
 const WINDOWS_DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/;
 const WINDOWS_DRIVE_PREFIX_RE = /^[A-Za-z]:$/;
 const DARWIN_SYSTEM_ROOT_LINKS = new Set(['/var', '/tmp', '/etc']);
+const MAX_ANCESTOR_HOPS = 256;
+
+function trimTrailingDotsAndSpaces(value) {
+  let end = value.length;
+  while (end > 0) {
+    const ch = value[end - 1];
+    if (ch !== '.' && ch !== ' ') break;
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
+/**
+ * Returns true when a single path segment resolves to a Windows reserved DOS device name
+ * (including trailing spaces/dots before or after an extension, e.g. `CON..`, `NUL . .`, `COM1 .txt`).
+ *
+ * @param {unknown} rawSegment
+ * @returns {boolean}
+ */
+export function isWindowsReservedDeviceSegment(rawSegment) {
+  if (typeof rawSegment !== 'string') return false;
+  const seg = trimTrailingDotsAndSpaces(rawSegment);
+  if (!seg) return false;
+  const dotIdx = seg.indexOf('.');
+  const baseRaw = dotIdx === -1 ? seg : seg.slice(0, dotIdx);
+  const base = trimTrailingDotsAndSpaces(baseRaw);
+  return WINDOWS_RESERVED_BASE_RE.test(base) || WINDOWS_DOS_DEVICE_RE.test(seg);
+}
 
 /**
  * Returns true if `rawPath` is empty, non-string, contains NUL bytes, uses a UNC or
- * Win32 device prefix (including mixed-slash variants `\/` and `/\`), is a Windows
- * drive-relative path, or contains a reserved Windows DOS device segment.
+ * Win32 device prefix (including mixed-slash variants `\/` and `/\` or normalized UNC roots),
+ * is a Windows drive-relative path, or contains a reserved Windows DOS device segment.
  *
  * @param {unknown} rawPath
  * @returns {boolean}
@@ -30,13 +59,14 @@ export function isUnsafeWindowsOrUncPath(rawPath) {
   if (!trimmed || trimmed.includes('\0')) return true;
   if (LEADING_UNC_OR_DEVICE_RE.test(trimmed)) return true;
   if (WINDOWS_DRIVE_RELATIVE_RE.test(trimmed)) return true;
+  if (path.win32.normalize(trimmed).startsWith('\\\\')) return true;
 
   const segments = trimmed.split(/[\\/]+/).filter(Boolean);
   for (let i = 0; i < segments.length; i += 1) {
     const seg = segments[i];
     if (i === 0 && WINDOWS_DRIVE_PREFIX_RE.test(seg)) continue;
     if (seg.includes(':')) return true;
-    if (WINDOWS_DOS_DEVICE_RE.test(seg)) return true;
+    if (isWindowsReservedDeviceSegment(seg)) return true;
   }
   return false;
 }
@@ -76,6 +106,9 @@ export function assertNoSymlinkAncestors(targetPath, fsApi = fs, platform = proc
   const parsed = pathApi.parse(resolved);
   const tail = resolved.slice(parsed.root.length);
   const segments = tail.split(/[\\/]+/).filter(Boolean);
+  if (segments.length > MAX_ANCESTOR_HOPS) {
+    throw new Error('ERR_PATH_TOO_DEEP');
+  }
 
   let cursor = parsed.root;
   for (let i = 0; i < segments.length; i += 1) {

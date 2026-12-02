@@ -1,3 +1,67 @@
+# v3.10.1 (2026-12-02)
+
+`antigravity-statusbar` `v3.10.1` aligns host compatibility, Remote Web bridge lifecycle handling, and filesystem confinement with **Extenra `v3.9.2`** (`minHostVersion: "3.9.2"`).
+
+## Highlights
+- **Extenra `v3.9.2` Compatibility & Remote Web Port Resolution**: Raised `compatibility.minHostVersion` to `"3.9.2"` so both Desktop and Remote Web surfaces run against Extenra's complete host loopback port delegation layer and frozen Isolated-World port descriptors.
+- **Disposed Remote Host Bridge Fail-Closed Handling**: Handled Remote Host Bridge disposal cleanly during bootstrap port resolution and active polling so disconnected Remote Web sessions transition immediately to offline guidance without falling back to stale loopback origins.
+- **Aligned Path & Identifier Confinement**: Tightened platform path normalization, reserved device name filtering, directory traversal depth limits, private runtime directory permissions (`0700`), and port lease identifier validation to match Extenra `v3.9.2`.
+
+## Upgrading & Compatibility
+- **Minimum Host Version**: Requires **Extenra `>= 3.9.2`** (upgraded from `3.9.0`). Upgrade Extenra Desktop (`node ./bin/addon-host.js --upgrade`), restart Antigravity, and rebuild Remote Web bundles (`node ./bin/addon-host.js --build-remote --out-dir ./dist/remote`) before installing or updating `antigravity-statusbar` `v3.10.1`.
+- **Trust Re-Approval**: Because the static renderer bundle changed in `v3.10.1`, approve trust (`extenra trust approve antigravity-statusbar` or from Desktop Settings → Addon Manager) and restart Antigravity.
+
+## What's Changed
+
+### Security
+- Strengthened cross-platform local path validation, reserved device segment checks, ancestor hop limits, and private directory permissions (`0700`) for runtime bridge and port lease operations.
+- Aligned port lease plugin and target identifier checks with Extenra `v3.9.2` policy constraints.
+
+### Changed
+- Raised `compatibility.minHostVersion` to `"3.9.2"` across the manifest, CI pipeline, SDK parity suite, and bilingual documentation.
+
+### Fixed
+- Handled Remote Host Bridge disposal responses during both initial host port discovery and live polling so Remote Web transitions cleanly to the offline bridge state without issuing fallback requests to stale loopback origins.
+
+## Compatibility & Verification
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.2`
+- **Release Assets**: `antigravity-statusbar-v3.10.1.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.10.0...v3.10.1
+
+---
+
+# v3.10.1 (2026-12-02)
+
+`antigravity-statusbar` `v3.10.1`은 **Extenra `v3.9.2`**(`minHostVersion: "3.9.2"`)에 맞춰 호스트 호환성, 원격 웹(Remote Web) 브리지 종료 처리 및 파일시스템 경로 격리를 강화한 패치 릴리즈입니다.
+
+## 핵심 변경사항
+- **Extenra `v3.9.2` 호환성 및 원격 웹 포트 조회 정합화**: `compatibility.minHostVersion`을 `"3.9.2"`로 상향해 데스크톱과 원격 웹 모두 Extenra의 완성된 루프백 포트 위임 계층 및 동결(frozen) 포트 디스크립터 위에서 동작하도록 맞췄습니다.
+- **원격 웹 호스트 브리지 종료 시 안전 차단(Fail-Closed)**: 부트스트랩 포트 조회 및 활성 폴링 중 원격 호스트 브리지 종료 응답을 수신하면 이전 루프백 오리진으로 폴백하지 않고 즉시 오프라인 브리지 안내 상태로 전환합니다.
+- **경로·식별자 격리 정책 정렬**: 플랫폼 경로 정규화, 예약 장치명 검사, 상위 디렉터리 탐색 깊이 상한, 비공개 런타임 디렉터리 권한(`0700`) 및 포트 리스 식별자 검증을 Extenra `v3.9.2` 기준으로 강화했습니다.
+
+## 업그레이드 안내 및 호환성
+- **최소 호스트 버전**: **Extenra `3.9.2` 이상**이 필요합니다(`3.9.0`에서 상향). 먼저 Extenra 데스크톱을 업그레이드(`node ./bin/addon-host.js --upgrade`)하고 Antigravity 재시작 및 원격 웹 번들 재빌드(`node ./bin/addon-host.js --build-remote --out-dir ./dist/remote`)를 완료한 뒤 `antigravity-statusbar` `v3.10.1`을 설치 또는 업데이트하세요.
+- **신뢰 핀 재승인**: `v3.10.1`에서 정적 렌더러 번들이 갱신되므로 업그레이드 후 신뢰 승인(`extenra trust approve antigravity-statusbar` 또는 데스크톱 설정 → 애드온 관리)을 실행하고 Antigravity를 재시작하세요.
+
+## 상세 변경 내역
+
+### 보안 (Security)
+- 런타임 브리지 및 포트 리스 처리 전반의 크로스플랫폼 로컬 경로 검증, 예약 장치명 세그먼트 차단, 상위 경로 깊이 제한 및 비공개 디렉터리 권한(`0700`)을 강화했습니다.
+- 포트 리스 플러그인·타깃 식별자 검증 기준을 Extenra `v3.9.2` 정책에 맞춰 정렬했습니다.
+
+### 변경 (Changed)
+- 매니페스트, CI 파이프라인, SDK 정합성 테스트 및 영·한 문서 전반의 `compatibility.minHostVersion`을 `"3.9.2"`로 상향했습니다.
+
+### 수정 (Fixed)
+- 초기 호스트 포트 조회 및 실시간 폴링 중 원격 호스트 브리지 종료 응답을 받았을 때 이전 루프백 오리진으로 폴백 요청을 보내지 않고 즉시 오프라인 브리지 상태로 전환되도록 수정했습니다.
+
+## 호환성 및 검증
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.2`
+- **릴리즈 산출물**: `antigravity-statusbar-v3.10.1.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.10.0...v3.10.1
+
+---
+
 # v3.10.0 (2026-12-02)
 
 `antigravity-statusbar` `v3.10.0` adopts **Extenra `v3.9.0`'s Host-Owned Loopback Port Allocation Layer** (`minHostVersion: "3.9.0"`), eliminating hardcoded loopback port collisions across restarts and parallel sessions while strengthening broker lease authentication and runtime lifecycle safety.

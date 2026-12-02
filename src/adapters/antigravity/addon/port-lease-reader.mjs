@@ -1,5 +1,5 @@
 /**
- * Confined, fail-closed reader for Extenra v3.9.0+ host-owned loopback port leases
+ * Confined, fail-closed reader for Extenra v3.9.2+ host-owned loopback port leases
  * (`<hostDataDir>/port-leases/<pluginId>.json`).
  *
  * Security invariants:
@@ -16,7 +16,7 @@ import path from 'node:path';
 import {
   assertNoSymlinkAncestors,
   isUnsafeWindowsOrUncPath,
-  WINDOWS_DOS_DEVICE_RE,
+  isWindowsReservedDeviceSegment,
 } from '../fs-safety.mjs';
 
 export const PORT_LEASES_DIRNAME = 'port-leases';
@@ -24,8 +24,9 @@ export const DEFAULT_PLUGIN_ID = 'antigravity-statusbar';
 export const DEFAULT_LOOPBACK_TARGET = 'antigravity-sidecar';
 export const MAX_LEASE_FILE_BYTES = 64 * 1024;
 
-const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9._-]{1,63}$/;
 const TARGET_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const FORBIDDEN_IDENTIFIERS = new Set(['__proto__', 'constructor', 'prototype']);
 const MIN_LEASE_PORT = 1024;
 const MAX_LEASE_PORT = 65535;
 const MIN_LEASE_ID_LENGTH = 8;
@@ -45,7 +46,8 @@ function validateSafeIdentifier(value, pattern, errorCode) {
     typeof value !== 'string' ||
     !pattern.test(value) ||
     value.includes('..') ||
-    WINDOWS_DOS_DEVICE_RE.test(value)
+    FORBIDDEN_IDENTIFIERS.has(value) ||
+    isWindowsReservedDeviceSegment(value)
   ) {
     throw new Error(errorCode);
   }

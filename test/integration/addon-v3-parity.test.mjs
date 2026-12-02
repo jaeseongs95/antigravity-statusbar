@@ -982,13 +982,13 @@ test('TC-V3-PARITY-05 (Extenra v3.7.0 ctx.updates): Desktop & Remote Web update 
     const manifestValidation = validateAddonManifest(extractedManifest, {
       pluginsRootDir: pluginsRoot,
       checkFilesExist: true,
-      hostVersion: '3.9.0',
+      hostVersion: '3.9.2',
       strictTrustPolicy: true,
       fsPort: createNodeFileSystemPort(),
     });
     assert.equal(manifestValidation.ok, true, `Manifest validation failed: ${JSON.stringify(manifestValidation.errors)}`);
 
-    // 4. Extenra v3.9.0 @extenra/sdk static AST + fallback sink analyzer must report zero violations
+    // 4. Extenra v3.9.2 @extenra/sdk static AST + fallback sink analyzer must report zero violations
     const sdkCli = req(path.join(extenraRoot, 'packages', 'sdk', 'bin', 'ag-addon.js'));
     const extractedBundleSrc = fs.readFileSync(
       path.join(pluginDir, 'runtime', 'statusbar-renderer.js'),
@@ -1039,7 +1039,7 @@ test('TC-V3-PARITY-06 (Extenra v3.8.3): trusted addon host-approval update UX, r
 
   const desktopHost = sdk.createTestHost({
     surface: 'desktop',
-    hostVersion: '3.9.0',
+    hostVersion: '3.9.2',
     locale: 'ko',
     themeMode: 'dark',
     updateState: {
@@ -1159,7 +1159,7 @@ test('TC-V3-PARITY-07 (Extenra v3.9.0): Host-Owned Loopback Port Allocation rout
   let activeDesktopPort = 49201;
   const desktopHost = sdk.createTestHost({
     surface: 'desktop',
-    hostVersion: '3.9.0',
+    hostVersion: '3.9.2',
     locale: 'ko',
     themeMode: 'dark',
     initialPortAllocations: {
@@ -1253,7 +1253,7 @@ test('TC-V3-PARITY-07 (Extenra v3.9.0): Host-Owned Loopback Port Allocation rout
   const remoteUrls = [];
   const remoteHost = sdk.createTestHost({
     surface: 'remote-web',
-    hostVersion: '3.9.0',
+    hostVersion: '3.9.2',
     remoteBridgeConnected: true,
     locale: 'ko',
     themeMode: 'dark',
@@ -1300,5 +1300,180 @@ test('TC-V3-PARITY-07 (Extenra v3.9.0): Host-Owned Loopback Port Allocation rout
     assert.equal(mutateAttempt.reason, 'ERR_PORT_MUTATION_DESKTOP_ONLY');
   } finally {
     remoteHost.disposePlugin('antigravity-statusbar');
+  }
+});
+
+test('TC-V3-PARITY-08 (Extenra v3.9.2): enforces minHostVersion 3.9.2, frozen port descriptors, and ERR_REMOTE_HOST_DISPOSED offline fail-closed across bootstrap and controller', async (t) => {
+  const sdk = loadAddonsSdk();
+  if (!sdk || typeof sdk.createTestHost !== 'function') {
+    if (process.env.REQUIRE_ADDONS_SDK === '1') {
+      assert.fail('REQUIRE_ADDONS_SDK=1 set, but @extenra/sdk could not be loaded');
+    }
+    t.skip('@extenra/sdk sibling repo is not present on this CI runner');
+    return;
+  }
+
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+  const req = createRequire(import.meta.url);
+  const extenraRoot = path.resolve(REPO_ROOT, '..', 'extenra');
+  const { validateAddonManifest } = req(path.join(extenraRoot, 'src', 'core', 'manifest-validator.js'));
+
+  // 1. minHostVersion 3.9.2 gate rejects 3.9.0 / 3.9.1 and accepts 3.9.2
+  const reject390 = validateAddonManifest(manifest, {
+    checkFilesExist: false,
+    hostVersion: '3.9.0',
+    strictTrustPolicy: false,
+  });
+  const reject391 = validateAddonManifest(manifest, {
+    checkFilesExist: false,
+    hostVersion: '3.9.1',
+    strictTrustPolicy: false,
+  });
+  const accept392 = validateAddonManifest(manifest, {
+    checkFilesExist: false,
+    hostVersion: '3.9.2',
+    strictTrustPolicy: false,
+  });
+  assert.equal(reject390.ok, false, 'Manifest must reject Extenra 3.9.0');
+  assert.equal(reject391.ok, false, 'Manifest must reject Extenra 3.9.1');
+  assert.equal(accept392.ok, true, `Manifest must accept Extenra 3.9.2: ${JSON.stringify(accept392.errors)}`);
+
+  // 2. Extenra v3.9.2 frozen port descriptors + ERR_REMOTE_HOST_DISPOSED during snapshot polling
+  let simulateDisposed = false;
+  const hostDisposed = sdk.createTestHost({
+    surface: 'remote-web',
+    hostVersion: '3.9.2',
+    remoteBridgeConnected: true,
+    locale: 'ko',
+    themeMode: 'dark',
+    initialPortAllocations: {
+      'antigravity-statusbar': {
+        'antigravity-sidecar': 49208,
+      },
+    },
+    initialSettings: {
+      'antigravity-statusbar': {
+        status: 'ok',
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49208', token: TEST_TOKEN },
+      },
+    },
+    netHandler: (_pluginId, url) => {
+      if (simulateDisposed) {
+        return { ok: false, reason: 'ERR_REMOTE_HOST_DISPOSED' };
+      }
+      const pathname = new URL(url).pathname;
+      if (pathname === '/api/sessions') {
+        return { ok: true, status: 200, bodyText: JSON.stringify({ sessions: [{ sessionId: 'sess-v392-rem' }] }) };
+      }
+      if (pathname === '/api/snapshot') {
+        return {
+          ok: true,
+          status: 200,
+          bodyText: JSON.stringify({
+            sessionId: 'sess-v392-rem',
+            usedTokens: 32000,
+            effectiveLimit: 200000,
+            usagePercent: 16,
+            compaction: { inProgress: false, lastError: null },
+          }),
+        };
+      }
+      return { ok: true, status: 200, bodyText: '{}' };
+    },
+  });
+
+  try {
+    appendConversationInputBox(hostDisposed.doc, 'sess-v392-rem');
+    let remCtx = null;
+    let remApp = null;
+    await hostDisposed.mountPlugin(manifest, (addonCtx) => {
+      remCtx = addonCtx;
+      remApp = setupStatusbarV3(addonCtx, {
+        doc: hostDisposed.doc,
+        win: hostDisposed.win,
+        pollConfig: { normalPollMs: 25, quotaPollMs: 60000 },
+      });
+    });
+    await flush(50);
+
+    // Extenra v3.9.2 Isolated-World frozen descriptor guarantees
+    const resolved = await remCtx.net.resolvePort('antigravity-sidecar');
+    const listed = await remCtx.net.listPorts();
+    assert.equal(resolved.ok, true);
+    assert.equal(resolved.port, 49208);
+    assert.equal(Object.isFrozen(resolved), true, 'Extenra v3.9.2 resolvePort descriptor must be frozen');
+    assert.equal(Object.isFrozen(listed), true, 'Extenra v3.9.2 listPorts result must be frozen');
+
+    const settingsHandle = remApp.runtime.openSettings();
+    const badgeEl = settingsHandle.getElementById('set-remote-bridge-badge');
+    assert.ok(badgeEl && badgeEl.textContent.includes('Host Bridge 연결됨'));
+
+    // Runtime ERR_REMOTE_HOST_DISPOSED during live polling transitions Remote Web cleanly to offline state
+    simulateDisposed = true;
+    await flush(80);
+    assert.ok(
+      badgeEl.textContent.includes('Host Bridge 미연결'),
+      `ERR_REMOTE_HOST_DISPOSED must transition badge to offline, got: ${badgeEl.textContent}`,
+    );
+    settingsHandle.close();
+  } finally {
+    hostDisposed.disposePlugin('antigravity-statusbar');
+  }
+
+  // 3. resolvePort returning ERR_REMOTE_HOST_DISPOSED during boot must NOT fall back to stale settingsBridge URL
+  const leakedUrls = [];
+  const disposedBootHost = sdk.createTestHost({
+    surface: 'remote-web',
+    hostVersion: '3.9.2',
+    remoteBridgeConnected: true,
+    locale: 'ko',
+    themeMode: 'dark',
+    initialSettings: {
+      'antigravity-statusbar': {
+        status: 'ok',
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:18910', token: TEST_TOKEN },
+      },
+    },
+    netHandler: (_pluginId, url) => {
+      leakedUrls.push(url);
+      return { ok: true, status: 200, bodyText: '{}' };
+    },
+  });
+
+  try {
+    let bootApp = null;
+    await disposedBootHost.mountPlugin(manifest, (addonCtx) => {
+      const wrappedCtx = {
+        ...addonCtx,
+        net: {
+          ...addonCtx.net,
+          resolvePort: () =>
+            Promise.resolve(
+              Object.freeze({
+                ok: false,
+                target: 'antigravity-sidecar',
+                reason: 'ERR_REMOTE_HOST_DISPOSED',
+              }),
+            ),
+        },
+      };
+      bootApp = setupStatusbarV3(wrappedCtx, {
+        doc: disposedBootHost.doc,
+        win: disposedBootHost.win,
+        pollConfig: { normalPollMs: 60000, quotaPollMs: 60000 },
+      });
+    });
+    await flush(50);
+    assert.equal(
+      leakedUrls.length,
+      0,
+      `ERR_REMOTE_HOST_DISPOSED from resolvePort must not fall back to stale URL: ${JSON.stringify(leakedUrls)}`,
+    );
+    const settingsHandle = bootApp.runtime.openSettings();
+    const badgeEl = settingsHandle.getElementById('set-remote-bridge-badge');
+    assert.ok(badgeEl && badgeEl.textContent.includes('Host Bridge 미연결'));
+    settingsHandle.close();
+  } finally {
+    disposedBootHost.disposePlugin('antigravity-statusbar');
   }
 });

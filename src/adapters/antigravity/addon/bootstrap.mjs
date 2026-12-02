@@ -406,6 +406,10 @@ export function startAddonStatusbar({
     }
   }
 
+  function isRemoteBridgeDisconnectedReason(reason) {
+    return reason === 'ERR_REMOTE_HOST_NOT_CONNECTED' || reason === 'ERR_REMOTE_HOST_DISPOSED';
+  }
+
   function resolveHostSidecarOrigin({ triggerPoll = true } = {}) {
     if (
       disposed ||
@@ -420,6 +424,12 @@ export function startAddonStatusbar({
       .then(() => hostPort.resolvePort(LOOPBACK_TARGET))
       .then((lease) => {
         if (disposed) return '';
+        if (isRemoteWeb && lease && lease.ok === false && isRemoteBridgeDisconnectedReason(lease.reason)) {
+          remoteBridgeState.eventConnected = false;
+          resolvedHostOrigin = '';
+          controller.render();
+          return '';
+        }
         const nextOrigin =
           lease && lease.ok && typeof lease.origin === 'string' ? lease.origin.trim() : '';
         if (nextOrigin && nextOrigin !== resolvedHostOrigin) {
@@ -440,7 +450,7 @@ export function startAddonStatusbar({
     if (typeof hostPort.resolvePort === 'function') {
       void resolveHostSidecarOrigin({ triggerPoll: false }).then((origin) => {
         if (disposed) return;
-        if (!origin) {
+        if (!origin && (!isRemoteWeb || isRemoteBridgeConnected())) {
           applyResolvedSidecarConnection({ triggerPoll: false });
         }
         if (canPollSidecar()) {
@@ -477,7 +487,7 @@ export function startAddonStatusbar({
       if (hasResolvePort && !resolvedHostOrigin) {
         if (triggerPoll) {
           void resolveHostSidecarOrigin({ triggerPoll: true }).then((origin) => {
-            if (!disposed && !origin) {
+            if (!disposed && !origin && (!isRemoteWeb || isRemoteBridgeConnected())) {
               applyResolvedSidecarConnection({ triggerPoll: true });
             }
           });

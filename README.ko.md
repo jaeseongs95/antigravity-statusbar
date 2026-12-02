@@ -28,7 +28,7 @@ flowchart LR
 
 - **운영체제**: Windows, macOS 또는 Linux
 - **런타임**: Node.js `20.0.0` 이상
-- **호스트**: Antigravity 데스크톱에 설치된 [Extenra](https://github.com/jaeseongs95/extenra) `3.9.0` 이상
+- **호스트**: Antigravity 데스크톱에 설치된 [Extenra](https://github.com/jaeseongs95/extenra) `3.9.2` 이상
 
 ## 설치
 
