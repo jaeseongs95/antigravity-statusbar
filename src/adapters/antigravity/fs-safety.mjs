@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const WINDOWS_DOS_DEVICE_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+export const WINDOWS_DOS_DEVICE_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\s*(?:\.|:|$))/i;
 const LEADING_UNC_OR_DEVICE_RE = /^(?:[\\/]{2}|[\\/][?.][\\/])/;
 const WINDOWS_DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/;
 const WINDOWS_DRIVE_PREFIX_RE = /^[A-Za-z]:$/;
@@ -35,6 +35,7 @@ export function isUnsafeWindowsOrUncPath(rawPath) {
   for (let i = 0; i < segments.length; i += 1) {
     const seg = segments[i];
     if (i === 0 && WINDOWS_DRIVE_PREFIX_RE.test(seg)) continue;
+    if (seg.includes(':')) return true;
     if (WINDOWS_DOS_DEVICE_RE.test(seg)) return true;
   }
   return false;

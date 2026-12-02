@@ -71,8 +71,8 @@ export async function resolveInstallWorkParent(
   { tmpDir = os.tmpdir(), statFn = fs.stat, accessFn = fs.access, platform = process.platform } = {},
 ) {
   const pathApi = platform === 'win32' ? path.win32 : path;
-  const resolvedParent = pathApi.resolve(parentDir);
-  const resolvedTmp = pathApi.resolve(tmpDir);
+  const resolvedParent = resolveSafeLocalPath(parentDir, 'ERR_UNSAFE_DEST_DIR', pathApi.resolve);
+  const resolvedTmp = resolveSafeLocalPath(tmpDir, 'ERR_UNSAFE_TMP_DIR', pathApi.resolve);
 
   let parentStat = null;
   try {
@@ -235,6 +235,7 @@ export async function installPlugin({
     destDir,
     'installPlugin requires valid safe local directory paths.',
   );
+  const safeTmpDir = resolveSafeLocalPath(tmpDir, 'ERR_UNSAFE_TMP_DIR');
   const parentDir = path.dirname(safeDestDir);
   assertNoSymlinkAncestors(safeRepoRoot);
   assertNoSymlinkAncestors(parentDir);
@@ -270,7 +271,7 @@ export async function installPlugin({
   await fs.mkdir(parentDir, { recursive: true });
   assertNoSymlinkAncestors(parentDir);
 
-  const workParent = await resolveInstallWorkParent(parentDir, { tmpDir, statFn, accessFn });
+  const workParent = await resolveInstallWorkParent(parentDir, { tmpDir: safeTmpDir, statFn, accessFn });
   assertNoSymlinkAncestors(workParent);
   await fs.mkdir(workParent, { recursive: true });
   assertNoSymlinkAncestors(workParent);

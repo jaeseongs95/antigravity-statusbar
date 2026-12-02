@@ -99,7 +99,7 @@ remoteBridgeTitle|Remote Host Bridge|원격 호스트 브리지
 remoteBridgeBadgeConnected|Host Bridge Connected|Host Bridge 연결됨
 remoteBridgeBadgeStandby|Host Bridge Connected · Sidecar Standby|Host Bridge 연결됨 · Sidecar 대기
 remoteBridgeBadgeOffline|Host Bridge Offline|Host Bridge 미연결
-remoteBridgeGuideDisconnected|Open Addons → Host Bridge in the bottom-right drawer to connect your desktop host.|원격 웹 우측 하단 Addons → Host Bridge 탭에서 데스크톱 호스트를 연결하세요.
+remoteBridgeGuideDisconnected|Open Addon Manager (or the Addons drawer) → Host Bridge to connect your desktop host.|애드온 관리(또는 Addons 드로어) → 호스트 브리지 탭에서 데스크톱 호스트를 연결하세요.
 remoteBridgeStatusConnected|Connected to the desktop Sidecar via the Native Host Remote Bridge.|Native Host 원격 브리지를 통해 데스크톱 Sidecar에 연결되었습니다.
 remoteBridgeStatusConnectedWithHost|Connected to the desktop Sidecar via Native Host Remote Bridge ({url}).|Native Host 원격 브리지({url})를 통해 데스크톱 Sidecar에 연결되었습니다.
 remoteBridgeStatusStandby|Host Bridge is connected, but the desktop Sidecar is not ready yet. Launch Antigravity on your desktop.|Host Bridge는 연결되었으나 데스크톱 Sidecar가 아직 준비되지 않았습니다. 데스크톱에서 Antigravity를 실행하세요.
@@ -113,13 +113,17 @@ updateReleaseNotesBtn|Release Notes|릴리즈 노트
 updateBadgeUpToDate|Up to date|최신 버전
 updateBadgeAvailable|v{ver} available|v{ver} 사용 가능
 updateBadgeTrustRequired|Trust approval required|신뢰 승인 필요
+updateBadgeHostApproval|Host approval required|호스트 승인 필요
 updateBadgeDesktopOnly|Desktop only|데스크톱 전용
 updateBadgeError|Check failed|확인 실패
 updateSummaryUpToDate|Current v{ver} · Up to date.|현재 v{ver} · 최신 버전입니다.
 updateSummaryAvailable|v{cur} → v{latest} available.|v{cur} → v{latest} 업데이트가 있습니다.
+updateSummaryHostApproval|v{ver} available · Approve and update in Desktop Settings → Addon Manager.|v{ver} 업데이트 있음 · 데스크톱 설정 → 애드온 관리에서 승인 후 업데이트하세요.
 updateSummaryAppliedTrust|v{ver} installed. Approve trust in Extenra and restart Antigravity.|v{ver} 설치됨 · Extenra 신뢰 승인 후 Antigravity를 재시작하세요.
 updateSummaryApplied|v{ver} installed. Restart Antigravity to apply.|v{ver} 설치됨 · Antigravity를 재시작하면 적용됩니다.
 updateSummaryDesktopOnly|Automatic updates are only available in the desktop app.|자동 업데이트는 데스크톱 앱에서만 지원됩니다.
+updateSummaryRateLimited|Update request is rate-limited. Try again in a moment.|업데이트 요청이 일시 제한되었습니다. 잠시 후 다시 시도하세요.
+updateSummaryUserGesture|Click the update button directly to run an update.|업데이트 버튼을 직접 클릭해 실행하세요.
 updateSummaryError|Update check failed ({reason}).|업데이트 확인 실패 ({reason}).
 updateLastChecked|Last checked {time}|마지막 확인 {time}
 updateCheckDoneUpToDate|Already on the latest version (v{ver}).|이미 최신 버전(v{ver})입니다.

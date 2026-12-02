@@ -54,9 +54,9 @@ Stored atomically (`0o600`, `fsync: true`) at `<ANTIGRAVITY_PLUGIN_DATA_DIR>/set
 | `schemaVersion` / `apiVersion` | `3` / `3` | Extenra `AddonManifest.v3` API-First contract. |
 | `trustLevel` | `"trusted"` | Requires human SHA-256 trust pin approval of `runtime/statusbar-renderer.js`. |
 | `compatibility.surfaces` | `["desktop", "remote-web"]` | Runs on both Antigravity Desktop and Remote Web. |
-| `compatibility.minHostVersion` | `"3.7.0"` | Minimum required Extenra version. |
+| `compatibility.minHostVersion` | `"3.8.3"` | Minimum required Extenra version. |
 | `permissions.services.provide` | `[{ "name": "host.statusbar", "allowedCallers": [] }]` | Provides `host.statusbar` strictly to Extenra's internal status item registry. |
 | `permissions.net.localLoopback` | `["antigravity-sidecar"]` | Grants host-brokered `ctx.net.fetch` loopback access. |
 | `settingsBridge` | `{ "fileName": "antigravity-statusbar-runtime.json", "maxBytes": 16384 }` | Host-managed file bridge delivering active loopback URL and token on Desktop. |
-| `update` | `{ "github": "jaeseongs95/antigravity-statusbar", "checksumAsset": "SHA256SUMS.txt", "channel": "stable" }` | Extenra `v3.7.0+` GitHub release update metadata verified against `SHA256SUMS.txt`. |
+| `update` | `{ "github": "jaeseongs95/antigravity-statusbar", "checksumAsset": "SHA256SUMS.txt", "channel": "stable" }` | Extenra `v3.8.3+` GitHub release update metadata verified against `SHA256SUMS.txt`. |
 | `uiSlots[0]` | `slot: "status-bar", exclusive: true, shadow: true` | Isolated Shadow DOM inline statusbar slot. |

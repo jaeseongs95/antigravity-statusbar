@@ -39,6 +39,7 @@ export const OVERLAY_SURFACE_STYLES = `
 
 .ag-ui-shell {
   color-scheme: dark;
+  max-height: var(--ag-overlay-max-height, inherit);
   background: var(--agy-bg);
   border: 1px solid var(--agy-border-strong);
   border-radius: 12px;
@@ -49,41 +50,50 @@ export const OVERLAY_SURFACE_STYLES = `
   box-shadow: 0 16px 36px rgba(15, 23, 42, 0.16), 0 0 0 1px rgba(15, 23, 42, 0.06);
 }
 
-.ag-inline-page {
+.ag-inline-page,
+.ag-ui-body {
   color-scheme: dark;
   scrollbar-width: thin;
   scrollbar-color: var(--ag-scrollbar-thumb, rgba(148, 163, 184, 0.28)) transparent;
 }
 
-.ag-inline-page::-webkit-scrollbar {
+.ag-inline-page::-webkit-scrollbar,
+.ag-ui-body::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 .ag-inline-page::-webkit-scrollbar-track,
-.ag-inline-page::-webkit-scrollbar-corner {
+.ag-inline-page::-webkit-scrollbar-corner,
+.ag-ui-body::-webkit-scrollbar-track,
+.ag-ui-body::-webkit-scrollbar-corner {
   background: transparent;
 }
 
-.ag-inline-page::-webkit-scrollbar-thumb {
+.ag-inline-page::-webkit-scrollbar-thumb,
+.ag-ui-body::-webkit-scrollbar-thumb {
   background: var(--ag-scrollbar-thumb, rgba(148, 163, 184, 0.28));
   border-radius: 999px;
 }
 
-.ag-inline-page::-webkit-scrollbar-thumb:hover {
+.ag-inline-page::-webkit-scrollbar-thumb:hover,
+.ag-ui-body::-webkit-scrollbar-thumb:hover {
   background: var(--ag-scrollbar-thumb-hover, rgba(148, 163, 184, 0.46));
 }
 
-.ag-inline-page[data-agy-theme="light"] {
+.ag-inline-page[data-agy-theme="light"],
+.ag-ui-shell[data-agy-theme="light"] .ag-ui-body {
   color-scheme: light;
   scrollbar-color: rgba(15, 23, 42, 0.22) transparent;
 }
 
-.ag-inline-page[data-agy-theme="light"]::-webkit-scrollbar-thumb {
+.ag-inline-page[data-agy-theme="light"]::-webkit-scrollbar-thumb,
+.ag-ui-shell[data-agy-theme="light"] .ag-ui-body::-webkit-scrollbar-thumb {
   background: rgba(15, 23, 42, 0.22);
 }
 
-.ag-inline-page[data-agy-theme="light"]::-webkit-scrollbar-thumb:hover {
+.ag-inline-page[data-agy-theme="light"]::-webkit-scrollbar-thumb:hover,
+.ag-ui-shell[data-agy-theme="light"] .ag-ui-body::-webkit-scrollbar-thumb:hover {
   background: rgba(15, 23, 42, 0.38);
 }
 
@@ -153,7 +163,7 @@ export const OVERLAY_SURFACE_STYLES = `
 }
 
 .ag-ui-body {
-  padding: 12px 14px 14px;
+  padding: 12px 14px calc(14px + env(safe-area-inset-bottom, 0px));
   gap: 0;
 }
 

@@ -843,7 +843,7 @@ test('TC-ADDON-10b (v3.1.1): Remote Web static bundle falls back to host dock, s
     assert.ok(popBody.querySelector('[data-ag-node-id="set-remote-bridge-sec"]'));
     assert.equal(popBody.querySelector('[data-ag-node-id="set-remote-url"]'), null);
     assert.equal(popBody.querySelector('[data-ag-node-id="set-remote-token"]'), null);
-    assert.ok(popBody.querySelector('[data-ag-node-id="set-remote-bridge-status"]')?.textContent?.includes('Host Bridge'));
+    assert.ok(popBody.querySelector('[data-ag-node-id="set-remote-bridge-status"]')?.textContent?.includes('호스트 브리지'));
 
     // Native Host pairs Remote Bridge -> pushes settingsBridge snapshot + emits host:remote-bridge-changed
     await settingsBridge.save({

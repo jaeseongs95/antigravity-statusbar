@@ -102,8 +102,31 @@ export function createBarController({
       applying: false,
       appliedVersion: '',
       requiresTrustApproval: false,
+      requiresHostApproval: false,
     },
   };
+
+  const HOST_APPROVAL_UPDATE_REASONS = new Set([
+    'ERR_TRUSTED_PLUGIN_REQUIRES_HOST_APPROVAL',
+    'ERR_AUTO_UPDATE_DISABLED_BY_POLICY',
+    'ERR_SELF_UPDATE_POLICY_DISABLED',
+    'ERR_UPDATE_PERMISSION_EXPANSION_REQUIRES_USER',
+  ]);
+
+  function isHostApprovalRequiredVersion(ver) {
+    const m = /^(\d+)\.(\d+)\.(\d+)/.exec(String(ver || '').trim());
+    if (!m) return false;
+    const maj = Number(m[1]);
+    const min = Number(m[2]);
+    const pat = Number(m[3]);
+    return maj > 3 || (maj === 3 && (min > 8 || (min === 8 && pat >= 2)));
+  }
+
+  function resolveUpdateFailureMessage(tr, reason) {
+    if (reason === 'ERR_UPDATE_REQUEST_RATE_LIMITED') return tr.updateSummaryRateLimited;
+    if (reason === 'ERR_UPDATE_USER_GESTURE_REQUIRED') return tr.updateSummaryUserGesture;
+    return null;
+  }
 
   const hasUpdatesApi = Boolean(
     hostPort &&
@@ -532,10 +555,18 @@ export function createBarController({
     if (typeof payload.pendingTrustApproval === 'boolean') {
       u.pendingTrustApproval = payload.pendingTrustApproval;
     }
+    if (typeof payload.requiresHostApproval === 'boolean') {
+      u.requiresHostApproval = payload.requiresHostApproval;
+    } else if (!u.updateAvailable) {
+      u.requiresHostApproval = false;
+    }
     u.reason = typeof payload.reason === 'string' ? payload.reason.trim() : '';
     if (u.updateAvailable && u.appliedVersion && u.latestVersion !== u.appliedVersion) {
       u.appliedVersion = '';
       u.requiresTrustApproval = false;
+      if (typeof payload.requiresHostApproval !== 'boolean') {
+        u.requiresHostApproval = false;
+      }
     }
     refreshUpdateSurfaces();
   }
@@ -574,12 +605,24 @@ export function createBarController({
         summaryText: tr.updateSummaryDesktopOnly,
       };
     }
+    if (u.requiresHostApproval || HOST_APPROVAL_UPDATE_REASONS.has(u.reason)) {
+      return {
+        ...base,
+        badgeText: tr.updateBadgeHostApproval,
+        badgeVariant: 'warn',
+        summaryText: i18n.formatTemplate(tr.updateSummaryHostApproval, {
+          ver: u.latestVersion || curVer,
+        }),
+      };
+    }
     if (!u.ok && u.reason) {
       return {
         ...base,
         badgeText: tr.updateBadgeError,
         badgeVariant: 'danger',
-        summaryText: i18n.formatTemplate(tr.updateSummaryError, { reason: u.reason }),
+        summaryText:
+          resolveUpdateFailureMessage(tr, u.reason) ||
+          i18n.formatTemplate(tr.updateSummaryError, { reason: u.reason }),
       };
     }
     if (u.appliedVersion) {
@@ -605,6 +648,17 @@ export function createBarController({
       };
     }
     if (u.updateAvailable && u.latestVersion) {
+      if (isHostApprovalRequiredVersion(hostPort?.hostVersion)) {
+        return {
+          ...base,
+          badgeText: i18n.formatTemplate(tr.updateBadgeAvailable, { ver: u.latestVersion }),
+          badgeVariant: 'accent',
+          summaryText: i18n.formatTemplate(tr.updateSummaryHostApproval, {
+            ver: u.latestVersion,
+          }),
+          canApply: false,
+        };
+      }
       return {
         ...base,
         badgeText: i18n.formatTemplate(tr.updateBadgeAvailable, { ver: u.latestVersion }),
@@ -729,9 +783,25 @@ export function createBarController({
         return res;
       }
       const failReason = (res && res.reason) || 'ERR_PLUGIN_UPDATE_FAILED';
+      if ((res && res.requiresHostApproval === true) || HOST_APPROVAL_UPDATE_REASONS.has(failReason)) {
+        state.updateState.requiresHostApproval = true;
+        state.updateState.ok = true;
+        state.updateState.reason = failReason;
+        setSettingsFeedback(
+          i18n.formatTemplate(tr.updateSummaryHostApproval, {
+            ver: state.updateState.latestVersion || state.updateState.currentVersion || '--',
+          }),
+          false,
+        );
+        return res;
+      }
       state.updateState.ok = false;
       state.updateState.reason = failReason;
-      setSettingsFeedback(i18n.formatTemplate(tr.updateApplyFailed, { reason: failReason }), true);
+      setSettingsFeedback(
+        resolveUpdateFailureMessage(tr, failReason) ||
+          i18n.formatTemplate(tr.updateApplyFailed, { reason: failReason }),
+        true,
+      );
       return res;
     } catch (err) {
       if (!state.disposed) {

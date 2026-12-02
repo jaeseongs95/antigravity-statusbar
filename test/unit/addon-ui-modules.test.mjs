@@ -740,7 +740,7 @@ test('TC-UNIT-04: surface-views.mjs renders Tier-3 Quick Popover (2-tab, keyboar
   assert.equal(remView.rootEl.getAttribute('data-agy-theme'), 'light');
   assert.ok(remView.getElementById('set-remote-bridge-sec'));
   assert.equal(remView.getElementById('set-remote-bridge-badge').textContent, 'Host Bridge 미연결');
-  assert.ok(remView.getElementById('set-remote-bridge-status').textContent.includes('Host Bridge'));
+  assert.ok(remView.getElementById('set-remote-bridge-status').textContent.includes('호스트 브리지'));
   assert.equal(remView.getElementById('set-remote-url'), null);
   assert.equal(remView.getElementById('set-remote-token'), null);
   assert.equal(remView.getElementById('set-compact-prompt'), null);
@@ -2740,9 +2740,9 @@ test('TC-UNIT-10 (v3.8.0): ctx.updates full lifecycle across Desktop, Remote Web
 test('inline settings surface styles & heading contract: dark/light color-scheme, thin scrollbar, symmetric width, flex bottom breathing room, and inline-only page title', () => {
   // 1. Stylesheet contract against Extenra mountInlinePage Shadow DOM (`:host { all: initial; }`)
   assert.match(OVERLAY_SURFACE_STYLES, /:host\s*\{[^}]*color-scheme:\s*dark;/);
-  assert.match(OVERLAY_SURFACE_STYLES, /\.ag-inline-page\s*\{[^}]*color-scheme:\s*dark;[^}]*scrollbar-width:\s*thin;/s);
-  assert.match(OVERLAY_SURFACE_STYLES, /\.ag-inline-page::-webkit-scrollbar\s*\{[^}]*width:\s*6px;/s);
-  assert.match(OVERLAY_SURFACE_STYLES, /\.ag-inline-page\[data-agy-theme="light"\]\s*\{[^}]*color-scheme:\s*light;/s);
+  assert.match(OVERLAY_SURFACE_STYLES, /\.ag-inline-page(?:,\s*\.ag-ui-body)?\s*\{[^}]*color-scheme:\s*dark;[^}]*scrollbar-width:\s*thin;/s);
+  assert.match(OVERLAY_SURFACE_STYLES, /\.ag-inline-page::-webkit-scrollbar(?:,\s*\.ag-ui-body::-webkit-scrollbar)?\s*\{[^}]*width:\s*6px;/s);
+  assert.match(OVERLAY_SURFACE_STYLES, /\.ag-inline-page\[data-agy-theme="light"\](?:,\s*\.ag-ui-shell\[data-agy-theme="light"\]\s*\.ag-ui-body)?\s*\{[^}]*color-scheme:\s*light;/s);
   assert.match(OVERLAY_SURFACE_STYLES, /\.ag-inline-page--canvas\s*\{[^}]*width:\s*100%;[^}]*max-width:\s*100%;/s);
   assert.match(OVERLAY_SURFACE_STYLES, /\.ag-inline-body\s*\{[^}]*flex:\s*0 0 auto;[^}]*min-height:\s*auto;/s);
   assert.match(OVERLAY_SURFACE_STYLES, /\.agy-surface--settings\s*\{[^}]*width:\s*100%;[^}]*max-width:\s*920px;/s);

@@ -1106,7 +1106,7 @@ view.update({
     applying: false,
     badgeText: '최신 버전',
     badgeVariant: 'success',
-    summaryText: '현재 v3.8.3 · 최신 버전입니다.',
+    summaryText: '현재 v3.9.0 · 최신 버전입니다.',
     metaText: '마지막 확인 2026-12-01 19:35',
     canApply: false,
     canOpenReleaseNotes: false,
