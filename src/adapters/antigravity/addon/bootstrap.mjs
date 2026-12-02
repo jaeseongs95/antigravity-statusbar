@@ -17,6 +17,55 @@
  * - Uses `ctx.lifecycle.signal` (`AbortSignal`), `addManagedListener`, and `onDispose` for cleanup.
  */
 
+export function createBodyMutationObserver(
+  win,
+  doc,
+  hostPort,
+  handler,
+  baseOpts,
+  hostExtraOpts = {},
+  onReady = null,
+) {
+  if (!doc) return null;
+  let activeHandle = null;
+  let stopped = false;
+  const attach = () => {
+    if (stopped || !doc.body) return null;
+    if (typeof hostPort?.observeMutations === 'function') {
+      try {
+        const handle = hostPort.observeMutations(doc.body, handler, { ...baseOpts, ...hostExtraOpts });
+        if (handle) return handle;
+      } catch {}
+    }
+    const Ctor =
+      (win && typeof win.MutationObserver === 'function' && win.MutationObserver) ||
+      (typeof MutationObserver !== 'undefined' ? MutationObserver : null);
+    if (!Ctor) return null;
+    const fallback = new Ctor(handler);
+    fallback.observe(doc.body, baseOpts);
+    return fallback;
+  };
+  activeHandle = attach();
+  if (!activeHandle && !doc.body && typeof hostPort?.whenDomReady === 'function') {
+    Promise.resolve(hostPort.whenDomReady())
+      .then((ready) => {
+        if (stopped || !ready) return;
+        activeHandle = attach();
+        if (typeof onReady === 'function') onReady();
+      })
+      .catch(() => {});
+  }
+  return {
+    disconnect() {
+      stopped = true;
+      if (activeHandle && typeof activeHandle.disconnect === 'function') {
+        activeHandle.disconnect();
+      }
+      activeHandle = null;
+    },
+  };
+}
+
 export function startAddonStatusbar({
   hostPort,
   api,
@@ -33,6 +82,7 @@ export function startAddonStatusbar({
   pollConfig = {},
   hasStaticInitialConnection = false,
 }) {
+  const isFn = (v) => typeof v === 'function';
   const isRemoteWeb = Boolean(hostPort && hostPort.surface === 'remote-web');
   const NORMAL_POLL_MS = pollConfig.normalPollMs || 1000;
   const BURST_POLL_MS = pollConfig.burstPollMs || 400;
@@ -58,44 +108,44 @@ export function startAddonStatusbar({
   let lastSyncedHostLocaleToSidecar = null;
   const hostDisposables = [];
   const disposableStore =
-    typeof hostPort.createDisposableStore === 'function' ? hostPort.createDisposableStore() : null;
+    isFn(hostPort.createDisposableStore) ? hostPort.createDisposableStore() : null;
   let currentSlotEl = null;
   let activeBoxEl = null;
   let mountedBoxEl = null;
   let preferredBoxEl = null;
 
   const scheduleTimeout = (fn, ms) =>
-    typeof hostPort.setTimeout === 'function' ? hostPort.setTimeout(fn, ms) : setTimeout(fn, ms);
+    isFn(hostPort.setTimeout) ? hostPort.setTimeout(fn, ms) : setTimeout(fn, ms);
   const cancelTimeout = (id) => {
     if (id === null || id === undefined) return;
-    if (typeof hostPort.clearTimeout === 'function') hostPort.clearTimeout(id);
+    if (isFn(hostPort.clearTimeout)) hostPort.clearTimeout(id);
     else clearTimeout(id);
   };
   const scheduleInterval = (fn, ms) =>
-    typeof hostPort.setInterval === 'function' ? hostPort.setInterval(fn, ms) : setInterval(fn, ms);
+    isFn(hostPort.setInterval) ? hostPort.setInterval(fn, ms) : setInterval(fn, ms);
   const cancelInterval = (id) => {
     if (id === null || id === undefined) return;
-    if (typeof hostPort.clearInterval === 'function') hostPort.clearInterval(id);
+    if (isFn(hostPort.clearInterval)) hostPort.clearInterval(id);
     else clearInterval(id);
   };
 
   function trackDisposable(item) {
     if (!item) return;
-    if (disposableStore && typeof disposableStore.add === 'function') {
+    if (disposableStore && isFn(disposableStore.add)) {
       disposableStore.add(item);
       return;
     }
-    if (typeof item === 'function') {
+    if (isFn(item)) {
       hostDisposables.push(item);
-    } else if (typeof item.dispose === 'function') {
+    } else if (isFn(item.dispose)) {
       hostDisposables.push(() => item.dispose());
-    } else if (typeof item.unregister === 'function') {
+    } else if (isFn(item.unregister)) {
       hostDisposables.push(() => item.unregister());
     }
   }
 
   function isDocumentHidden() {
-    if (typeof hostPort.isVisible === 'function') {
+    if (isFn(hostPort.isVisible)) {
       return !hostPort.isVisible();
     }
     return Boolean(doc && doc.hidden === true);
@@ -115,7 +165,7 @@ export function startAddonStatusbar({
     baseUrl: '',
   };
 
-  if (isRemoteWeb && typeof hostPort.getRemoteBridgeState === 'function') {
+  if (isRemoteWeb && isFn(hostPort.getRemoteBridgeState)) {
     try {
       const initialBridge = hostPort.getRemoteBridgeState();
       if (initialBridge && typeof initialBridge.connected === 'boolean') {
@@ -159,7 +209,7 @@ export function startAddonStatusbar({
   };
 
   function isApiConfigured() {
-    return typeof api.isConfigured === 'function' ? Boolean(api.isConfigured()) : true;
+    return isFn(api.isConfigured) ? Boolean(api.isConfigured()) : true;
   }
 
   function canPollSidecar() {
@@ -170,7 +220,7 @@ export function startAddonStatusbar({
   function applyThemeAndStyles() {
     if (disposed) return;
     let tokenCss = '';
-    if (!hasAutoCanvasTokens() && hostPort.theme && typeof hostPort.theme.getTokenCss === 'function') {
+    if (!hasAutoCanvasTokens() && hostPort.theme && isFn(hostPort.theme.getTokenCss)) {
       try {
         tokenCss = String(hostPort.theme.getTokenCss() || '');
       } catch {}
@@ -194,9 +244,9 @@ export function startAddonStatusbar({
   if (hostPort.hostI18n) {
     try {
       const rawHostLoc =
-        typeof hostPort.hostI18n.getLanguage === 'function'
+        isFn(hostPort.hostI18n.getLanguage)
           ? hostPort.hostI18n.getLanguage()
-          : typeof hostPort.hostI18n.getLocale === 'function'
+          : isFn(hostPort.hostI18n.getLocale)
             ? hostPort.hostI18n.getLocale()
             : '';
       const hostLoc = normalizeHostUiLocale(rawHostLoc);
@@ -208,12 +258,12 @@ export function startAddonStatusbar({
   }
 
   function injectOverlayStyle(containerEl) {
-    if (!containerEl || !overlayCssText || typeof hostPort.createStyleElementSafe !== 'function') {
+    if (!containerEl || !overlayCssText || !isFn(hostPort.createStyleElementSafe)) {
       return;
     }
-    const root = typeof containerEl.getRootNode === 'function' ? containerEl.getRootNode() : null;
-    const target = root && typeof root.appendChild === 'function' ? root : containerEl;
-    if (typeof target.querySelector === 'function' && target.querySelector('[data-agy-surface-style="1"]')) {
+    const root = isFn(containerEl.getRootNode) ? containerEl.getRootNode() : null;
+    const target = root && isFn(root.appendChild) ? root : containerEl;
+    if (isFn(target.querySelector) && target.querySelector('[data-agy-surface-style="1"]')) {
       return;
     }
     const styleEl = hostPort.createStyleElementSafe(overlayCssText);
@@ -224,14 +274,14 @@ export function startAddonStatusbar({
 
   let controllerRef = null;
   applyThemeAndStyles();
-  if (hostPort.theme && typeof hostPort.theme.onDidChange === 'function') {
+  if (hostPort.theme && isFn(hostPort.theme.onDidChange)) {
     try {
       trackDisposable(
         hostPort.theme.onDidChange((snap) => {
           if (!hasAutoCanvasTokens()) {
             applyThemeAndStyles();
           }
-          if (controllerRef && typeof controllerRef.setTheme === 'function') {
+          if (controllerRef && isFn(controllerRef.setTheme)) {
             controllerRef.setTheme(snap?.mode === 'light' ? 'light' : 'dark');
           }
         }),
@@ -242,7 +292,7 @@ export function startAddonStatusbar({
   // Provide well-known service `host.statusbar` for Extenra Host's internal status-item-registry only.
   // SEC-02 / W6-03: Default-deny allowedCallers ([]) + visibility: 'host-only' blocks peer RPC access.
   const hostBrokerHandles = new Map();
-  if (hostPort.services && typeof hostPort.services.provide === 'function' && addons.statusbarService) {
+  if (hostPort.services && isFn(hostPort.services.provide) && addons.statusbarService) {
     try {
       const hostStatusbarBroker = Object.freeze({
         registerItem(spec) {
@@ -289,7 +339,7 @@ export function startAddonStatusbar({
 
   const barView = createBarViewFn({ doc, i18n });
   const surfaceViews =
-    typeof createSurfaceViewsFn === 'function'
+    isFn(createSurfaceViewsFn)
       ? createSurfaceViewsFn({ doc, i18n, injectOverlayStyle })
       : null;
 
@@ -391,7 +441,7 @@ export function startAddonStatusbar({
   let lastPortResolveAt = 0;
 
   function applyResolvedSidecarConnection({ triggerPoll = true } = {}) {
-    if (disposed || typeof api.configure !== 'function') return false;
+    if (disposed || !isFn(api.configure)) return false;
     const effectiveBaseUrl = resolvedHostOrigin || lastBridgeBaseUrl;
     if (!effectiveBaseUrl || !lastBridgeToken) return false;
     try {
@@ -413,7 +463,7 @@ export function startAddonStatusbar({
   function resolveHostSidecarOrigin({ triggerPoll = true } = {}) {
     if (
       disposed ||
-      typeof hostPort.resolvePort !== 'function' ||
+      !isFn(hostPort.resolvePort) ||
       (isRemoteWeb && !isRemoteBridgeConnected())
     ) {
       return Promise.resolve('');
@@ -447,7 +497,7 @@ export function startAddonStatusbar({
   }
 
   function syncHostPortAndPoll() {
-    if (typeof hostPort.resolvePort === 'function') {
+    if (isFn(hostPort.resolvePort)) {
       void resolveHostSidecarOrigin({ triggerPoll: false }).then((origin) => {
         if (disposed) return;
         if (!origin && (!isRemoteWeb || isRemoteBridgeConnected())) {
@@ -479,11 +529,11 @@ export function startAddonStatusbar({
       data.mode === 'active' &&
       typeof data.baseUrl === 'string' &&
       typeof data.token === 'string' &&
-      typeof api.configure === 'function'
+      isFn(api.configure)
     ) {
       lastBridgeBaseUrl = data.baseUrl.trim();
       lastBridgeToken = data.token.trim();
-      const hasResolvePort = typeof hostPort.resolvePort === 'function';
+      const hasResolvePort = isFn(hostPort.resolvePort);
       if (hasResolvePort && !resolvedHostOrigin) {
         if (triggerPoll) {
           void resolveHostSidecarOrigin({ triggerPoll: true }).then((origin) => {
@@ -502,9 +552,9 @@ export function startAddonStatusbar({
       lastBridgeBaseUrl = '';
       lastBridgeToken = '';
       resolvedHostOrigin = '';
-      if (typeof api.clearConnection === 'function') {
+      if (isFn(api.clearConnection)) {
         const cleared = api.clearConnection();
-        if (cleared && typeof controller.resetConnectionState === 'function') {
+        if (cleared && isFn(controller.resetConnectionState)) {
           controller.resetConnectionState();
         }
       }
@@ -525,12 +575,12 @@ export function startAddonStatusbar({
 
     if (isRemoteBridgeConnected()) {
       resolvedHostOrigin = '';
-      if (typeof hostPort.getSettings === 'function') {
+      if (isFn(hostPort.getSettings)) {
         try {
           applyHostSettingsBridgeSnapshot(hostPort.getSettings(), { triggerPoll: false });
         } catch {}
       }
-      if (typeof controller.resetConnectionState === 'function') {
+      if (isFn(controller.resetConnectionState)) {
         controller.resetConnectionState();
       }
       syncHostPortAndPoll();
@@ -539,10 +589,10 @@ export function startAddonStatusbar({
       lastBridgeToken = '';
       resolvedHostOrigin = '';
       api.abortAll();
-      if (typeof api.clearConnection === 'function') {
+      if (isFn(api.clearConnection)) {
         api.clearConnection();
       }
-      if (typeof controller.resetConnectionState === 'function') {
+      if (isFn(controller.resetConnectionState)) {
         controller.resetConnectionState();
       } else {
         controller.render();
@@ -552,7 +602,7 @@ export function startAddonStatusbar({
 
   function isElementVisible(el) {
     if (!el) return false;
-    if (typeof el.getClientRects === 'function') {
+    if (isFn(el.getClientRects)) {
       const rects = el.getClientRects();
       if (rects && rects.length > 0) return true;
     }
@@ -560,13 +610,13 @@ export function startAddonStatusbar({
   }
 
   function readCascadeId(el) {
-    if (!el || typeof el.getAttribute !== 'function') return '';
+    if (!el || !isFn(el.getAttribute)) return '';
     const raw = String(el.getAttribute('data-cascade-id') || '').trim();
     return raw && raw !== 'remote-session' ? raw : '';
   }
 
   function isConversationViewEl(el) {
-    if (!el || typeof el.getAttribute !== 'function') return false;
+    if (!el || !isFn(el.getAttribute)) return false;
     const tid = String(el.getAttribute('data-testid') || '').trim();
     return Boolean(tid && isConversationViewTestId(tid));
   }
@@ -596,8 +646,8 @@ export function startAddonStatusbar({
     if (!el) return true;
     if (el.hidden === true) return true;
     if (el.style && (el.style.display === 'none' || el.style.visibility === 'hidden')) return true;
-    if (typeof el.getAttribute === 'function' && el.getAttribute('aria-hidden') === 'true') return true;
-    if (typeof el.getClientRects === 'function') {
+    if (isFn(el.getAttribute) && el.getAttribute('aria-hidden') === 'true') return true;
+    if (isFn(el.getClientRects)) {
       const rects = el.getClientRects();
       if (!rects || rects.length === 0) return true;
     }
@@ -608,7 +658,7 @@ export function startAddonStatusbar({
     if (!el || el.nodeType !== 1) return false;
     const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
     if (tag === 'ASIDE' || tag === 'NAV') return true;
-    if (typeof el.getAttribute === 'function') {
+    if (isFn(el.getAttribute)) {
       const tid = String(el.getAttribute('data-testid') || '').trim();
       if (
         tid === 'conversation-list-sidebar' ||
@@ -633,7 +683,7 @@ export function startAddonStatusbar({
       if (!node || !node.childNodes) return;
       for (let i = 0; i < node.childNodes.length; i += 1) {
         const ch = node.childNodes[i];
-        if (!ch || ch.nodeType !== 1 || isOwnNode(ch) || isSidebarOrNavEl(ch) || isElementHiddenForCascade(ch)) {
+        if (!ch || ch.nodeType !== 1 || isOwnNode(ch) || isHostIgnoredNode(ch) || isSidebarOrNavEl(ch) || isElementHiddenForCascade(ch)) {
           continue;
         }
         const chIsView = isConversationViewEl(ch);
@@ -675,7 +725,7 @@ export function startAddonStatusbar({
     let cur = boxEl.parentElement;
     while (cur && cur.nodeType === 1 && cur !== doc.body) {
       const paneBoxes =
-        typeof cur.querySelectorAll === 'function'
+        isFn(cur.querySelectorAll)
           ? Array.from(cur.querySelectorAll('[data-testid="agent-input-box"]'))
           : [];
       const visiblePaneBoxes = paneBoxes.filter(isElementVisible);
@@ -686,10 +736,10 @@ export function startAddonStatusbar({
       if (candidate) return candidate;
       cur = cur.parentElement;
     }
-    if (typeof hostPort.queryAnchor === 'function') {
+    if (isFn(hostPort.queryAnchor)) {
       try {
         const anchorView = hostPort.queryAnchor('conversation-view');
-        if (anchorView && typeof anchorView.contains === 'function' && anchorView.contains(boxEl)) {
+        if (anchorView && isFn(anchorView.contains) && anchorView.contains(boxEl)) {
           return anchorView;
         }
       } catch {}
@@ -704,7 +754,7 @@ export function startAddonStatusbar({
       const vis = directMatches.filter(isElementVisible);
       return vis.length > 0 ? vis[vis.length - 1] : directMatches[0];
     }
-    if (typeof viewEl.querySelector === 'function') {
+    if (isFn(viewEl.querySelector)) {
       const boxInView = viewEl.querySelector('[data-testid="agent-input-box"]');
       if (boxInView && boxes.includes(boxInView)) {
         const nearestView = findClosestConversationView(boxInView);
@@ -716,20 +766,23 @@ export function startAddonStatusbar({
 
   function isNodeInDocument(node) {
     if (!node) return false;
-    if (typeof doc.contains === 'function') return doc.contains(node);
-    if (doc.documentElement && typeof doc.documentElement.contains === 'function') {
+    if (isFn(doc.contains)) return doc.contains(node);
+    if (doc.documentElement && isFn(doc.documentElement.contains)) {
       return doc.documentElement.contains(node);
     }
-    if (doc.body && typeof doc.body.contains === 'function') {
+    if (doc.body && isFn(doc.body.contains)) {
       return doc.body.contains(node);
     }
     return node.isConnected !== false;
   }
 
   function findActiveInputBox() {
-    const boxes = Array.from(doc.querySelectorAll('[data-testid="agent-input-box"]'));
+    if (!doc || !doc.body) return null;
+    const boxes = Array.from(doc.querySelectorAll('[data-testid="agent-input-box"]')).filter(
+      (b) => !isHostIgnoredNode(b),
+    );
     if (boxes.length === 0) {
-      if (typeof hostPort.queryAnchor === 'function') {
+      if (isFn(hostPort.queryAnchor)) {
         try {
           const anchorComposer = hostPort.queryAnchor('active-composer');
           if (anchorComposer) return anchorComposer;
@@ -748,7 +801,7 @@ export function startAddonStatusbar({
     const focused = doc.activeElement;
     if (focused && focused.nodeType === 1) {
       const focusedBox =
-        typeof focused.closest === 'function'
+        isFn(focused.closest)
           ? focused.closest('[data-testid="agent-input-box"]')
           : null;
       if (focusedBox && boxes.includes(focusedBox) && isElementVisible(focusedBox)) return focusedBox;
@@ -782,7 +835,7 @@ export function startAddonStatusbar({
       const anchorSlotEl = hostPort.mountSlot(null);
       if (!anchorSlotEl) return false;
       currentSlotEl = anchorSlotEl;
-      if (typeof barView.setRemoteDockMode === 'function') {
+      if (isFn(barView.setRemoteDockMode)) {
         barView.setRemoteDockMode(true);
       }
       if (controller.rootEl.parentNode !== anchorSlotEl) {
@@ -804,7 +857,7 @@ export function startAddonStatusbar({
     if (!slotEl) return false;
     mountedBoxEl = boxEl;
     currentSlotEl = slotEl;
-    if (typeof barView.setRemoteDockMode === 'function') {
+    if (isFn(barView.setRemoteDockMode)) {
       barView.setRemoteDockMode(false);
     }
     if (controller.rootEl.parentNode !== slotEl) {
@@ -882,7 +935,7 @@ export function startAddonStatusbar({
     const now = Date.now();
     if (
       !api.isConnected() &&
-      typeof hostPort.resolvePort === 'function' &&
+      isFn(hostPort.resolvePort) &&
       now - lastPortResolveAt >= PORT_RESOLVE_RETRY_MS
     ) {
       void resolveHostSidecarOrigin({ triggerPoll: true });
@@ -896,7 +949,7 @@ export function startAddonStatusbar({
     }
     const snapshotPromise = controller.refreshSnapshot();
     const hasExplicitSid =
-      typeof controller.hasExplicitSessionId === 'function' &&
+      isFn(controller.hasExplicitSessionId) &&
       controller.hasExplicitSessionId();
     const shouldPollSessions =
       !hasExplicitSid ||
@@ -915,7 +968,7 @@ export function startAddonStatusbar({
               if (topSid && topSid !== sharedState.fallbackSessionId) {
                 sharedState.fallbackSessionId = topSid;
                 if (
-                  typeof controller.hasExplicitSessionId !== 'function' ||
+                  !isFn(controller.hasExplicitSessionId) ||
                   !controller.hasExplicitSessionId()
                 ) {
                   controller.refreshSnapshot();
@@ -939,6 +992,15 @@ export function startAddonStatusbar({
     await refreshQuotaNow({ forceRefresh: shouldForce });
   }
 
+  function isHostIgnoredNode(node) {
+    if (!node || !isFn(hostPort.isElementInsideIgnored)) return false;
+    try {
+      return Boolean(hostPort.isElementInsideIgnored(node));
+    } catch {
+      return false;
+    }
+  }
+
   function isOwnNode(node) {
     let cur = node && node.nodeType === 3 ? node.parentElement : node;
     while (cur && cur.nodeType === 1) {
@@ -955,7 +1017,7 @@ export function startAddonStatusbar({
   }
 
   function isOwnMutation(m) {
-    if (isOwnNode(m.target)) return true;
+    if (isOwnNode(m.target) || isHostIgnoredNode(m.target)) return true;
     if (m.type === 'childList') {
       const added = m.addedNodes ? Array.from(m.addedNodes) : [];
       const removed = m.removedNodes ? Array.from(m.removedNodes) : [];
@@ -975,11 +1037,11 @@ export function startAddonStatusbar({
   const onPointerDown = (e) => {
     if (disposed || !e || !e.target) return;
     const target = e.target.nodeType === 3 ? e.target.parentElement : e.target;
-    if (!target || target.nodeType !== 1 || isOwnNode(target)) return;
+    if (!target || target.nodeType !== 1 || isOwnNode(target) || isHostIgnoredNode(target)) return;
     const boxes = Array.from(doc.querySelectorAll('[data-testid="agent-input-box"]'));
     if (boxes.length === 0) return;
     let targetBox =
-      typeof target.closest === 'function'
+      isFn(target.closest)
         ? target.closest('[data-testid="agent-input-box"]')
         : null;
     if (targetBox && !boxes.includes(targetBox)) {
@@ -1013,13 +1075,13 @@ export function startAddonStatusbar({
   };
 
   function bindManaged(target, type, listener) {
-    if (!target || typeof target.addEventListener !== 'function') return;
-    if (typeof hostPort.addManagedListener === 'function') {
+    if (!target || !isFn(target.addEventListener)) return;
+    if (isFn(hostPort.addManagedListener)) {
       trackDisposable(hostPort.addManagedListener(target, type, listener));
     } else {
       target.addEventListener(type, listener);
       trackDisposable(() => {
-        if (typeof target.removeEventListener === 'function') {
+        if (isFn(target.removeEventListener)) {
           target.removeEventListener(type, listener);
         }
       });
@@ -1028,7 +1090,7 @@ export function startAddonStatusbar({
 
   bindManaged(doc, 'focusin', onFocusIn);
   bindManaged(doc, 'pointerdown', onPointerDown);
-  if (typeof hostPort.onVisibilityChange === 'function') {
+  if (isFn(hostPort.onVisibilityChange)) {
     try {
       trackDisposable(
         hostPort.onVisibilityChange((ev) => {
@@ -1050,11 +1112,11 @@ export function startAddonStatusbar({
   function isStructuralNode(node) {
     if (!node || node.nodeType !== 1) return false;
     if (readCascadeId(node) || isConversationViewEl(node)) return true;
-    if (typeof node.getAttribute === 'function' && node.getAttribute('data-testid') === 'agent-input-box') {
+    if (isFn(node.getAttribute) && node.getAttribute('data-testid') === 'agent-input-box') {
       return true;
     }
     if (node.childNodes && node.childNodes.length === 0) return false;
-    if (typeof node.querySelector === 'function') {
+    if (isFn(node.querySelector)) {
       return Boolean(node.querySelector('[data-testid="agent-input-box"], [data-cascade-id]'));
     }
     return false;
@@ -1072,49 +1134,47 @@ export function startAddonStatusbar({
     return false;
   }
 
-  const MutationObserverCtor =
-    win && typeof win.MutationObserver === 'function'
-      ? win.MutationObserver
-      : typeof MutationObserver !== 'undefined'
-        ? MutationObserver
-        : null;
-  if (MutationObserverCtor && doc.body) {
-    observer = new MutationObserverCtor((mutations) => {
-      if (disposed) return;
-      let sawCascadeAttr = false;
-      let sawExternalChange = false;
-      let sawStructuralChange = false;
-      for (const m of mutations) {
-        if (isOwnMutation(m)) continue;
-        sawExternalChange = true;
-        if (m.type === 'attributes' && m.attributeName === 'data-cascade-id') {
-          sawCascadeAttr = true;
-        } else if (!sawStructuralChange && hasStructuralNodes(m)) {
-          sawStructuralChange = true;
-        }
+  const handleBodyMutations = (mutations) => {
+    if (disposed || !Array.isArray(mutations)) return;
+    let sawCascadeAttr = false;
+    let sawExternalChange = false;
+    let sawStructuralChange = false;
+    for (const m of mutations) {
+      if (isOwnMutation(m)) continue;
+      sawExternalChange = true;
+      if (m.type === 'attributes' && m.attributeName === 'data-cascade-id') {
+        sawCascadeAttr = true;
+      } else if (!sawStructuralChange && hasStructuralNodes(m)) {
+        sawStructuralChange = true;
       }
-      if (sawCascadeAttr) {
-        burstUntil = Math.max(burstUntil, Date.now() + 8000);
+    }
+    if (sawCascadeAttr) {
+      burstUntil = Math.max(burstUntil, Date.now() + 8000);
+      mountToActiveBox({ force: true });
+      if (canPollSidecar()) controller.refreshSnapshot();
+    } else if (sawExternalChange) {
+      const needsRemount = sawStructuralChange || !isCurrentMountHealthy();
+      if (needsRemount) {
         mountToActiveBox({ force: true });
-        if (canPollSidecar()) controller.refreshSnapshot();
-      } else if (sawExternalChange) {
-        const needsRemount = sawStructuralChange || !isCurrentMountHealthy();
-        if (needsRemount) {
-          mountToActiveBox({ force: true });
-        }
-        triggerImmediateActivityRefresh({ structural: needsRemount });
       }
-    });
-    observer.observe(doc.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['data-cascade-id'],
-    });
-  }
+      triggerImmediateActivityRefresh({ structural: needsRemount });
+    }
+  };
+
+  observer = createBodyMutationObserver(
+    win,
+    doc,
+    hostPort,
+    handleBodyMutations,
+    { childList: true, subtree: true, attributes: true, attributeFilter: ['data-cascade-id'] },
+    { debounceMs: 0, ignoreHostOwned: true, ignoreEditable: true, deferDuringComposition: true },
+    () => {
+      if (!disposed) mountToActiveBox({ force: true });
+    },
+  );
 
   // Register Tier-1 commands across both Desktop and Remote Web
-  if (typeof hostPort.registerCommand === 'function') {
+  if (isFn(hostPort.registerCommand)) {
     const commands = [
       {
         id: 'open-settings',
@@ -1147,7 +1207,7 @@ export function startAddonStatusbar({
         label: `${i18n.t().settingsTitle}: /compact`,
         getLabel: () => `${i18n.t().settingsTitle}: /compact`,
         run() {
-          if (!disposed && canPollSidecar() && typeof controller.triggerCompact === 'function') {
+          if (!disposed && canPollSidecar() && isFn(controller.triggerCompact)) {
             controller.triggerCompact();
           }
         },
@@ -1157,12 +1217,36 @@ export function startAddonStatusbar({
         label: `${i18n.t().settingsTitle}: ${i18n.t().updateCheckBtn}`,
         getLabel: () => `${i18n.t().settingsTitle}: ${i18n.t().updateCheckBtn}`,
         run() {
-          if (!disposed && typeof controller.checkUpdates === 'function') {
+          if (!disposed && isFn(controller.checkUpdates)) {
             void controller.checkUpdates({ notify: true });
           }
         },
       },
     ];
+    if (isRemoteWeb && isFn(hostPort.openHostBridgeDialog)) {
+      commands.push({
+        id: 'open-host-bridge',
+        label: `${i18n.t().settingsTitle}: ${i18n.t().remoteBridgeOpenBtn}`,
+        getLabel: () => `${i18n.t().settingsTitle}: ${i18n.t().remoteBridgeOpenBtn}`,
+        run() {
+          if (!disposed && isFn(controller.openHostBridgeDialog)) {
+            controller.openHostBridgeDialog();
+          }
+        },
+      });
+    }
+    if (isFn(hostPort.writeClipboardText)) {
+      commands.push({
+        id: 'copy-summary',
+        label: `${i18n.t().settingsTitle}: ${i18n.t().copySummaryBtn}`,
+        getLabel: () => `${i18n.t().settingsTitle}: ${i18n.t().copySummaryBtn}`,
+        run() {
+          if (!disposed && isFn(controller.copySummary)) {
+            void controller.copySummary();
+          }
+        },
+      });
+    }
     for (const cmd of commands) {
       try {
         trackDisposable(
@@ -1177,7 +1261,7 @@ export function startAddonStatusbar({
   }
 
   // Subscribe to Extenra v3.3.2+ centralized host global locale changes (Settings header, Addon Manager & Remote Web drawer)
-  if (hostPort.hostI18n && typeof hostPort.hostI18n.onDidChange === 'function') {
+  if (hostPort.hostI18n && isFn(hostPort.hostI18n.onDidChange)) {
     try {
       trackDisposable(
         hostPort.hostI18n.onDidChange((nextLocale) => {
@@ -1204,11 +1288,11 @@ export function startAddonStatusbar({
 
   // Subscribe to central Remote Host Bridge transitions on Remote Web (v3.5.0 typed API preferred)
   if (isRemoteWeb) {
-    if (typeof hostPort.onRemoteBridgeChange === 'function') {
+    if (isFn(hostPort.onRemoteBridgeChange)) {
       try {
         trackDisposable(hostPort.onRemoteBridgeChange(handleRemoteBridgeChanged));
       } catch {}
-    } else if (hostPort.events && typeof hostPort.events.on === 'function') {
+    } else if (hostPort.events && isFn(hostPort.events.on)) {
       try {
         trackDisposable(hostPort.events.on('host:remote-bridge-changed', handleRemoteBridgeChanged));
       } catch {}
@@ -1216,12 +1300,12 @@ export function startAddonStatusbar({
   }
 
   // Host settingsBridge subscription (Desktop + Remote Web via Native Host v3.1.1 central Host Bridge)
-  if (typeof hostPort.getSettings === 'function') {
+  if (isFn(hostPort.getSettings)) {
     try {
       applyHostSettingsBridgeSnapshot(hostPort.getSettings(), { triggerPoll: false });
     } catch {}
   }
-  if (typeof hostPort.onSettingsChange === 'function') {
+  if (isFn(hostPort.onSettingsChange)) {
     try {
       trackDisposable(
         hostPort.onSettingsChange((nextSnap) => {
@@ -1238,7 +1322,7 @@ export function startAddonStatusbar({
     if (domActivityTimer) cancelTimeout(domActivityTimer);
     if (quotaPollTimer) cancelInterval(quotaPollTimer);
     if (observer) observer.disconnect();
-    if (disposableStore && typeof disposableStore.dispose === 'function') {
+    if (disposableStore && isFn(disposableStore.dispose)) {
       try {
         disposableStore.dispose();
       } catch {}
@@ -1261,7 +1345,7 @@ export function startAddonStatusbar({
     } catch {}
   }
 
-  if (hostPort.lifecycleSignal && typeof hostPort.lifecycleSignal.addEventListener === 'function') {
+  if (hostPort.lifecycleSignal && isFn(hostPort.lifecycleSignal.addEventListener)) {
     hostPort.lifecycleSignal.addEventListener('abort', dispose, { once: true });
   }
   hostPort.onDispose(dispose);
@@ -1277,6 +1361,10 @@ export function startAddonStatusbar({
     openContextPopup: controller.openContextPopup,
     openSettings: controller.openSettings,
     openGlobalLimits: controller.openGlobalLimits,
+    openHostBridgeDialog: controller.openHostBridgeDialog,
+    copySummary: controller.copySummary,
+    exportSettings: controller.exportSettings,
+    importSettings: controller.importSettings,
     checkUpdates: controller.checkUpdates,
     requestUpdate: controller.requestUpdate,
     dispose,
@@ -1295,6 +1383,7 @@ export function startStandbyStatusbar({
   cssText,
   styleId = 'statusbar-main',
 }) {
+  const isFn = (v) => typeof v === 'function';
   if (hostPort && hostPort.surface === 'remote-web') {
     return Object.freeze({
       mountIfFound() {
@@ -1312,9 +1401,9 @@ export function startStandbyStatusbar({
   if (hostPort.hostI18n) {
     try {
       const rawHostLoc =
-        typeof hostPort.hostI18n.getLanguage === 'function'
+        isFn(hostPort.hostI18n.getLanguage)
           ? hostPort.hostI18n.getLanguage()
-          : typeof hostPort.hostI18n.getLocale === 'function'
+          : isFn(hostPort.hostI18n.getLocale)
             ? hostPort.hostI18n.getLocale()
             : '';
       const hostLoc = String(rawHostLoc || '').trim().toLowerCase();
@@ -1324,7 +1413,7 @@ export function startStandbyStatusbar({
   }
 
   let tokenCss = '';
-  if (hostPort.theme && typeof hostPort.theme.getTokenCss === 'function') {
+  if (hostPort.theme && isFn(hostPort.theme.getTokenCss)) {
     try {
       tokenCss = String(hostPort.theme.getTokenCss() || '');
     } catch {}
@@ -1357,7 +1446,7 @@ export function startStandbyStatusbar({
   reloadBtn.addEventListener('click', (ev) => {
     if (!ev || ev.isTrusted !== true) return;
     try {
-      if (win && win.location && typeof win.location.reload === 'function') {
+      if (win && win.location && isFn(win.location.reload)) {
         win.location.reload();
       }
     } catch {}
@@ -1367,7 +1456,7 @@ export function startStandbyStatusbar({
   barEl.appendChild(leftEl);
   barEl.appendChild(rightEl);
 
-  if (hostPort.hostI18n && typeof hostPort.hostI18n.onDidChange === 'function') {
+  if (hostPort.hostI18n && isFn(hostPort.hostI18n.onDidChange)) {
     try {
       const unsub = hostPort.hostI18n.onDidChange((nextLocale) => {
         if (disposed) return;
@@ -1378,15 +1467,15 @@ export function startStandbyStatusbar({
         msgEl.textContent = i18n.t().standby;
         reloadBtn.textContent = i18n.t().reloadNow;
       });
-      if (typeof unsub === 'function') unsubscribeI18n = unsub;
+      if (isFn(unsub)) unsubscribeI18n = unsub;
     } catch {}
   }
 
   function mountIfFound() {
-    if (disposed) return false;
+    if (disposed || !doc || !doc.body) return false;
     const boxes = Array.from(doc.querySelectorAll('[data-testid="agent-input-box"]'));
     let boxEl = boxes.length > 0 ? boxes[boxes.length - 1] : null;
-    if (!boxEl && typeof hostPort.queryAnchor === 'function') {
+    if (!boxEl && isFn(hostPort.queryAnchor)) {
       try {
         boxEl = hostPort.queryAnchor('active-composer') || null;
       } catch {}
@@ -1401,35 +1490,35 @@ export function startStandbyStatusbar({
     return true;
   }
 
-  const StandbyMutationObserverCtor =
-    win && typeof win.MutationObserver === 'function'
-      ? win.MutationObserver
-      : typeof MutationObserver !== 'undefined'
-        ? MutationObserver
-        : null;
-  if (StandbyMutationObserverCtor && doc.body) {
-    observer = new StandbyMutationObserverCtor(() => {
-      if (disposed) return;
-      const connected = Boolean(
-        currentSlotEl &&
-          (currentSlotEl.isConnected !== undefined
-            ? currentSlotEl.isConnected
-            : typeof doc.contains === 'function'
-              ? doc.contains(currentSlotEl)
-              : Boolean(doc.body && typeof doc.body.contains === 'function' && doc.body.contains(currentSlotEl))),
-      );
-      if (!connected) {
-        mountIfFound();
-      }
-    });
-    observer.observe(doc.body, { childList: true, subtree: true });
-  }
+  const handleStandbyMutations = () => {
+    if (disposed) return;
+    const connected = Boolean(
+      currentSlotEl &&
+        (currentSlotEl.isConnected !== undefined
+          ? currentSlotEl.isConnected
+          : isFn(doc.contains)
+            ? doc.contains(currentSlotEl)
+            : Boolean(doc.body && isFn(doc.body.contains) && doc.body.contains(currentSlotEl))),
+    );
+    if (!connected) mountIfFound();
+  };
+  observer = createBodyMutationObserver(
+    win,
+    doc,
+    hostPort,
+    handleStandbyMutations,
+    { childList: true, subtree: true },
+    { debounceMs: 0, ignoreHostOwned: true },
+    () => {
+      if (!disposed) mountIfFound();
+    },
+  );
 
   function dispose() {
     if (disposed) return;
     disposed = true;
     if (observer) observer.disconnect();
-    if (typeof unsubscribeI18n === 'function') {
+    if (isFn(unsubscribeI18n)) {
       try {
         unsubscribeI18n();
       } catch {}

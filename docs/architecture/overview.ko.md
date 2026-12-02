@@ -50,9 +50,9 @@ flowchart TB
 
 ### 3-Tier API-First UI
 
-- **Tier 1 (호스트 관리 페이지·명령)**: Extenra 헤더 `[ 한국어 | EN ]` 토글과 연동되는 통합 설정 페이지(데스크톱 `ctx.updates` 상태·확인·적용 카드 포함), 전역 명령(`open-settings`, `open-global-limits`, `refresh-quota`, `compact-now`, `check-updates`), 토스트 알림을 등록합니다.
-- **Tier 2 (호스트 관리 오버레이·모달)**: 컨텍스트 상세·설정 팝오버와 전역 컨텍스트 한도 모달을 Extenra 호스트 오버레이 서피스에서 ID 기반 인플레이스 DOM 갱신으로 렌더링하여 실시간 폴링 중에도 포커스된 입력칸이 초기화되지 않도록 유지합니다.
-- **Tier 3 (인라인 캔버스)**: Extenra의 `--ag-*` 시맨틱 테마 토큰만 사용하는 배타적 Shadow DOM 상태바를 채팅 입력창 아래에 마운트합니다.
+- **Tier 1 (호스트 관리 페이지·명령)**: Extenra 헤더 `[ 한국어 | EN ]` 토글과 연동되는 통합 설정 페이지(데스크톱 `ctx.updates` 상태·확인·적용 카드, 원격 웹 `ctx.ui.openHostBridgeDialog()` 원클릭 연결 버튼, `ctx.ui.confirm()` 기반 커스텀 버튼 삭제 확인, `ctx.files.exportText()`/`importText()` 기반 설정 JSON 백업·복원 포함), 전역 명령(`open-settings`, `open-global-limits`, `refresh-quota`, `compact-now`, `check-updates`, `copy-summary`, 원격 웹 전용 `open-host-bridge`), `ctx.security.redactText()`로 마스킹된 바로가기 액션 포함 토스트 알림(`ctx.ui.showToast({ action })`)을 등록합니다.
+- **Tier 2 (호스트 관리 오버레이·모달)**: 컨텍스트 상세·설정 팝오버(`ctx.clipboard.writeText()` 기반 상태 요약 원클릭 복사 포함)와 전역 컨텍스트 한도 모달을 Extenra 호스트 오버레이 서피스에서 ID 기반 인플레이스 DOM 갱신으로 렌더링하여 실시간 폴링 중에도 포커스된 입력칸이 초기화되지 않도록 유지합니다.
+- **Tier 3 (인라인 캔버스)**: Extenra의 `--ag-*` 시맨틱 테마 토큰만 사용하는 배타적 Shadow DOM 상태바를 채팅 입력창 아래에 마운트하며, `ctx.lifecycle.whenDomReady()`로 초기 로딩 시점을 조율하고 호스트 관리 `ctx.dom.observeMutations()`(IME 조합 유예·편집/호스트 소유 변이 필터링)와 `ctx.dom.isElementInsideIgnored()`로 DOM 생명주기를 안전하게 추적합니다.
 
 ## 신뢰 경계
 

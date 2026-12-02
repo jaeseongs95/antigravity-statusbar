@@ -142,99 +142,60 @@ export function createAddonHostAdapter(addonHost, slotSpec = 'antigravity-status
     },
   };
 
-  if (typeof addonHost.lifecycle.addManagedListener === 'function') {
-    adapter.addManagedListener = (target, type, listener, opts) =>
-      addonHost.lifecycle.addManagedListener(target, type, listener, opts);
-  }
+  const bindOpt = (src, entries) => {
+    if (!src || typeof src !== 'object') return;
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i];
+      const key = Array.isArray(entry) ? entry[0] : entry;
+      const alias = Array.isArray(entry) ? entry[1] : entry;
+      if (typeof src[key] === 'function') {
+        adapter[alias] = (...args) => src[key](...args);
+      }
+    }
+  };
+
   if ('isVisible' in addonHost.lifecycle) {
     adapter.isVisible = () => Boolean(addonHost.lifecycle.isVisible);
   }
-  if (typeof addonHost.lifecycle.onVisibilityChange === 'function') {
-    adapter.onVisibilityChange = (cb) => addonHost.lifecycle.onVisibilityChange(cb);
-  }
-  if (typeof addonHost.lifecycle.setTimeout === 'function') {
-    adapter.setTimeout = (fn, delayMs) => addonHost.lifecycle.setTimeout(fn, delayMs);
-  }
-  if (typeof addonHost.lifecycle.clearTimeout === 'function') {
-    adapter.clearTimeout = (id) => addonHost.lifecycle.clearTimeout(id);
-  }
-  if (typeof addonHost.lifecycle.setInterval === 'function') {
-    adapter.setInterval = (fn, intervalMs) => addonHost.lifecycle.setInterval(fn, intervalMs);
-  }
-  if (typeof addonHost.lifecycle.clearInterval === 'function') {
-    adapter.clearInterval = (id) => addonHost.lifecycle.clearInterval(id);
-  }
-  if (typeof addonHost.lifecycle.createDisposableStore === 'function') {
-    adapter.createDisposableStore = () => addonHost.lifecycle.createDisposableStore();
-  }
-  if (typeof envObj.getRemoteBridgeState === 'function') {
-    adapter.getRemoteBridgeState = () => envObj.getRemoteBridgeState();
-  }
-  if (typeof envObj.onRemoteBridgeChange === 'function') {
-    adapter.onRemoteBridgeChange = (cb) => envObj.onRemoteBridgeChange(cb);
-  }
-  if (typeof envObj.openExternal === 'function') {
-    adapter.openExternal = (url) => envObj.openExternal(url);
-  }
-  if (addonHost.updates && typeof addonHost.updates === 'object') {
-    const upd = addonHost.updates;
-    if (typeof upd.getStatus === 'function') {
-      adapter.getUpdateStatus = () => upd.getStatus();
-    }
-    if (typeof upd.check === 'function') {
-      adapter.checkForUpdate = () => upd.check();
-    }
-    if (typeof upd.requestUpdate === 'function') {
-      adapter.requestPluginUpdate = () => upd.requestUpdate();
-    }
-    if (typeof upd.onStatusChange === 'function') {
-      adapter.onUpdateStatusChange = (cb) => upd.onStatusChange(cb);
-    }
-  }
-  if (addonHost.dom && typeof addonHost.dom.queryAnchor === 'function') {
-    adapter.queryAnchor = (anchorKey) => addonHost.dom.queryAnchor(anchorKey);
-  }
-  if (addonHost.dom && typeof addonHost.dom.listAnchors === 'function') {
-    adapter.listAnchors = () => addonHost.dom.listAnchors();
-  }
-  if (typeof addonHost.ui.showToast === 'function') {
-    adapter.showToast = (opts) => addonHost.ui.showToast(opts);
-  }
-  if (typeof addonHost.ui.openPopup === 'function') {
-    adapter.openPopup = (opts) => addonHost.ui.openPopup(opts);
-  }
-  if (typeof addonHost.ui.openModal === 'function') {
-    adapter.openModal = (opts) => addonHost.ui.openModal(opts);
-  }
-  if (typeof addonHost.ui.openPanel === 'function') {
-    adapter.openPanel = (opts) => addonHost.ui.openPanel(opts);
-  }
-  if (typeof addonHost.ui.createStyleElementSafe === 'function') {
-    adapter.createStyleElementSafe = (cssText) => addonHost.ui.createStyleElementSafe(cssText);
-  }
-  if (typeof addonHost.ui.registerCommand === 'function') {
-    adapter.registerCommand = (commandId, spec) => addonHost.ui.registerCommand(commandId, spec);
-  }
-  if (typeof addonHost.ui.registerSettingsPage === 'function') {
-    adapter.registerSettingsPage = (spec) => addonHost.ui.registerSettingsPage(spec);
-  }
-  if (addonHost.net && typeof addonHost.net === 'object') {
-    if (typeof addonHost.net.fetch === 'function') {
-      adapter.netFetch = (url, init) => addonHost.net.fetch(url, init);
-    }
-    if (typeof addonHost.net.resolvePort === 'function') {
-      adapter.resolvePort = (target) => addonHost.net.resolvePort(target);
-    }
-    if (typeof addonHost.net.allocatePort === 'function') {
-      adapter.allocatePort = (target, opts) => addonHost.net.allocatePort(target, opts);
-    }
-    if (typeof addonHost.net.releasePort === 'function') {
-      adapter.releasePort = (target) => addonHost.net.releasePort(target);
-    }
-    if (typeof addonHost.net.listPorts === 'function') {
-      adapter.listPorts = () => addonHost.net.listPorts();
-    }
-  }
+  bindOpt(addonHost.lifecycle, [
+    'addManagedListener',
+    'onVisibilityChange',
+    'whenDomReady',
+    'setTimeout',
+    'clearTimeout',
+    'setInterval',
+    'clearInterval',
+    'createDisposableStore',
+  ]);
+  bindOpt(envObj, ['getRemoteBridgeState', 'onRemoteBridgeChange', 'openExternal']);
+  bindOpt(addonHost.updates, [
+    ['getStatus', 'getUpdateStatus'],
+    ['check', 'checkForUpdate'],
+    ['requestUpdate', 'requestPluginUpdate'],
+    ['onStatusChange', 'onUpdateStatusChange'],
+  ]);
+  bindOpt(addonHost.dom, ['queryAnchor', 'listAnchors', 'observeMutations', 'isElementInsideIgnored']);
+  bindOpt(addonHost.security, ['redactText']);
+  bindOpt(addonHost.clipboard, [['writeText', 'writeClipboardText']]);
+  bindOpt(addonHost.files, ['exportText', 'importText']);
+  bindOpt(addonHost.ui, [
+    'showToast',
+    'confirm',
+    'openPopup',
+    'openModal',
+    'openPanel',
+    'openHostBridgeDialog',
+    'createStyleElementSafe',
+    'registerCommand',
+    'registerSettingsPage',
+  ]);
+  bindOpt(addonHost.net, [
+    ['fetch', 'netFetch'],
+    'resolvePort',
+    'allocatePort',
+    'releasePort',
+    'listPorts',
+  ]);
 
   // Forward Extenra v3.0.3+ settingsBridge namespace (trusted plugins declaring settingsBridge)
   const sb = addonHost.settingsBridge;

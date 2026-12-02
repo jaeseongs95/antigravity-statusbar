@@ -1,3 +1,75 @@
+# v3.11.0 (2026-12-02)
+
+`antigravity-statusbar` `v3.11.0` completes adoption of Extenra's official renderer UI, DOM, lifecycle, file, clipboard, and redaction APIs—adding one-click Remote Web Host Bridge connection (`ctx.ui.openHostBridgeDialog` + `open-host-bridge` command + disconnect toast action), host-managed DOM observation (`ctx.dom.observeMutations` + `ctx.dom.isElementInsideIgnored` + `ctx.lifecycle.whenDomReady`), destructive delete confirmation (`ctx.ui.confirm`), settings JSON backup/restore (`ctx.files.exportText`/`importText`), one-click status summary copy (`ctx.clipboard.writeText`), and automatic UI feedback redaction (`ctx.security.redactText`).
+
+## Highlights
+- **One-Click Remote Web Host Bridge Recovery (`ctx.ui.openHostBridgeDialog`, `open-host-bridge` command, toast actions)**: Added a direct Host Bridge action button in both the quick popover and unified settings page, registered the `open-host-bridge` command on Remote Web, and attached quick-action buttons to Remote Web disconnect and update-available toasts (`ctx.ui.showToast({ action })`).
+- **Host-Managed DOM & Boot Lifecycle (`ctx.dom.observeMutations`, `ctx.dom.isElementInsideIgnored`, `ctx.lifecycle.whenDomReady`)**: Delegated DOM watching to Extenra's managed observer with `ignoreHostOwned`, `ignoreEditable`, and `deferDuringComposition` (protecting Korean/CJK IME input), excluded host-ignored regions consistently across composer/conversation discovery, and deferred early-boot attachment cleanly until DOM readiness.
+- **Safer Settings Management & Diagnostics (`ctx.ui.confirm`, `ctx.files`, `ctx.clipboard`, `ctx.security.redactText`)**: Added destructive confirmation before removing custom buttons, credential-free JSON settings export/import, one-click status summary copy (popover button + `copy-summary` command), and automatic secret redaction across all UI feedback and toast messages.
+
+## Upgrading & Compatibility
+- **Minimum Host Version**: Requires **Extenra `>= 3.9.3`**. Upgrade Extenra Desktop (`node ./bin/addon-host.js --upgrade`), restart Antigravity, and rebuild Remote Web bundles (`node ./bin/addon-host.js --build-remote --out-dir ./dist/remote`).
+- **Permissions & Trust Re-Approval**: `addon-manifest.v3.json` enables `permissions.ui.dialogs: true` for custom-button delete confirmation and refreshes the static renderer bundle. Approve trust (`extenra trust approve antigravity-statusbar` or Desktop Settings → Addon Manager) and restart Antigravity after upgrading.
+
+## What's Changed
+
+### Added
+- Added a trusted-click **Connect Host Bridge / Host Bridge Settings** button (`ctx.ui.openHostBridgeDialog()`) and Remote Web `open-host-bridge` Tier-1 command.
+- Added interactive toast quick actions (`ctx.ui.showToast({ action })`) for Remote Web Host Bridge disconnects and available updates.
+- Added destructive confirmation dialogs (`ctx.ui.confirm`) before removing persisted custom buttons.
+- Added credential-free JSON settings backup/restore (`ctx.files.exportText` / `ctx.files.importText`) in the unified settings page.
+- Added one-click status summary copy (`ctx.clipboard.writeText`) via the quick popover Context tab and the `copy-summary` Tier-1 command.
+- Added automatic UI message redaction (`ctx.security.redactText`) across all toasts, inline notes, and overlay feedback banners.
+
+### Changed
+- Migrated statusbar DOM observation to host-managed `ctx.dom.observeMutations` (`ignoreHostOwned`, `ignoreEditable`, `deferDuringComposition`) with `ctx.lifecycle.whenDomReady()` early-boot deferral and graceful fallback.
+- Integrated `ctx.dom.isElementInsideIgnored` across composer discovery, conversation-view lookup, pointer events, and mutation filtering.
+- Refactored renderer view/controller helpers and deterministic bundle compaction so the credential-free static bundle stays below the 200 KB budget.
+- Updated `SECURITY.md` / `SECURITY.ko.md` supported release line to `3.11.x` and synchronized architecture docs.
+
+## Compatibility & Verification
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.3`
+- **Release Assets**: `antigravity-statusbar-v3.11.0.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.10.2...v3.11.0
+
+---
+
+# v3.11.0 (2026-12-02)
+
+`antigravity-statusbar` `v3.11.0`은 Extenra의 공식 렌더러 UI·DOM·생명주기·파일·클립보드·보안 마스킹 API를 전면 채택한 마이너 릴리즈입니다. 원격 웹 Host Bridge 원클릭 연결(`ctx.ui.openHostBridgeDialog` + `open-host-bridge` 명령 + 토스트 액션), 호스트 관리 DOM 감시(`ctx.dom.observeMutations` + `ctx.dom.isElementInsideIgnored` + `ctx.lifecycle.whenDomReady`), 커스텀 버튼 삭제 확인(`ctx.ui.confirm`), 설정 JSON 내보내기·가져오기(`ctx.files`), 상태 요약 복사(`ctx.clipboard`), UI 피드백 자동 마스킹(`ctx.security.redactText`)을 모두 도입했습니다.
+
+## 핵심 변경사항
+- **원격 웹 Host Bridge 원클릭 연결 및 토스트 액션 (`ctx.ui.openHostBridgeDialog`, `open-host-bridge`, `showToast({ action })`)**: 원격 웹 퀵 팝오버·통합 설정의 바로가기 버튼과 커맨드 팔레트 명령(`open-host-bridge`)을 제공하고, 브리지 단절·업데이트 알림 토스트에 원클릭 액션 버튼을 연동했습니다.
+- **호스트 관리 DOM·초기 로딩 생명주기 (`ctx.dom.observeMutations`, `ctx.dom.isElementInsideIgnored`, `ctx.lifecycle.whenDomReady`)**: 한국어·CJK IME 조합 보호 및 호스트·편집 영역 필터링이 내장된 호스트 관리 옵저버로 전환하고, 무시 영역 제외와 DOM 준비 완료 후 지연 부착을 일원화했습니다.
+- **안전한 설정 관리·진단 편의 기능 (`ctx.ui.confirm`, `ctx.files`, `ctx.clipboard`, `ctx.security.redactText`)**: 커스텀 버튼 삭제 시 위험 확인 다이얼로그, 자격증명 없는 설정 JSON 백업·복원, 상태 요약 원클릭 복사(`copy-summary` 명령 포함), 모든 UI 피드백·토스트의 민감 정보 자동 마스킹을 적용했습니다.
+
+## 업그레이드 안내 및 호환성
+- **최소 호스트 버전**: **Extenra `3.9.3` 이상**이 필요합니다. Extenra 데스크톱 업그레이드(`node ./bin/addon-host.js --upgrade`), Antigravity 재시작 및 원격 웹 번들 재빌드(`node ./bin/addon-host.js --build-remote --out-dir ./dist/remote`) 후 사용하세요.
+- **권한 및 신뢰 핀 재승인**: 커스텀 버튼 삭제 확인 다이얼로그 사용을 위해 `permissions.ui.dialogs: true`가 활성화되었고 정적 렌더러 번들이 갱신됩니다. 업그레이드 후 신뢰 승인(`extenra trust approve antigravity-statusbar` 또는 데스크톱 설정 → 애드온 관리)을 실행하고 Antigravity를 재시작하세요.
+
+## 상세 변경 내역
+
+### 추가 (Added)
+- 원격 웹 통합 설정 화면·퀵 팝오버에 신뢰 클릭 기반 **Host Bridge 연결 열기 / Host Bridge 설정** 버튼(`ctx.ui.openHostBridgeDialog()`)과 원격 웹 전용 `open-host-bridge` 명령을 추가했습니다.
+- 원격 웹 Host Bridge 단절 알림 및 업데이트 감지 토스트에 바로가기 액션 버튼(`ctx.ui.showToast({ action })`)을 추가했습니다.
+- 저장된 커스텀 버튼 삭제 시 위험 확인 다이얼로그(`ctx.ui.confirm`)를 추가해 실수 삭제를 방지했습니다.
+- 통합 설정 화면에 자격증명이 제외된 설정 JSON 내보내기·가져오기(`ctx.files.exportText` / `ctx.files.importText`) 기능을 추가했습니다.
+- 퀵 팝오버 컨텍스트 탭과 `copy-summary` 전역 명령에서 상태 요약을 클립보드에 복사(`ctx.clipboard.writeText`)할 수 있도록 추가했습니다.
+- 모든 토스트·인라인 알림·오버레이 피드백 출력에 `ctx.security.redactText()` 기반 민감 정보 자동 마스킹을 적용했습니다.
+
+### 변경 (Changed)
+- 상태바 DOM 감시를 호스트 관리 `ctx.dom.observeMutations`(`ignoreHostOwned`, `ignoreEditable`, `deferDuringComposition`)로 전환하고, 초기 로딩 시 `ctx.lifecycle.whenDomReady()`로 옵저버·마운트를 안전하게 지연 부착하도록 개선했습니다.
+- 입력창·대화 뷰 탐색, 포인터 처리 및 변이 필터링에 `ctx.dom.isElementInsideIgnored`를 통합했습니다.
+- 렌더러 뷰·컨트롤러 공통 헬퍼 정리와 결정론적 번들 압축 보강으로 신규 API 전면 채택 후에도 200 KB 크기 예산 이내를 유지했습니다.
+- `SECURITY.md` / `SECURITY.ko.md` 보안 지원 버전을 `3.11.x`로 현행화하고 아키텍처 문서를 동기화했습니다.
+
+## 호환성 및 검증
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.3`
+- **릴리즈 산출물**: `antigravity-statusbar-v3.11.0.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.10.2...v3.11.0
+
+---
+
 # v3.10.2 (2026-12-02)
 
 `antigravity-statusbar` `v3.10.2` aligns host compatibility and conversation DOM streaming performance with **Extenra `v3.9.3`** (`minHostVersion: "3.9.3"`).
