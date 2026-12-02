@@ -4,7 +4,7 @@
  * Composes the SOLID DIP factory modules into:
  * 1. `setupStatusbarV3(ctx, opts)` — direct ESM entrypoint for `@extenra/sdk` parity tests.
  * 2. `renderAddonRendererBundle(opts)` — deterministic self-contained script body executed by
- *    Extenra (`>= 3.9.0`) in Isolated World 998 (`(function(addonHost){ ... })(ctx)`).
+ *    Extenra (`>= 3.9.2`) in Isolated World 998 (`(function(addonHost){ ... })(ctx)`).
  *
  * Security Invariants:
  * - Zero manual popover/modal slots (only `antigravity-statusbar.root` for the Tier-3 inline bar).

@@ -9,10 +9,10 @@ This document is the single source of truth for environment variables, `settings
 | Variable | Default | Constraints | Description |
 | --- | --- | --- | --- |
 | `ANTIGRAVITY_PLUGIN_DATA_DIR` | `~/.gemini/config/plugins/antigravity-statusbar/data` | Non-empty path without null bytes | Directory storing `settings.json` and its lock files. |
-| `ANTIGRAVITY_ADDON_HOST_DATA_DIR` | `~/.gemini/antigravity` | Non-symlink directory | Host data directory where `settingsBridge` publishes `antigravity-statusbar-runtime.json` and Extenra `v3.9.0+` writes host-owned port leases (`port-leases/antigravity-statusbar.json`). |
+| `ANTIGRAVITY_ADDON_HOST_DATA_DIR` | `~/.gemini/antigravity` | Non-symlink directory | Host data directory where `settingsBridge` publishes `antigravity-statusbar-runtime.json` and Extenra `v3.9.2+` writes host-owned port leases (`port-leases/antigravity-statusbar.json`). |
 | `ANTIGRAVITY_PLUGINS_DIR` | `~/.gemini/config/plugins` | Non-symlink directory | Base plugins root used by `scripts/install-plugin.mjs` when `--target` is omitted. |
 | `ANTIGRAVITY_SIDECAR_UI_TOKEN` | Ephemeral 64-char random hex | Minimum `16` chars if set | Optional Sidecar API bearer token; unset generates a per-process 256-bit token. |
-| `STATUSBAR_SIDECAR_PORT` | Host-allocated lease (fallback `18910`) | Integer `1024`–`65535` or `'0'` | Explicit loopback port override on `127.0.0.1`. When unset, the Sidecar binds the Extenra `v3.9.0+` host-allocated lease port for `antigravity-sidecar` (re-binding automatically if the host rotates the lease, and falling back to `18910` / `'0'` when no lease is present yet). |
+| `STATUSBAR_SIDECAR_PORT` | Host-allocated lease (fallback `18910`) | Integer `1024`–`65535` or `'0'` | Explicit loopback port override on `127.0.0.1`. When unset, the Sidecar binds the Extenra `v3.9.2+` host-allocated lease port for `antigravity-sidecar` (re-binding automatically if the host rotates the lease, and falling back to `18910` / `'0'` when no lease is present yet). |
 | `STATUSBAR_LEASE_SYNC_INTERVAL_MS` | `1000` | Integer `>= 200` | Interval in milliseconds for checking host-owned port lease updates when `STATUSBAR_SIDECAR_PORT` is unset. |
 | `ANTIGRAVITY_LS_ADDRESS` | Auto-discovered | Loopback only | Explicit Antigravity Language Server address. |
 | `ANTIGRAVITY_CSRF_TOKEN` | Auto-discovered | Non-empty string | CSRF token for Language Server Connect RPC calls (alias: `ANTIGRAVITY_LS_CSRF_TOKEN`). |
@@ -55,7 +55,7 @@ Stored atomically (`0o600`, `fsync: true`) at `<ANTIGRAVITY_PLUGIN_DATA_DIR>/set
 | `schemaVersion` / `apiVersion` | `3` / `3` | Extenra `AddonManifest.v3` API-First contract. |
 | `trustLevel` | `"trusted"` | Requires human SHA-256 trust pin approval of `runtime/statusbar-renderer.js`. |
 | `compatibility.surfaces` | `["desktop", "remote-web"]` | Runs on both Antigravity Desktop and Remote Web. |
-| `compatibility.minHostVersion` | `"3.9.0"` | Minimum required Extenra version. |
+| `compatibility.minHostVersion` | `"3.9.2"` | Minimum required Extenra version. |
 | `permissions.services.provide` | `[{ "name": "host.statusbar", "allowedCallers": [] }]` | Provides `host.statusbar` strictly to Extenra's internal status item registry. |
 | `permissions.net.localLoopback` | `["antigravity-sidecar"]` | Grants host-brokered `ctx.net.fetch` loopback access and host-owned `ctx.net.resolvePort` lease discovery. |
 | `settingsBridge` | `{ "fileName": "antigravity-statusbar-runtime.json", "maxBytes": 16384 }` | Host-managed file bridge delivering active loopback URL and token on Desktop. |

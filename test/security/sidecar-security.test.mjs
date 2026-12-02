@@ -577,11 +577,25 @@ test('TC-LEASE-SEC-01 (v3.10.0): port-lease-reader enforces path/symlink/schema 
       assert.throws(() => resolveConfinedPortLeaseFile(unsafeDir), /ERR_INVALID_HOST_DATA_DIR/);
       assert.equal(readHostPortLease({ hostDataDir: unsafeDir }), null);
     }
-    for (const badPlugin of ['../escape', 'CON', 'BadCaps', 'a/b']) {
+    for (const badPlugin of [
+      '../escape',
+      'CON',
+      'CON..',
+      'NUL . .',
+      'BadCaps',
+      'a/b',
+      'a',
+      '__proto__',
+      'constructor',
+      'prototype',
+    ]) {
       assert.throws(() => resolveConfinedPortLeaseFile(realTmpDir, badPlugin), /ERR_INVALID_PLUGIN_ID/);
       assert.equal(readHostPortLease({ hostDataDir: realTmpDir, pluginId: badPlugin }), null);
     }
     assert.equal(readHostPortLease({ hostDataDir: realTmpDir, target: '../bad' }), null);
+    assert.equal(readHostPortLease({ hostDataDir: realTmpDir, target: '__proto__' }), null);
+    assert.equal(readHostPortLease({ hostDataDir: realTmpDir, target: 'constructor' }), null);
+    assert.equal(readHostPortLease({ hostDataDir: realTmpDir, target: 'prototype' }), null);
 
     // 3. Deterministic mock fsApi symlink, non-directory, non-file, oversize, and realpath escape checks
     const makeStat = ({ isSym = false, isDir = false, isFile = false, size = 128 } = {}) => ({

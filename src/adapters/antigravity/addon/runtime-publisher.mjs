@@ -204,7 +204,7 @@ export function createSettingsBridgePublisher({
 
   async function writeAtomically(payloadText) {
     resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
-    fs.mkdirSync(path.resolve(hostDataDir), { recursive: true });
+    fs.mkdirSync(path.resolve(hostDataDir), { recursive: true, mode: 0o700 });
     const verifiedTarget = resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
     await writeFileAtomic(verifiedTarget, payloadText, { encoding: 'utf8', mode: 0o600 });
     return verifiedTarget;
@@ -230,7 +230,7 @@ export function createSettingsBridgePublisher({
     if (isOwnedByAnotherLiveInstance(preVerified)) {
       return preVerified;
     }
-    fs.mkdirSync(path.resolve(hostDataDir), { recursive: true });
+    fs.mkdirSync(path.resolve(hostDataDir), { recursive: true, mode: 0o700 });
     const verifiedTarget = resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
     if (isOwnedByAnotherLiveInstance(verifiedTarget)) {
       return verifiedTarget;
