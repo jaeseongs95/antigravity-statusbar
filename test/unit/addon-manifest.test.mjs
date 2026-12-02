@@ -773,6 +773,12 @@ test('TC-ADDON-14 (v3.10.0): addon-host-adapter forwards ctx.net port allocation
     assert.equal(current.mode, 'standby');
     assert.equal(current.baseUrl, null);
     assert.equal(current.token, null);
+
+    // If runtime bridge file was externally corrupted or removed, teardown recovers cleanly to standby
+    await fs.writeFile(bridgePath, '{corrupt', 'utf8');
+    await pubA.teardown();
+    current = JSON.parse(await fs.readFile(bridgePath, 'utf8'));
+    assert.equal(current.mode, 'standby');
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }

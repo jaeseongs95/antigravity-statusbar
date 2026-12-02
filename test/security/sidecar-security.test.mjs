@@ -699,8 +699,26 @@ test('TC-LEASE-SEC-01 (v3.10.0): port-lease-reader enforces path/symlink/schema 
 
     const badPayloads = [
       '{not-json',
+      '[]',
+      'null',
       JSON.stringify({ schemaVersion: 2, pluginId: 'antigravity-statusbar', targets: {} }),
       JSON.stringify({ schemaVersion: 1, pluginId: 'other-plugin', targets: {} }),
+      JSON.stringify({ schemaVersion: 1, pluginId: 'antigravity-statusbar', targets: null }),
+      JSON.stringify({ schemaVersion: 1, pluginId: 'antigravity-statusbar', targets: {} }),
+      JSON.stringify({ schemaVersion: 1, pluginId: 'antigravity-statusbar', targets: { 'antigravity-sidecar': null } }),
+      JSON.stringify({
+        schemaVersion: 1,
+        pluginId: 'antigravity-statusbar',
+        targets: {
+          'antigravity-sidecar': {
+            host: '127.0.0.1',
+            port: 49201,
+            origin: 'http://127.0.0.1:49201',
+            leaseId: 12345,
+            leaseToken: null,
+          },
+        },
+      }),
       JSON.stringify({
         schemaVersion: 1,
         pluginId: 'antigravity-statusbar',
@@ -758,6 +776,27 @@ test('TC-LEASE-SEC-01 (v3.10.0): port-lease-reader enforces path/symlink/schema 
       await fs.writeFile(leasePath, raw, 'utf8');
       assert.equal(readHostPortLease({ hostDataDir: realTmpDir }), null);
     }
+
+    const minimalLeaseDoc = {
+      schemaVersion: 1,
+      pluginId: 'antigravity-statusbar',
+      targets: {
+        'antigravity-sidecar': {
+          host: '127.0.0.1',
+          port: 49205,
+          origin: 'http://127.0.0.1:49205',
+          leaseId: 'lease-id-minimal-123456',
+          leaseToken: 'lease-token-minimal-0123456789abcdef',
+        },
+      },
+    };
+    await fs.writeFile(leasePath, JSON.stringify(minimalLeaseDoc), 'utf8');
+    const parsedMinimal = readHostPortLease({ hostDataDir: realTmpDir });
+    assert.ok(parsedMinimal);
+    assert.equal(parsedMinimal.preferredPort, null);
+    assert.equal(parsedMinimal.allocatedAt, null);
+    assert.equal(parsedMinimal.hostPid, null);
+    assert.equal(parsedMinimal.hostInstanceId, null);
 
     const validLeaseDoc = {
       schemaVersion: 1,
@@ -883,6 +922,17 @@ test('TC-LEASE-SEC-01 (v3.10.0): port-lease-reader enforces path/symlink/schema 
         body: '{}',
       });
       assert.equal(directRes.status, 200);
+
+      // Invalid/partial lease passed to setHostLease clears active lease safely (fail-open only for non-lease state)
+      sidecar.setHostLease({ pluginId: null, target: 123, leaseId: 456, leaseToken: null });
+      const afterClearedLease = await rawHttpRequest({
+        port,
+        method: 'POST',
+        path: '/api/sessions',
+        headers: { ...baseHeaders, 'x-addon-host-broker': '1' },
+        body: '{}',
+      });
+      assert.equal(afterClearedLease.status, 200);
     } finally {
       await sidecar.close();
     }
