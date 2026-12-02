@@ -356,6 +356,21 @@ export function createBarController({
     return '';
   }
 
+  function hasRemoteSessionPlaceholder(el) {
+    if (!el) return false;
+    let cur = el;
+    while (cur && cur.nodeType === 1) {
+      if (typeof cur.getAttribute === 'function') {
+        if (String(cur.getAttribute('data-cascade-id') || '').trim() === 'remote-session') {
+          return true;
+        }
+      }
+      if (isConversationViewEl(cur)) break;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
   function hasExplicitSessionId() {
     return Boolean(resolveDomSessionId());
   }
@@ -364,7 +379,10 @@ export function createBarController({
     const domSid = resolveDomSessionId();
     if (domSid) return domSid;
     if (isIsolatedSubagentView(state.viewEl)) return '';
-    return sharedState.fallbackSessionId || '';
+    if (isRemoteWeb && (hasRemoteSessionPlaceholder(state.viewEl) || isConversationViewEl(state.viewEl))) {
+      return sharedState.fallbackSessionId || '';
+    }
+    return '';
   }
 
   function parseStrictLimitInput(rawValue, { allowBlank = true } = {}) {

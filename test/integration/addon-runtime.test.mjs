@@ -855,14 +855,32 @@ test('TC-ADDON-10b (v3.1.1): Remote Web static bundle falls back to host dock, s
     await flushMicrotasks();
 
     assert.equal(host.storageMap.size, 0, 'Plugin must never store remote URL/token in ctx.storage');
-    assert.ok(netLog.some((r) => r.url === 'http://127.0.0.1:43210/api/snapshot' && r.token === TEST_TOKEN));
-    assert.ok(rootRec.rootEl.querySelector('.agy-inline-metric-btn').textContent.includes('75.0K'));
+    // On Home / dock screen (no active conversation view), context/cache/compact must stay hidden with ZERO /api/snapshot calls
+    assert.equal(netLog.some((r) => r.url.endsWith('/api/snapshot')), false, 'Home/dock screen without conversation must NOT poll /api/snapshot');
+    assert.equal(rootRec.rootEl.querySelector('.agy-inline-metric-btn').style.display, 'none', 'Context button must be hidden when no conversation is active');
     assert.ok(popBody.querySelector('[data-ag-node-id="set-remote-bridge-badge"]')?.textContent?.includes('연결됨'));
+
+    // Opening a Remote Web conversation view immediately reveals context/cache/compact and polls /api/snapshot
+    const remoteConv = new MockElement('div', doc);
+    remoteConv.setAttribute('data-testid', 'conversation-view');
+    remoteConv.setAttribute('data-cascade-id', 'remote-session');
+    const remoteBox = new MockElement('div', doc);
+    remoteBox.setAttribute('data-testid', 'agent-input-box');
+    remoteBox.offsetParent = doc.body;
+    remoteConv.appendChild(remoteBox);
+    doc.body.appendChild(remoteConv);
+    doc.dispatchEvent({ type: 'focusin' });
+    await flushMicrotasks();
+
+    const activeRec = host.slots.get('antigravity-statusbar.root');
+    assert.ok(netLog.some((r) => r.url === 'http://127.0.0.1:43210/api/snapshot' && r.token === TEST_TOKEN));
+    assert.equal(activeRec.rootEl.querySelector('.agy-inline-metric-btn').style.display, '');
+    assert.ok(activeRec.rootEl.querySelector('.agy-inline-metric-btn').textContent.includes('75.0K'));
 
     // Native Host disconnects Remote Bridge -> clears snapshot & shows Host Bridge offline guidance
     host.setRemoteBridgeConnected(false, '');
     await flushMicrotasks();
-    assert.ok(rootRec.rootEl.querySelector('.agy-inline-metric-btn').textContent.includes('Host Bridge'));
+    assert.ok(activeRec.rootEl.querySelector('.agy-inline-metric-btn').textContent.includes('Host Bridge'));
     assert.ok(popBody.querySelector('[data-ag-node-id="set-remote-bridge-badge"]')?.textContent?.includes('미연결'));
   } finally {
     host.ctx.lifecycle.dispose();

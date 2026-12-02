@@ -694,6 +694,16 @@ test('TC-V3-PARITY-03 (Remote Web, Host Bridge Connected): @extenra/sdk v3.1.1 c
   };
 
   try {
+    // Mount an active Remote Web conversation view (with remote-session placeholder)
+    const remoteConv = host.doc.createElement('div');
+    remoteConv.setAttribute('data-testid', 'conversation-view');
+    remoteConv.setAttribute('data-cascade-id', 'remote-session');
+    const remoteBox = host.doc.createElement('div');
+    remoteBox.setAttribute('data-testid', 'agent-input-box');
+    remoteBox.offsetParent = host.doc.body;
+    remoteConv.appendChild(remoteBox);
+    host.doc.body.appendChild(remoteConv);
+    mountedApp.runtime.mountToActiveBox({ force: true });
     await flush(50);
 
     // 1. Remote Web v3.1.1 connected capabilities mirror Desktop localLoopback + settingsBridge transparently

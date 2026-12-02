@@ -24,6 +24,7 @@
 ### Fixed
 - Fixed reconnection stalls when the preferred loopback port is already held by another process by binding and routing strictly through the host-allocated port lease.
 - Prevented an exiting older Sidecar instance from resetting an active newer Sidecar's runtime bridge state back to `standby`.
+- Fixed non-conversation screens (Home, Project List, and new-conversation composers on Desktop and Remote Web) from displaying an unrelated session's context, cache, or `/compact` button; session-scoped metrics now appear only inside an active conversation while global quota and toolbar controls remain visible.
 
 ### Security
 - Enforced strict local path and symlink confinement when reading host-owned port lease files.
@@ -62,6 +63,7 @@
 ### 수정 (Fixed)
 - 기본 루프백 포트가 다른 프로세스에 점유된 경우 발생하던 재연결 고착 현상을 호스트 할당 포트 리스 기반 바인딩·라우팅으로 해결했습니다.
 - 종료되는 이전 Sidecar 인스턴스가 실행 중인 새 Sidecar의 런타임 브리지 상태를 `standby`로 초기화하지 않도록 수정했습니다.
+- 대화가 열리지 않은 화면(데스크톱·원격 웹의 홈·프로젝트 목록·새 대화 입력창)에서 무관한 배경 세션의 컨텍스트·캐시·`compact` 버튼이 표시되던 문제를 수정했습니다. 이제 세션 지표는 활성 대화 내부에서만 표시되며, 전역 한도와 도구 버튼은 그대로 유지됩니다.
 
 ### 보안 (Security)
 - 호스트 소유 포트 리스 파일 조회 시 엄격한 로컬 경로 및 심볼릭링크 격리 검증을 적용했습니다.

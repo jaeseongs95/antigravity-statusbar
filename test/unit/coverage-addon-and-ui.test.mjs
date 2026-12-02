@@ -936,6 +936,10 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
       isRemoteWeb: true,
     });
     try {
+      const remConvView = new El('div', doc);
+      remConvView.setAttribute('data-testid', 'conversation-view');
+      remConvView.setAttribute('data-cascade-id', 'remote-session');
+      remoteCtrl.setTargetView(remConvView);
       await remoteCtrl.refreshSnapshot();
       const remSettings = remoteCtrl.openSettings();
       remoteCtrl.render();

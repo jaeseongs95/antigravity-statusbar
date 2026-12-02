@@ -582,6 +582,35 @@ export function startAddonStatusbar({
     return null;
   }
 
+  function isElementHiddenForCascade(el) {
+    if (!el) return true;
+    if (el.hidden === true) return true;
+    if (el.style && (el.style.display === 'none' || el.style.visibility === 'hidden')) return true;
+    if (typeof el.getAttribute === 'function' && el.getAttribute('aria-hidden') === 'true') return true;
+    if (typeof el.getClientRects === 'function') {
+      const rects = el.getClientRects();
+      if (!rects || rects.length === 0) return true;
+    }
+    return false;
+  }
+
+  function isSidebarOrNavEl(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
+    if (tag === 'ASIDE' || tag === 'NAV') return true;
+    if (typeof el.getAttribute === 'function') {
+      const tid = String(el.getAttribute('data-testid') || '').trim();
+      if (
+        tid === 'conversation-list-sidebar' ||
+        tid === 'sidebar' ||
+        tid === 'left-sidebar'
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function findSingleDescendantViewOrCarrier(rootEl) {
     if (!rootEl || !rootEl.childNodes) return null;
     let firstCarrier = null;
@@ -594,7 +623,9 @@ export function startAddonStatusbar({
       if (!node || !node.childNodes) return;
       for (let i = 0; i < node.childNodes.length; i += 1) {
         const ch = node.childNodes[i];
-        if (!ch || ch.nodeType !== 1 || isOwnNode(ch)) continue;
+        if (!ch || ch.nodeType !== 1 || isOwnNode(ch) || isSidebarOrNavEl(ch) || isElementHiddenForCascade(ch)) {
+          continue;
+        }
         const chIsView = isConversationViewEl(ch);
         if (chIsView && insideView) {
           // Do not descend into a nested subagent/tab conversation inside another conversation view.
@@ -825,9 +856,9 @@ export function startAddonStatusbar({
     try {
       const payload = forceRefresh ? { forceRefresh: true } : {};
       sharedState.quotaState = await api.post('/api/quota', payload, hostPort.lifecycleSignal || undefined);
-      controller.render();
     } catch {} finally {
       quotaInFlight = false;
+      if (!disposed) controller.render();
     }
   }
 

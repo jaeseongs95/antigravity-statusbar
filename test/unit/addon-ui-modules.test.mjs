@@ -1153,7 +1153,11 @@ test('TC-UNIT-05b (v3.1.1): bar-controller.mjs shows read-only Host Bridge guida
   assert.equal(settingsHandle.getElementById('set-remote-bridge-badge').textContent, i18n.t().remoteBridgeBadgeOffline);
   assert.equal(settingsHandle.getElementById('set-remote-bridge-status').textContent, i18n.t().remoteBridgeGuideDisconnected);
 
-  // 2. Host Bridge connected + Sidecar active: renders snapshot and connected status
+  // 2. Host Bridge connected + Sidecar active: renders snapshot and connected status inside conversation view
+  const remoteConvView = new El('div', doc);
+  remoteConvView.setAttribute('data-testid', 'conversation-view');
+  remoteConvView.setAttribute('data-cascade-id', 'remote-session');
+  ctrl.setTargetView(remoteConvView);
   bridgeConnected = true;
   bridgeBaseUrl = 'http://127.0.0.1:19384';
   configured = true;
@@ -1588,9 +1592,17 @@ test('TC-UNIT-06b: subagent views stay pinned without fallback fluctuation, fail
     ctrl.destroy();
   }
 
-  // 3. Remote Web dock fallback prefers latest non-subagent session
+  // 3. Remote Web active conversation fallback prefers latest non-subagent session (while Home/no-conversation stays empty)
   {
     const { doc, El } = createUnitMockDom();
+    const convView = new El('div', doc);
+    convView.setAttribute('data-testid', 'conversation-view');
+    convView.setAttribute('data-cascade-id', 'remote-session');
+    const convBox = new El('div', doc);
+    convBox.setAttribute('data-testid', 'agent-input-box');
+    convBox.offsetParent = doc.body;
+    convView.appendChild(convBox);
+    doc.body.appendChild(convView);
     const slotEl = new El('div', doc);
     slotEl.setAttribute('data-addon-host-owner', 'antigravity-statusbar');
     const fakeHost = createFakeV3HostPort({ surface: 'remote-web' });
@@ -1825,6 +1837,10 @@ test('TC-UNIT-08 (v3.7.0): Extenra v3.5.0 adoption — Light Mode boot getMode()
       fallbackSessionId: 's-light',
     },
   });
+  const lightConv = new El('div', doc);
+  lightConv.setAttribute('data-testid', 'conversation-view');
+  lightConv.setAttribute('data-cascade-id', 's-light');
+  ctrl.setTargetView(lightConv);
   const pop = ctrl.openContextPopup(barView.ctxBtn, 'context');
   assert.ok(pop);
   assert.equal(capturedPlacement.anchorEl, barView.ctxBtn);
@@ -2838,4 +2854,157 @@ test('inline settings surface styles & heading contract: dark/light color-scheme
   registeredSpec.render(modalCanvas, { surfaceMode: 'modal' });
   assert.equal(modalCanvas.querySelector('[data-ag-node-id="set-inline-title"]'), null);
   ctrl.destroy();
+});
+
+test('TC-UNIT-11 (v3.10.0): Home / Project List / New-Chat screen hides context, cache, and compact while keeping quota and global buttons visible (ignores hidden cached views and sidebars)', async () => {
+  for (const surface of ['remote-web', 'desktop']) {
+    const { doc, El } = createUnitMockDom();
+    const appShell = new El('div', doc);
+
+    // Sidebar / project list item carrying a cascade ID must NEVER be adopted by home composer
+    const sidebar = new El('aside', doc);
+    sidebar.setAttribute('data-testid', 'conversation-list-sidebar');
+    const sidebarRow = new El('div', doc);
+    sidebarRow.setAttribute('data-cascade-id', 'sess-sidebar-only');
+    sidebar.appendChild(sidebarRow);
+    appShell.appendChild(sidebar);
+
+    // Hidden cached conversation view (display:none / empty rects) must NEVER leak onto home screen
+    const hiddenConv = new El('div', doc);
+    hiddenConv.setAttribute('data-testid', 'conversation-view');
+    hiddenConv.setAttribute('data-cascade-id', 'sess-hidden-cached');
+    hiddenConv.style.display = 'none';
+    hiddenConv.getClientRects = () => [];
+    appShell.appendChild(hiddenConv);
+
+    // Home / Orchestrator new-conversation composer (no active conversation)
+    const homeBox = new El('div', doc);
+    homeBox.setAttribute('data-testid', 'agent-input-box');
+    homeBox.offsetParent = doc.body;
+    homeBox.getClientRects = () => [{ width: 360, height: 80 }];
+    appShell.appendChild(homeBox);
+    doc.body.appendChild(appShell);
+
+    const slotEl = new El('div', doc);
+    slotEl.setAttribute('data-addon-host-owner', 'antigravity-statusbar');
+    const fakeHost = createFakeV3HostPort({ surface, doc, El });
+    const hostPort = {
+      ...fakeHost.hostPort,
+      capabilities: {
+        hasLocalLoopback: true,
+        hasRemoteHostBridge: true,
+        hasNetHttps: false,
+        hasSettingsBridge: true,
+      },
+      mountSlot() {
+        if (slotEl.parentNode !== doc.body) doc.body.appendChild(slotEl);
+        return slotEl;
+      },
+      unmountSlot() {
+        slotEl.remove();
+        return true;
+      },
+    };
+
+    const snapshotCalls = [];
+    let connected = false;
+    const api = {
+      isConfigured: () => true,
+      isConnected: () => connected,
+      abortAll() {},
+      async post(pathname, body) {
+        connected = true;
+        if (pathname === '/api/settings/get') {
+          return { locale: 'ko', autoCompact: true, customButtons: [], disabledRuntimeAddonIds: [] };
+        }
+        if (pathname === '/api/quota') {
+          return {
+            available: true,
+            stale: false,
+            groups: [
+              {
+                label: 'Gemini',
+                buckets: [
+                  { window: '5h', remainingPercent: 88, resetTime: '2026-12-02T10:24:00Z' },
+                  { window: 'weekly', remainingPercent: 53, resetTime: '2026-12-09T00:00:00Z' },
+                ],
+              },
+            ],
+          };
+        }
+        if (pathname === '/api/sessions') {
+          return { sessions: [{ sessionId: 'sess-other-bg', isSubagent: false }] };
+        }
+        if (pathname === '/api/snapshot') {
+          snapshotCalls.push(body.sessionId);
+          return {
+            sessionId: body.sessionId,
+            usedTokens: 60300,
+            effectiveLimit: 512000,
+            maxContextTokens: 512000,
+            usagePercent: 12,
+            cacheHitPercent: 94,
+          };
+        }
+        return {};
+      },
+    };
+
+    const runtime = startAddonStatusbar({
+      hostPort,
+      api,
+      i18n: createInlineI18n('ko'),
+      addons: createAddonRegistry({ api, onChange() {} }),
+      createBarViewFn: createBarView,
+      createSurfaceViewsFn: createSurfaceViews,
+      createBarControllerFn: createBarController,
+      doc,
+      win: { location: { reload() {} } },
+      cssText: STATUSBAR_STYLES,
+      styleId: STATUSBAR_STYLE_ID,
+      pollConfig: { normalPollMs: 60000, quotaPollMs: 60000 },
+    });
+
+    try {
+      await flush(40);
+      assert.deepEqual(snapshotCalls, [], `${surface} Home screen must NOT poll /api/snapshot for unrelated sessions`);
+
+      const ctxBtn = slotEl.querySelector('.agy-inline-metric-btn');
+      const compactBtn = slotEl.querySelectorAll('.agy-inline-btn').find((b) => b.textContent === 'compact');
+      const quota5h = slotEl.querySelectorAll('.agy-inline-quota-refreshable')[0];
+      assert.equal(ctxBtn.style.display, 'none', `${surface} Home screen must hide context button`);
+      assert.equal(compactBtn.style.display, 'none', `${surface} Home screen must hide compact button`);
+      assert.ok(quota5h.textContent.includes('88%'), `${surface} Home screen must still show 5h quota`);
+
+      // Opening a real active conversation immediately reveals context/cache/compact for that exact session
+      const liveConv = new El('div', doc);
+      liveConv.setAttribute('data-testid', 'conversation-view');
+      liveConv.setAttribute('data-cascade-id', 'sess-live-real');
+      liveConv.getClientRects = () => [{ width: 360, height: 600 }];
+      const liveBox = new El('div', doc);
+      liveBox.setAttribute('data-testid', 'agent-input-box');
+      liveBox.offsetParent = doc.body;
+      liveBox.getClientRects = () => [{ width: 360, height: 80 }];
+      liveConv.appendChild(liveBox);
+      appShell.removeChild(homeBox);
+      appShell.appendChild(liveConv);
+
+      runtime.mountToActiveBox({ force: true });
+      await flush(40);
+      assert.deepEqual(snapshotCalls, ['sess-live-real']);
+      assert.equal(ctxBtn.style.display, '');
+      assert.ok(ctxBtn.textContent.includes('12%'));
+      assert.equal(compactBtn.style.display, '');
+
+      // Navigating back to Home screen immediately clears snapshot and hides session metrics again
+      appShell.removeChild(liveConv);
+      appShell.appendChild(homeBox);
+      runtime.mountToActiveBox({ force: true });
+      await flush(30);
+      assert.equal(ctxBtn.style.display, 'none');
+      assert.equal(compactBtn.style.display, 'none');
+    } finally {
+      runtime.dispose();
+    }
+  }
 });
