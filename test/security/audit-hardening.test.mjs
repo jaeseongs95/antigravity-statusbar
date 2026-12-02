@@ -277,6 +277,7 @@ test('TC-SEC-01 (I-0045 / AUD-STATUSBAR-02): delegated onClick exposes frozen an
     },
   });
   controller.setTargetView({
+    nodeType: 1,
     getAttribute(k) {
       return k === 'data-cascade-id' ? 'sess-sec-1' : null;
     },
