@@ -50,9 +50,9 @@ flowchart TB
 
 ### 3-Tier API-First UI
 
-- **Tier 1 (Host-managed pages & actions)**: Registers a unified Settings page (delegating language switching to Extenra's header `[ 한국어 | EN ]` toggle and exposing `ctx.updates` status, check, and apply controls on Desktop), global commands (`open-settings`, `open-global-limits`, `refresh-quota`, `compact-now`, `check-updates`), and host toast notifications.
-- **Tier 2 (Host-hosted overlays & modals)**: Renders the Context Details / Settings popover and Global Context Limits modal inside Extenra-hosted overlay surfaces with ID-based in-place DOM updates so focused inputs never reset during live telemetry polls.
-- **Tier 3 (Inline canvas)**: Mounts an exclusive Shadow DOM statusbar beneath the chat input box styled strictly through Extenra's `--ag-*` semantic theme tokens.
+- **Tier 1 (Host-managed pages & actions)**: Registers a unified Settings page (delegating language switching to Extenra's header `[ 한국어 | EN ]` toggle, exposing `ctx.updates` status, check, and apply controls on Desktop, offering a one-click `ctx.ui.openHostBridgeDialog()` action on Remote Web, destructive custom-button removal confirmation via `ctx.ui.confirm()`, and JSON settings backup/restore via `ctx.files.exportText()` / `importText()`), global commands (`open-settings`, `open-global-limits`, `refresh-quota`, `compact-now`, `check-updates`, `copy-summary`, plus `open-host-bridge` on Remote Web), and host toast notifications with quick actions (`ctx.ui.showToast({ action })`) sanitized via `ctx.security.redactText()`.
+- **Tier 2 (Host-hosted overlays & modals)**: Renders the Context Details / Settings popover (including one-click status summary copy via `ctx.clipboard.writeText()`) and Global Context Limits modal inside Extenra-hosted overlay surfaces with ID-based in-place DOM updates so focused inputs never reset during live telemetry polls.
+- **Tier 3 (Inline canvas)**: Mounts an exclusive Shadow DOM statusbar beneath the chat input box styled strictly through Extenra's `--ag-*` semantic theme tokens, coordinating early-boot attachment via `ctx.lifecycle.whenDomReady()`, watching DOM lifecycle changes through host-managed `ctx.dom.observeMutations()` (with IME composition deferral and editable/host-owned filtering), and excluding host-ignored regions via `ctx.dom.isElementInsideIgnored()`.
 
 ## Trust Boundaries
 

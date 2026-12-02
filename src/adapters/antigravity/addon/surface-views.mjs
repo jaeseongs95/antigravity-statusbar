@@ -15,6 +15,7 @@
  */
 
 export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = null }) {
+  const isFn = (v) => typeof v === 'function';
   const PRESETS =
     Array.isArray(presets) && presets.length > 0
       ? presets
@@ -42,6 +43,29 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     return el;
   }
 
+  function elId(tag, cls, id, map) {
+    return setNodeId(createEl(tag, cls), id, map);
+  }
+
+  function appendAll(parent, ...children) {
+    for (let i = 0; i < children.length; i += 1) {
+      if (children[i]) parent.appendChild(children[i]);
+    }
+    return parent;
+  }
+
+  function createBtn(className, nodeId, nodeMap, onClick, text = '') {
+    const btn = setNodeId(createEl('button', className, text), nodeId, nodeMap);
+    btn.type = 'button';
+    if (isFn(onClick)) {
+      btn.addEventListener('click', (ev) => {
+        if (!isTrustedEvent(ev)) return;
+        onClick(ev);
+      });
+    }
+    return btn;
+  }
+
   function setText(el, text) {
     const next = String(text ?? '');
     if (el && el.textContent !== next) {
@@ -56,7 +80,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       el.setAttribute('hidden', 'true');
       el.hidden = true;
     } else {
-      if (typeof el.removeAttribute === 'function') {
+      if (isFn(el.removeAttribute)) {
         el.removeAttribute('hidden');
       }
       el.hidden = false;
@@ -73,7 +97,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
   function isElementFocused(el) {
     if (!el) return false;
     if (doc && doc.activeElement === el) return true;
-    if (typeof el.getRootNode === 'function') {
+    if (isFn(el.getRootNode)) {
       try {
         const root = el.getRootNode();
         if (root && root.activeElement === el) return true;
@@ -132,7 +156,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
   }
 
   function createBanner(nodeId, nodeMap) {
-    const el = setNodeId(createEl('div', 'agy-banner'), nodeId, nodeMap);
+    const el = elId('div', 'agy-banner', nodeId, nodeMap);
     const textEl = createEl('span');
     el.appendChild(textEl);
     setHidden(el, true);
@@ -160,11 +184,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
   }
 
   function createSegmentedControl({ nodeId, nodeMap, fullWidth = false, onSelect }) {
-    const el = setNodeId(
-      createEl('div', fullWidth ? 'agy-seg agy-seg--full' : 'agy-seg'),
-      nodeId,
-      nodeMap,
-    );
+    const el = elId('div', fullWidth ? 'agy-seg agy-seg--full' : 'agy-seg', nodeId, nodeMap);
     el.setAttribute('role', 'group');
     const buttons = new Map();
 
@@ -181,14 +201,9 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       clearChildren(el);
       buttons.clear();
       for (const opt of options) {
-        const btn = createEl('button', 'agy-seg-btn', opt.label);
-        btn.type = 'button';
+        const btn = createBtn('agy-seg-btn', null, null, () => !btn.disabled && isFn(onSelect) && onSelect(opt.value), opt.label);
         btn.setAttribute('data-ag-segment-value', opt.value);
         btn.setAttribute('aria-pressed', 'false');
-        btn.addEventListener('click', (ev) => {
-          if (!isTrustedEvent(ev) || btn.disabled) return;
-          if (typeof onSelect === 'function') onSelect(opt.value);
-        });
         buttons.set(opt.value, btn);
         el.appendChild(btn);
       }
@@ -207,35 +222,18 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
   }
 
   function createPresetChipRow({ nodeId, nodeMap, includeDefault = true, onPick }) {
-    const el = setNodeId(createEl('div', 'agy-chips'), nodeId, nodeMap);
+    const el = elId('div', 'agy-chips', nodeId, nodeMap);
     const chipMap = new Map();
 
-    if (includeDefault) {
-      const defBtn = createEl('button', 'agy-chip', i18n.t().defaultPresetChip);
-      defBtn.type = 'button';
-      defBtn.setAttribute('data-preset-value', '');
-      defBtn.setAttribute('aria-pressed', 'false');
-      defBtn.addEventListener('click', (ev) => {
-        if (!isTrustedEvent(ev)) return;
-        if (typeof onPick === 'function') onPick('');
-      });
-      chipMap.set('', defBtn);
-      el.appendChild(defBtn);
-    }
-
-    for (const p of PRESETS) {
-      const strVal = String(p);
-      const btn = createEl('button', 'agy-chip', formatCompactPresetLabel(p));
-      btn.type = 'button';
-      btn.setAttribute('data-preset-value', strVal);
+    const addChip = (val, label) => {
+      const btn = createBtn('agy-chip', null, null, () => isFn(onPick) && onPick(val), label);
+      btn.setAttribute('data-preset-value', val);
       btn.setAttribute('aria-pressed', 'false');
-      btn.addEventListener('click', (ev) => {
-        if (!isTrustedEvent(ev)) return;
-        if (typeof onPick === 'function') onPick(strVal);
-      });
-      chipMap.set(strVal, btn);
+      chipMap.set(val, btn);
       el.appendChild(btn);
-    }
+    };
+    if (includeDefault) addChip('', i18n.t().defaultPresetChip);
+    for (const p of PRESETS) addChip(String(p), formatCompactPresetLabel(p));
 
     function sync({ activeValue = '', maxTokens = 0 }) {
       const tr = i18n.t();
@@ -262,19 +260,22 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     return { el, sync };
   }
 
-  function createRemoteBridgeSection(nodeMap) {
-    const sec = setNodeId(createEl('section', 'agy-card agy-card--compact'), 'set-remote-bridge-sec', nodeMap);
+  function createRemoteBridgeSection(nodeMap, onOpenHostBridge) {
+    const sec = elId('section', 'agy-card agy-card--compact', 'set-remote-bridge-sec', nodeMap);
     const head = createEl('div', 'agy-card-head');
     const titleEl = createEl('h3', 'agy-card-title');
-    const badgeEl = setNodeId(createEl('span', 'agy-pill'), 'set-remote-bridge-badge', nodeMap);
-    head.appendChild(titleEl);
-    head.appendChild(badgeEl);
+    const badgeEl = elId('span', 'agy-pill', 'set-remote-bridge-badge', nodeMap);
+    appendAll(head, titleEl, badgeEl);
     const alertBanner = createBanner('set-remote-bridge-status', nodeMap);
-    sec.appendChild(head);
-    sec.appendChild(alertBanner.el);
+    const actionsRow = createEl('div', 'agy-actions');
+    const openBtn = createBtn('agy-btn agy-btn--primary agy-btn--sm', 'set-remote-bridge-open-btn', nodeMap, () => isFn(onOpenHostBridge) && onOpenHostBridge());
+    actionsRow.appendChild(openBtn);
+    setHidden(actionsRow, true);
+    setHidden(openBtn, true);
+    appendAll(sec, head, alertBanner.el, actionsRow);
     setHidden(sec, true);
 
-    function sync({ isRemoteWeb, badgeText, badgeVariant, statusText, statusVariant }) {
+    function sync({ isRemoteWeb, connected, canOpenDialog, badgeText, badgeVariant, statusText, statusVariant }) {
       const tr = i18n.t();
       setHidden(sec, !isRemoteWeb);
       if (!isRemoteWeb) return;
@@ -296,13 +297,45 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
         text: statusText || tr.remoteBridgeGuideDisconnected,
         variant: statusVariant || 'warning',
       });
+      const showBtn = Boolean(canOpenDialog && isFn(onOpenHostBridge));
+      setHidden(actionsRow, !showBtn);
+      setHidden(openBtn, !showBtn);
+      if (showBtn) {
+        setText(openBtn, connected ? tr.remoteBridgeManageBtn : tr.remoteBridgeOpenBtn);
+        openBtn.className = connected ? 'agy-btn agy-btn--sm' : 'agy-btn agy-btn--primary agy-btn--sm';
+      }
+    }
+
+    return { el: sec, sync };
+  }
+
+  function createBackupSection({ nodeMap, onExportSettings, onImportSettings }) {
+    const sec = elId('section', 'agy-card agy-card--compact', 'set-backup-sec', nodeMap);
+    const titleEl = createEl('h3', 'agy-card-title');
+    const actionsRow = createEl('div', 'agy-actions');
+    const exportBtn = createBtn('agy-btn agy-btn--sm', 'set-export-settings-btn', nodeMap, () => isFn(onExportSettings) && onExportSettings());
+    const importBtn = createBtn('agy-btn agy-btn--sm', 'set-import-settings-btn', nodeMap, () => isFn(onImportSettings) && onImportSettings());
+    appendAll(actionsRow, exportBtn, importBtn);
+    appendAll(sec, titleEl, actionsRow);
+    setHidden(sec, true);
+
+    function sync({ canExport, canImport }) {
+      const tr = i18n.t();
+      const show = Boolean((canExport && onExportSettings) || (canImport && onImportSettings));
+      setHidden(sec, !show);
+      if (!show) return;
+      setText(titleEl, tr.backupTitle);
+      setHidden(exportBtn, !(canExport && onExportSettings));
+      setHidden(importBtn, !(canImport && onImportSettings));
+      setText(exportBtn, tr.exportSettingsBtn);
+      setText(importBtn, tr.importSettingsBtn);
     }
 
     return { el: sec, sync };
   }
 
   function createCompactionSection({ nodeMap, onToggleAutoCompact, onSetRunningMode }) {
-    const sec = setNodeId(createEl('section', 'agy-card'), 'set-compact-sec', nodeMap);
+    const sec = elId('section', 'agy-card', 'set-compact-sec', nodeMap);
     const head = createEl('div', 'agy-card-head');
     const titleEl = createEl('h3', 'agy-card-title');
     head.appendChild(titleEl);
@@ -310,7 +343,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
     const toggleRow = createEl('div', 'agy-switch-row');
     const toggleLabel = createEl('span', 'agy-switch-label');
-    const toggleBtn = setNodeId(createEl('button', 'agy-switch'), 'set-autocompact-toggle', nodeMap);
+    const toggleBtn = elId('button', 'agy-switch', 'set-autocompact-toggle', nodeMap);
     toggleBtn.type = 'button';
     toggleBtn.setAttribute('role', 'switch');
     toggleBtn.setAttribute('aria-checked', 'true');
@@ -319,10 +352,9 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     toggleBtn.addEventListener('click', (ev) => {
       if (!isTrustedEvent(ev)) return;
       const cur = toggleBtn.getAttribute('aria-checked') === 'true';
-      if (typeof onToggleAutoCompact === 'function') onToggleAutoCompact(!cur);
+      if (isFn(onToggleAutoCompact)) onToggleAutoCompact(!cur);
     });
-    toggleRow.appendChild(toggleLabel);
-    toggleRow.appendChild(toggleBtn);
+    appendAll(toggleRow, toggleLabel, toggleBtn);
     sec.appendChild(toggleRow);
 
     const modeGroup = createEl('div', 'agy-field-group');
@@ -333,11 +365,10 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       fullWidth: true,
       onSelect: onSetRunningMode,
     });
-    modeGroup.appendChild(modeLabel);
-    modeGroup.appendChild(modeSeg.el);
+    appendAll(modeGroup, modeLabel, modeSeg.el);
     sec.appendChild(modeGroup);
 
-    const silentNote = setNodeId(createEl('p', 'agy-card-desc'), 'set-compact-silent-note', nodeMap);
+    const silentNote = elId('p', 'agy-card-desc', 'set-compact-silent-note', nodeMap);
     sec.appendChild(silentNote);
 
     function sync({ autoCompact, autoCompactWhileRunning }) {
@@ -362,18 +393,16 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
   }
 
   function createAddonsSection({ nodeMap, onToggleAddon, onRemoveAddon }) {
-    const sec = setNodeId(createEl('section', 'agy-card'), 'set-addons-sec', nodeMap);
+    const sec = elId('section', 'agy-card', 'set-addons-sec', nodeMap);
     const head = createEl('div', 'agy-card-head');
     const titleEl = createEl('h3', 'agy-card-title');
     const countPill = createEl('span', 'agy-pill');
-    head.appendChild(titleEl);
-    head.appendChild(countPill);
+    appendAll(head, titleEl, countPill);
     sec.appendChild(head);
 
-    const listEl = setNodeId(createEl('div', 'agy-list'), 'set-addons-list', nodeMap);
-    const emptyEl = setNodeId(createEl('p', 'agy-card-desc'), 'set-addons-empty', nodeMap);
-    sec.appendChild(listEl);
-    sec.appendChild(emptyEl);
+    const listEl = elId('div', 'agy-list', 'set-addons-list', nodeMap);
+    const emptyEl = elId('p', 'agy-card-desc', 'set-addons-empty', nodeMap);
+    appendAll(sec, listEl, emptyEl);
 
     const rowMap = new Map();
 
@@ -382,11 +411,9 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       const main = createEl('div', 'agy-list-main');
       const labelEl = createEl('span', 'agy-list-title');
       const sourceEl = createEl('span', 'agy-list-sub');
-      main.appendChild(labelEl);
-      main.appendChild(sourceEl);
+      appendAll(main, labelEl, sourceEl);
       const actions = createEl('div', 'agy-row-actions');
-      row.appendChild(main);
-      row.appendChild(actions);
+      appendAll(row, main, actions);
 
       const ref = {
         key: itemKey,
@@ -404,24 +431,9 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
         ref.badgeEl = createEl('span', 'agy-pill agy-pill--success');
         actions.appendChild(ref.badgeEl);
       } else {
-        ref.togBtn = createEl('button', 'agy-btn agy-btn--sm');
-        ref.togBtn.type = 'button';
-        ref.togBtn.addEventListener('click', (ev) => {
-          if (!isTrustedEvent(ev)) return;
-          if (typeof onToggleAddon === 'function') {
-            onToggleAddon(ref.item.id, !ref.item.enabled, Boolean(ref.item.runtime));
-          }
-        });
-        ref.delBtn = createEl('button', 'agy-btn agy-btn--sm agy-btn--danger');
-        ref.delBtn.type = 'button';
-        ref.delBtn.addEventListener('click', (ev) => {
-          if (!isTrustedEvent(ev)) return;
-          if (typeof onRemoveAddon === 'function') {
-            onRemoveAddon(ref.item.id, Boolean(ref.item.runtime));
-          }
-        });
-        actions.appendChild(ref.togBtn);
-        actions.appendChild(ref.delBtn);
+        ref.togBtn = createBtn('agy-btn agy-btn--sm', null, null, () => isFn(onToggleAddon) && onToggleAddon(ref.item.id, !ref.item.enabled, Boolean(ref.item.runtime)));
+        ref.delBtn = createBtn('agy-btn agy-btn--sm agy-btn--danger', null, null, () => isFn(onRemoveAddon) && onRemoveAddon(ref.item.id, Boolean(ref.item.runtime)));
+        appendAll(actions, ref.togBtn, ref.delBtn);
       }
       return ref;
     }
@@ -476,7 +488,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
         if (!ref) continue;
         const currentAtIdx = listEl.childNodes[cursorIdx] || null;
         if (currentAtIdx !== ref.row) {
-          if (typeof listEl.insertBefore === 'function') {
+          if (isFn(listEl.insertBefore)) {
             listEl.insertBefore(ref.row, currentAtIdx);
           } else {
             listEl.appendChild(ref.row);
@@ -490,57 +502,28 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
   }
 
   function createUpdatesSection({ nodeMap, onCheckUpdates, onApplyUpdate, onOpenReleaseNotes } = {}) {
-    const sec = setNodeId(createEl('section', 'agy-card agy-card--compact'), 'set-updates-sec', nodeMap);
+    const sec = elId('section', 'agy-card agy-card--compact', 'set-updates-sec', nodeMap);
     const head = createEl('div', 'agy-card-head');
     const titleEl = createEl('h3', 'agy-card-title');
-    const badgeEl = setNodeId(createEl('span', 'agy-pill'), 'set-update-badge', nodeMap);
-    head.appendChild(titleEl);
-    head.appendChild(badgeEl);
+    const badgeEl = elId('span', 'agy-pill', 'set-update-badge', nodeMap);
+    appendAll(head, titleEl, badgeEl);
 
-    const summaryEl = setNodeId(createEl('p', 'agy-card-desc'), 'set-update-summary', nodeMap);
-    const metaEl = setNodeId(createEl('p', 'agy-muted'), 'set-update-meta', nodeMap);
+    const summaryEl = elId('p', 'agy-card-desc', 'set-update-summary', nodeMap);
+    const metaEl = elId('p', 'agy-muted', 'set-update-meta', nodeMap);
     setHidden(metaEl, true);
 
     const actionsRow = createEl('div', 'agy-row-actions');
-    const checkBtn = setNodeId(createEl('button', 'agy-btn agy-btn--sm'), 'set-update-check-btn', nodeMap);
-    checkBtn.type = 'button';
-    checkBtn.addEventListener('click', (ev) => {
-      if (!isTrustedEvent(ev)) return;
-      if (typeof onCheckUpdates === 'function') onCheckUpdates();
-    });
+    const checkBtn = createBtn('agy-btn agy-btn--sm', 'set-update-check-btn', nodeMap, () => isFn(onCheckUpdates) && onCheckUpdates());
 
-    const applyBtn = setNodeId(
-      createEl('button', 'agy-btn agy-btn--sm agy-btn--primary'),
-      'set-update-apply-btn',
-      nodeMap,
-    );
-    applyBtn.type = 'button';
-    applyBtn.addEventListener('click', (ev) => {
-      if (!isTrustedEvent(ev)) return;
-      if (typeof onApplyUpdate === 'function') onApplyUpdate();
-    });
+    const applyBtn = createBtn('agy-btn agy-btn--sm agy-btn--primary', 'set-update-apply-btn', nodeMap, () => isFn(onApplyUpdate) && onApplyUpdate());
     setHidden(applyBtn, true);
 
-    const releaseBtn = setNodeId(
-      createEl('button', 'agy-btn agy-btn--sm agy-btn--ghost'),
-      'set-update-release-btn',
-      nodeMap,
-    );
-    releaseBtn.type = 'button';
-    releaseBtn.addEventListener('click', (ev) => {
-      if (!isTrustedEvent(ev)) return;
-      if (typeof onOpenReleaseNotes === 'function') onOpenReleaseNotes();
-    });
+    const releaseBtn = createBtn('agy-btn agy-btn--sm agy-btn--ghost', 'set-update-release-btn', nodeMap, () => isFn(onOpenReleaseNotes) && onOpenReleaseNotes());
     setHidden(releaseBtn, true);
 
-    actionsRow.appendChild(checkBtn);
-    actionsRow.appendChild(applyBtn);
-    actionsRow.appendChild(releaseBtn);
+    appendAll(actionsRow, checkBtn, applyBtn, releaseBtn);
 
-    sec.appendChild(head);
-    sec.appendChild(summaryEl);
-    sec.appendChild(metaEl);
-    sec.appendChild(actionsRow);
+    appendAll(sec, head, summaryEl, metaEl, actionsRow);
     setHidden(sec, true);
 
     function sync(updateInfo) {
@@ -592,8 +575,8 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
   }
 
   function createBreakdownList(nodeMap) {
-    const listEl = setNodeId(createEl('div', 'agy-bd-list'), 'ctx-breakdown-list', nodeMap);
-    const emptyEl = setNodeId(createEl('p', 'agy-card-desc'), 'ctx-bd-empty', nodeMap);
+    const listEl = elId('div', 'agy-bd-list', 'ctx-breakdown-list', nodeMap);
+    const emptyEl = elId('p', 'agy-card-desc', 'ctx-bd-empty', nodeMap);
     const rows = [];
 
     function ensureRow(idx) {
@@ -602,13 +585,11 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       const meta = createEl('div', 'agy-bd-meta');
       const labelEl = createEl('span', 'agy-bd-label');
       const valEl = createEl('span', 'agy-bd-val');
-      meta.appendChild(labelEl);
-      meta.appendChild(valEl);
+      appendAll(meta, labelEl, valEl);
       const track = createEl('div', 'agy-bd-track');
       const bar = createEl('div', `agy-bd-bar ${BREAKDOWN_CLASSES[idx % BREAKDOWN_CLASSES.length]}`);
       track.appendChild(bar);
-      row.appendChild(meta);
-      row.appendChild(track);
+      appendAll(row, meta, track);
       const ref = { row, labelEl, valEl, bar };
       rows[idx] = ref;
       return ref;
@@ -665,25 +646,18 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     onModelRemove,
   }) {
     // 1. Session override warning banner (conditional)
-    const overrideSec = setNodeId(createEl('div', 'agy-banner agy-banner--warn'), 'gm-override-sec', nodeMap);
+    const overrideSec = elId('div', 'agy-banner agy-banner--warn', 'gm-override-sec', nodeMap);
     const overrideText = setNodeId(createEl('span'), 'gm-override-alert', nodeMap);
-    const clearSessionBtn = setNodeId(createEl('button', 'agy-btn agy-btn--sm'), 'gm-clear-session-btn', nodeMap);
-    clearSessionBtn.type = 'button';
-    clearSessionBtn.addEventListener('click', (ev) => {
-      if (!isTrustedEvent(ev)) return;
-      if (typeof onClearSessionLimit === 'function') onClearSessionLimit();
-    });
-    overrideSec.appendChild(overrideText);
-    overrideSec.appendChild(clearSessionBtn);
+    const clearSessionBtn = createBtn('agy-btn agy-btn--sm', 'gm-clear-session-btn', nodeMap, () => isFn(onClearSessionLimit) && onClearSessionLimit());
+    appendAll(overrideSec, overrideText, clearSessionBtn);
     setHidden(overrideSec, true);
 
     // 2. All-Models Global Default card
-    const defaultCard = setNodeId(createEl('section', 'agy-card'), 'gm-default-sec', nodeMap);
+    const defaultCard = elId('section', 'agy-card', 'gm-default-sec', nodeMap);
     const defaultHead = createEl('div', 'agy-card-head');
     const defaultTitle = createEl('h3', 'agy-card-title');
-    const defaultStatusPill = setNodeId(createEl('span', 'agy-pill agy-pill--accent'), 'gm-default-status', nodeMap);
-    defaultHead.appendChild(defaultTitle);
-    defaultHead.appendChild(defaultStatusPill);
+    const defaultStatusPill = elId('span', 'agy-pill agy-pill--accent', 'gm-default-status', nodeMap);
+    appendAll(defaultHead, defaultTitle, defaultStatusPill);
     const defaultHint = createEl('p', 'agy-card-desc');
     const defaultChips = createPresetChipRow({
       nodeId: 'gm-default-preset',
@@ -692,55 +666,39 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       onPick: onDefaultPreset,
     });
     const defaultForm = createEl('div', 'agy-inline-form');
-    const defaultInput = setNodeId(createEl('input', 'agy-input'), 'gm-default-input', nodeMap);
+    const defaultInput = elId('input', 'agy-input', 'gm-default-input', nodeMap);
     defaultInput.type = 'text';
     defaultInput.setAttribute('inputmode', 'numeric');
     defaultInput.addEventListener('input', () => {
-      if (typeof onDefaultInput === 'function') onDefaultInput(defaultInput.value);
+      if (isFn(onDefaultInput)) onDefaultInput(defaultInput.value);
     });
     defaultInput.addEventListener('keydown', (ev) => {
       if (!isTrustedEnter(ev)) return;
-      if (typeof ev.preventDefault === 'function') ev.preventDefault();
-      if (typeof onDefaultApply === 'function') onDefaultApply();
+      if (isFn(ev.preventDefault)) ev.preventDefault();
+      if (isFn(onDefaultApply)) onDefaultApply();
     });
-    const defaultApplyBtn = setNodeId(createEl('button', 'agy-btn agy-btn--primary'), 'gm-default-apply-btn', nodeMap);
-    defaultApplyBtn.type = 'button';
-    defaultApplyBtn.addEventListener('click', (ev) => {
-      if (!isTrustedEvent(ev)) return;
-      if (typeof onDefaultApply === 'function') onDefaultApply();
-    });
-    const defaultResetBtn = setNodeId(createEl('button', 'agy-btn'), 'gm-default-reset-btn', nodeMap);
-    defaultResetBtn.type = 'button';
-    defaultResetBtn.addEventListener('click', (ev) => {
-      if (!isTrustedEvent(ev)) return;
-      if (typeof onDefaultReset === 'function') onDefaultReset();
-    });
-    defaultForm.appendChild(defaultInput);
-    defaultForm.appendChild(defaultApplyBtn);
-    defaultForm.appendChild(defaultResetBtn);
-    defaultCard.appendChild(defaultHead);
-    defaultCard.appendChild(defaultHint);
-    defaultCard.appendChild(defaultChips.el);
-    defaultCard.appendChild(defaultForm);
+    const defaultApplyBtn = createBtn('agy-btn agy-btn--primary', 'gm-default-apply-btn', nodeMap, () => isFn(onDefaultApply) && onDefaultApply());
+    const defaultResetBtn = createBtn('agy-btn', 'gm-default-reset-btn', nodeMap, () => isFn(onDefaultReset) && onDefaultReset());
+    appendAll(defaultForm, defaultInput, defaultApplyBtn, defaultResetBtn);
+    appendAll(defaultCard, defaultHead, defaultHint, defaultChips.el, defaultForm);
 
     // 3. Per-Model Global Limits card
-    const modelCard = setNodeId(createEl('section', 'agy-card'), 'gm-model-sec', nodeMap);
+    const modelCard = elId('section', 'agy-card', 'gm-model-sec', nodeMap);
     const modelHead = createEl('div', 'agy-card-head');
     const modelTitle = createEl('h3', 'agy-card-title');
-    const useCurrentBtn = setNodeId(createEl('button', 'agy-btn agy-btn--sm'), 'gm-use-current-model-btn', nodeMap);
+    const useCurrentBtn = elId('button', 'agy-btn agy-btn--sm', 'gm-use-current-model-btn', nodeMap);
     useCurrentBtn.type = 'button';
     useCurrentBtn.addEventListener('click', (ev) => {
       if (!isTrustedEvent(ev) || useCurrentBtn.disabled) return;
-      if (typeof onUseCurrentModel === 'function') onUseCurrentModel();
+      if (isFn(onUseCurrentModel)) onUseCurrentModel();
     });
-    modelHead.appendChild(modelTitle);
-    modelHead.appendChild(useCurrentBtn);
+    appendAll(modelHead, modelTitle, useCurrentBtn);
     const modelHint = createEl('p', 'agy-card-desc');
 
-    const modelNameInput = setNodeId(createEl('input', 'agy-input'), 'gm-model-name-input', nodeMap);
+    const modelNameInput = elId('input', 'agy-input', 'gm-model-name-input', nodeMap);
     modelNameInput.type = 'text';
     modelNameInput.addEventListener('input', () => {
-      if (typeof onModelNameInput === 'function') onModelNameInput(modelNameInput.value);
+      if (isFn(onModelNameInput)) onModelNameInput(modelNameInput.value);
     });
 
     const modelChips = createPresetChipRow({
@@ -751,38 +709,25 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     });
 
     const modelLimitForm = createEl('div', 'agy-inline-form');
-    const modelLimitInput = setNodeId(createEl('input', 'agy-input'), 'gm-model-limit-input', nodeMap);
+    const modelLimitInput = elId('input', 'agy-input', 'gm-model-limit-input', nodeMap);
     modelLimitInput.type = 'text';
     modelLimitInput.setAttribute('inputmode', 'numeric');
     modelLimitInput.addEventListener('input', () => {
-      if (typeof onModelLimitInput === 'function') onModelLimitInput(modelLimitInput.value);
+      if (isFn(onModelLimitInput)) onModelLimitInput(modelLimitInput.value);
     });
     modelLimitInput.addEventListener('keydown', (ev) => {
       if (!isTrustedEnter(ev)) return;
-      if (typeof ev.preventDefault === 'function') ev.preventDefault();
-      if (typeof onModelSave === 'function') onModelSave();
+      if (isFn(ev.preventDefault)) ev.preventDefault();
+      if (isFn(onModelSave)) onModelSave();
     });
-    const modelSaveBtn = setNodeId(createEl('button', 'agy-btn agy-btn--primary'), 'gm-model-save-btn', nodeMap);
-    modelSaveBtn.type = 'button';
-    modelSaveBtn.addEventListener('click', (ev) => {
-      if (!isTrustedEvent(ev)) return;
-      if (typeof onModelSave === 'function') onModelSave();
-    });
-    modelLimitForm.appendChild(modelLimitInput);
-    modelLimitForm.appendChild(modelSaveBtn);
+    const modelSaveBtn = createBtn('agy-btn agy-btn--primary', 'gm-model-save-btn', nodeMap, () => isFn(onModelSave) && onModelSave());
+    appendAll(modelLimitForm, modelLimitInput, modelSaveBtn);
 
     const divider = createEl('div', 'agy-divider');
-    const modelsList = setNodeId(createEl('div', 'agy-list'), 'gm-models-list', nodeMap);
-    const modelsEmpty = setNodeId(createEl('p', 'agy-card-desc'), 'gm-models-empty', nodeMap);
+    const modelsList = elId('div', 'agy-list', 'gm-models-list', nodeMap);
+    const modelsEmpty = elId('p', 'agy-card-desc', 'gm-models-empty', nodeMap);
 
-    modelCard.appendChild(modelHead);
-    modelCard.appendChild(modelHint);
-    modelCard.appendChild(modelNameInput);
-    modelCard.appendChild(modelChips.el);
-    modelCard.appendChild(modelLimitForm);
-    modelCard.appendChild(divider);
-    modelCard.appendChild(modelsList);
-    modelCard.appendChild(modelsEmpty);
+    appendAll(modelCard, modelHead, modelHint, modelNameInput, modelChips.el, modelLimitForm, divider, modelsList, modelsEmpty);
 
     const modelRowMap = new Map();
 
@@ -791,27 +736,13 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       const main = createEl('div', 'agy-list-main');
       const nameEl = createEl('span', 'agy-list-title');
       const valEl = createEl('span', 'agy-list-sub');
-      main.appendChild(nameEl);
-      main.appendChild(valEl);
+      appendAll(main, nameEl, valEl);
       const actions = createEl('div', 'agy-row-actions');
-      const editBtn = createEl('button', 'agy-btn agy-btn--sm');
-      editBtn.type = 'button';
-      const delBtn = createEl('button', 'agy-btn agy-btn--sm agy-btn--danger');
-      delBtn.type = 'button';
-      actions.appendChild(editBtn);
-      actions.appendChild(delBtn);
-      row.appendChild(main);
-      row.appendChild(actions);
-
-      const ref = { key: modelKey, row, nameEl, valEl, editBtn, delBtn, item };
-      editBtn.addEventListener('click', (ev) => {
-        if (!isTrustedEvent(ev)) return;
-        if (typeof onModelEdit === 'function') onModelEdit(ref.item);
-      });
-      delBtn.addEventListener('click', (ev) => {
-        if (!isTrustedEvent(ev)) return;
-        if (typeof onModelRemove === 'function') onModelRemove(ref.item.model);
-      });
+      const ref = { key: modelKey, row, nameEl, valEl, editBtn: null, delBtn: null, item };
+      ref.editBtn = createBtn('agy-btn agy-btn--sm', null, null, () => isFn(onModelEdit) && onModelEdit(ref.item));
+      ref.delBtn = createBtn('agy-btn agy-btn--sm agy-btn--danger', null, null, () => isFn(onModelRemove) && onModelRemove(ref.item.model));
+      appendAll(actions, ref.editBtn, ref.delBtn);
+      appendAll(row, main, actions);
       return ref;
     }
 
@@ -901,7 +832,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
         if (!ref) continue;
         const currentAtIdx = modelsList.childNodes[cursorIdx] || null;
         if (currentAtIdx !== ref.row) {
-          if (typeof modelsList.insertBefore === 'function') {
+          if (isFn(modelsList.insertBefore)) {
             modelsList.insertBefore(ref.row, currentAtIdx);
           } else {
             modelsList.appendChild(ref.row);
@@ -915,7 +846,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
   }
 
   function applySurfaceStyle(containerEl) {
-    if (typeof injectOverlayStyle === 'function') {
+    if (isFn(injectOverlayStyle)) {
       try {
         injectOverlayStyle(containerEl);
       } catch {}
@@ -926,13 +857,13 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     const normalized = mode === 'light' ? 'light' : 'dark';
     root.setAttribute('data-agy-theme', normalized);
     const parent = containerEl && containerEl.parentElement;
-    if (parent && typeof parent.setAttribute === 'function') {
+    if (parent && isFn(parent.setAttribute)) {
       parent.setAttribute('data-agy-theme', normalized);
     }
   }
 
   function buildPriorityBar(nodeMap) {
-    const bar = setNodeId(createEl('div', 'agy-priority-bar'), 'gm-priority-hint', nodeMap);
+    const bar = elId('div', 'agy-priority-bar', 'gm-priority-hint', nodeMap);
     const labelEl = createEl('span', 'agy-muted');
     const stepSession = createEl('span', 'agy-priority-step');
     const sep1 = createEl('span', 'agy-priority-sep', '›');
@@ -941,14 +872,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     const stepDefault = createEl('span', 'agy-priority-step');
     const sep3 = createEl('span', 'agy-priority-sep', '›');
     const stepHost = createEl('span', 'agy-priority-step');
-    bar.appendChild(labelEl);
-    bar.appendChild(stepSession);
-    bar.appendChild(sep1);
-    bar.appendChild(stepModel);
-    bar.appendChild(sep2);
-    bar.appendChild(stepDefault);
-    bar.appendChild(sep3);
-    bar.appendChild(stepHost);
+    appendAll(bar, labelEl, stepSession, sep1, stepModel, sep2, stepDefault, sep3, stepHost);
 
     function sync() {
       const tr = i18n.t();
@@ -974,35 +898,32 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     applyTheme(containerEl, root, themeMode);
 
     // 2-Tab Navigation Bar
-    const tabList = setNodeId(createEl('div', 'agy-tabs'), 'pop-tabs', nodeMap);
+    const tabList = elId('div', 'agy-tabs', 'pop-tabs', nodeMap);
     tabList.setAttribute('role', 'tablist');
-    const tabCtxBtn = setNodeId(createEl('button', 'agy-tab'), 'pop-tab-context', nodeMap);
+    const tabCtxBtn = elId('button', 'agy-tab', 'pop-tab-context', nodeMap);
     tabCtxBtn.type = 'button';
     tabCtxBtn.setAttribute('role', 'tab');
-    const tabSetBtn = setNodeId(createEl('button', 'agy-tab'), 'pop-tab-settings', nodeMap);
+    const tabSetBtn = elId('button', 'agy-tab', 'pop-tab-settings', nodeMap);
     tabSetBtn.type = 'button';
     tabSetBtn.setAttribute('role', 'tab');
-    tabList.appendChild(tabCtxBtn);
-    tabList.appendChild(tabSetBtn);
+    appendAll(tabList, tabCtxBtn, tabSetBtn);
     root.appendChild(tabList);
 
     // Tab Panel 1: Context & Session Limit
-    const ctxPanel = setNodeId(createEl('div', 'agy-tabpanel'), 'pop-panel-context', nodeMap);
+    const ctxPanel = elId('div', 'agy-tabpanel', 'pop-panel-context', nodeMap);
     ctxPanel.setAttribute('role', 'tabpanel');
 
     // Hero Context Telemetry Card
-    const heroCard = setNodeId(createEl('section', 'agy-card agy-card--compact'), 'ctx-hero-card', nodeMap);
+    const heroCard = elId('section', 'agy-card agy-card--compact', 'ctx-hero-card', nodeMap);
     const heroMeta = createEl('div', 'agy-hero-meta');
-    const modelBadge = setNodeId(createEl('span', 'agy-model-badge'), 'ctx-model-badge', nodeMap);
-    const stepsText = setNodeId(createEl('span', 'agy-muted'), 'ctx-steps-text', nodeMap);
-    heroMeta.appendChild(modelBadge);
-    heroMeta.appendChild(stepsText);
+    const modelBadge = elId('span', 'agy-model-badge', 'ctx-model-badge', nodeMap);
+    const stepsText = elId('span', 'agy-muted', 'ctx-steps-text', nodeMap);
+    appendAll(heroMeta, modelBadge, stepsText);
 
     const heroStats = createEl('div', 'agy-hero-stats');
     const heroPct = createEl('span', 'agy-hero-pct', '--%');
     const heroTokens = createEl('span', 'agy-hero-tokens', '-- / --');
-    heroStats.appendChild(heroPct);
-    heroStats.appendChild(heroTokens);
+    appendAll(heroStats, heroPct, heroTokens);
 
     const meterTrack = createEl('div', 'agy-meter-track');
     const meterFill = createEl('div', 'agy-meter-fill');
@@ -1010,48 +931,34 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
     const heroFoot = createEl('div', 'agy-hero-meta');
     const sourcePill = createEl('span', 'agy-pill agy-pill--accent');
-    const limitStatusText = setNodeId(createEl('span', 'agy-muted'), 'ctx-limit-status', nodeMap);
-    heroFoot.appendChild(sourcePill);
-    heroFoot.appendChild(limitStatusText);
+    const limitStatusText = elId('span', 'agy-muted', 'ctx-limit-status', nodeMap);
+    const copySummaryBtn = createBtn('agy-btn agy-btn--ghost agy-btn--sm', 'ctx-copy-summary-btn', nodeMap, () => isFn(handlers.onCopySummary) && handlers.onCopySummary());
+    setHidden(copySummaryBtn, true);
+    appendAll(heroFoot, sourcePill, limitStatusText, copySummaryBtn);
 
-    heroCard.appendChild(heroMeta);
-    heroCard.appendChild(heroStats);
-    heroCard.appendChild(meterTrack);
-    heroCard.appendChild(heroFoot);
+    appendAll(heroCard, heroMeta, heroStats, meterTrack, heroFoot);
     ctxPanel.appendChild(heroCard);
 
     // Token Breakdown Card
-    const bdCard = setNodeId(createEl('section', 'agy-card agy-card--compact'), 'ctx-breakdown-sec', nodeMap);
+    const bdCard = elId('section', 'agy-card agy-card--compact', 'ctx-breakdown-sec', nodeMap);
     const bdTitle = createEl('h3', 'agy-card-title');
     const breakdown = createBreakdownList(nodeMap);
-    bdCard.appendChild(bdTitle);
-    bdCard.appendChild(breakdown.listEl);
-    bdCard.appendChild(breakdown.emptyEl);
+    appendAll(bdCard, bdTitle, breakdown.listEl, breakdown.emptyEl);
     ctxPanel.appendChild(bdCard);
 
     // Quick Limit Editor Card
-    const limitCard = setNodeId(createEl('section', 'agy-card agy-card--compact'), 'ctx-limit-sec', nodeMap);
+    const limitCard = elId('section', 'agy-card agy-card--compact', 'ctx-limit-sec', nodeMap);
     const limitHead = createEl('div', 'agy-card-head');
     const limitTitle = createEl('h3', 'agy-card-title');
-    const openFullFromCtxBtn = setNodeId(
-      createEl('button', 'agy-btn agy-btn--ghost'),
-      'ctx-open-settings-btn',
-      nodeMap,
-    );
-    openFullFromCtxBtn.type = 'button';
-    openFullFromCtxBtn.addEventListener('click', (ev) => {
-      if (!isTrustedEvent(ev)) return;
-      if (typeof handlers.onOpenFullSettings === 'function') handlers.onOpenFullSettings();
-    });
-    limitHead.appendChild(limitTitle);
-    limitHead.appendChild(openFullFromCtxBtn);
+    const openFullFromCtxBtn = createBtn('agy-btn agy-btn--ghost', 'ctx-open-settings-btn', nodeMap, () => isFn(handlers.onOpenFullSettings) && handlers.onOpenFullSettings());
+    appendAll(limitHead, limitTitle, openFullFromCtxBtn);
 
     const scopeSeg = createSegmentedControl({
       nodeId: 'ctx-scope-select',
       nodeMap,
       fullWidth: true,
       onSelect: (val) => {
-        if (typeof handlers.onScopeChange === 'function') handlers.onScopeChange(val);
+        if (isFn(handlers.onScopeChange)) handlers.onScopeChange(val);
       },
     });
     const presetChips = createPresetChipRow({
@@ -1059,61 +966,44 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       nodeMap,
       includeDefault: true,
       onPick: (val) => {
-        if (typeof handlers.onPresetChange === 'function') handlers.onPresetChange(val);
+        if (isFn(handlers.onPresetChange)) handlers.onPresetChange(val);
       },
     });
     const limitForm = createEl('div', 'agy-inline-form');
-    const customInput = setNodeId(createEl('input', 'agy-input'), 'ctx-custom-input', nodeMap);
+    const customInput = elId('input', 'agy-input', 'ctx-custom-input', nodeMap);
     customInput.type = 'text';
     customInput.setAttribute('inputmode', 'numeric');
     customInput.addEventListener('input', () => {
-      if (typeof handlers.onCustomLimitInput === 'function') handlers.onCustomLimitInput(customInput.value);
+      if (isFn(handlers.onCustomLimitInput)) handlers.onCustomLimitInput(customInput.value);
     });
     customInput.addEventListener('keydown', (ev) => {
       if (!isTrustedEnter(ev)) return;
-      if (typeof ev.preventDefault === 'function') ev.preventDefault();
-      if (typeof handlers.onApplyLimit === 'function') handlers.onApplyLimit();
+      if (isFn(ev.preventDefault)) ev.preventDefault();
+      if (isFn(handlers.onApplyLimit)) handlers.onApplyLimit();
     });
-    const applyBtn = setNodeId(createEl('button', 'agy-btn agy-btn--primary'), 'ctx-apply-btn', nodeMap);
-    applyBtn.type = 'button';
-    applyBtn.addEventListener('click', (ev) => {
-      if (!isTrustedEvent(ev)) return;
-      if (typeof handlers.onApplyLimit === 'function') handlers.onApplyLimit();
-    });
-    limitForm.appendChild(customInput);
-    limitForm.appendChild(applyBtn);
+    const applyBtn = createBtn('agy-btn agy-btn--primary', 'ctx-apply-btn', nodeMap, () => isFn(handlers.onApplyLimit) && handlers.onApplyLimit());
+    appendAll(limitForm, customInput, applyBtn);
 
     const ctxFeedback = createBanner('ctx-feedback', nodeMap);
-    limitCard.appendChild(limitHead);
-    limitCard.appendChild(scopeSeg.el);
-    limitCard.appendChild(presetChips.el);
-    limitCard.appendChild(limitForm);
-    limitCard.appendChild(ctxFeedback.el);
+    appendAll(limitCard, limitHead, scopeSeg.el, presetChips.el, limitForm, ctxFeedback.el);
     ctxPanel.appendChild(limitCard);
     root.appendChild(ctxPanel);
 
     // Tab Panel 2: Quick Settings
-    const setPanel = setNodeId(createEl('div', 'agy-tabpanel'), 'pop-panel-settings', nodeMap);
+    const setPanel = elId('div', 'agy-tabpanel', 'pop-panel-settings', nodeMap);
     setPanel.setAttribute('role', 'tabpanel');
 
-    const remoteSec = isRemoteWeb ? createRemoteBridgeSection(nodeMap) : null;
+    const remoteSec = isRemoteWeb ? createRemoteBridgeSection(nodeMap, handlers.onOpenHostBridge) : null;
     if (remoteSec) setPanel.appendChild(remoteSec.el);
 
-    const globalQuickCard = setNodeId(createEl('section', 'agy-card agy-card--compact'), 'set-global-sec', nodeMap);
+    const globalQuickCard = elId('section', 'agy-card agy-card--compact', 'set-global-sec', nodeMap);
     const globalQuickRow = createEl('div', 'agy-summary-strip');
     const globalQuickInfo = createEl('div', 'agy-list-main');
     const globalQuickTitle = createEl('h3', 'agy-card-title');
-    const globalQuickSummary = setNodeId(createEl('span', 'agy-list-sub'), 'set-global-summary', nodeMap);
-    globalQuickInfo.appendChild(globalQuickTitle);
-    globalQuickInfo.appendChild(globalQuickSummary);
-    const manageGlobalBtn = setNodeId(createEl('button', 'agy-btn agy-btn--sm'), 'set-open-global-btn', nodeMap);
-    manageGlobalBtn.type = 'button';
-    manageGlobalBtn.addEventListener('click', (ev) => {
-      if (!isTrustedEvent(ev)) return;
-      if (typeof handlers.onOpenFullSettings === 'function') handlers.onOpenFullSettings();
-    });
-    globalQuickRow.appendChild(globalQuickInfo);
-    globalQuickRow.appendChild(manageGlobalBtn);
+    const globalQuickSummary = elId('span', 'agy-list-sub', 'set-global-summary', nodeMap);
+    appendAll(globalQuickInfo, globalQuickTitle, globalQuickSummary);
+    const manageGlobalBtn = createBtn('agy-btn agy-btn--sm', 'set-open-global-btn', nodeMap, () => isFn(handlers.onOpenFullSettings) && handlers.onOpenFullSettings());
+    appendAll(globalQuickRow, globalQuickInfo, manageGlobalBtn);
     globalQuickCard.appendChild(globalQuickRow);
     setPanel.appendChild(globalQuickCard);
 
@@ -1157,7 +1047,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       setHidden(setPanel, isCtx);
       if (focusTab) {
         const target = isCtx ? tabCtxBtn : tabSetBtn;
-        if (typeof target.focus === 'function') target.focus();
+        if (isFn(target.focus)) target.focus();
       }
     }
 
@@ -1166,7 +1056,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       if (normalized === activeTab) return;
       activeTab = normalized;
       applyTabState(focusTab);
-      if (typeof handlers.onTabChange === 'function') handlers.onTabChange(activeTab);
+      if (isFn(handlers.onTabChange)) handlers.onTabChange(activeTab);
     }
 
     tabCtxBtn.addEventListener('click', (ev) => {
@@ -1180,13 +1070,13 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     tabList.addEventListener('keydown', (ev) => {
       if (!isTrustedEvent(ev)) return;
       if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') {
-        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        if (isFn(ev.preventDefault)) ev.preventDefault();
         switchTab(activeTab === 'context' ? 'settings' : 'context', true);
       } else if (ev.key === 'Home') {
-        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        if (isFn(ev.preventDefault)) ev.preventDefault();
         switchTab('context', true);
       } else if (ev.key === 'End') {
-        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        if (isFn(ev.preventDefault)) ev.preventDefault();
         switchTab('settings', true);
       }
     });
@@ -1225,6 +1115,9 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
     function update(data) {
       const tr = i18n.t();
+      const showCopy = Boolean(data.canCopySummary && isFn(handlers.onCopySummary));
+      setHidden(copySummaryBtn, !showCopy);
+      if (showCopy) setText(copySummaryBtn, tr.copySummaryBtn);
       setText(tabCtxBtn, tr.tabContext);
       setText(tabSetBtn, tr.tabSettings);
 
@@ -1257,6 +1150,8 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       if (remoteSec) {
         remoteSec.sync({
           isRemoteWeb: Boolean(data.isRemoteWeb),
+          connected: Boolean(data.remoteBridgeConnected),
+          canOpenDialog: Boolean(data.canOpenHostBridgeDialog),
           badgeText: data.remoteBridgeBadgeText || '',
           badgeVariant: data.remoteBridgeBadgeVariant || '',
           statusText: data.remoteBridgeStatusText || '',
@@ -1311,13 +1206,13 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
     let inlineTitleEl = null;
     if (!isGlobalOnly && isInlineSettings) {
-      const pageHead = setNodeId(createEl('div', 'agy-inline-page-head'), 'set-inline-head', nodeMap);
-      inlineTitleEl = setNodeId(createEl('h2', 'agy-inline-page-title'), 'set-inline-title', nodeMap);
+      const pageHead = elId('div', 'agy-inline-page-head', 'set-inline-head', nodeMap);
+      inlineTitleEl = elId('h2', 'agy-inline-page-title', 'set-inline-title', nodeMap);
       pageHead.appendChild(inlineTitleEl);
       root.appendChild(pageHead);
     }
 
-    const remoteSec = !isGlobalOnly && isRemoteWeb ? createRemoteBridgeSection(nodeMap) : null;
+    const remoteSec = !isGlobalOnly && isRemoteWeb ? createRemoteBridgeSection(nodeMap, handlers.onOpenHostBridge) : null;
     if (remoteSec) root.appendChild(remoteSec.el);
 
     const priorityBar = buildPriorityBar(nodeMap);
@@ -1338,9 +1233,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       onModelEdit: handlers.onModelEdit,
       onModelRemove: handlers.onModelRemove,
     });
-    root.appendChild(globalSections.overrideSec);
-    root.appendChild(globalSections.defaultCard);
-    root.appendChild(globalSections.modelCard);
+    appendAll(root, globalSections.overrideSec, globalSections.defaultCard, globalSections.modelCard);
 
     const compactSec = isGlobalOnly
       ? null
@@ -1359,6 +1252,15 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
           onRemoveAddon: handlers.onRemoveAddon,
         });
     if (addonsSec) root.appendChild(addonsSec.el);
+
+    const backupSec = isGlobalOnly
+      ? null
+      : createBackupSection({
+          nodeMap,
+          onExportSettings: handlers.onExportSettings,
+          onImportSettings: handlers.onImportSettings,
+        });
+    if (backupSec) root.appendChild(backupSec.el);
 
     const updatesSec = isGlobalOnly
       ? null
@@ -1384,6 +1286,8 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       if (remoteSec) {
         remoteSec.sync({
           isRemoteWeb: Boolean(data.isRemoteWeb),
+          connected: Boolean(data.remoteBridgeConnected),
+          canOpenDialog: Boolean(data.canOpenHostBridgeDialog),
           badgeText: data.remoteBridgeBadgeText || '',
           badgeVariant: data.remoteBridgeBadgeVariant || '',
           statusText: data.remoteBridgeStatusText || '',
@@ -1398,6 +1302,12 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       }
       if (addonsSec) {
         addonsSec.sync({ addonsList: data.addonsList || [] });
+      }
+      if (backupSec) {
+        backupSec.sync({
+          canExport: Boolean(data.canExportSettings),
+          canImport: Boolean(data.canImportSettings),
+        });
       }
       if (updatesSec) {
         updatesSec.sync(data.updateInfo || null);

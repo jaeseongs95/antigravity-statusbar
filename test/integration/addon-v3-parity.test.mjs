@@ -1484,7 +1484,7 @@ test('TC-V3-PARITY-08 (Extenra v3.9.2): enforces minHostVersion 3.9.2, frozen po
   }
 });
 
-test('TC-V3-PARITY-09 (Extenra v3.9.3): aligns with Extenra v3.9.3 conversation-view observer isolation and skips synchronous querySelector scans on leaf conversation streaming nodes', async (t) => {
+test('TC-V3-PARITY-09 (Extenra v3.9.3): uses ctx.dom.observeMutations (IME deferral & host-ignored filtering), ctx.dom.isElementInsideIgnored, and skips leaf querySelector scans', async (t) => {
   const sdk = loadAddonsSdk();
   if (!sdk || typeof sdk.createTestHost !== 'function') {
     if (process.env.REQUIRE_ADDONS_SDK === '1') {
@@ -1519,34 +1519,62 @@ test('TC-V3-PARITY-09 (Extenra v3.9.3): aligns with Extenra v3.9.3 conversation-
     netHandler: () => ({ ok: true, status: 200, bodyText: '{}' }),
   });
 
-  const observerCallbacks = [];
-  class SpyMutationObserver {
-    constructor(cb) {
-      this.cb = cb;
-      observerCallbacks.push(cb);
-    }
-    observe() {}
-    disconnect() {}
-  }
-  const winWithSpy = { ...host.win, MutationObserver: SpyMutationObserver };
+  const observedCalls = [];
+  let capturedObserveCb = null;
+  let capturedObserveOpts = null;
 
   try {
-    const { view } = appendConversationInputBox(host.doc, 'sess-v393-stream');
+    // 1. Place a decoy agent-input-box inside a host-ignored overlay (data-addon-host-no-translate="true")
+    //    and a real conversation input box; statusbar must ignore the host-ignored decoy via ctx.dom.isElementInsideIgnored
+    const { view, box: realBox } = appendConversationInputBox(host.doc, 'sess-v393-stream');
+    const ignoredOverlay = host.doc.createElement('div');
+    ignoredOverlay.setAttribute('data-addon-host-no-translate', 'true');
+    const decoyBox = host.doc.createElement('div');
+    decoyBox.setAttribute('data-testid', 'agent-input-box');
+    decoyBox.offsetParent = host.doc.body;
+    ignoredOverlay.appendChild(decoyBox);
+    host.doc.body.appendChild(ignoredOverlay);
+
     let mountedCtx = null;
     await host.mountPlugin(manifest, (addonCtx) => {
       mountedCtx = addonCtx;
-      setupStatusbarV3(addonCtx, {
+      const wrappedCtx = {
+        ...addonCtx,
+        dom: {
+          ...addonCtx.dom,
+          observeMutations(target, cb, opts) {
+            observedCalls.push({ target, opts });
+            capturedObserveCb = cb;
+            capturedObserveOpts = opts;
+            return addonCtx.dom.observeMutations(target, cb, opts);
+          },
+        },
+      };
+      setupStatusbarV3(wrappedCtx, {
         doc: host.doc,
-        win: winWithSpy,
+        win: host.win,
         pollConfig: { normalPollMs: 60000, quotaPollMs: 60000 },
       });
     });
     await flush(30);
 
     assert.equal(mountedCtx.env.hostVersion, '3.9.3');
-    assert.ok(observerCallbacks.length > 0, 'Statusbar bootstrap must attach MutationObserver');
+    assert.equal(observedCalls.length, 1, 'Statusbar bootstrap must delegate MutationObserver to ctx.dom.observeMutations');
+    assert.equal(capturedObserveOpts?.ignoreHostOwned, true);
+    assert.equal(capturedObserveOpts?.ignoreEditable, true);
+    assert.equal(capturedObserveOpts?.deferDuringComposition, true);
+    assert.equal(
+      Boolean(decoyBox.querySelector('[data-addon-host-owner="antigravity-statusbar"]')),
+      false,
+      'Host-ignored overlay decoy input box must never be mounted',
+    );
+    assert.equal(
+      Boolean(realBox.querySelector('[data-addon-host-owner="antigravity-statusbar"]')),
+      true,
+      'Real conversation input box must host the statusbar',
+    );
 
-    // Verify Extenra v3.9.3 shared conversation-view ancestor exclusion recognizes both primary & subagent views
+    // 2. Verify Extenra v3.9.3 shared conversation-view ancestor exclusion recognizes both primary & subagent views
     const subagentView = host.doc.createElement('div');
     subagentView.setAttribute('data-testid', 'subagent-tab-conversation');
     const nestedMsg = host.doc.createElement('span');
@@ -1555,7 +1583,7 @@ test('TC-V3-PARITY-09 (Extenra v3.9.3): aligns with Extenra v3.9.3 conversation-
     assert.equal(isInsideSelectorList(nestedMsg, convExclude), true);
     assert.equal(isInsideSelectorList(view, convExclude), true);
 
-    // Simulate conversation history loading / token streaming leaf nodes with zero children
+    // 3. Simulate conversation history loading / token streaming leaf nodes with zero children
     let leafQuerySelectorCalls = 0;
     const leafNodes = [];
     for (let i = 0; i < 12; i += 1) {
@@ -1567,9 +1595,7 @@ test('TC-V3-PARITY-09 (Extenra v3.9.3): aligns with Extenra v3.9.3 conversation-
       };
       leafNodes.push(span);
     }
-    for (const cb of observerCallbacks) {
-      cb([{ type: 'childList', target: view, addedNodes: leafNodes, removedNodes: [] }]);
-    }
+    capturedObserveCb([{ type: 'childList', target: view, addedNodes: leafNodes, removedNodes: [] }]);
     assert.equal(
       leafQuerySelectorCalls,
       0,
@@ -1577,5 +1603,597 @@ test('TC-V3-PARITY-09 (Extenra v3.9.3): aligns with Extenra v3.9.3 conversation-
     );
   } finally {
     host.disposePlugin('antigravity-statusbar');
+  }
+
+  // 4. Fail-safe fallback: if ctx.dom.observeMutations or ctx.dom.isElementInsideIgnored throws,
+  //    bootstrap degrades cleanly to MutationObserver and still mounts the statusbar
+  const fallbackHost = sdk.createTestHost({
+    surface: 'desktop',
+    hostVersion: '3.9.3',
+    locale: 'ko',
+    themeMode: 'dark',
+    initialSettings: {
+      'antigravity-statusbar': {
+        status: 'ok',
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49213', token: TEST_TOKEN },
+      },
+    },
+    netHandler: () => ({ ok: true, status: 200, bodyText: '{}' }),
+  });
+  let fallbackMoObserveCalls = 0;
+  fallbackHost.win.MutationObserver = class FallbackMO {
+    constructor(cb) {
+      this._cb = cb;
+    }
+    observe() {
+      fallbackMoObserveCalls += 1;
+    }
+    disconnect() {}
+  };
+  try {
+    const { box: fbBox } = appendConversationInputBox(fallbackHost.doc, 'sess-v393-fallback');
+    await fallbackHost.mountPlugin(manifest, (addonCtx) => {
+      const throwingCtx = {
+        ...addonCtx,
+        dom: {
+          ...addonCtx.dom,
+          observeMutations() {
+            throw new Error('simulated-observe-failure');
+          },
+          isElementInsideIgnored() {
+            throw new Error('simulated-ignore-failure');
+          },
+        },
+      };
+      setupStatusbarV3(throwingCtx, {
+        doc: fallbackHost.doc,
+        win: fallbackHost.win,
+        pollConfig: { normalPollMs: 60000, quotaPollMs: 60000 },
+      });
+    });
+    await flush(30);
+    assert.equal(fallbackMoObserveCalls, 1, 'Must fall back to MutationObserver when observeMutations throws');
+    assert.equal(Boolean(fbBox.querySelector('[data-addon-host-owner="antigravity-statusbar"]')), true);
+  } finally {
+    fallbackHost.disposePlugin('antigravity-statusbar');
+  }
+
+  // 5. Early-boot whenDomReady(): when doc.body is initially absent, observer & mount defer until whenDomReady resolves
+  const earlyHost = sdk.createTestHost({
+    surface: 'desktop',
+    hostVersion: '3.9.3',
+    locale: 'ko',
+    themeMode: 'dark',
+    netHandler: () => ({ ok: true, status: 200, bodyText: '{}' }),
+  });
+  let resolveDomReady = null;
+  let deferredObserveCalls = 0;
+  const savedBody = earlyHost.doc.body;
+  earlyHost.doc.body = null;
+  try {
+    await earlyHost.mountPlugin(manifest, (addonCtx) => {
+      const earlyCtx = {
+        ...addonCtx,
+        lifecycle: {
+          ...addonCtx.lifecycle,
+          whenDomReady() {
+            return new Promise((resolve) => {
+              resolveDomReady = resolve;
+            });
+          },
+        },
+        dom: {
+          ...addonCtx.dom,
+          observeMutations(target, cb, opts) {
+            deferredObserveCalls += 1;
+            return addonCtx.dom.observeMutations(target, cb, opts);
+          },
+        },
+      };
+      setupStatusbarV3(earlyCtx, {
+        doc: earlyHost.doc,
+        win: earlyHost.win,
+        pollConfig: { normalPollMs: 60000, quotaPollMs: 60000 },
+      });
+    });
+    assert.equal(deferredObserveCalls, 0, 'Observer must wait until doc.body is ready');
+    earlyHost.doc.body = savedBody;
+    const { box: lateBox } = appendConversationInputBox(earlyHost.doc, 'sess-v393-late');
+    resolveDomReady(true);
+    await flush(30);
+    assert.equal(deferredObserveCalls, 1, 'Observer must attach once whenDomReady resolves');
+    assert.equal(Boolean(lateBox.querySelector('[data-addon-host-owner="antigravity-statusbar"]')), true);
+  } finally {
+    earlyHost.doc.body = savedBody;
+    earlyHost.disposePlugin('antigravity-statusbar');
+  }
+});
+
+test('TC-V3-PARITY-10 (v3.11.0): Remote Web one-click ctx.ui.openHostBridgeDialog CTA works across offline/connected/failure states and stays hidden on Desktop', async (t) => {
+  const sdk = loadAddonsSdk();
+  if (!sdk || typeof sdk.createTestHost !== 'function') {
+    if (process.env.REQUIRE_ADDONS_SDK === '1') {
+      assert.fail('REQUIRE_ADDONS_SDK=1 set, but @extenra/sdk could not be loaded');
+    }
+    t.skip('@extenra/sdk sibling repo is not present on this CI runner');
+    return;
+  }
+
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+  let openDialogCalls = 0;
+  let dialogMode = 'ok';
+
+  // 1. Remote Web offline: primary CTA opens Extenra Host Bridge dialog on trusted click and surfaces error on unavailable/throw
+  const remoteHost = sdk.createTestHost({
+    surface: 'remote-web',
+    hostVersion: '3.9.3',
+    remoteBridgeConnected: false,
+    locale: 'ko',
+    themeMode: 'dark',
+    onOpenHostBridgeDialog: () => {
+      openDialogCalls += 1;
+      if (dialogMode === 'throw') throw new Error('simulated-dialog-throw');
+      return dialogMode === 'ok';
+    },
+  });
+
+  try {
+    let remApp = null;
+    await remoteHost.mountPlugin(manifest, (addonCtx) => {
+      remApp = setupStatusbarV3(addonCtx, {
+        doc: remoteHost.doc,
+        win: remoteHost.win,
+        pollConfig: { normalPollMs: 60000, quotaPollMs: 60000 },
+      });
+    });
+    await flush(30);
+
+    // Quick popover settings tab exposes primary one-click CTA
+    const popHandle = remApp.runtime.openContextPopup(null, 'settings');
+    const popBtn = popHandle.getElementById('set-remote-bridge-open-btn');
+    assert.ok(popBtn, 'Remote Web quick popover must render set-remote-bridge-open-btn');
+    assert.equal(popBtn.hidden, false);
+    assert.equal(popBtn.textContent, 'Host Bridge 연결 열기');
+    assert.ok(popBtn.className.includes('agy-btn--primary'));
+
+    // Untrusted synthetic click is blocked (fail-closed)
+    popBtn.click({ isTrusted: false });
+    assert.equal(openDialogCalls, 0, 'Untrusted click must not invoke openHostBridgeDialog');
+
+    // Trusted click opens Extenra Host Bridge dialog and closes popover cleanly
+    popBtn.click({ isTrusted: true });
+    assert.equal(openDialogCalls, 1, 'Trusted click must invoke ctx.ui.openHostBridgeDialog()');
+
+    // Settings page also exposes the CTA and surfaces error feedback when host returns unavailable or throws
+    const settingsHandle = remApp.runtime.openSettings();
+    const setBtn = settingsHandle.getElementById('set-remote-bridge-open-btn');
+    assert.ok(setBtn && setBtn.hidden === false);
+    dialogMode = 'deny';
+    setBtn.click({ isTrusted: true });
+    assert.equal(openDialogCalls, 2);
+    const fb = settingsHandle.getElementById('set-feedback');
+    assert.ok(fb && fb.textContent.includes('Host Bridge 설정 창을 열 수 없습니다'));
+    dialogMode = 'throw';
+    assert.equal(remApp.runtime.openHostBridgeDialog(), false);
+    assert.equal(openDialogCalls, 3);
+    assert.ok(fb && fb.textContent.includes('Host Bridge 설정 창을 열 수 없습니다'));
+    settingsHandle.close();
+  } finally {
+    remoteHost.disposePlugin('antigravity-statusbar');
+  }
+
+  // 2. Remote Web connected: CTA switches to secondary "Host Bridge 설정" button
+  const connectedHost = sdk.createTestHost({
+    surface: 'remote-web',
+    hostVersion: '3.9.3',
+    remoteBridgeConnected: true,
+    locale: 'ko',
+    themeMode: 'dark',
+    onOpenHostBridgeDialog: () => true,
+    netHandler: () => ({ ok: true, status: 200, bodyText: '{}' }),
+  });
+  try {
+    let connApp = null;
+    await connectedHost.mountPlugin(manifest, (addonCtx) => {
+      connApp = setupStatusbarV3(addonCtx, {
+        doc: connectedHost.doc,
+        win: connectedHost.win,
+        pollConfig: { normalPollMs: 60000, quotaPollMs: 60000 },
+      });
+    });
+    await flush(30);
+    const settingsHandle = connApp.runtime.openSettings();
+    const connBtn = settingsHandle.getElementById('set-remote-bridge-open-btn');
+    assert.ok(connBtn && connBtn.hidden === false);
+    assert.equal(connBtn.textContent, 'Host Bridge 설정');
+    assert.equal(connBtn.className.includes('agy-btn--primary'), false);
+    settingsHandle.close();
+  } finally {
+    connectedHost.disposePlugin('antigravity-statusbar');
+  }
+
+  // 3. Desktop: openHostBridgeDialog CTA is never rendered
+  const desktopHost = sdk.createTestHost({
+    surface: 'desktop',
+    hostVersion: '3.9.3',
+    locale: 'ko',
+    themeMode: 'dark',
+  });
+  try {
+    let deskApp = null;
+    await desktopHost.mountPlugin(manifest, (addonCtx) => {
+      deskApp = setupStatusbarV3(addonCtx, {
+        doc: desktopHost.doc,
+        win: desktopHost.win,
+        pollConfig: { normalPollMs: 60000, quotaPollMs: 60000 },
+      });
+    });
+    await flush(30);
+    const settingsHandle = deskApp.runtime.openSettings();
+    assert.equal(settingsHandle.getElementById('set-remote-bridge-open-btn'), null);
+    assert.equal(deskApp.runtime.openHostBridgeDialog(), false);
+    settingsHandle.close();
+  } finally {
+    desktopHost.disposePlugin('antigravity-statusbar');
+  }
+});
+
+test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-summary commands, ctx.ui.confirm delete guard, toast actions, ctx.files export/import, and ctx.clipboard summary', async (t) => {
+  const sdk = loadAddonsSdk();
+  if (!sdk || typeof sdk.createTestHost !== 'function') {
+    if (process.env.REQUIRE_ADDONS_SDK === '1') {
+      assert.fail('REQUIRE_ADDONS_SDK=1 set, but @extenra/sdk could not be loaded');
+    }
+    t.skip('@extenra/sdk sibling repo is not present on this CI runner');
+    return;
+  }
+
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+
+  // 1. Desktop: confirm delete guard, exportText/importText backup, clipboard writeText summary, redactText, and update toast action
+  const confirmCalls = [];
+  let confirmResult = false;
+  let confirmThrow = false;
+  const toastCalls = [];
+  const clipboardWrites = [];
+  let clipboardFail = false;
+  const exportedFiles = [];
+  let exportMode = 'ok';
+  let redactThrow = false;
+  let importResponse = { ok: true, cancelled: true };
+  let importThrow = false;
+  const apiUpdates = [];
+  let removeApiCalls = 0;
+
+  const host = sdk.createTestHost({
+    surface: 'desktop',
+    hostVersion: '3.9.3',
+    locale: 'ko',
+    themeMode: 'dark',
+    updateState: {
+      'antigravity-statusbar': {
+        ok: true,
+        supported: true,
+        currentVersion: manifest.version,
+        latestVersion: '3.12.0',
+        updateAvailable: true,
+      },
+    },
+    initialSettings: {
+      'antigravity-statusbar': {
+        status: 'ok',
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49222', token: TEST_TOKEN },
+      },
+    },
+    netHandler: (_pluginId, url, init) => {
+      const parsed = new URL(url);
+      const body = init?.body ? JSON.parse(init.body) : {};
+      if (parsed.pathname === '/api/settings/get') {
+        return {
+          ok: true,
+          status: 200,
+          bodyText: JSON.stringify({
+            locale: 'ko',
+            defaultCustomLimit: 256000,
+            autoCompact: true,
+            autoCompactWhileRunning: 'resume',
+            modelLimits: [{ model: 'Gemini 4 Neon', limit: 384000 }],
+            customButtons: [{ id: 'btn-clean', label: 'Clean', command: '/clean', enabled: true }],
+            disabledRuntimeAddonIds: [],
+          }),
+        };
+      }
+      if (parsed.pathname === '/api/snapshot') {
+        return {
+          ok: true,
+          status: 200,
+          bodyText: JSON.stringify({
+            sessionId: body.sessionId || 'sess-p11',
+            modelName: 'Gemini 4 Neon',
+            usedTokens: 64000,
+            effectiveLimit: 256000,
+            usagePercent: 25,
+            cacheHitPercent: 88,
+            status: 'IDLE',
+          }),
+        };
+      }
+      if (parsed.pathname === '/api/quota') {
+        return {
+          ok: true,
+          status: 200,
+          bodyText: JSON.stringify({ available: true, groups: [{ fiveHourPercent: 80, weeklyPercent: 60 }] }),
+        };
+      }
+      if (parsed.pathname === '/api/addons/remove') {
+        removeApiCalls += 1;
+        return { ok: true, status: 200, bodyText: JSON.stringify({ customButtons: [], disabledRuntimeAddonIds: [] }) };
+      }
+      if (parsed.pathname === '/api/settings/update') {
+        apiUpdates.push(body);
+        if (body.autoCompact === false) {
+          return {
+            ok: true,
+            status: 500,
+            bodyText: JSON.stringify({ error: 'Failed with Authorization: Bearer ghp_secretToken1234567890abcd' }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          bodyText: JSON.stringify({
+            defaultCustomLimit: body.defaultCustomLimit ?? 256000,
+            autoCompact: body.autoCompact ?? true,
+            autoCompactWhileRunning: body.autoCompactWhileRunning ?? 'defer',
+            modelLimits: body.modelLimit ? [body.modelLimit] : [],
+            customButtons: body.customButtons ?? [],
+            disabledRuntimeAddonIds: body.disabledRuntimeAddonIds ?? [],
+          }),
+        };
+      }
+      return { ok: true, status: 200, bodyText: '{}' };
+    },
+  });
+
+  try {
+    appendConversationInputBox(host.doc, 'sess-p11');
+    let app = null;
+    let mountedCtx = null;
+    await host.mountPlugin(manifest, (addonCtx) => {
+      mountedCtx = addonCtx;
+      const wrappedCtx = {
+        ...addonCtx,
+        ui: {
+          ...addonCtx.ui,
+          showToast(opts) {
+            toastCalls.push(opts);
+            return addonCtx.ui.showToast(opts);
+          },
+          async confirm(opts) {
+            confirmCalls.push(opts);
+            if (confirmThrow) throw new Error('confirm-err');
+            return confirmResult;
+          },
+        },
+        clipboard: {
+          async writeText(text) {
+            clipboardWrites.push(text);
+            if (clipboardFail) throw new Error('clip-err');
+            return { ok: true, reason: null };
+          },
+        },
+        security: {
+          redactText(text) {
+            if (redactThrow) throw new Error('redact-err');
+            return addonCtx.security.redactText(text);
+          },
+        },
+        files: {
+          async exportText(opts) {
+            exportedFiles.push(opts);
+            if (exportMode === 'throw') throw new Error('export-throw');
+            if (exportMode === 'fail') return { ok: false, reason: 'ERR_EXPORT_FAILED' };
+            return { ok: true, filename: opts.filename, reason: null };
+          },
+          async importText(opts) {
+            if (importThrow) throw new Error('import-err');
+            return importResponse;
+          },
+        },
+      };
+      app = setupStatusbarV3(wrappedCtx, {
+        doc: host.doc,
+        win: host.win,
+        pollConfig: { normalPollMs: 60000, quotaPollMs: 60000 },
+      });
+    });
+    await flush(60);
+
+    // #7 Clipboard summary via Quick Popover button & Tier-1 command
+    const popHandle = app.runtime.openContextPopup(null, 'context');
+    const copyBtn = popHandle.getElementById('ctx-copy-summary-btn');
+    assert.ok(copyBtn && copyBtn.hidden === false, 'Quick popover must render ctx-copy-summary-btn');
+    copyBtn.click({ isTrusted: true });
+    await flush(20);
+    assert.equal(clipboardWrites.length, 1);
+    assert.ok(clipboardWrites[0].includes('Gemini 4 Neon') && clipboardWrites[0].includes('25%'));
+    assert.ok(!clipboardWrites[0].includes(TEST_TOKEN), 'Copied summary must never include sidecar token');
+
+    // Tier-1 'copy-summary' command is registered and works; failure path surfaces error feedback
+    const cmds = mountedCtx.ui.listCommands();
+    assert.ok(cmds.some((c) => c.actionId === 'copy-summary'), 'Must register copy-summary Tier-1 command');
+    assert.equal(cmds.some((c) => c.actionId === 'open-host-bridge'), false, 'Desktop must not register open-host-bridge');
+    clipboardFail = true;
+    assert.equal(await app.runtime.copySummary(), false);
+    clipboardFail = false;
+    popHandle.close();
+
+    // Invoking copy-summary command while popover is closed emits a direct toast
+    mountedCtx.ui.invokeCommand('antigravity-statusbar', 'copy-summary');
+    await flush(20);
+    assert.equal(clipboardWrites.length, 3);
+
+    // #6 Export settings BEFORE deleting custom button so persisted customButtons serialization is verified
+    const settingsHandle = app.runtime.openSettings();
+    await flush(20);
+    const exportBtn = settingsHandle.getElementById('set-export-settings-btn');
+    const importBtn = settingsHandle.getElementById('set-import-settings-btn');
+    assert.ok(exportBtn && exportBtn.hidden === false && importBtn && importBtn.hidden === false);
+    exportBtn.click({ isTrusted: true });
+    await flush(20);
+    assert.equal(exportedFiles.length, 1);
+    const exportedJson = JSON.parse(exportedFiles[0].content);
+    assert.equal(exportedJson.schemaVersion, 1);
+    assert.equal(exportedJson.defaultCustomLimit, 256000);
+    assert.equal(exportedJson.customButtons.length, 1);
+    assert.equal(exportedJson.customButtons[0].id, 'btn-clean');
+    assert.equal(exportedFiles[0].content.includes(TEST_TOKEN), false, 'Exported JSON must never include credentials');
+
+    exportMode = 'fail';
+    assert.equal(await app.runtime.exportSettings(), false);
+    exportMode = 'throw';
+    assert.equal(await app.runtime.exportSettings(), false);
+    exportMode = 'ok';
+
+    // #4 Destructive confirm guard on custom button removal
+    const addonsListEl = settingsHandle.getElementById('set-addons-list');
+    const delBtn = Array.from(addonsListEl.querySelectorAll('button')).find((b) =>
+      String(b.className || '').includes('agy-btn--danger'),
+    );
+    assert.ok(delBtn, 'Custom button row must render delete button');
+    confirmResult = false;
+    delBtn.click({ isTrusted: true });
+    await flush(20);
+    assert.equal(confirmCalls.length, 1);
+    assert.equal(confirmCalls[0].destructive, true);
+    assert.equal(confirmCalls[0].variant, 'danger');
+    assert.equal(confirmCalls[0].codeBlock, '/clean');
+    assert.equal(removeApiCalls, 0, 'Canceling confirm dialog must abort custom button removal');
+
+    confirmThrow = true;
+    delBtn.click({ isTrusted: true });
+    await flush(20);
+    assert.equal(removeApiCalls, 0, 'Throwing confirm dialog must fail closed');
+    confirmThrow = false;
+
+    confirmResult = true;
+    delBtn.click({ isTrusted: true });
+    await flush(20);
+    assert.equal(removeApiCalls, 1, 'Confirming delete dialog must invoke /api/addons/remove');
+
+    // Import cancel, failure, throw, invalid JSON, empty patch, then valid import
+    importResponse = { ok: true, cancelled: true };
+    assert.equal(await app.runtime.importSettings(), false);
+    importResponse = { ok: false, reason: 'ERR_READ' };
+    assert.equal(await app.runtime.importSettings(), false);
+    importThrow = true;
+    assert.equal(await app.runtime.importSettings(), false);
+    importThrow = false;
+    importResponse = { ok: true, text: '{bad-json' };
+    assert.equal(await app.runtime.importSettings(), false);
+    importResponse = { ok: true, text: '[]' };
+    assert.equal(await app.runtime.importSettings(), false);
+    importResponse = { ok: true, text: JSON.stringify({ unknownOnly: true }) };
+    assert.equal(await app.runtime.importSettings(), false);
+
+    importResponse = {
+      ok: true,
+      text: JSON.stringify({
+        schemaVersion: 1,
+        defaultCustomLimit: 128000,
+        autoCompact: true,
+        autoCompactWhileRunning: 'defer',
+        disabledRuntimeAddonIds: [],
+        customButtons: [],
+        modelLimits: [{ model: 'Gemini 4 Neon', limit: 200000 }],
+      }),
+    };
+    importBtn.click({ isTrusted: true });
+    await flush(30);
+    assert.ok(apiUpdates.some((u) => u.defaultCustomLimit === 128000 && u.autoCompactWhileRunning === 'defer'));
+    assert.ok(apiUpdates.some((u) => u.modelLimit?.model === 'Gemini 4 Neon' && u.modelLimit?.limit === 200000));
+
+    // #1 ctx.security.redactText masks leaked Bearer tokens in UI error feedback and degrades safely if redactText throws
+    importResponse = { ok: true, text: JSON.stringify({ autoCompact: false }) };
+    assert.equal(await app.runtime.importSettings(), false);
+    const fb = settingsHandle.getElementById('set-feedback');
+    assert.ok(fb && !fb.textContent.includes('ghp_secretToken1234567890abcd'), 'UI feedback must redact secret tokens');
+    redactThrow = true;
+    assert.equal(await app.runtime.exportSettings(), true);
+    redactThrow = false;
+
+    // #5 Toast action on update-available check
+    toastCalls.length = 0;
+    await app.runtime.checkUpdates({ notify: true });
+    const updToast = toastCalls.find((x) => x && x.action && typeof x.action.onClick === 'function');
+    assert.ok(updToast, 'Update-available check toast must include an action button');
+    updToast.action.onClick();
+    settingsHandle.close();
+  } finally {
+    host.disposePlugin('antigravity-statusbar');
+  }
+
+  // 2. Remote Web: open-host-bridge Tier-1 command + disconnect toast with one-click action
+  let remDialogOpens = 0;
+  const remToasts = [];
+  const remoteHost = sdk.createTestHost({
+    surface: 'remote-web',
+    hostVersion: '3.9.3',
+    remoteBridgeConnected: true,
+    locale: 'ko',
+    themeMode: 'dark',
+    initialSettings: {
+      'antigravity-statusbar': {
+        status: 'ok',
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49222', token: TEST_TOKEN },
+      },
+    },
+    onOpenHostBridgeDialog: () => {
+      remDialogOpens += 1;
+      return true;
+    },
+    netHandler: (_pluginId, url) => {
+      if (String(url).includes('/api/snapshot')) {
+        return { ok: false, reason: 'ERR_REMOTE_HOST_DISPOSED' };
+      }
+      return { ok: true, status: 200, bodyText: '{}' };
+    },
+  });
+  try {
+    appendConversationInputBox(remoteHost.doc, 'sess-rem-toast');
+    let remCtx = null;
+    await remoteHost.mountPlugin(manifest, (addonCtx) => {
+      remCtx = addonCtx;
+      setupStatusbarV3(
+        {
+          ...addonCtx,
+          ui: {
+            ...addonCtx.ui,
+            showToast(opts) {
+              remToasts.push(opts);
+              return addonCtx.ui.showToast(opts);
+            },
+          },
+        },
+        { doc: remoteHost.doc, win: remoteHost.win, pollConfig: { normalPollMs: 60000, quotaPollMs: 60000 } },
+      );
+    });
+    await flush(60);
+
+    // #3 Remote Web registers open-host-bridge Tier-1 command
+    assert.ok(
+      remCtx.ui.listCommands().some((c) => c.actionId === 'open-host-bridge'),
+      'Remote Web must register open-host-bridge Tier-1 command',
+    );
+    remCtx.ui.invokeCommand('antigravity-statusbar', 'open-host-bridge');
+    assert.equal(remDialogOpens, 1);
+
+    // #5 Disconnect toast carries one-click Host Bridge action button
+    const discToast = remToasts.find((x) => x && x.variant === 'warning' && x.action && typeof x.action.onClick === 'function');
+    assert.ok(discToast, 'Remote Web disconnect toast must offer one-click Host Bridge action');
+    discToast.action.onClick();
+    assert.equal(remDialogOpens, 2);
+  } finally {
+    remoteHost.disposePlugin('antigravity-statusbar');
   }
 });

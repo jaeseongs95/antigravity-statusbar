@@ -63,7 +63,7 @@ test('TC-ADDON-01: addon-manifest.v3.json conforms strictly to AddonManifest.v3 
   assert.equal(manifest.pluginId, 'antigravity-statusbar');
   assert.equal(manifest.displayName, 'Antigravity Statusbar');
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
-  assert.equal(manifest.version, '3.10.2');
+  assert.equal(manifest.version, '3.11.0');
   assert.equal(manifest.trustLevel, 'trusted');
   assert.deepEqual(manifest.settingsBridge, {
     fileName: DEFAULT_SETTINGS_BRIDGE_FILE,
@@ -78,7 +78,7 @@ test('TC-ADDON-01: addon-manifest.v3.json conforms strictly to AddonManifest.v3 
   assert.equal(manifest.permissions?.events, undefined, 'Unused events permission must be omitted');
   assert.equal(manifest.permissions?.storage, undefined, 'Unused storage permission must be omitted (no plugin-owned remote URL/token storage)');
   assert.equal(manifest.permissions?.configBridge, undefined, 'Unused configBridge permission must be omitted');
-  assert.equal(manifest.permissions?.ui?.dialogs, false);
+  assert.equal(manifest.permissions?.ui?.dialogs, true);
   assert.equal(manifest.permissions?.ui?.statusItems, false);
   assert.deepEqual(manifest.permissions?.services, {
     provide: [{ name: 'host.statusbar', allowedCallers: [] }],
@@ -700,9 +700,55 @@ test('TC-ADDON-14 (v3.10.0): addon-host-adapter forwards ctx.net port allocation
       mountCanvas: () => ({}),
       injectStyle: () => {},
       removeStyle: () => {},
+      openHostBridgeDialog: () => {
+        calls.push(['openHostBridgeDialog']);
+        return { ok: true, reason: null };
+      },
+      confirm: async (opts) => {
+        calls.push(['confirm', opts.title]);
+        return true;
+      },
     },
-    dom: { unmountSlot: () => true },
-    lifecycle: { onDispose: () => {} },
+    clipboard: {
+      writeText: async (text) => {
+        calls.push(['writeClipboardText', text]);
+        return { ok: true, reason: null };
+      },
+    },
+    files: {
+      exportText: async (opts) => {
+        calls.push(['exportText', opts.filename]);
+        return { ok: true, filename: opts.filename, reason: null };
+      },
+      importText: async (opts) => {
+        calls.push(['importText', opts.accept]);
+        return { ok: true, text: '{}', reason: null };
+      },
+    },
+    dom: {
+      unmountSlot: () => true,
+      observeMutations: (target, cb, opts) => {
+        calls.push(['observeMutations', target, opts]);
+        return { takeRecords: () => [], pauseWhile: (fn) => fn(), disconnect: () => {} };
+      },
+      isElementInsideIgnored: (node) => {
+        calls.push(['isElementInsideIgnored', node]);
+        return Boolean(node && node.ignored);
+      },
+    },
+    security: {
+      redactText: (text) => {
+        calls.push(['redactText', text]);
+        return String(text).replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]');
+      },
+    },
+    lifecycle: {
+      onDispose: () => {},
+      whenDomReady: async () => {
+        calls.push(['whenDomReady']);
+        return true;
+      },
+    },
     net: {
       fetch: async (url) => ({ ok: true, url }),
       resolvePort: async (target) => {
@@ -732,16 +778,71 @@ test('TC-ADDON-14 (v3.10.0): addon-host-adapter forwards ctx.net port allocation
   assert.equal(released.released, true);
   const listed = await adapted.listPorts();
   assert.equal(listed.ok, true);
+  assert.deepEqual(adapted.openHostBridgeDialog(), { ok: true, reason: null });
+  const obsHandle = adapted.observeMutations('body', () => {}, { ignoreHostOwned: true });
+  assert.equal(typeof obsHandle.disconnect, 'function');
+  assert.equal(adapted.isElementInsideIgnored({ ignored: true }), true);
+  assert.equal(adapted.redactText('Authorization: Bearer secret123'), 'Authorization: Bearer [REDACTED]');
+  assert.equal(await adapted.whenDomReady(), true);
+  assert.equal(await adapted.confirm({ title: 'Delete' }), true);
+  assert.deepEqual(await adapted.writeClipboardText('summary'), { ok: true, reason: null });
+  assert.deepEqual(await adapted.exportText({ filename: 's.json', content: '{}' }), { ok: true, filename: 's.json', reason: null });
+  assert.deepEqual(await adapted.importText({ accept: '.json' }), { ok: true, text: '{}', reason: null });
   assert.deepEqual(calls, [
     ['resolvePort', 'antigravity-sidecar'],
     ['allocatePort', 'antigravity-sidecar', { forceRotate: true }],
     ['releasePort', 'antigravity-sidecar'],
     ['listPorts'],
+    ['openHostBridgeDialog'],
+    ['observeMutations', 'body', { ignoreHostOwned: true }],
+    ['isElementInsideIgnored', { ignored: true }],
+    ['redactText', 'Authorization: Bearer secret123'],
+    ['whenDomReady'],
+    ['confirm', 'Delete'],
+    ['writeClipboardText', 'summary'],
+    ['exportText', 's.json'],
+    ['importText', '.json'],
   ]);
 
   assert.throws(
     () => assertRendererHostPort({ ...adapted, resolvePort: 'not-a-fn' }),
     /ERR_INVALID_RENDERER_HOST_PORT:invalid_resolvePort/,
+  );
+  assert.throws(
+    () => assertRendererHostPort({ ...adapted, openHostBridgeDialog: 'not-a-fn' }),
+    /ERR_INVALID_RENDERER_HOST_PORT:invalid_openHostBridgeDialog/,
+  );
+  assert.throws(
+    () => assertRendererHostPort({ ...adapted, observeMutations: 'not-a-fn' }),
+    /ERR_INVALID_RENDERER_HOST_PORT:invalid_observeMutations/,
+  );
+  assert.throws(
+    () => assertRendererHostPort({ ...adapted, isElementInsideIgnored: 'not-a-fn' }),
+    /ERR_INVALID_RENDERER_HOST_PORT:invalid_isElementInsideIgnored/,
+  );
+  assert.throws(
+    () => assertRendererHostPort({ ...adapted, redactText: 'not-a-fn' }),
+    /ERR_INVALID_RENDERER_HOST_PORT:invalid_redactText/,
+  );
+  assert.throws(
+    () => assertRendererHostPort({ ...adapted, whenDomReady: 'not-a-fn' }),
+    /ERR_INVALID_RENDERER_HOST_PORT:invalid_whenDomReady/,
+  );
+  assert.throws(
+    () => assertRendererHostPort({ ...adapted, confirm: 'not-a-fn' }),
+    /ERR_INVALID_RENDERER_HOST_PORT:invalid_confirm/,
+  );
+  assert.throws(
+    () => assertRendererHostPort({ ...adapted, writeClipboardText: 'not-a-fn' }),
+    /ERR_INVALID_RENDERER_HOST_PORT:invalid_writeClipboardText/,
+  );
+  assert.throws(
+    () => assertRendererHostPort({ ...adapted, exportText: 'not-a-fn' }),
+    /ERR_INVALID_RENDERER_HOST_PORT:invalid_exportText/,
+  );
+  assert.throws(
+    () => assertRendererHostPort({ ...adapted, importText: 'not-a-fn' }),
+    /ERR_INVALID_RENDERER_HOST_PORT:invalid_importText/,
   );
 
   // 2. Race-safe settingsBridge teardown: stale publisher A never clobbers live publisher B

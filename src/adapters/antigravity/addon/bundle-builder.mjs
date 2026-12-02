@@ -23,7 +23,11 @@ import { createAddonHostAdapter } from './addon-host-adapter.mjs';
 import { createSidecarApiClient } from './api-client.mjs';
 import { createBarController } from './bar-controller.mjs';
 import { createBarView } from './bar-view.mjs';
-import { startAddonStatusbar, startStandbyStatusbar } from './bootstrap.mjs';
+import {
+  createBodyMutationObserver,
+  startAddonStatusbar,
+  startStandbyStatusbar,
+} from './bootstrap.mjs';
 import { createInlineI18n } from './i18n.mjs';
 import {
   assertAddonRegistryPort,
@@ -244,9 +248,10 @@ function trackTemplateExprBrace(ch, templateBraceDepths) {
   }
 }
 
-const JS_NO_SPACE_AFTER = new Set(['(', '{', '}', '[', ',', ';', ':', '=', '&', '|', '?']);
-const JS_NO_SPACE_BEFORE = new Set([')', '{', '}', ']', ',', ';', ':', '=', '&', '|', '?']);
-const JS_NO_NEWLINE_AFTER = new Set([';', '{', ',', '(', '[']);
+const JS_NO_SPACE_AFTER = new Set(['(', ')', '{', '}', '[', ']', ',', ';', ':', '=', '&', '|', '?', '<', '>', '!', '*', '%', "'", '"', '`']);
+const JS_NO_SPACE_BEFORE = new Set(['(', ')', '{', '}', '[', ']', ',', ';', ':', '=', '&', '|', '?', '<', '>', '!', '*', '%']);
+const JS_NO_NEWLINE_AFTER = new Set([';', '{', ',', '(', '[', '=', '?', ':', '&', '|', '.']);
+const JS_NO_NEWLINE_BEFORE = new Set([')', ']', '}', '.', '?', ':', '&', '|']);
 
 function consumeCodeChar(src, state) {
   const ch = src[state.i];
@@ -264,7 +269,7 @@ function consumeCodeChar(src, state) {
     if (!state.atLineStart) {
       state.out = trimTrailingHorizontalSpace(state.out);
       const last = state.out[state.out.length - 1] || '';
-      if (last && !JS_NO_NEWLINE_AFTER.has(last)) {
+      if (last && !JS_NO_NEWLINE_AFTER.has(last) && !(state.stripBlockNewlines && last === '}')) {
         state.out += '\n';
       }
       state.atLineStart = true;
@@ -273,6 +278,7 @@ function consumeCodeChar(src, state) {
     return;
   }
   if (ch === "'" || ch === '"') {
+    if (state.out.endsWith(' ')) state.out = state.out.slice(0, -1);
     const end = scanQuotedLiteral(src, state.i, ch);
     state.out += src.slice(state.i, end);
     state.atLineStart = false;
@@ -280,6 +286,7 @@ function consumeCodeChar(src, state) {
     return;
   }
   if (ch === '`') {
+    if (state.out.endsWith(' ')) state.out = state.out.slice(0, -1);
     state.out += ch;
     state.templateBraceDepths.push(0);
     state.atLineStart = false;
@@ -290,6 +297,15 @@ function consumeCodeChar(src, state) {
     return;
   }
   if (JS_NO_SPACE_BEFORE.has(ch) && state.out.endsWith(' ')) {
+    state.out = state.out.slice(0, -1);
+  }
+  if (JS_NO_NEWLINE_BEFORE.has(ch) && state.out.endsWith('\n')) {
+    state.out = state.out.slice(0, -1);
+  }
+  if (ch === '}' && state.out.endsWith(';') && !state.out.endsWith(');')) {
+    state.out = state.out.slice(0, -1);
+  }
+  if ((ch === ')' || ch === '}') && state.out.endsWith(',')) {
     state.out = state.out.slice(0, -1);
   }
   trackTemplateExprBrace(ch, state.templateBraceDepths);
@@ -306,9 +322,9 @@ function consumeCodeChar(src, state) {
  * @param {string} source
  * @returns {string}
  */
-export function compactJsSource(source) {
+export function compactJsSource(source, { stripBlockNewlines = false } = {}) {
   const src = String(source || '').replace(/\r\n/g, '\n');
-  const state = { out: '', i: 0, atLineStart: true, templateBraceDepths: [] };
+  const state = { out: '', i: 0, atLineStart: true, templateBraceDepths: [], stripBlockNewlines };
 
   while (state.i < src.length) {
     const depths = state.templateBraceDepths;
@@ -441,6 +457,7 @@ export function renderAddonRendererBundle(opts = {}) {
       `  ${createBarView.toString()}`,
       `  ${createSurfaceViews.toString()}`,
       `  ${createBarController.toString()}`,
+      `  ${createBodyMutationObserver.toString()}`,
       `  ${startAddonStatusbar.toString()}`,
       '  const hostPort = assertRendererHostPort(createAddonHostAdapter(hostHandle, cfg.slotIds));',
       "  const isRemoteWeb = hostPort.surface === 'remote-web';",
@@ -477,6 +494,7 @@ export function renderAddonRendererBundle(opts = {}) {
       '  });',
       `})(typeof addonHost !== 'undefined' ? addonHost : null, ${serializedCfg});`,
     ].join('\n'),
+    { stripBlockNewlines: true },
   );
 
   return [
@@ -521,6 +539,7 @@ export function renderAddonStandbyStub() {
     `  ${assertRendererHostPort.toString()}`,
     `  ${createAddonHostAdapter.toString()}`,
     `  ${createInlineI18n.toString()}`,
+    `  ${createBodyMutationObserver.toString()}`,
     `  ${startStandbyStatusbar.toString()}`,
     '  const hostPort = assertRendererHostPort(createAddonHostAdapter(hostHandle, cfg.slotIds));',
     "  const i18n = createInlineI18n('ko');",

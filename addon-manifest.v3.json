@@ -4,7 +4,7 @@
   "apiVersion": 3,
   "pluginId": "antigravity-statusbar",
   "displayName": "Antigravity Statusbar",
-  "version": "3.10.2",
+  "version": "3.11.0",
   "trustLevel": "trusted",
   "compatibility": {
     "surfaces": [
@@ -28,7 +28,7 @@
   "permissions": {
     "ui": {
       "toasts": true,
-      "dialogs": false,
+      "dialogs": true,
       "overlays": true,
       "commands": true,
       "statusItems": false,

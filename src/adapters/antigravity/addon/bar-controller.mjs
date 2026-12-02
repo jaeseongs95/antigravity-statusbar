@@ -24,10 +24,13 @@ export function createBarController({
   onBurstRequested,
   presets,
 }) {
+  const isFn = (v) => typeof v === 'function';
   const PRESETS =
     Array.isArray(presets) && presets.length > 0
       ? presets
       : [32000, 64000, 128000, 200000, 256000, 384000, 512000, 980000];
+  const MIN_LIMIT = 32000;
+  const MAX_LIMIT = 980000;
 
   const state = {
     disposed: false,
@@ -61,6 +64,7 @@ export function createBarController({
     lastAutoErrAt: 0,
     consecutiveSnapshotFailures: 0,
     lastConnectionError: null,
+    notifiedRemoteDisconnect: false,
     // Controlled form drafts (preserved across live poll updates)
     popupDraft: {
       scope: 'session',
@@ -130,18 +134,18 @@ export function createBarController({
 
   const hasUpdatesApi = Boolean(
     hostPort &&
-      (typeof hostPort.getUpdateStatus === 'function' ||
-        typeof hostPort.checkForUpdate === 'function' ||
-        typeof hostPort.requestPluginUpdate === 'function'),
+      (isFn(hostPort.getUpdateStatus) ||
+        isFn(hostPort.checkForUpdate) ||
+        isFn(hostPort.requestPluginUpdate)),
   );
 
   function resolveInitialThemeMode() {
     if (hostPort && hostPort.theme) {
       try {
-        if (typeof hostPort.theme.getMode === 'function') {
+        if (isFn(hostPort.theme.getMode)) {
           return hostPort.theme.getMode() === 'light' ? 'light' : 'dark';
         }
-        if (typeof hostPort.theme.get === 'function') {
+        if (isFn(hostPort.theme.get)) {
           const snap = hostPort.theme.get();
           if (snap && snap.mode === 'light') return 'light';
         }
@@ -152,10 +156,10 @@ export function createBarController({
   state.themeMode = resolveInitialThemeMode();
 
   const scheduleTimeout = (fn, ms) =>
-    typeof hostPort?.setTimeout === 'function' ? hostPort.setTimeout(fn, ms) : setTimeout(fn, ms);
+    isFn(hostPort?.setTimeout) ? hostPort.setTimeout(fn, ms) : setTimeout(fn, ms);
   const cancelTimeout = (id) => {
     if (id === null || id === undefined) return;
-    if (typeof hostPort?.clearTimeout === 'function') {
+    if (isFn(hostPort?.clearTimeout)) {
       hostPort.clearTimeout(id);
     } else {
       clearTimeout(id);
@@ -163,7 +167,7 @@ export function createBarController({
   };
 
   function isApiConfigured() {
-    return typeof api.isConfigured === 'function' ? Boolean(api.isConfigured()) : true;
+    return isFn(api.isConfigured) ? Boolean(api.isConfigured()) : true;
   }
 
   function isRemoteHostDisconnectedCode(code) {
@@ -175,7 +179,7 @@ export function createBarController({
       return { connected: true, baseUrl: '' };
     }
     const baseState =
-      typeof getRemoteBridgeState === 'function'
+      isFn(getRemoteBridgeState)
         ? getRemoteBridgeState()
         : {
             connected: Boolean(
@@ -194,11 +198,26 @@ export function createBarController({
     return readRemoteBridgeState().connected;
   }
 
-  function emitToast(message, variant = 'info', durationMs = 3500) {
-    if (!message || state.disposed) return false;
-    if (hostPort && typeof hostPort.showToast === 'function') {
+  function redactUiText(text) {
+    const raw = text ? String(text) : '';
+    if (!raw || !isFn(hostPort?.redactText)) return raw;
+    try {
+      return String(hostPort.redactText(raw));
+    } catch {
+      return raw;
+    }
+  }
+
+  function emitToast(message, variant = 'info', durationMs = 3500, action = null) {
+    const safeMsg = redactUiText(message);
+    if (!safeMsg || state.disposed) return false;
+    if (hostPort && isFn(hostPort.showToast)) {
       try {
-        hostPort.showToast({ message, variant, durationMs });
+        const payload = { message: safeMsg, variant, durationMs };
+        if (action && action.label && isFn(action.onClick)) {
+          payload.action = { label: redactUiText(action.label), onClick: action.onClick };
+        }
+        hostPort.showToast(payload);
         return true;
       } catch {}
     }
@@ -206,16 +225,17 @@ export function createBarController({
   }
 
   function showNote(text, durationMs = 4000, toastVariant = null) {
+    const safeText = redactUiText(text);
     if (state.noteTimer) {
       cancelTimeout(state.noteTimer);
       state.noteTimer = null;
     }
-    if (text && toastVariant && emitToast(text, toastVariant, durationMs)) {
+    if (safeText && toastVariant && emitToast(safeText, toastVariant, durationMs)) {
       barView.setNote('');
       return;
     }
-    barView.setNote(text);
-    if (text && durationMs > 0) {
+    barView.setNote(safeText);
+    if (safeText && durationMs > 0) {
       state.noteTimer = scheduleTimeout(() => {
         state.noteTimer = null;
         if (!state.disposed) barView.setNote('');
@@ -223,70 +243,43 @@ export function createBarController({
     }
   }
 
-  function setPopupFeedback(text, isErr = false) {
-    if (state.popupFeedbackTimer) {
-      cancelTimeout(state.popupFeedbackTimer);
-      state.popupFeedbackTimer = null;
+  function setDraftFeedback(kind, text, isErr = false, action = null) {
+    const safeText = redactUiText(text);
+    const isModal = kind === 'modal';
+    const isSettings = kind === 'settings';
+    const timerKey = isModal ? 'modalFeedbackTimer' : isSettings ? 'settingsFeedbackTimer' : 'popupFeedbackTimer';
+    const draft = isModal ? state.modalDraft : isSettings ? state.settingsDraft : state.popupDraft;
+    const ms = isModal ? 4000 : 3500;
+    const sync = () => {
+      if (isModal) updateGlobalModalInPlace();
+      else if (isSettings) {
+        updateSettingsPageInPlace();
+        updateContextPopupInPlace();
+      } else updateContextPopupInPlace();
+    };
+    if (state[timerKey]) {
+      cancelTimeout(state[timerKey]);
+      state[timerKey] = null;
     }
-    state.popupDraft.feedback = text || '';
-    state.popupDraft.feedbackIsErr = Boolean(isErr);
-    if (text) {
-      emitToast(text, isErr ? 'danger' : 'success', 3500);
-      state.popupFeedbackTimer = scheduleTimeout(() => {
-        state.popupFeedbackTimer = null;
+    draft.feedback = safeText;
+    draft.feedbackIsErr = Boolean(isErr);
+    if (safeText) {
+      emitToast(safeText, isErr ? 'danger' : 'success', ms, action);
+      state[timerKey] = scheduleTimeout(() => {
+        state[timerKey] = null;
         if (!state.disposed) {
-          state.popupDraft.feedback = '';
-          state.popupDraft.feedbackIsErr = false;
-          updateContextPopupInPlace();
+          draft.feedback = '';
+          draft.feedbackIsErr = false;
+          sync();
         }
-      }, 3500);
+      }, ms);
     }
-    updateContextPopupInPlace();
+    sync();
   }
 
-  function setModalFeedback(text, isErr = false) {
-    if (state.modalFeedbackTimer) {
-      cancelTimeout(state.modalFeedbackTimer);
-      state.modalFeedbackTimer = null;
-    }
-    state.modalDraft.feedback = text || '';
-    state.modalDraft.feedbackIsErr = Boolean(isErr);
-    if (text) {
-      emitToast(text, isErr ? 'danger' : 'success', 4000);
-      state.modalFeedbackTimer = scheduleTimeout(() => {
-        state.modalFeedbackTimer = null;
-        if (!state.disposed) {
-          state.modalDraft.feedback = '';
-          state.modalDraft.feedbackIsErr = false;
-          updateGlobalModalInPlace();
-        }
-      }, 4000);
-    }
-    updateGlobalModalInPlace();
-  }
-
-  function setSettingsFeedback(text, isErr = false) {
-    if (state.settingsFeedbackTimer) {
-      cancelTimeout(state.settingsFeedbackTimer);
-      state.settingsFeedbackTimer = null;
-    }
-    state.settingsDraft.feedback = text || '';
-    state.settingsDraft.feedbackIsErr = Boolean(isErr);
-    if (text) {
-      emitToast(text, isErr ? 'danger' : 'success', 3500);
-      state.settingsFeedbackTimer = scheduleTimeout(() => {
-        state.settingsFeedbackTimer = null;
-        if (!state.disposed) {
-          state.settingsDraft.feedback = '';
-          state.settingsDraft.feedbackIsErr = false;
-          updateSettingsPageInPlace();
-          updateContextPopupInPlace();
-        }
-      }, 3500);
-    }
-    updateSettingsPageInPlace();
-    updateContextPopupInPlace();
-  }
+  const setPopupFeedback = (text, isErr = false, action = null) => setDraftFeedback('popup', text, isErr, action);
+  const setModalFeedback = (text, isErr = false, action = null) => setDraftFeedback('modal', text, isErr, action);
+  const setSettingsFeedback = (text, isErr = false, action = null) => setDraftFeedback('settings', text, isErr, action);
 
   function isConversationViewTestId(tid) {
     return tid === 'conversation-view' || tid.endsWith('-tab-conversation');
@@ -297,13 +290,13 @@ export function createBarController({
   }
 
   function isConversationViewEl(el) {
-    if (!el || typeof el.getAttribute !== 'function') return false;
+    if (!el || !isFn(el.getAttribute)) return false;
     const tid = String(el.getAttribute('data-testid') || '').trim();
     return Boolean(tid && isConversationViewTestId(tid));
   }
 
   function readCascadeId(el) {
-    if (!el || typeof el.getAttribute !== 'function') return '';
+    if (!el || !isFn(el.getAttribute)) return '';
     const raw = String(el.getAttribute('data-cascade-id') || '').trim();
     return raw && raw !== 'remote-session' ? raw : '';
   }
@@ -311,7 +304,7 @@ export function createBarController({
   function isIsolatedSubagentView(el) {
     let cur = el && el.nodeType === 3 ? el.parentElement : el;
     while (cur && cur.nodeType === 1) {
-      if (typeof cur.getAttribute === 'function') {
+      if (isFn(cur.getAttribute)) {
         const tid = String(cur.getAttribute('data-testid') || '').trim();
         if (tid && isConversationViewTestId(tid)) {
           return isSubagentViewTestId(tid);
@@ -364,7 +357,7 @@ export function createBarController({
     if (!el) return false;
     let cur = el;
     while (cur && cur.nodeType === 1) {
-      if (typeof cur.getAttribute === 'function') {
+      if (isFn(cur.getAttribute)) {
         if (String(cur.getAttribute('data-cascade-id') || '').trim() === 'remote-session') {
           return true;
         }
@@ -507,7 +500,7 @@ export function createBarController({
     const persistedSorted = addons.getSortedPersisted();
     const runtimeSorted = addons.getSortedRuntime();
     const delegated =
-      typeof addons.getSortedDelegatedItems === 'function'
+      isFn(addons.getSortedDelegatedItems)
         ? addons.getSortedDelegatedItems()
         : { left: [], right: [] };
     const allDelegated = [...delegated.left, ...delegated.right];
@@ -597,7 +590,7 @@ export function createBarController({
     const tr = i18n.t();
     const u = state.updateState;
     const hasHttpsRelease = Boolean(u.releaseUrl && u.releaseUrl.startsWith('https://'));
-    const canOpenReleaseNotes = Boolean(hasHttpsRelease && typeof hostPort?.openExternal === 'function');
+    const canOpenReleaseNotes = Boolean(hasHttpsRelease && isFn(hostPort?.openExternal));
     const curVer = u.currentVersion || '--';
     const metaText = u.checkedAt
       ? i18n.formatTemplate(tr.updateLastChecked, { time: i18n.formatLocalDateTime(u.checkedAt) })
@@ -701,7 +694,7 @@ export function createBarController({
   }
 
   async function loadUpdateStatus() {
-    if (!hasUpdatesApi || typeof hostPort?.getUpdateStatus !== 'function' || state.disposed) {
+    if (!hasUpdatesApi || !isFn(hostPort?.getUpdateStatus) || state.disposed) {
       return null;
     }
     try {
@@ -715,7 +708,7 @@ export function createBarController({
   }
 
   async function handleCheckUpdates({ notify = true } = {}) {
-    if (!hasUpdatesApi || typeof hostPort?.checkForUpdate !== 'function' || state.disposed) {
+    if (!hasUpdatesApi || !isFn(hostPort?.checkForUpdate) || state.disposed) {
       return null;
     }
     if (state.updateState.checking || state.updateState.applying) return null;
@@ -740,6 +733,7 @@ export function createBarController({
           setSettingsFeedback(
             i18n.formatTemplate(tr.updateCheckDoneAvailable, { ver: res.latestVersion }),
             false,
+            { label: tr.settingsTitle, onClick: () => openSettings() },
           );
         } else {
           setSettingsFeedback(
@@ -766,7 +760,7 @@ export function createBarController({
   }
 
   async function handleRequestUpdate() {
-    if (!hasUpdatesApi || typeof hostPort?.requestPluginUpdate !== 'function' || state.disposed) {
+    if (!hasUpdatesApi || !isFn(hostPort?.requestPluginUpdate) || state.disposed) {
       return null;
     }
     if (state.updateState.checking || state.updateState.applying) return null;
@@ -841,10 +835,185 @@ export function createBarController({
 
   function handleOpenReleaseNotes() {
     const url = state.updateState.releaseUrl;
-    if (!url || !url.startsWith('https://') || typeof hostPort?.openExternal !== 'function') return;
+    if (!url || !url.startsWith('https://') || !isFn(hostPort?.openExternal)) return;
     try {
       void Promise.resolve(hostPort.openExternal(url)).catch(() => {});
     } catch {}
+  }
+
+  function handleOpenHostBridgeDialog() {
+    if (state.disposed || !isRemoteWeb || !isFn(hostPort?.openHostBridgeDialog)) {
+      return false;
+    }
+    let res;
+    try {
+      res = hostPort.openHostBridgeDialog();
+    } catch {
+      res = { ok: false };
+    }
+    if (res && res.ok === false) {
+      setSettingsFeedback(i18n.t().remoteBridgeOpenFailed, true);
+      return false;
+    }
+    closeContextPopup();
+    return true;
+  }
+
+  async function handleCopySummary() {
+    if (state.disposed || !isFn(hostPort?.writeClipboardText)) return false;
+    const tr = i18n.t();
+    const s = state.snapshot;
+    const parts = [
+      `Antigravity Statusbar v${hostPort.pluginVersion || '--'} (${hostPort.surface || 'desktop'})`,
+      `Model: ${s?.modelName || '--'}`,
+      s
+        ? `Context: ${Math.round(s.usagePercent || 0)}% (${i18n.formatTokens(s.usedTokens)} / ${i18n.formatTokens(s.effectiveLimit)})`
+        : 'Context: --',
+    ];
+    if (s && typeof s.cacheHitPercent === 'number') parts.push(`Cache: ${Math.round(s.cacheHitPercent)}%`);
+    const q = sharedState.quotaState;
+    if (q && q.available && Array.isArray(q.groups) && q.groups.length > 0) {
+      const g = q.groups[0];
+      if (typeof g.fiveHourPercent === 'number') parts.push(`5h: ${Math.round(g.fiveHourPercent)}%`);
+      if (typeof g.weeklyPercent === 'number') parts.push(`Weekly: ${Math.round(g.weeklyPercent)}%`);
+    }
+    const summaryText = redactUiText(parts.join(' | '));
+    let res;
+    try {
+      res = await hostPort.writeClipboardText(summaryText);
+    } catch {
+      res = { ok: false };
+    }
+    const ok = Boolean(res && res.ok !== false);
+    const msg = ok ? tr.summaryCopied : tr.summaryCopyFailed;
+    if (state.contextPopupHandle) setPopupFeedback(msg, !ok);
+    else emitToast(msg, ok ? 'success' : 'danger', 3000);
+    return ok;
+  }
+
+  async function handleExportSettings() {
+    if (state.disposed || !isFn(hostPort?.exportText)) return false;
+    const tr = i18n.t();
+    const persistedBtns = isFn(addons.getSortedPersisted) ? addons.getSortedPersisted() : [];
+    const payload = {
+      schemaVersion: 1,
+      defaultCustomLimit:
+        typeof sharedState.defaultCustomLimit === 'number' ? sharedState.defaultCustomLimit : null,
+      autoCompact: Boolean(sharedState.autoCompactEnabled),
+      autoCompactWhileRunning: sharedState.autoCompactWhileRunning === 'defer' ? 'defer' : 'resume',
+      modelLimits: (Array.isArray(sharedState.modelLimits) ? sharedState.modelLimits : [])
+        .filter((m) => m && typeof m.model === 'string' && typeof m.limit === 'number')
+        .map((m) => ({ model: m.model, limit: m.limit })),
+      customButtons: persistedBtns.map((b) => ({
+        id: b.id,
+        label: b.label,
+        command: b.command,
+        description: b.description || '',
+        enabled: b.enabled !== false,
+      })),
+    };
+    let res;
+    try {
+      res = await hostPort.exportText({
+        filename: 'antigravity-statusbar-settings.json',
+        content: JSON.stringify(payload, null, 2),
+        mimeType: 'application/json',
+      });
+    } catch {
+      res = { ok: false };
+    }
+    const ok = Boolean(res && res.ok !== false);
+    setSettingsFeedback(ok ? tr.settingsExported : tr.settingsExportFailed, !ok);
+    return ok;
+  }
+
+  async function handleImportSettings() {
+    if (state.disposed || !isFn(hostPort?.importText)) return false;
+    const tr = i18n.t();
+    let res;
+    try {
+      res = await hostPort.importText({ accept: '.json,application/json', maxBytes: 16384 });
+    } catch {
+      setSettingsFeedback(tr.settingsImportFailed, true);
+      return false;
+    }
+    if (!res || res.cancelled) return false;
+    if (res.ok === false || typeof res.text !== 'string') {
+      setSettingsFeedback(tr.settingsImportFailed, true);
+      return false;
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(res.text);
+    } catch {
+      setSettingsFeedback(tr.settingsImportInvalid, true);
+      return false;
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      setSettingsFeedback(tr.settingsImportInvalid, true);
+      return false;
+    }
+    const patch = {};
+    if (Object.prototype.hasOwnProperty.call(parsed, 'defaultCustomLimit')) {
+      const v = parsed.defaultCustomLimit;
+      if (v === null || (typeof v === 'number' && Number.isInteger(v) && v >= MIN_LIMIT && v <= MAX_LIMIT)) {
+        patch.defaultCustomLimit = v;
+      }
+    }
+    if (typeof parsed.autoCompact === 'boolean') patch.autoCompact = parsed.autoCompact;
+    if (parsed.autoCompactWhileRunning === 'defer' || parsed.autoCompactWhileRunning === 'resume') {
+      patch.autoCompactWhileRunning = parsed.autoCompactWhileRunning;
+    }
+    if (Array.isArray(parsed.customButtons)) patch.customButtons = parsed.customButtons;
+    if (Array.isArray(parsed.disabledRuntimeAddonIds)) {
+      patch.disabledRuntimeAddonIds = parsed.disabledRuntimeAddonIds;
+    }
+    const validModelLimits = Array.isArray(parsed.modelLimits)
+      ? parsed.modelLimits
+          .filter(
+            (m) =>
+              m &&
+              typeof m.model === 'string' &&
+              m.model.trim() &&
+              typeof m.limit === 'number' &&
+              Number.isInteger(m.limit) &&
+              m.limit >= MIN_LIMIT &&
+              m.limit <= MAX_LIMIT,
+          )
+          .slice(0, 32)
+      : [];
+    if (Object.keys(patch).length === 0 && validModelLimits.length === 0) {
+      setSettingsFeedback(tr.settingsImportInvalid, true);
+      return false;
+    }
+    try {
+      let latest = null;
+      if (Object.keys(patch).length > 0) {
+        latest = await api.post('/api/settings/update', patch);
+      }
+      for (const ml of validModelLimits) {
+        latest = await api.post('/api/settings/update', { modelLimit: { model: ml.model.trim(), limit: ml.limit } });
+      }
+      if (latest) {
+        if (Object.prototype.hasOwnProperty.call(latest, 'defaultCustomLimit')) {
+          sharedState.defaultCustomLimit =
+            typeof latest.defaultCustomLimit === 'number' ? latest.defaultCustomLimit : null;
+        }
+        if (typeof latest.autoCompact === 'boolean') sharedState.autoCompactEnabled = latest.autoCompact;
+        if (latest.autoCompactWhileRunning === 'defer' || latest.autoCompactWhileRunning === 'resume') {
+          sharedState.autoCompactWhileRunning = latest.autoCompactWhileRunning;
+        }
+        if (Array.isArray(latest.modelLimits)) sharedState.modelLimits = latest.modelLimits;
+        addons.applyPersistedSettings(latest);
+        syncModalDefaultDraft(true);
+      }
+      setSettingsFeedback(tr.settingsImported, false);
+      render();
+      return true;
+    } catch (err) {
+      setSettingsFeedback(err?.message || tr.settingsImportFailed, true);
+      return false;
+    }
   }
 
   function buildSurfaceData() {
@@ -869,6 +1038,11 @@ export function createBarController({
       modalFeedback: state.modalDraft.feedback,
       modalFeedbackIsErr: state.modalDraft.feedbackIsErr,
       isRemoteWeb,
+      remoteBridgeConnected: isRemoteBridgeConnected(),
+      canOpenHostBridgeDialog: Boolean(isRemoteWeb && isFn(hostPort?.openHostBridgeDialog)),
+      canCopySummary: isFn(hostPort?.writeClipboardText),
+      canExportSettings: isFn(hostPort?.exportText),
+      canImportSettings: isFn(hostPort?.importText),
       remoteBridgeStatusText: remoteBridge.text,
       remoteBridgeStatusVariant: remoteBridge.variant,
       remoteBridgeBadgeText: remoteBridge.badgeText,
@@ -890,7 +1064,7 @@ export function createBarController({
       ...handle,
       getElementById: (id) =>
         view.getElementById(id) ||
-        (typeof handle.getElementById === 'function' ? handle.getElementById(id) : null),
+        (isFn(handle.getElementById) ? handle.getElementById(id) : null),
     });
   }
 
@@ -915,10 +1089,10 @@ export function createBarController({
       if (patchKey === state.lastPopupPatchKey) return;
       state.lastPopupPatchKey = patchKey;
       state.contextPopupView.update(data);
-      if (typeof state.contextPopupHandle.setTitle === 'function') {
+      if (isFn(state.contextPopupHandle.setTitle)) {
         state.contextPopupHandle.setTitle(title);
       }
-      if (typeof state.contextPopupHandle.reposition === 'function') {
+      if (isFn(state.contextPopupHandle.reposition)) {
         state.contextPopupHandle.reposition();
       }
     } catch {}
@@ -934,7 +1108,7 @@ export function createBarController({
         if (patchKey !== state.lastModalPatchKey) {
           state.lastModalPatchKey = patchKey;
           state.globalModalView.update(data);
-          if (typeof state.globalModalHandle.setTitle === 'function') {
+          if (isFn(state.globalModalHandle.setTitle)) {
             state.globalModalHandle.setTitle(title);
           }
         }
@@ -997,6 +1171,19 @@ export function createBarController({
     try {
       handle.close();
     } catch {}
+  }
+
+  function buildSharedSettingsHandlers() {
+    return {
+      onToggleAutoCompact: (nextVal) => void handleToggleAutoCompact(nextVal),
+      onSetAutoCompactWhileRunning: (nextMode) => void handleSetAutoCompactWhileRunning(nextMode),
+      onToggleAddon: (id, enabled, runtime) => void handleToggleAddon(id, enabled, runtime),
+      onRemoveAddon: (id, runtime) => void handleRemoveAddon(id, runtime),
+      onCheckUpdates: () => void handleCheckUpdates({ notify: true }),
+      onApplyUpdate: () => void handleRequestUpdate(),
+      onOpenReleaseNotes: () => handleOpenReleaseNotes(),
+      onOpenHostBridge: () => handleOpenHostBridgeDialog(),
+    };
   }
 
   function buildGlobalLimitHandlers() {
@@ -1080,7 +1267,7 @@ export function createBarController({
   }
 
   function openContextPopup(anchorEl, initialTab = 'context') {
-    if (state.disposed || !hostPort || typeof hostPort.openPopup !== 'function') return null;
+    if (state.disposed || !hostPort || !isFn(hostPort.openPopup)) return null;
     const requestedTab = initialTab === 'settings' ? 'settings' : 'context';
     if (state.contextPopupHandle) {
       if (state.contextPopupTab !== requestedTab && state.contextPopupView) {
@@ -1102,7 +1289,7 @@ export function createBarController({
     const prefer = requestedTab === 'settings' ? 'top-end' : 'top-start';
     const resolvedAnchor = anchorEl || (requestedTab === 'settings' ? barView.settingsBtn : barView.ctxBtn);
     let anchorRect = null;
-    if (resolvedAnchor && typeof resolvedAnchor.getBoundingClientRect === 'function') {
+    if (resolvedAnchor && isFn(resolvedAnchor.getBoundingClientRect)) {
       try {
         const rect = resolvedAnchor.getBoundingClientRect();
         if (
@@ -1165,7 +1352,7 @@ export function createBarController({
             void loadUpdateStatus();
           }
           syncExpandedBarState();
-          if (typeof handle.reposition === 'function') handle.reposition();
+          if (isFn(handle.reposition)) handle.reposition();
         },
         onScopeChange: handlePopupScopeChange,
         onPresetChange: (val) => {
@@ -1189,13 +1376,8 @@ export function createBarController({
           closeContextPopup();
           openSettings();
         },
-        onToggleAutoCompact: (nextVal) => void handleToggleAutoCompact(nextVal),
-        onSetAutoCompactWhileRunning: (nextMode) => void handleSetAutoCompactWhileRunning(nextMode),
-        onToggleAddon: (id, enabled, runtime) => void handleToggleAddon(id, enabled, runtime),
-        onRemoveAddon: (id, runtime) => void handleRemoveAddon(id, runtime),
-        onCheckUpdates: () => void handleCheckUpdates({ notify: true }),
-        onApplyUpdate: () => void handleRequestUpdate(),
-        onOpenReleaseNotes: () => handleOpenReleaseNotes(),
+        ...buildSharedSettingsHandlers(),
+        onCopySummary: () => void handleCopySummary(),
       },
     });
     const initData = buildSurfaceData();
@@ -1215,7 +1397,7 @@ export function createBarController({
   }
 
   function openGlobalLimits() {
-    if (state.disposed || !hostPort || typeof hostPort.openModal !== 'function') return null;
+    if (state.disposed || !hostPort || !isFn(hostPort.openModal)) return null;
     closeContextPopup();
     if (state.globalModalHandle) {
       updateGlobalModalInPlace();
@@ -1262,7 +1444,7 @@ export function createBarController({
   }
 
   function registerUnifiedSettingsPage() {
-    if (!hostPort || typeof hostPort.registerSettingsPage !== 'function') return null;
+    if (!hostPort || !isFn(hostPort.registerSettingsPage)) return null;
     const reg = hostPort.registerSettingsPage({
       id: 'settings',
       title: i18n.t().settingsTitle,
@@ -1293,13 +1475,9 @@ export function createBarController({
           isRemoteWeb,
           handlers: {
             ...buildGlobalLimitHandlers(),
-            onToggleAutoCompact: (nextVal) => void handleToggleAutoCompact(nextVal),
-            onSetAutoCompactWhileRunning: (nextMode) => void handleSetAutoCompactWhileRunning(nextMode),
-            onToggleAddon: (id, enabled, runtime) => void handleToggleAddon(id, enabled, runtime),
-            onRemoveAddon: (id, runtime) => void handleRemoveAddon(id, runtime),
-            onCheckUpdates: () => void handleCheckUpdates({ notify: true }),
-            onApplyUpdate: () => void handleRequestUpdate(),
-            onOpenReleaseNotes: () => handleOpenReleaseNotes(),
+            ...buildSharedSettingsHandlers(),
+            onExportSettings: () => void handleExportSettings(),
+            onImportSettings: () => void handleImportSettings(),
           },
         });
         const initSettingsData = buildSurfaceData();
@@ -1340,7 +1518,7 @@ export function createBarController({
     state.settingsDraft.feedbackIsErr = false;
     state.modalDraft.feedback = '';
     state.modalDraft.feedbackIsErr = false;
-    if (state.settingsPageHandle && typeof state.settingsPageHandle.open === 'function') {
+    if (state.settingsPageHandle && isFn(state.settingsPageHandle.open)) {
       state.settingsPageOpen = true;
       const handle = state.settingsPageHandle.open();
       syncExpandedBarState();
@@ -1356,7 +1534,7 @@ export function createBarController({
     try {
       await api.post('/api/command', { sessionId: sid, command: btnDef.command });
       showNote(`${btnDef.label}: ${i18n.t().cmdSent}`, 4000, 'success');
-      if (typeof onBurstRequested === 'function') onBurstRequested();
+      if (isFn(onBurstRequested)) onBurstRequested();
     } catch {
       showNote(`${btnDef.label}: ${i18n.t().cmdFail}`, 4000, 'danger');
     } finally {
@@ -1381,6 +1559,31 @@ export function createBarController({
       render();
       return;
     }
+    if (isFn(hostPort?.confirm)) {
+      const tr = i18n.t();
+      const persisted =
+        isFn(addons.getSortedPersisted)
+          ? addons.getSortedPersisted().find((b) => b.id === id)
+          : null;
+      const btnLabel = persisted?.label || id;
+      let confirmed = false;
+      try {
+        confirmed = Boolean(
+          await hostPort.confirm({
+            title: tr.addonRemoveConfirmTitle,
+            message: i18n.formatTemplate(tr.addonRemoveConfirmMsg, { name: btnLabel }),
+            codeBlock: persisted?.command || undefined,
+            variant: 'danger',
+            destructive: true,
+            confirmLabel: tr.removeBtn,
+            cancelLabel: tr.cancelBtn,
+          }),
+        );
+      } catch {
+        confirmed = false;
+      }
+      if (!confirmed || state.disposed) return;
+    }
     try {
       const updated = await api.post('/api/addons/remove', { id });
       addons.applyPersistedSettings(updated);
@@ -1392,7 +1595,7 @@ export function createBarController({
   }
 
   function renderAddons() {
-    if (typeof addons.getVersion === 'function') {
+    if (isFn(addons.getVersion)) {
       const fastKey = `${i18n.getLocale()}:${addons.getVersion()}`;
       if (state.lastAddonsKey === fastKey) return;
       state.lastAddonsKey = fastKey;
@@ -1400,10 +1603,10 @@ export function createBarController({
     const persistedSorted = addons.getSortedPersisted();
     const runtimeSorted = addons.getSortedRuntime();
     const delegated =
-      typeof addons.getSortedDelegatedItems === 'function'
+      isFn(addons.getSortedDelegatedItems)
         ? addons.getSortedDelegatedItems()
         : { left: [], right: [] };
-    if (typeof addons.getVersion !== 'function') {
+    if (!isFn(addons.getVersion)) {
       const nextAddonsKey = JSON.stringify({
         locale: i18n.getLocale(),
         p: persistedSorted.map((b) => [
@@ -1429,7 +1632,7 @@ export function createBarController({
       state.lastAddonsKey = nextAddonsKey;
     }
 
-    if (typeof barView.renderDelegatedItems === 'function') {
+    if (isFn(barView.renderDelegatedItems)) {
       barView.renderDelegatedItems({
         leftItems: delegated.left,
         rightItems: delegated.right,
@@ -1566,6 +1769,7 @@ export function createBarController({
         }
         state.consecutiveSnapshotFailures = 0;
         state.lastConnectionError = null;
+        state.notifiedRemoteDisconnect = false;
         state.snapshot = snap;
         render();
       } catch (err) {
@@ -1574,6 +1778,15 @@ export function createBarController({
         state.lastConnectionError = err;
         if (isRemoteWeb && isRemoteHostDisconnectedCode(err?.code)) {
           state.snapshot = null;
+          if (!state.notifiedRemoteDisconnect) {
+            state.notifiedRemoteDisconnect = true;
+            const tr = i18n.t();
+            const action =
+              isFn(hostPort?.openHostBridgeDialog)
+                ? { label: tr.remoteBridgeOpenBtn, onClick: () => handleOpenHostBridgeDialog() }
+                : null;
+            emitToast(tr.remoteBridgeBadgeOffline, 'warning', 5000, action);
+          }
           render();
         } else {
           if (!state.snapshot || state.consecutiveSnapshotFailures >= 2 || !api.isConnected()) {
@@ -1607,7 +1820,7 @@ export function createBarController({
     try {
       await api.post('/api/compact', { sessionId: sid });
       showNote(i18n.t().compactSent, 4000, 'success');
-      if (typeof onBurstRequested === 'function') onBurstRequested();
+      if (isFn(onBurstRequested)) onBurstRequested();
       void refreshSnapshot();
     } catch (err) {
       showNote(
@@ -1641,7 +1854,7 @@ export function createBarController({
         : { sessionLimit: { sessionId: sid, limit: limitVal } };
     try {
       const updated = await api.post('/api/settings/update', payload);
-      if (typeof onSettingsChanged === 'function') onSettingsChanged(updated);
+      if (isFn(onSettingsChanged)) onSettingsChanged(updated);
       state.popupDraft.dirty = false;
       state.popupDraft.syncedKey = '';
       await refreshSnapshot({ waitForFresh: true });
@@ -1682,7 +1895,7 @@ export function createBarController({
     const limitVal = parsedLimit.value;
     try {
       const updated = await api.post('/api/settings/update', { defaultCustomLimit: limitVal });
-      if (typeof onSettingsChanged === 'function') onSettingsChanged(updated);
+      if (isFn(onSettingsChanged)) onSettingsChanged(updated);
       state.popupDraft.dirty = false;
       state.popupDraft.syncedKey = '';
       state.modalDraft.defaultDirty = false;
@@ -1726,7 +1939,7 @@ export function createBarController({
       const updated = await api.post('/api/settings/update', {
         modelLimit: { model, limit: limitVal },
       });
-      if (typeof onSettingsChanged === 'function') onSettingsChanged(updated);
+      if (isFn(onSettingsChanged)) onSettingsChanged(updated);
       state.popupDraft.dirty = false;
       state.popupDraft.syncedKey = '';
       await refreshSnapshot({ waitForFresh: true });
@@ -1753,7 +1966,7 @@ export function createBarController({
       const updated = await api.post('/api/settings/update', {
         sessionLimit: { sessionId: sid, limit: null },
       });
-      if (typeof onSettingsChanged === 'function') onSettingsChanged(updated);
+      if (isFn(onSettingsChanged)) onSettingsChanged(updated);
       state.popupDraft.dirty = false;
       state.popupDraft.syncedKey = '';
       await refreshSnapshot({ waitForFresh: true });
@@ -1771,7 +1984,7 @@ export function createBarController({
     render();
     try {
       const updated = await api.post('/api/settings/update', { autoCompact: next });
-      if (typeof onSettingsChanged === 'function') onSettingsChanged(updated);
+      if (isFn(onSettingsChanged)) onSettingsChanged(updated);
       setSettingsFeedback(i18n.t().applied, false);
     } catch (err) {
       sharedState.autoCompactEnabled = prev;
@@ -1791,7 +2004,7 @@ export function createBarController({
       if (state.snapshot && typeof state.snapshot === 'object') {
         state.snapshot.autoCompactWhileRunning = next;
       }
-      if (typeof onSettingsChanged === 'function') onSettingsChanged(updated);
+      if (isFn(onSettingsChanged)) onSettingsChanged(updated);
       setSettingsFeedback(i18n.t().applied, false);
     } catch (err) {
       sharedState.autoCompactWhileRunning = prev;
@@ -1819,14 +2032,14 @@ export function createBarController({
 
   registerUnifiedSettingsPage();
 
-  if (typeof hostPort?.onUpdateStatusChange === 'function') {
+  if (isFn(hostPort?.onUpdateStatusChange)) {
     try {
       const unsub = hostPort.onUpdateStatusChange((nextStatus) => {
         if (!state.disposed) {
           applyUpdateStatusPayload(nextStatus);
         }
       });
-      if (typeof unsub === 'function') {
+      if (isFn(unsub)) {
         state.updateStatusUnsub = unsub;
       }
     } catch {}
@@ -1851,6 +2064,7 @@ export function createBarController({
     state.snapshot = null;
     state.consecutiveSnapshotFailures = 0;
     state.lastConnectionError = null;
+    state.notifiedRemoteDisconnect = false;
     sharedState.quotaState = null;
     render();
   }
@@ -1862,7 +2076,7 @@ export function createBarController({
     if (state.popupFeedbackTimer) cancelTimeout(state.popupFeedbackTimer);
     if (state.modalFeedbackTimer) cancelTimeout(state.modalFeedbackTimer);
     if (state.settingsFeedbackTimer) cancelTimeout(state.settingsFeedbackTimer);
-    if (typeof state.updateStatusUnsub === 'function') {
+    if (isFn(state.updateStatusUnsub)) {
       try {
         state.updateStatusUnsub();
       } catch {}
@@ -1878,7 +2092,7 @@ export function createBarController({
       state.settingsPageView = null;
     }
     state.settingsPageOverlayHandle = null;
-    if (state.settingsPageHandle && typeof state.settingsPageHandle.dispose === 'function') {
+    if (state.settingsPageHandle && isFn(state.settingsPageHandle.dispose)) {
       try {
         state.settingsPageHandle.dispose();
       } catch {}
@@ -1903,6 +2117,10 @@ export function createBarController({
     openContextPopup,
     openSettings,
     openGlobalLimits,
+    openHostBridgeDialog: handleOpenHostBridgeDialog,
+    copySummary: handleCopySummary,
+    exportSettings: handleExportSettings,
+    importSettings: handleImportSettings,
     triggerCompact: handleCompact,
     checkUpdates: handleCheckUpdates,
     requestUpdate: handleRequestUpdate,

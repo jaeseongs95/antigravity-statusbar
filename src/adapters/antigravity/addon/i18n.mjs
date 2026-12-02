@@ -104,6 +104,9 @@ remoteBridgeStatusConnected|Connected to the desktop Sidecar via the Native Host
 remoteBridgeStatusConnectedWithHost|Connected to the desktop Sidecar via Native Host Remote Bridge ({url}).|Native Host 원격 브리지({url})를 통해 데스크톱 Sidecar에 연결되었습니다.
 remoteBridgeStatusStandby|Host Bridge is connected, but the desktop Sidecar is not ready yet. Launch Antigravity on your desktop.|Host Bridge는 연결되었으나 데스크톱 Sidecar가 아직 준비되지 않았습니다. 데스크톱에서 Antigravity를 실행하세요.
 remoteBridgeStatusUnreachable|Unable to reach the desktop Sidecar via Host Bridge. Check that the desktop Sidecar is running.|Host Bridge를 통해 데스크톱 Sidecar에 연결할 수 없습니다. 데스크톱 Sidecar 실행 상태를 확인하세요.
+remoteBridgeOpenBtn|Connect Host Bridge|Host Bridge 연결 열기
+remoteBridgeManageBtn|Host Bridge Settings|Host Bridge 설정
+remoteBridgeOpenFailed|Unable to open Host Bridge dialog.|Host Bridge 설정 창을 열 수 없습니다.
 updatesTitle|Updates|업데이트
 updateCheckBtn|Check for Updates|업데이트 확인
 updateChecking|Checking…|확인 중…
@@ -129,6 +132,20 @@ updateLastChecked|Last checked {time}|마지막 확인 {time}
 updateCheckDoneUpToDate|Already on the latest version (v{ver}).|이미 최신 버전(v{ver})입니다.
 updateCheckDoneAvailable|Update available: v{ver}|새 업데이트가 있습니다: v{ver}
 updateApplyFailed|Update failed ({reason}).|업데이트 실패 ({reason}).
+cancelBtn|Cancel|취소
+addonRemoveConfirmTitle|Remove Custom Button|커스텀 버튼 삭제
+addonRemoveConfirmMsg|Remove "{name}" from the statusbar?|상태바에서 "{name}" 버튼을 삭제할까요?
+backupTitle|Settings Backup|설정 백업
+exportSettingsBtn|Export JSON|설정 내보내기
+importSettingsBtn|Import JSON|설정 가져오기
+settingsExported|Settings exported.|설정을 내보냈습니다.
+settingsExportFailed|Failed to export settings.|설정 내보내기에 실패했습니다.
+settingsImported|Settings imported.|설정을 가져왔습니다.
+settingsImportFailed|Failed to import settings.|설정 가져오기에 실패했습니다.
+settingsImportInvalid|Invalid settings JSON file.|올바른 설정 JSON 파일이 아닙니다.
+copySummaryBtn|Copy Summary|요약 복사
+summaryCopied|Status summary copied.|상태 요약을 복사했습니다.
+summaryCopyFailed|Failed to copy summary.|요약 복사에 실패했습니다.
 `.trim();
 
   const STRINGS = { en: {}, ko: {} };

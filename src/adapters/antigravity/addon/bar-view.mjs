@@ -10,6 +10,20 @@
  */
 
 export function createBarView({ doc, i18n }) {
+  function el(tag, cls = '', text = '') {
+    const node = doc.createElement(tag);
+    if (cls) node.className = cls;
+    if (text) node.textContent = text;
+    return node;
+  }
+
+  function appendAll(parent, ...children) {
+    for (let i = 0; i < children.length; i += 1) {
+      if (children[i]) parent.appendChild(children[i]);
+    }
+    return parent;
+  }
+
   function setText(el, text) {
     if (el && el.textContent !== text) {
       el.textContent = text;
@@ -23,20 +37,16 @@ export function createBarView({ doc, i18n }) {
     }
   }
 
-  const barEl = doc.createElement('div');
-  barEl.className = 'agy-inline-statusbar';
+  const barEl = el('div', 'agy-inline-statusbar');
   barEl.setAttribute('role', 'region');
   barEl.setAttribute('aria-label', 'Statusbar');
 
-  const leftEl = doc.createElement('div');
-  leftEl.className = 'agy-inline-left';
+  const leftEl = el('div', 'agy-inline-left');
 
-  const leftDelegatedContainer = doc.createElement('div');
-  leftDelegatedContainer.className = 'agy-inline-delegated-btns';
+  const leftDelegatedContainer = el('div', 'agy-inline-delegated-btns');
   leftDelegatedContainer.setAttribute('data-statusbar-align', 'left');
 
-  const modelEl = doc.createElement('span');
-  modelEl.className = 'agy-inline-model-pill';
+  const modelEl = el('span', 'agy-inline-model-pill');
   modelEl.style.display = 'none';
 
   const ctxBtn = doc.createElement('button');
@@ -44,69 +54,46 @@ export function createBarView({ doc, i18n }) {
   ctxBtn.className = 'agy-inline-metric-btn';
   ctxBtn.setAttribute('aria-expanded', 'false');
 
-  const trackEl = doc.createElement('span');
-  trackEl.className = 'agy-inline-bar-track';
-  const fillEl = doc.createElement('span');
-  fillEl.className = 'agy-inline-bar-fill';
+  const trackEl = el('span', 'agy-inline-bar-track');
+  const fillEl = el('span', 'agy-inline-bar-fill');
   trackEl.appendChild(fillEl);
 
   const ctxTextEl = doc.createElement('span');
   ctxTextEl.textContent = i18n.t().connecting;
 
-  ctxBtn.appendChild(trackEl);
-  ctxBtn.appendChild(ctxTextEl);
+  appendAll(ctxBtn, trackEl, ctxTextEl);
 
-  const softBadgeEl = doc.createElement('span');
-  softBadgeEl.className = 'agy-inline-badge';
+  const softBadgeEl = el('span', 'agy-inline-badge');
   softBadgeEl.style.display = 'none';
 
-  const sep1 = doc.createElement('span');
-  sep1.className = 'agy-inline-sep';
+  const sep1 = el('span', 'agy-inline-sep');
   sep1.textContent = '·';
 
-  const cacheEl = doc.createElement('span');
-  cacheEl.className = 'agy-inline-metric';
+  const cacheEl = el('span', 'agy-inline-metric');
   cacheEl.textContent = `${i18n.t().cache} --`;
 
-  const sep2 = doc.createElement('span');
-  sep2.className = 'agy-inline-sep';
+  const sep2 = el('span', 'agy-inline-sep');
   sep2.textContent = '·';
 
-  const quota5hEl = doc.createElement('span');
-  quota5hEl.className = 'agy-inline-metric agy-inline-quota-refreshable';
+  const quota5hEl = el('span', 'agy-inline-metric agy-inline-quota-refreshable');
   quota5hEl.textContent = `${i18n.t().quota5h} --`;
 
-  const sep3 = doc.createElement('span');
-  sep3.className = 'agy-inline-sep';
+  const sep3 = el('span', 'agy-inline-sep');
   sep3.textContent = '·';
 
-  const quotaEl = doc.createElement('span');
-  quotaEl.className = 'agy-inline-metric agy-inline-quota-refreshable';
+  const quotaEl = el('span', 'agy-inline-metric agy-inline-quota-refreshable');
   quotaEl.textContent = `${i18n.t().quotaWeekly} --`;
 
-  leftEl.appendChild(leftDelegatedContainer);
-  leftEl.appendChild(modelEl);
-  leftEl.appendChild(ctxBtn);
-  leftEl.appendChild(softBadgeEl);
-  leftEl.appendChild(sep1);
-  leftEl.appendChild(cacheEl);
-  leftEl.appendChild(sep2);
-  leftEl.appendChild(quota5hEl);
-  leftEl.appendChild(sep3);
-  leftEl.appendChild(quotaEl);
+  appendAll(leftEl, leftDelegatedContainer, modelEl, ctxBtn, softBadgeEl, sep1, cacheEl, sep2, quota5hEl, sep3, quotaEl);
 
-  const rightEl = doc.createElement('div');
-  rightEl.className = 'agy-inline-right';
+  const rightEl = el('div', 'agy-inline-right');
 
-  const noteEl = doc.createElement('span');
-  noteEl.className = 'agy-inline-status-note';
+  const noteEl = el('span', 'agy-inline-status-note');
 
-  const rightDelegatedContainer = doc.createElement('div');
-  rightDelegatedContainer.className = 'agy-inline-delegated-btns';
+  const rightDelegatedContainer = el('div', 'agy-inline-delegated-btns');
   rightDelegatedContainer.setAttribute('data-statusbar-align', 'right');
 
-  const customBtnsContainer = doc.createElement('div');
-  customBtnsContainer.className = 'agy-inline-custom-btns';
+  const customBtnsContainer = el('div', 'agy-inline-custom-btns');
 
   const compactBtn = doc.createElement('button');
   compactBtn.type = 'button';
@@ -120,14 +107,9 @@ export function createBarView({ doc, i18n }) {
   settingsBtn.setAttribute('aria-label', i18n.t().settingsTitle);
   settingsBtn.setAttribute('aria-expanded', 'false');
 
-  rightEl.appendChild(noteEl);
-  rightEl.appendChild(rightDelegatedContainer);
-  rightEl.appendChild(customBtnsContainer);
-  rightEl.appendChild(compactBtn);
-  rightEl.appendChild(settingsBtn);
+  appendAll(rightEl, noteEl, rightDelegatedContainer, customBtnsContainer, compactBtn, settingsBtn);
 
-  barEl.appendChild(leftEl);
-  barEl.appendChild(rightEl);
+  appendAll(barEl, leftEl, rightEl);
 
   let lastSnapshotRenderKey = '';
   let lastQuotaRenderKey = '';
@@ -499,8 +481,7 @@ export function createBarView({ doc, i18n }) {
     labelSpan.textContent = textLabel;
     b.appendChild(labelSpan);
     if (item.badge) {
-      const badgeSpan = doc.createElement('span');
-      badgeSpan.className = 'agy-inline-item-badge';
+      const badgeSpan = el('span', 'agy-inline-item-badge');
       badgeSpan.textContent = item.badge;
       b.appendChild(badgeSpan);
     }

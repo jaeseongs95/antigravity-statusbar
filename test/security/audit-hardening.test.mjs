@@ -1298,7 +1298,7 @@ test('TC-SEC-10: pack-release confinement (outDir/repoRoot ancestors, checksumAs
 
     for (const relSec of ['SECURITY.md', 'SECURITY.ko.md']) {
       const content = await fs.readFile(path.join(REPO_ROOT, relSec), 'utf8');
-      assert.ok(content.includes('3.10.x'), `${relSec} must list 3.10.x as supported`);
+      assert.ok(content.includes('3.11.x'), `${relSec} must list 3.11.x as supported`);
       assert.ok(!content.includes('3.5.x'), `${relSec} must not retain stale 3.5.x supported line`);
     }
 
