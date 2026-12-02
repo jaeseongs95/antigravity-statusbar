@@ -28,7 +28,7 @@ flowchart LR
 
 - **OS**: Windows, macOS, or Linux
 - **Runtime**: Node.js `>= 20.0.0`
-- **Host**: [Extenra](https://github.com/jaeseongs95/extenra) `>= 3.9.2` installed on Antigravity Desktop
+- **Host**: [Extenra](https://github.com/jaeseongs95/extenra) `>= 3.9.3` installed on Antigravity Desktop
 
 ## Installation
 

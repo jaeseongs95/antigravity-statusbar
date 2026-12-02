@@ -1053,6 +1053,7 @@ export function startAddonStatusbar({
     if (typeof node.getAttribute === 'function' && node.getAttribute('data-testid') === 'agent-input-box') {
       return true;
     }
+    if (node.childNodes && node.childNodes.length === 0) return false;
     if (typeof node.querySelector === 'function') {
       return Boolean(node.querySelector('[data-testid="agent-input-box"], [data-cascade-id]'));
     }

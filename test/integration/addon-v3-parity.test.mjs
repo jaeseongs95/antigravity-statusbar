@@ -982,13 +982,13 @@ test('TC-V3-PARITY-05 (Extenra v3.7.0 ctx.updates): Desktop & Remote Web update 
     const manifestValidation = validateAddonManifest(extractedManifest, {
       pluginsRootDir: pluginsRoot,
       checkFilesExist: true,
-      hostVersion: '3.9.2',
+      hostVersion: '3.9.3',
       strictTrustPolicy: true,
       fsPort: createNodeFileSystemPort(),
     });
     assert.equal(manifestValidation.ok, true, `Manifest validation failed: ${JSON.stringify(manifestValidation.errors)}`);
 
-    // 4. Extenra v3.9.2 @extenra/sdk static AST + fallback sink analyzer must report zero violations
+    // 4. Extenra v3.9.3 @extenra/sdk static AST + fallback sink analyzer must report zero violations
     const sdkCli = req(path.join(extenraRoot, 'packages', 'sdk', 'bin', 'ag-addon.js'));
     const extractedBundleSrc = fs.readFileSync(
       path.join(pluginDir, 'runtime', 'statusbar-renderer.js'),
@@ -1318,7 +1318,7 @@ test('TC-V3-PARITY-08 (Extenra v3.9.2): enforces minHostVersion 3.9.2, frozen po
   const extenraRoot = path.resolve(REPO_ROOT, '..', 'extenra');
   const { validateAddonManifest } = req(path.join(extenraRoot, 'src', 'core', 'manifest-validator.js'));
 
-  // 1. minHostVersion 3.9.2 gate rejects 3.9.0 / 3.9.1 and accepts 3.9.2
+  // 1. minHostVersion 3.9.3 gate rejects 3.9.0 / 3.9.1 / 3.9.2 and accepts 3.9.3
   const reject390 = validateAddonManifest(manifest, {
     checkFilesExist: false,
     hostVersion: '3.9.0',
@@ -1329,14 +1329,20 @@ test('TC-V3-PARITY-08 (Extenra v3.9.2): enforces minHostVersion 3.9.2, frozen po
     hostVersion: '3.9.1',
     strictTrustPolicy: false,
   });
-  const accept392 = validateAddonManifest(manifest, {
+  const reject392 = validateAddonManifest(manifest, {
     checkFilesExist: false,
     hostVersion: '3.9.2',
     strictTrustPolicy: false,
   });
+  const accept393 = validateAddonManifest(manifest, {
+    checkFilesExist: false,
+    hostVersion: '3.9.3',
+    strictTrustPolicy: false,
+  });
   assert.equal(reject390.ok, false, 'Manifest must reject Extenra 3.9.0');
   assert.equal(reject391.ok, false, 'Manifest must reject Extenra 3.9.1');
-  assert.equal(accept392.ok, true, `Manifest must accept Extenra 3.9.2: ${JSON.stringify(accept392.errors)}`);
+  assert.equal(reject392.ok, false, 'Manifest must reject Extenra 3.9.2');
+  assert.equal(accept393.ok, true, `Manifest must accept Extenra 3.9.3: ${JSON.stringify(accept393.errors)}`);
 
   // 2. Extenra v3.9.2 frozen port descriptors + ERR_REMOTE_HOST_DISPOSED during snapshot polling
   let simulateDisposed = false;
@@ -1475,5 +1481,101 @@ test('TC-V3-PARITY-08 (Extenra v3.9.2): enforces minHostVersion 3.9.2, frozen po
     settingsHandle.close();
   } finally {
     disposedBootHost.disposePlugin('antigravity-statusbar');
+  }
+});
+
+test('TC-V3-PARITY-09 (Extenra v3.9.3): aligns with Extenra v3.9.3 conversation-view observer isolation and skips synchronous querySelector scans on leaf conversation streaming nodes', async (t) => {
+  const sdk = loadAddonsSdk();
+  if (!sdk || typeof sdk.createTestHost !== 'function') {
+    if (process.env.REQUIRE_ADDONS_SDK === '1') {
+      assert.fail('REQUIRE_ADDONS_SDK=1 set, but @extenra/sdk could not be loaded');
+    }
+    t.skip('@extenra/sdk sibling repo is not present on this CI runner');
+    return;
+  }
+
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+  const req = createRequire(import.meta.url);
+  const extenraRoot = path.resolve(REPO_ROOT, '..', 'extenra');
+  const { isInsideSelectorList } = req(path.join(extenraRoot, 'src', 'runtime', 'renderer', 'ignore-guard.js'));
+  assert.equal(typeof isInsideSelectorList, 'function', 'Extenra v3.9.3 must export isInsideSelectorList');
+
+  const host = sdk.createTestHost({
+    surface: 'desktop',
+    hostVersion: '3.9.3',
+    locale: 'ko',
+    themeMode: 'dark',
+    initialPortAllocations: {
+      'antigravity-statusbar': {
+        'antigravity-sidecar': 49213,
+      },
+    },
+    initialSettings: {
+      'antigravity-statusbar': {
+        status: 'ok',
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49213', token: TEST_TOKEN },
+      },
+    },
+    netHandler: () => ({ ok: true, status: 200, bodyText: '{}' }),
+  });
+
+  const observerCallbacks = [];
+  class SpyMutationObserver {
+    constructor(cb) {
+      this.cb = cb;
+      observerCallbacks.push(cb);
+    }
+    observe() {}
+    disconnect() {}
+  }
+  const winWithSpy = { ...host.win, MutationObserver: SpyMutationObserver };
+
+  try {
+    const { view } = appendConversationInputBox(host.doc, 'sess-v393-stream');
+    let mountedCtx = null;
+    await host.mountPlugin(manifest, (addonCtx) => {
+      mountedCtx = addonCtx;
+      setupStatusbarV3(addonCtx, {
+        doc: host.doc,
+        win: winWithSpy,
+        pollConfig: { normalPollMs: 60000, quotaPollMs: 60000 },
+      });
+    });
+    await flush(30);
+
+    assert.equal(mountedCtx.env.hostVersion, '3.9.3');
+    assert.ok(observerCallbacks.length > 0, 'Statusbar bootstrap must attach MutationObserver');
+
+    // Verify Extenra v3.9.3 shared conversation-view ancestor exclusion recognizes both primary & subagent views
+    const subagentView = host.doc.createElement('div');
+    subagentView.setAttribute('data-testid', 'subagent-tab-conversation');
+    const nestedMsg = host.doc.createElement('span');
+    subagentView.appendChild(nestedMsg);
+    const convExclude = ['[data-testid="conversation-view"]', '[data-testid$="-tab-conversation"]'];
+    assert.equal(isInsideSelectorList(nestedMsg, convExclude), true);
+    assert.equal(isInsideSelectorList(view, convExclude), true);
+
+    // Simulate conversation history loading / token streaming leaf nodes with zero children
+    let leafQuerySelectorCalls = 0;
+    const leafNodes = [];
+    for (let i = 0; i < 12; i += 1) {
+      const span = host.doc.createElement('span');
+      const origQs = span.querySelector?.bind(span);
+      span.querySelector = (...args) => {
+        leafQuerySelectorCalls += 1;
+        return origQs ? origQs(...args) : null;
+      };
+      leafNodes.push(span);
+    }
+    for (const cb of observerCallbacks) {
+      cb([{ type: 'childList', target: view, addedNodes: leafNodes, removedNodes: [] }]);
+    }
+    assert.equal(
+      leafQuerySelectorCalls,
+      0,
+      'Conversation streaming leaf nodes with zero children must skip synchronous querySelector scans',
+    );
+  } finally {
+    host.disposePlugin('antigravity-statusbar');
   }
 });
