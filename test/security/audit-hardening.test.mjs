@@ -9,7 +9,7 @@ import vm from 'node:vm';
 import zlib from 'node:zlib';
 
 import { buildStaticRenderer } from '../../scripts/build-renderer.mjs';
-import { installPlugin } from '../../scripts/install-plugin.mjs';
+import { installPlugin, resolveInstallWorkParent } from '../../scripts/install-plugin.mjs';
 import {
   createDeterministicTarGz,
   packRelease,
@@ -1273,7 +1273,7 @@ test('TC-SEC-10: pack-release confinement (outDir/repoRoot ancestors, checksumAs
     // 5. Documentation, security policy, JSDoc, and RELEASE_NOTES hygiene regression checks
     const manifestJson = JSON.parse(await fs.readFile(path.join(REPO_ROOT, 'addon-manifest.v3.json'), 'utf8'));
     const minHost = manifestJson.compatibility.minHostVersion;
-    assert.equal(minHost, '3.7.0');
+    assert.equal(minHost, '3.8.3');
 
     const docsRequiringMinHost = [
       'README.md',
@@ -1296,7 +1296,7 @@ test('TC-SEC-10: pack-release confinement (outDir/repoRoot ancestors, checksumAs
 
     for (const relSec of ['SECURITY.md', 'SECURITY.ko.md']) {
       const content = await fs.readFile(path.join(REPO_ROOT, relSec), 'utf8');
-      assert.ok(content.includes('3.8.x'), `${relSec} must list 3.8.x as supported`);
+      assert.ok(content.includes('3.9.x'), `${relSec} must list 3.9.x as supported`);
       assert.ok(!content.includes('3.5.x'), `${relSec} must not retain stale 3.5.x supported line`);
     }
 
@@ -1482,7 +1482,7 @@ test('TC-SEC-11: install-plugin & build-renderer ancestor/leaf symlink confineme
 
     // 4. scripts/build-renderer.mjs header comment Extenra version parity
     const buildRendererSrc = await fs.readFile(path.join(REPO_ROOT, 'scripts/build-renderer.mjs'), 'utf8');
-    assert.ok(buildRendererSrc.includes('>= 3.7.0'), 'scripts/build-renderer.mjs must document Extenra >= 3.7.0');
+    assert.ok(buildRendererSrc.includes('>= 3.8.3'), 'scripts/build-renderer.mjs must document Extenra >= 3.8.3');
     assert.ok(!buildRendererSrc.includes('3.3.2'), 'scripts/build-renderer.mjs must not retain stale Extenra 3.3.2');
 
     // 5. docs/reference/configuration*.md autoCompact default matches runtime store default (true)
@@ -1497,6 +1497,125 @@ test('TC-SEC-11: install-plugin & build-renderer ancestor/leaf symlink confineme
         `${cfgDoc} must document autoCompact default as true`,
       );
     }
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('TC-SEC-12 (v3.9.0): NTFS ADS colon rejection, trailing-space DOS device bypass guard, case-insensitive rendererScript duplicate check, UNC tmpDir stat guard, and bundle-builder host version parity', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'statusbar-sec12-'));
+  const realTmpDir = await fs.realpath(tmpDir);
+  try {
+    // 1. Non-drive colon (NTFS ADS / CON:stream) rejected everywhere while valid drive paths pass
+    assert.equal(isUnsafeWindowsOrUncPath('C:\\tmp\\ads-base.js:evilstream'), true);
+    assert.equal(isUnsafeWindowsOrUncPath('C:\\tmp\\CON:stream'), true);
+    assert.equal(isUnsafeWindowsOrUncPath('/tmp/output.js:evil'), true);
+    assert.equal(isUnsafeWindowsOrUncPath('C:\\Users\\dev\\statusbar-renderer.js'), false);
+
+    const adsOutPath = path.join(realTmpDir, 'ads-base.js:evilstream');
+    await assert.rejects(
+      () => buildStaticRenderer({ outPath: adsOutPath, check: false }),
+      /--out requires a valid output file path/,
+      'buildStaticRenderer must block NTFS ADS colon paths before writing',
+    );
+    assert.equal(fsSync.existsSync(path.join(realTmpDir, 'ads-base.js')), false);
+
+    // 2. Intermediate segment trailing-space/dot Windows DOS device bypass rejected without false positives
+    for (const badPath of [
+      'C:\\tmp\\CON \\out.js',
+      'C:\\tmp\\nul   \\a.js',
+      'C:\\tmp\\COM1 .txt',
+      'C:\\tmp\\LPT9. \\x.js',
+      'C:\\tmp\\prn\t\\file.js',
+    ]) {
+      assert.equal(
+        isUnsafeWindowsOrUncPath(badPath),
+        true,
+        `Must block trailing-space/dot reserved DOS device segment: ${badPath}`,
+      );
+    }
+    for (const okPath of [
+      'C:\\tmp\\console.js',
+      'C:\\tmp\\aux_helper.mjs',
+      'C:\\tmp\\com10\\index.js',
+    ]) {
+      assert.equal(isUnsafeWindowsOrUncPath(okPath), false, `Must not false-positive on safe path: ${okPath}`);
+    }
+
+    // 3. packRelease case-insensitive rendererScript duplicate collision check (Windows/macOS safety)
+    const packOut = path.join(realTmpDir, 'pack-out');
+    for (const dupRenderer of ['PACKAGE.JSON', 'license', 'Addon-Manifest.V3.JSON']) {
+      const dupRepo = path.join(realTmpDir, `dup-repo-${Math.random().toString(36).slice(2, 8)}`);
+      await fs.mkdir(dupRepo, { recursive: true });
+      await fs.writeFile(path.join(dupRepo, 'package.json'), '{"version":"1.0.0"}\n', 'utf8');
+      await fs.writeFile(path.join(dupRepo, 'plugin.json'), '{"version":"1.0.0"}\n', 'utf8');
+      await fs.writeFile(path.join(dupRepo, 'LICENSE'), 'MIT\n', 'utf8');
+      await fs.writeFile(
+        path.join(dupRepo, 'addon-manifest.v3.json'),
+        `${JSON.stringify({
+          pluginId: 'antigravity-statusbar',
+          version: '1.0.0',
+          entry: { rendererScript: dupRenderer },
+          update: { checksumAsset: 'SHA256SUMS.txt' },
+        })}\n`,
+        'utf8',
+      );
+      await assert.rejects(
+        () => packRelease({ repoRoot: dupRepo, outDir: packOut, check: true }),
+        /ERR_DUPLICATE_ARCHIVE_ENTRY/,
+        `packRelease must reject case-insensitive rendererScript collision: ${dupRenderer}`,
+      );
+    }
+
+    // 4. resolveInstallWorkParent & installPlugin must reject UNC/mixed-slash tmpDir BEFORE any statFn call
+    const safeParent = path.join(realTmpDir, 'plugins');
+    await fs.mkdir(safeParent, { recursive: true });
+    for (const unsafeTmp of ['\\\\evil-smb\\share\\tmp', '\\/evil-smb/share/tmp', '/\\evil-smb\\share']) {
+      const statCalls = [];
+      const spyStat = async (targetPath) => {
+        statCalls.push(targetPath);
+        return fs.stat(targetPath);
+      };
+      await assert.rejects(
+        () => resolveInstallWorkParent(safeParent, { tmpDir: unsafeTmp, statFn: spyStat, platform: 'win32' }),
+        /ERR_UNSAFE_TMP_DIR/,
+        `resolveInstallWorkParent must reject unsafe tmpDir before stat: ${unsafeTmp}`,
+      );
+      assert.equal(
+        statCalls.length,
+        0,
+        `statFn must never be called for unsafe UNC tmpDir (${unsafeTmp}), got calls: ${JSON.stringify(statCalls)}`,
+      );
+    }
+
+    const fakeRepo = path.join(realTmpDir, 'install-repo');
+    await fs.mkdir(path.join(fakeRepo, 'node_modules', 'proper-lockfile'), { recursive: true });
+    await fs.mkdir(path.join(fakeRepo, 'node_modules', 'write-file-atomic'), { recursive: true });
+    await fs.writeFile(path.join(fakeRepo, 'package.json'), '{"version":"1.0.0"}\n', 'utf8');
+    const installStatCalls = [];
+    await assert.rejects(
+      () =>
+        installPlugin({
+          repoRoot: fakeRepo,
+          destDir: path.join(safeParent, 'antigravity-statusbar'),
+          tmpDir: '\\\\evil-smb\\share\\tmp',
+          dryRun: false,
+          statFn: async (p) => {
+            installStatCalls.push(p);
+            return fs.stat(p);
+          },
+        }),
+      /ERR_UNSAFE_TMP_DIR/,
+    );
+    assert.equal(installStatCalls.length, 0);
+
+    // 5. bundle-builder.mjs header JSDoc Extenra version parity
+    const bundleBuilderSrc = await fs.readFile(
+      path.join(REPO_ROOT, 'src/adapters/antigravity/addon/bundle-builder.mjs'),
+      'utf8',
+    );
+    assert.ok(bundleBuilderSrc.includes('>= 3.8.3'), 'bundle-builder.mjs must document Extenra >= 3.8.3');
+    assert.ok(!bundleBuilderSrc.includes('3.3.2'), 'bundle-builder.mjs must not retain stale Extenra 3.3.2');
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }

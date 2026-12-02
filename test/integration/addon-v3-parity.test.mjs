@@ -530,7 +530,7 @@ test('TC-V3-PARITY-02 (Remote Web, Host Bridge Disconnected): @extenra/sdk v3.1.
     const badgeEl = settingsHandle.getElementById('set-remote-bridge-badge');
     const statusEl = settingsHandle.getElementById('set-remote-bridge-status');
     assert.ok(badgeEl && badgeEl.textContent.includes('Host Bridge 미연결'));
-    assert.ok(statusEl && statusEl.textContent.includes('Addons → Host Bridge'));
+    assert.ok(statusEl && statusEl.textContent.includes('호스트 브리지'));
     settingsHandle.close();
 
     // 3. host.statusbar delegation still works on Remote Web while offline
@@ -715,7 +715,7 @@ test('TC-V3-PARITY-03 (Remote Web, Host Bridge Connected): @extenra/sdk v3.1.1 c
     emitRemoteBridgeChanged({ connected: false, baseUrl: null });
     await flush(30);
     assert.ok(badgeEl.textContent.includes('Host Bridge 미연결'));
-    assert.ok(statusEl.textContent.includes('Addons → Host Bridge'));
+    assert.ok(statusEl.textContent.includes('호스트 브리지'));
 
     // 4. host:remote-bridge-changed reconnect event immediately resumes Sidecar polling & updates badge/URL
     const callsBeforeReconnect = netCalls.length;
@@ -734,7 +734,7 @@ test('TC-V3-PARITY-03 (Remote Web, Host Bridge Connected): @extenra/sdk v3.1.1 c
     });
     await flush(50);
     assert.ok(badgeEl.textContent.includes('Host Bridge 미연결'));
-    assert.ok(statusEl.textContent.includes('Addons → Host Bridge'));
+    assert.ok(statusEl.textContent.includes('호스트 브리지'));
     settingsHandle.close();
 
     // 6. Clean disposal
@@ -774,10 +774,10 @@ test('TC-V3-PARITY-05 (Extenra v3.7.0 ctx.updates): Desktop & Remote Web update 
         ok: true,
         supported: true,
         currentVersion: manifest.version,
-        latestVersion: '3.9.0',
+        latestVersion: '3.10.0',
         updateAvailable: true,
-        releaseTag: 'v3.9.0',
-        releaseUrl: 'https://github.com/jaeseongs95/antigravity-statusbar/releases/tag/v3.9.0',
+        releaseTag: 'v3.10.0',
+        releaseUrl: 'https://github.com/jaeseongs95/antigravity-statusbar/releases/tag/v3.10.0',
         checkedAt: '2026-12-01T06:00:00Z',
         trustedSource: true,
         reason: null,
@@ -790,7 +790,7 @@ test('TC-V3-PARITY-05 (Extenra v3.7.0 ctx.updates): Desktop & Remote Web update 
         ok: true,
         supported: true,
         applied: true,
-        version: '3.9.0',
+        version: '3.10.0',
         requiresTrustApproval: true,
         verifiedTier: 'release-checksum-verified',
         reason: null,
@@ -826,34 +826,34 @@ test('TC-V3-PARITY-05 (Extenra v3.7.0 ctx.updates): Desktop & Remote Web update 
     const applyBtn = settingsHandle.getElementById('set-update-apply-btn');
     const releaseBtn = settingsHandle.getElementById('set-update-release-btn');
 
-    assert.ok(badge && badge.textContent.includes('3.9.0'));
+    assert.ok(badge && badge.textContent.includes('3.10.0'));
     assert.equal(applyBtn.hidden, false);
     assert.equal(releaseBtn.hidden, false);
 
     releaseBtn.click();
     assert.deepEqual(openedExternal, [
-      'https://github.com/jaeseongs95/antigravity-statusbar/releases/tag/v3.9.0',
+      'https://github.com/jaeseongs95/antigravity-statusbar/releases/tag/v3.10.0',
     ]);
 
     applyBtn.click();
     await flush(30);
     assert.equal(applyRequestedCount, 1);
     assert.ok(badge.textContent.includes('신뢰 승인 필요'));
-    assert.ok(summary.textContent.includes('3.9.0'));
+    assert.ok(summary.textContent.includes('3.10.0'));
 
     if (typeof desktopHost.emitUpdateStatus === 'function') {
       desktopHost.emitUpdateStatus('antigravity-statusbar', {
         ok: true,
         supported: true,
         currentVersion: manifest.version,
-        latestVersion: '3.10.0',
+        latestVersion: '3.11.0',
         updateAvailable: true,
-        releaseTag: 'v3.10.0',
-        releaseUrl: 'https://github.com/jaeseongs95/antigravity-statusbar/releases/tag/v3.10.0',
+        releaseTag: 'v3.11.0',
+        releaseUrl: 'https://github.com/jaeseongs95/antigravity-statusbar/releases/tag/v3.11.0',
         pendingTrustApproval: false,
       });
       await flush(20);
-      assert.ok(badge.textContent.includes('3.10.0'));
+      assert.ok(badge.textContent.includes('3.11.0'));
       assert.equal(checkBtn.hidden, false);
     }
     settingsHandle.close();
@@ -965,12 +965,162 @@ test('TC-V3-PARITY-05 (Extenra v3.7.0 ctx.updates): Desktop & Remote Web update 
     const manifestValidation = validateAddonManifest(extractedManifest, {
       pluginsRootDir: pluginsRoot,
       checkFilesExist: true,
-      hostVersion: '3.7.0',
+      hostVersion: '3.8.3',
       strictTrustPolicy: true,
       fsPort: createNodeFileSystemPort(),
     });
     assert.equal(manifestValidation.ok, true, `Manifest validation failed: ${JSON.stringify(manifestValidation.errors)}`);
+
+    // 4. Extenra v3.8.3 @extenra/sdk static AST + fallback sink analyzer must report zero violations
+    const sdkCli = req(path.join(extenraRoot, 'packages', 'sdk', 'bin', 'ag-addon.js'));
+    const extractedBundleSrc = fs.readFileSync(
+      path.join(pluginDir, 'runtime', 'statusbar-renderer.js'),
+      'utf8',
+    );
+    const astScan = sdkCli.scanUnsafeSinksAst(extractedBundleSrc);
+    assert.deepEqual(astScan, { ok: true, violations: [] });
+    const fallbackScan = sdkCli.scanUnsafeSinksAst(extractedBundleSrc, { forceFallback: true });
+    assert.deepEqual(fallbackScan, { ok: true, violations: [] });
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('TC-V3-PARITY-06 (Extenra v3.8.3): trusted addon host-approval update UX, rate-limit/gesture messages, localized bridge copy, and overlay safe-area styles', async (t) => {
+  const sdk = loadAddonsSdk();
+  if (!sdk || typeof sdk.createTestHost !== 'function') {
+    if (process.env.REQUIRE_ADDONS_SDK === '1') {
+      assert.fail('REQUIRE_ADDONS_SDK=1 set, but @extenra/sdk could not be loaded');
+    }
+    t.skip('@extenra/sdk sibling repo is not present on this CI runner');
+    return;
+  }
+
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+  const responses = [
+    {
+      ok: false,
+      supported: true,
+      applied: false,
+      requiresHostApproval: true,
+      reason: 'ERR_TRUSTED_PLUGIN_REQUIRES_HOST_APPROVAL',
+    },
+    {
+      ok: false,
+      supported: true,
+      applied: false,
+      reason: 'ERR_UPDATE_REQUEST_RATE_LIMITED',
+    },
+    {
+      ok: false,
+      supported: true,
+      applied: false,
+      reason: 'ERR_UPDATE_USER_GESTURE_REQUIRED',
+    },
+  ];
+  let respIdx = 0;
+
+  const desktopHost = sdk.createTestHost({
+    surface: 'desktop',
+    hostVersion: '3.8.3',
+    locale: 'ko',
+    themeMode: 'dark',
+    updateState: {
+      'antigravity-statusbar': {
+        ok: true,
+        supported: true,
+        currentVersion: manifest.version,
+        latestVersion: '3.10.0',
+        updateAvailable: true,
+        releaseTag: 'v3.10.0',
+        releaseUrl: 'https://github.com/jaeseongs95/antigravity-statusbar/releases/tag/v3.10.0',
+        checkedAt: '2026-12-02T04:00:00Z',
+        trustedSource: true,
+        reason: null,
+      },
+    },
+    onPluginUpdateRequest: () => responses[Math.min(respIdx++, responses.length - 1)],
+    initialSettings: {
+      'antigravity-statusbar': {
+        status: 'ok',
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:43210', token: TEST_TOKEN },
+      },
+    },
+    netHandler: () => ({ ok: true, status: 200, bodyText: '{}' }),
+  });
+
+  try {
+    appendConversationInputBox(desktopHost.doc, 'sess-v383-upd');
+    let mountedApp = null;
+    await desktopHost.mountPlugin(manifest, (addonCtx) => {
+      mountedApp = setupStatusbarV3(addonCtx, {
+        doc: desktopHost.doc,
+        win: desktopHost.win,
+        pollConfig: { normalPollMs: 60000, quotaPollMs: 60000 },
+      });
+    });
+    await flush(30);
+
+    const settingsHandle = mountedApp.runtime.openSettings();
+    await flush(30);
+
+    const badge = settingsHandle.getElementById('set-update-badge');
+    const summary = settingsHandle.getElementById('set-update-summary');
+    const applyBtn = settingsHandle.getElementById('set-update-apply-btn');
+    const feedback = settingsHandle.getElementById('set-feedback');
+
+    // On Extenra >= 3.8.2, trusted addon shows host-approval guidance and hides self-apply CTA
+    assert.ok(badge && badge.textContent.includes('3.10.0'));
+    assert.equal(applyBtn.hidden, true, 'Self-apply button must stay hidden for trusted addon on Extenra >= 3.8.2');
+    assert.ok(summary.textContent.includes('애드온 관리'));
+
+    // Direct requestUpdate returning ERR_TRUSTED_PLUGIN_REQUIRES_HOST_APPROVAL transitions cleanly to warn guidance
+    await mountedApp.runtime.requestUpdate();
+    await flush(20);
+    assert.ok(badge.textContent.includes('호스트 승인 필요'));
+    assert.ok(summary.textContent.includes('애드온 관리'));
+    assert.equal(feedback.getAttribute('data-variant'), 'success');
+
+    // Clearing updateAvailable without explicit requiresHostApproval flag resets host-approval state back to up-to-date
+    desktopHost.emitUpdateStatus('antigravity-statusbar', {
+      ok: true,
+      supported: true,
+      currentVersion: '3.10.0',
+      latestVersion: '3.10.0',
+      updateAvailable: false,
+    });
+    await flush(20);
+    assert.ok(badge.textContent.includes('최신 버전'));
+
+    // Rate-limited and user-gesture error reasons produce friendly localized guidance (not raw error codes)
+    desktopHost.emitUpdateStatus('antigravity-statusbar', {
+      ok: true,
+      supported: true,
+      currentVersion: manifest.version,
+      latestVersion: '3.10.0',
+      updateAvailable: true,
+      requiresHostApproval: false,
+    });
+    await flush(20);
+    await mountedApp.runtime.requestUpdate();
+    await flush(20);
+    assert.ok(summary.textContent.includes('잠시 후 다시 시도'));
+
+    await mountedApp.runtime.requestUpdate();
+    await flush(20);
+    assert.ok(summary.textContent.includes('직접 클릭'));
+
+    settingsHandle.close();
+  } finally {
+    desktopHost.disposePlugin('antigravity-statusbar');
+  }
+
+  // Verify Remote Web localized bridge copy & overlay safe-area / max-height CSS hooks
+  const { OVERLAY_SURFACE_STYLES } = await import('../../src/adapters/antigravity/addon/surface-styles.mjs');
+  const { createInlineI18n } = await import('../../src/adapters/antigravity/addon/i18n.mjs');
+  assert.ok(OVERLAY_SURFACE_STYLES.includes('var(--ag-overlay-max-height, inherit)'));
+  assert.ok(OVERLAY_SURFACE_STYLES.includes('env(safe-area-inset-bottom, 0px)'));
+  assert.ok(OVERLAY_SURFACE_STYLES.includes('.ag-ui-body::-webkit-scrollbar'));
+  assert.ok(createInlineI18n('ko').t().remoteBridgeGuideDisconnected.includes('호스트 브리지'));
+  assert.ok(createInlineI18n('en').t().remoteBridgeGuideDisconnected.includes('Addon Manager'));
 });

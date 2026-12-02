@@ -54,9 +54,9 @@
 | `schemaVersion` / `apiVersion` | `3` / `3` | Extenra `AddonManifest.v3` API-First 규격. |
 | `trustLevel` | `"trusted"` | `runtime/statusbar-renderer.js`에 대한 사용자 SHA-256 신뢰 승인 필요. |
 | `compatibility.surfaces` | `["desktop", "remote-web"]` | Antigravity 데스크톱과 원격 웹 모두 지원. |
-| `compatibility.minHostVersion` | `"3.7.0"` | 최소 요구 Extenra 버전. |
+| `compatibility.minHostVersion` | `"3.8.3"` | 최소 요구 Extenra 버전. |
 | `permissions.services.provide` | `[{ "name": "host.statusbar", "allowedCallers": [] }]` | Extenra 내부 상태 항목 레지스트리 전용으로 `host.statusbar` 서비스 제공. |
 | `permissions.net.localLoopback` | `["antigravity-sidecar"]` | 호스트 중계 `ctx.net.fetch` 루프백 통신 권한 부여. |
 | `settingsBridge` | `{ "fileName": "antigravity-statusbar-runtime.json", "maxBytes": 16384 }` | 데스크톱 활성 루프백 URL·토큰을 전달하는 호스트 관리 파일 브리지. |
-| `update` | `{ "github": "jaeseongs95/antigravity-statusbar", "checksumAsset": "SHA256SUMS.txt", "channel": "stable" }` | `SHA256SUMS.txt` 무결성 검증을 사용하는 Extenra `v3.7.0+` GitHub 릴리즈 업데이트 메타데이터. |
+| `update` | `{ "github": "jaeseongs95/antigravity-statusbar", "checksumAsset": "SHA256SUMS.txt", "channel": "stable" }` | `SHA256SUMS.txt` 무결성 검증을 사용하는 Extenra `v3.8.3+` GitHub 릴리즈 업데이트 메타데이터. |
 | `uiSlots[0]` | `slot: "status-bar", exclusive: true, shadow: true` | 격리된 Shadow DOM 인라인 상태바 슬롯. |

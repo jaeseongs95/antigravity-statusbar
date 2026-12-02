@@ -11,7 +11,7 @@
  *   via `ctx.services.provide` so Extenra's internal status-item registry delegates peer
  *   `ctx.ui.registerStatusItem(...)` items onto this statusbar.
  * - Registers Tier-1 commands (`open-settings`, `open-global-limits`, `refresh-quota`,
- *   `compact-now`, `check-updates`) and Tier-1 unified settings page (including Extenra v3.7.0+
+ *   `compact-now`, `check-updates`) and Tier-1 unified settings page (including Extenra v3.8.3+
  *   `ctx.updates` status/check/apply integration) across Desktop and Remote Web.
  * - Syncs `ctx.theme` (`getTokenCss()` + `onDidChange`) into the Tier-3 statusbar canvas style.
  * - Uses `ctx.lifecycle.signal` (`AbortSignal`), `addManagedListener`, and `onDispose` for cleanup.
@@ -1145,6 +1145,8 @@ export function startAddonStatusbar({
     openContextPopup: controller.openContextPopup,
     openSettings: controller.openSettings,
     openGlobalLimits: controller.openGlobalLimits,
+    checkUpdates: controller.checkUpdates,
+    requestUpdate: controller.requestUpdate,
     dispose,
   });
 }

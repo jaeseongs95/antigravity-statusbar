@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Deterministic release archive (.tar.gz) & SHA256SUMS.txt packager for Extenra v3.7.0+.
+ * Deterministic release archive (.tar.gz) & SHA256SUMS.txt packager for Extenra v3.8.3+.
  *
  * Produces:
  *   - `<outDir>/antigravity-statusbar-v<version>.tar.gz`
@@ -296,7 +296,8 @@ export async function packRelease({ repoRoot = REPO_ROOT, outDir = DEFAULT_OUT_D
       : 'runtime/statusbar-renderer.js';
   const rendererRel = assertSafeArchiveRelPath(rawRendererRel, 'ERR_INVALID_RENDERER_SCRIPT');
   assertWithinRoot(safeRepoRoot, path.resolve(safeRepoRoot, rendererRel));
-  if (files.some((f) => f.relPath === rendererRel)) {
+  const rendererRelLower = rendererRel.toLowerCase();
+  if (files.some((f) => f.relPath.toLowerCase() === rendererRelLower)) {
     throw new Error(`ERR_DUPLICATE_ARCHIVE_ENTRY: ${rendererRel}`);
   }
   files.push({

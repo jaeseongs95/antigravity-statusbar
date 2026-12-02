@@ -1,3 +1,73 @@
+# v3.9.0 (2026-12-02)
+
+`antigravity-statusbar` `v3.9.0` upgrades host compatibility and runtime UX to align with **Extenra `v3.8.3`** (`minHostVersion: "3.8.3"`), adds host-approved update guidance for trusted addons, refines overlay safe-area and scrollbar styling, and strengthens cross-platform path validation during builds, installation, and release packaging.
+
+## Highlights
+- **Extenra `v3.8.3` Compatibility & Trusted Update UX**: Updated `compatibility.minHostVersion` to `"3.8.3"`, aligned CI and parity verification with Extenra `v3.8.3`, and replaced self-apply error banners with clear host-approval guidance (**Desktop Settings → Addon Manager**) plus localized handling for rate-limited and user-gesture update responses.
+- **Remote Web & Mobile Overlay Alignment**: Updated disconnected Remote Host Bridge guidance to match Extenra's localized **Addon Manager / Host Bridge** drawer navigation, preserved mobile bottom safe-area inset padding (`env(safe-area-inset-bottom)`), propagated `--ag-overlay-max-height`, and extended thin dark/light scrollbar styling to modal and popover bodies.
+- **Cross-Platform Path & Packaging Hardening**: Tightened local path validation, temporary staging directory checks, and case-insensitive archive entry uniqueness verification across build, installer, and release packager workflows.
+
+## Upgrading & Compatibility
+- **Minimum Host Version**: Requires **Extenra `>= 3.8.3`** (upgraded from `3.7.0`). Upgrade Extenra Desktop first (`node ./bin/addon-host.js --upgrade`), then install or update `antigravity-statusbar` `v3.9.0`.
+- **Trust Re-Approval**: Because the static renderer bundle changed in `v3.9.0`, approve trust (`extenra trust approve antigravity-statusbar` or from Desktop Settings → Addon Manager) and restart Antigravity.
+
+## What's Changed
+
+### Security
+- Strengthened cross-platform local path verification to reject unsafe stream/device path forms before filesystem reads or writes.
+- Hardened installer staging directory resolution to validate temporary paths prior to filesystem inspection.
+- Enforced case-insensitive duplicate archive entry detection during deterministic release packaging.
+
+### Added
+- Added host-approval update states and localized guidance in the Updates card for trusted addon updates under Extenra `>= 3.8.2`, along with clear localized messages for rate-limited and direct-click update constraints.
+
+### Changed
+- Raised `compatibility.minHostVersion` to `"3.8.3"` across the manifest, CI pipeline, parity test suite, and bilingual documentation.
+- Updated Remote Host Bridge disconnected instructions to reference Extenra's localized **Addon Manager** and **Host Bridge** tabs.
+- Preserved `env(safe-area-inset-bottom)` padding and `--ag-overlay-max-height` clamping on overlay shells while applying consistent thin dark/light scrollbars to overlay bodies.
+
+## Compatibility & Verification
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.8.3`
+- **Release Assets**: `antigravity-statusbar-v3.9.0.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.8.3...v3.9.0
+
+---
+
+# v3.9.0 (2026-12-02)
+
+`antigravity-statusbar` `v3.9.0`은 **Extenra `v3.8.3`** 기준(`minHostVersion: "3.8.3"`)에 맞춰 호스트 호환성과 런타임 UX를 업그레이드하고, 신뢰 애드온의 호스트 승인 업데이트 안내와 모바일·오버레이 스타일을 개선하며, 빌드·설치·패키징 경로 검증을 한층 강화한 릴리즈입니다.
+
+## 핵심 변경사항
+- **Extenra `v3.8.3` 호환성 정렬 및 신뢰 애드온 업데이트 UX 개선**: `compatibility.minHostVersion`을 `"3.8.3"`으로 갱신하고 CI·정합성 검증을 Extenra `v3.8.3` 기준으로 맞췄으며, 신뢰 애드온 업데이트 시 오류 배너 대신 **데스크톱 설정 → 애드온 관리** 승인 안내와 요청 제한·직접 클릭 안내를 한국어·영어로 명확히 표시합니다.
+- **원격 웹 및 모바일 오버레이 UX 정합화**: Extenra의 한글화된 **애드온 관리 / 호스트 브리지** UI에 맞춰 원격 브리지 미연결 안내 문구를 갱신하고, 모바일 하단 안전 영역 여백(`env(safe-area-inset-bottom)`), `--ag-overlay-max-height` 제한 및 모달·팝오버 본문 슬림 다크/라이트 스크롤바를 적용했습니다.
+- **크로스플랫폼 경로·패키징 보안 강화**: 빌드·설치·릴리즈 패키징 과정에서 로컬 경로 검증, 임시 작업 디렉터리 사전 검증 및 대소문자 비구분 아카이브 항목 중복 검사를 강화했습니다.
+
+## 업그레이드 안내 및 호환성
+- **최소 호스트 버전 변경**: **Extenra `3.8.3` 이상**이 필요합니다(`3.7.0`에서 상향). 먼저 Extenra 데스크톱을 업그레이드(`node ./bin/addon-host.js --upgrade`)한 뒤 `antigravity-statusbar` `v3.9.0`을 설치 또는 업데이트하세요.
+- **신뢰 재승인 필요**: `v3.9.0`에서 정적 렌더러 번들이 변경되었으므로 업그레이드 후 신뢰 승인(`extenra trust approve antigravity-statusbar` 또는 데스크톱 설정 → 애드온 관리)을 완료하고 Antigravity를 재시작해 주세요.
+
+## 변경 상세
+
+### 보안 강화
+- 파일시스템 읽기·쓰기 전 비정상 스트림·장치 경로 형식을 차단하도록 크로스플랫폼 로컬 경로 검증을 강화했습니다.
+- 플러그인 설치기의 임시 작업 디렉터리 해석 단계에서 파일시스템 조회 전에 경로 안전성을 검증하도록 보강했습니다.
+- 결정론적 릴리즈 패키징 시 대소문자를 구분하지 않는 중복 아카이브 항목 검사를 적용했습니다.
+
+### 신규 기능
+- Extenra `3.8.2` 이상의 신뢰 애드온 호스트 승인 업데이트 정책에 맞춘 상태 배지·안내 문구와 요청 제한·직접 클릭 안내 메시지를 추가했습니다.
+
+### 개선 및 변경
+- 매니페스트, CI 파이프라인, 통합 검증 테스트 및 영·한 문서 전반의 최소 호스트 버전을 Extenra `3.8.3` 기준으로 통일했습니다.
+- 원격 호스트 브리지 미연결 안내 문구를 Extenra의 **애드온 관리 / 호스트 브리지** 명칭에 맞게 갱신했습니다.
+- 오버레이 셸의 `--ag-overlay-max-height` 및 본문 하단 안전 영역 여백(`env(safe-area-inset-bottom)`)을 유지하고, 다크·라이트 테마에 맞는 슬림 스크롤바를 모달·팝오버 본문까지 확대 적용했습니다.
+
+## 호환성 및 배포 정보
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.8.3`
+- **릴리즈 산출물**: `antigravity-statusbar-v3.9.0.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.8.3...v3.9.0
+
+---
+
 # v3.8.3 (2026-12-01)
 
 `antigravity-statusbar` `v3.8.3` is a UI polish, security hardening, and documentation patch release that improves the inline Desktop Settings pane across dark and light themes, hardens build/install/release path validation, and aligns configuration documentation.
