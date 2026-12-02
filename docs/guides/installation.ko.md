@@ -7,7 +7,7 @@
 ## 사전 요구사항
 
 - Node.js `20.0.0` 이상
-- Antigravity 데스크톱에 설치된 [Extenra](https://github.com/jaeseongs95/extenra) `3.8.3` 이상
+- Antigravity 데스크톱에 설치된 [Extenra](https://github.com/jaeseongs95/extenra) `3.9.0` 이상
 - Antigravity 플러그인 디렉터리(기본값 `~/.gemini/config/plugins`) 쓰기 권한
 
 ## 데스크톱 설치 또는 업그레이드

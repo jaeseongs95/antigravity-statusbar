@@ -107,6 +107,11 @@ test('TC-V3-PARITY-01 (Desktop): @extenra/sdk createTestHost({ surface: "desktop
     viewport: { width: 1280, height: 800 },
     locale: 'ko',
     themeMode: 'dark',
+    initialPortAllocations: {
+      'antigravity-statusbar': {
+        'antigravity-sidecar': 43210,
+      },
+    },
     initialSettings: {
       'antigravity-statusbar': {
         status: 'ok',
@@ -217,16 +222,18 @@ test('TC-V3-PARITY-01 (Desktop): @extenra/sdk createTestHost({ surface: "desktop
     );
     assert.ok(netCalls.some((c) => c.url === 'http://127.0.0.1:43210/api/quota'));
 
-    // Dynamic port rotation pushed through ctx.settingsBridge switches live target without restart
+    // Dynamic host-owned port rotation + ctx.settingsBridge update switches live target without restart
+    const rotatedLease = await ctx.net.allocatePort('antigravity-sidecar', { forceRotate: true });
+    assert.equal(rotatedLease.ok, true);
     await ctx.settingsBridge.save({
       mode: 'active',
-      baseUrl: 'http://127.0.0.1:43211',
+      baseUrl: rotatedLease.origin,
       token: TEST_TOKEN,
     });
-    await flush(40);
+    await flush(50);
     assert.ok(
-      netCalls.some((c) => c.url === 'http://127.0.0.1:43211/api/snapshot' && c.token === TEST_TOKEN),
-      'Live ctx.settingsBridge update must switch Sidecar loopback port cleanly',
+      netCalls.some((c) => c.url === `${rotatedLease.origin}/api/snapshot` && c.token === TEST_TOKEN),
+      'Host port rotation + live ctx.settingsBridge update must switch Sidecar loopback port cleanly',
     );
 
     // 2. Well-known `host.statusbar` delegation accepts another plugin's `ctx.ui.registerStatusItem()`
@@ -965,13 +972,13 @@ test('TC-V3-PARITY-05 (Extenra v3.7.0 ctx.updates): Desktop & Remote Web update 
     const manifestValidation = validateAddonManifest(extractedManifest, {
       pluginsRootDir: pluginsRoot,
       checkFilesExist: true,
-      hostVersion: '3.8.3',
+      hostVersion: '3.9.0',
       strictTrustPolicy: true,
       fsPort: createNodeFileSystemPort(),
     });
     assert.equal(manifestValidation.ok, true, `Manifest validation failed: ${JSON.stringify(manifestValidation.errors)}`);
 
-    // 4. Extenra v3.8.3 @extenra/sdk static AST + fallback sink analyzer must report zero violations
+    // 4. Extenra v3.9.0 @extenra/sdk static AST + fallback sink analyzer must report zero violations
     const sdkCli = req(path.join(extenraRoot, 'packages', 'sdk', 'bin', 'ag-addon.js'));
     const extractedBundleSrc = fs.readFileSync(
       path.join(pluginDir, 'runtime', 'statusbar-renderer.js'),
@@ -1022,7 +1029,7 @@ test('TC-V3-PARITY-06 (Extenra v3.8.3): trusted addon host-approval update UX, r
 
   const desktopHost = sdk.createTestHost({
     surface: 'desktop',
-    hostVersion: '3.8.3',
+    hostVersion: '3.9.0',
     locale: 'ko',
     themeMode: 'dark',
     updateState: {
@@ -1030,10 +1037,10 @@ test('TC-V3-PARITY-06 (Extenra v3.8.3): trusted addon host-approval update UX, r
         ok: true,
         supported: true,
         currentVersion: manifest.version,
-        latestVersion: '3.10.0',
+        latestVersion: '3.11.0',
         updateAvailable: true,
-        releaseTag: 'v3.10.0',
-        releaseUrl: 'https://github.com/jaeseongs95/antigravity-statusbar/releases/tag/v3.10.0',
+        releaseTag: 'v3.11.0',
+        releaseUrl: 'https://github.com/jaeseongs95/antigravity-statusbar/releases/tag/v3.11.0',
         checkedAt: '2026-12-02T04:00:00Z',
         trustedSource: true,
         reason: null,
@@ -1070,7 +1077,7 @@ test('TC-V3-PARITY-06 (Extenra v3.8.3): trusted addon host-approval update UX, r
     const feedback = settingsHandle.getElementById('set-feedback');
 
     // On Extenra >= 3.8.2, trusted addon shows host-approval guidance and hides self-apply CTA
-    assert.ok(badge && badge.textContent.includes('3.10.0'));
+    assert.ok(badge && badge.textContent.includes('3.11.0'));
     assert.equal(applyBtn.hidden, true, 'Self-apply button must stay hidden for trusted addon on Extenra >= 3.8.2');
     assert.ok(summary.textContent.includes('애드온 관리'));
 
@@ -1085,8 +1092,8 @@ test('TC-V3-PARITY-06 (Extenra v3.8.3): trusted addon host-approval update UX, r
     desktopHost.emitUpdateStatus('antigravity-statusbar', {
       ok: true,
       supported: true,
-      currentVersion: '3.10.0',
-      latestVersion: '3.10.0',
+      currentVersion: '3.11.0',
+      latestVersion: '3.11.0',
       updateAvailable: false,
     });
     await flush(20);
@@ -1097,7 +1104,7 @@ test('TC-V3-PARITY-06 (Extenra v3.8.3): trusted addon host-approval update UX, r
       ok: true,
       supported: true,
       currentVersion: manifest.version,
-      latestVersion: '3.10.0',
+      latestVersion: '3.11.0',
       updateAvailable: true,
       requiresHostApproval: false,
     });
@@ -1123,4 +1130,165 @@ test('TC-V3-PARITY-06 (Extenra v3.8.3): trusted addon host-approval update UX, r
   assert.ok(OVERLAY_SURFACE_STYLES.includes('.ag-ui-body::-webkit-scrollbar'));
   assert.ok(createInlineI18n('ko').t().remoteBridgeGuideDisconnected.includes('호스트 브리지'));
   assert.ok(createInlineI18n('en').t().remoteBridgeGuideDisconnected.includes('Addon Manager'));
+});
+
+test('TC-V3-PARITY-07 (Extenra v3.9.0): Host-Owned Loopback Port Allocation routes Desktop & Remote Web via ctx.net.resolvePort and self-heals on forceRotate', async (t) => {
+  const sdk = loadAddonsSdk();
+  if (!sdk || typeof sdk.createTestHost !== 'function') {
+    if (process.env.REQUIRE_ADDONS_SDK === '1') {
+      assert.fail('REQUIRE_ADDONS_SDK=1 set, but @extenra/sdk could not be loaded');
+    }
+    t.skip('@extenra/sdk sibling repo is not present on this CI runner');
+    return;
+  }
+
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+
+  // 1. Desktop: settingsBridge holds stale 18910, while Extenra v3.9.0 allocated port 49201
+  const desktopUrls = [];
+  let activeDesktopPort = 49201;
+  const desktopHost = sdk.createTestHost({
+    surface: 'desktop',
+    hostVersion: '3.9.0',
+    locale: 'ko',
+    themeMode: 'dark',
+    initialPortAllocations: {
+      'antigravity-statusbar': {
+        'antigravity-sidecar': 49201,
+      },
+    },
+    initialSettings: {
+      'antigravity-statusbar': {
+        status: 'ok',
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:18910', token: TEST_TOKEN },
+      },
+    },
+    netHandler: (_pluginId, url) => {
+      desktopUrls.push(url);
+      const parsed = new URL(url);
+      if (Number(parsed.port) !== activeDesktopPort) {
+        return { ok: false, reason: 'ERR_NET_LOOPBACK_PORT_NOT_ALLOWED' };
+      }
+      if (parsed.pathname === '/api/settings/get') {
+        return {
+          ok: true,
+          status: 200,
+          bodyText: JSON.stringify({ locale: 'ko', autoCompact: true, customButtons: [], disabledRuntimeAddonIds: [] }),
+        };
+      }
+      if (parsed.pathname === '/api/quota') {
+        return { ok: true, status: 200, bodyText: JSON.stringify({ available: false, groups: [] }) };
+      }
+      if (parsed.pathname === '/api/sessions') {
+        return { ok: true, status: 200, bodyText: JSON.stringify({ sessions: [{ sessionId: 'sess-port-desktop' }] }) };
+      }
+      return {
+        ok: true,
+        status: 200,
+        bodyText: JSON.stringify({
+          sessionId: 'sess-port-desktop',
+          modelName: 'Gemini 4 Neon (High)',
+          usedTokens: 42000,
+          effectiveLimit: 200000,
+          usagePercent: 21,
+          cacheHitRate: 0.9,
+          status: 'IDLE',
+        }),
+      };
+    },
+  });
+
+  try {
+    appendConversationInputBox(desktopHost.doc, 'sess-port-desktop');
+    let desktopCtx = null;
+    let desktopApp = null;
+    await desktopHost.mountPlugin(manifest, (addonCtx) => {
+      desktopCtx = addonCtx;
+      desktopApp = setupStatusbarV3(addonCtx, {
+        doc: desktopHost.doc,
+        win: desktopHost.win,
+        pollConfig: { normalPollMs: 40, quotaPollMs: 60000, portResolveRetryMs: 10 },
+      });
+    });
+    await flush(60);
+
+    assert.ok(desktopUrls.length > 0, 'Desktop must poll Sidecar after resolving host-owned port');
+    assert.ok(
+      desktopUrls.every((u) => u.startsWith('http://127.0.0.1:49201/')),
+      `All Desktop requests must target host-allocated 49201 (never stale 18910): ${JSON.stringify(desktopUrls)}`,
+    );
+    assert.equal(desktopApp.api.getBaseUrl(), 'http://127.0.0.1:49201');
+
+    // Host rotates port lease via allocatePort({ forceRotate: true }) -> disconnected poll auto-heals via resolvePort
+    const rotated = await desktopCtx.net.allocatePort('antigravity-sidecar', { forceRotate: true });
+    assert.equal(rotated.ok, true);
+    assert.notEqual(rotated.port, 49201);
+    activeDesktopPort = rotated.port;
+    const listed = await desktopCtx.net.listPorts();
+    assert.equal(listed.ok, true);
+    assert.equal(listed.ports[0].port, rotated.port);
+
+    desktopUrls.length = 0;
+    await flush(160);
+    assert.ok(
+      desktopUrls.some((u) => u.startsWith(`http://127.0.0.1:${rotated.port}/`)),
+      `Disconnected poll must auto-re-resolve rotated host port ${rotated.port}: ${JSON.stringify(desktopUrls)}`,
+    );
+    assert.equal(desktopApp.api.getBaseUrl(), `http://127.0.0.1:${rotated.port}`);
+  } finally {
+    desktopHost.disposePlugin('antigravity-statusbar');
+  }
+
+  // 2. Remote Web (Host Bridge Connected): resolves host-allocated port 49202 via ctx.net.resolvePort
+  const remoteUrls = [];
+  const remoteHost = sdk.createTestHost({
+    surface: 'remote-web',
+    hostVersion: '3.9.0',
+    remoteBridgeConnected: true,
+    locale: 'ko',
+    themeMode: 'dark',
+    initialPortAllocations: {
+      'antigravity-statusbar': {
+        'antigravity-sidecar': 49202,
+      },
+    },
+    initialSettings: {
+      'antigravity-statusbar': {
+        status: 'ok',
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:18910', token: TEST_TOKEN },
+      },
+    },
+    netHandler: (_pluginId, url) => {
+      remoteUrls.push(url);
+      return { ok: true, status: 200, bodyText: '{}' };
+    },
+  });
+
+  try {
+    let remoteCtx = null;
+    let remoteApp = null;
+    await remoteHost.mountPlugin(manifest, (addonCtx) => {
+      remoteCtx = addonCtx;
+      remoteApp = setupStatusbarV3(addonCtx, {
+        doc: remoteHost.doc,
+        win: remoteHost.win,
+        pollConfig: { normalPollMs: 60000, quotaPollMs: 60000 },
+      });
+    });
+    await flush(50);
+
+    assert.ok(remoteUrls.length > 0);
+    assert.ok(
+      remoteUrls.every((u) => u.startsWith('http://127.0.0.1:49202/')),
+      `Remote Web must target host-allocated 49202 (never stale 18910): ${JSON.stringify(remoteUrls)}`,
+    );
+    assert.equal(remoteApp.api.getBaseUrl(), 'http://127.0.0.1:49202');
+
+    // Remote Web mutations remain strictly desktop-only
+    const mutateAttempt = await remoteCtx.net.allocatePort('antigravity-sidecar');
+    assert.equal(mutateAttempt.ok, false);
+    assert.equal(mutateAttempt.reason, 'ERR_PORT_MUTATION_DESKTOP_ONLY');
+  } finally {
+    remoteHost.disposePlugin('antigravity-statusbar');
+  }
 });

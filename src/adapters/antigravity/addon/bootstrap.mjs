@@ -382,6 +382,82 @@ export function startAddonStatusbar({
   });
   controllerRef = controller;
 
+  const LOOPBACK_TARGET = 'antigravity-sidecar';
+  const PORT_RESOLVE_RETRY_MS = pollConfig.portResolveRetryMs || 2000;
+  let lastBridgeToken = '';
+  let lastBridgeBaseUrl = '';
+  let resolvedHostOrigin = '';
+  let portResolveInFlight = null;
+  let lastPortResolveAt = 0;
+
+  function applyResolvedSidecarConnection({ triggerPoll = true } = {}) {
+    if (disposed || typeof api.configure !== 'function') return false;
+    const effectiveBaseUrl = resolvedHostOrigin || lastBridgeBaseUrl;
+    if (!effectiveBaseUrl || !lastBridgeToken) return false;
+    try {
+      const changed = api.configure({ baseUrl: effectiveBaseUrl, token: lastBridgeToken });
+      if (changed && triggerPoll && canPollSidecar()) {
+        void pollQuotaAndSettings();
+        void pollSessionsAndSnapshots();
+      }
+      return changed;
+    } catch {
+      return false;
+    }
+  }
+
+  function resolveHostSidecarOrigin({ triggerPoll = true } = {}) {
+    if (
+      disposed ||
+      typeof hostPort.resolvePort !== 'function' ||
+      (isRemoteWeb && !isRemoteBridgeConnected())
+    ) {
+      return Promise.resolve('');
+    }
+    if (portResolveInFlight) return portResolveInFlight;
+    lastPortResolveAt = Date.now();
+    portResolveInFlight = Promise.resolve()
+      .then(() => hostPort.resolvePort(LOOPBACK_TARGET))
+      .then((lease) => {
+        if (disposed) return '';
+        const nextOrigin =
+          lease && lease.ok && typeof lease.origin === 'string' ? lease.origin.trim() : '';
+        if (nextOrigin && nextOrigin !== resolvedHostOrigin) {
+          resolvedHostOrigin = nextOrigin;
+          applyResolvedSidecarConnection({ triggerPoll });
+          controller.render();
+        }
+        return nextOrigin;
+      })
+      .catch(() => '')
+      .finally(() => {
+        portResolveInFlight = null;
+      });
+    return portResolveInFlight;
+  }
+
+  function syncHostPortAndPoll() {
+    if (typeof hostPort.resolvePort === 'function') {
+      void resolveHostSidecarOrigin({ triggerPoll: false }).then((origin) => {
+        if (disposed) return;
+        if (!origin) {
+          applyResolvedSidecarConnection({ triggerPoll: false });
+        }
+        if (canPollSidecar()) {
+          void pollQuotaAndSettings();
+          void pollSessionsAndSnapshots();
+        } else {
+          controller.render();
+        }
+      });
+    } else if (canPollSidecar()) {
+      void pollQuotaAndSettings();
+      void pollSessionsAndSnapshots();
+    } else {
+      controller.render();
+    }
+  }
+
   function applyHostSettingsBridgeSnapshot(snap, { triggerPoll = true } = {}) {
     if (disposed) return;
     if (!snap || typeof snap !== 'object') return;
@@ -395,14 +471,27 @@ export function startAddonStatusbar({
       typeof data.token === 'string' &&
       typeof api.configure === 'function'
     ) {
-      try {
-        const changed = api.configure({ baseUrl: data.baseUrl, token: data.token });
-        if (changed && triggerPoll && canPollSidecar()) {
-          void pollQuotaAndSettings();
-          void pollSessionsAndSnapshots();
+      lastBridgeBaseUrl = data.baseUrl.trim();
+      lastBridgeToken = data.token.trim();
+      const hasResolvePort = typeof hostPort.resolvePort === 'function';
+      if (hasResolvePort && !resolvedHostOrigin) {
+        if (triggerPoll) {
+          void resolveHostSidecarOrigin({ triggerPoll: true }).then((origin) => {
+            if (!disposed && !origin) {
+              applyResolvedSidecarConnection({ triggerPoll: true });
+            }
+          });
         }
-      } catch {}
+      } else {
+        applyResolvedSidecarConnection({ triggerPoll });
+        if (hasResolvePort && triggerPoll) {
+          void resolveHostSidecarOrigin({ triggerPoll: true });
+        }
+      }
     } else if (data.mode === 'standby' && !hasStaticInitialConnection) {
+      lastBridgeBaseUrl = '';
+      lastBridgeToken = '';
+      resolvedHostOrigin = '';
       if (typeof api.clearConnection === 'function') {
         const cleared = api.clearConnection();
         if (cleared && typeof controller.resetConnectionState === 'function') {
@@ -425,6 +514,7 @@ export function startAddonStatusbar({
       payload && typeof payload.baseUrl === 'string' ? payload.baseUrl.trim() : '';
 
     if (isRemoteBridgeConnected()) {
+      resolvedHostOrigin = '';
       if (typeof hostPort.getSettings === 'function') {
         try {
           applyHostSettingsBridgeSnapshot(hostPort.getSettings(), { triggerPoll: false });
@@ -433,13 +523,11 @@ export function startAddonStatusbar({
       if (typeof controller.resetConnectionState === 'function') {
         controller.resetConnectionState();
       }
-      if (canPollSidecar()) {
-        void pollQuotaAndSettings();
-        void pollSessionsAndSnapshots();
-      } else {
-        controller.render();
-      }
+      syncHostPortAndPoll();
     } else {
+      lastBridgeBaseUrl = '';
+      lastBridgeToken = '';
+      resolvedHostOrigin = '';
       api.abortAll();
       if (typeof api.clearConnection === 'function') {
         api.clearConnection();
@@ -751,6 +839,13 @@ export function startAddonStatusbar({
       return;
     }
     const now = Date.now();
+    if (
+      !api.isConnected() &&
+      typeof hostPort.resolvePort === 'function' &&
+      now - lastPortResolveAt >= PORT_RESOLVE_RETRY_MS
+    ) {
+      void resolveHostSidecarOrigin({ triggerPoll: true });
+    }
     if (
       hasExpiredQuotaBucket(sharedState.quotaState, now) &&
       now - lastExpiredQuotaRetryAt >= QUOTA_EXPIRED_RETRY_MS
@@ -1130,12 +1225,7 @@ export function startAddonStatusbar({
   hostPort.onDispose(dispose);
 
   mountToActiveBox();
-  if (canPollSidecar()) {
-    void pollQuotaAndSettings();
-    void pollSessionsAndSnapshots();
-  } else {
-    controller.render();
-  }
+  syncHostPortAndPoll();
   scheduleSnapshotPoll();
   quotaPollTimer = scheduleInterval(pollQuotaAndSettings, QUOTA_POLL_MS);
 

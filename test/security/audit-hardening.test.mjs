@@ -1273,7 +1273,7 @@ test('TC-SEC-10: pack-release confinement (outDir/repoRoot ancestors, checksumAs
     // 5. Documentation, security policy, JSDoc, and RELEASE_NOTES hygiene regression checks
     const manifestJson = JSON.parse(await fs.readFile(path.join(REPO_ROOT, 'addon-manifest.v3.json'), 'utf8'));
     const minHost = manifestJson.compatibility.minHostVersion;
-    assert.equal(minHost, '3.8.3');
+    assert.equal(minHost, '3.9.0');
 
     const docsRequiringMinHost = [
       'README.md',
@@ -1296,7 +1296,7 @@ test('TC-SEC-10: pack-release confinement (outDir/repoRoot ancestors, checksumAs
 
     for (const relSec of ['SECURITY.md', 'SECURITY.ko.md']) {
       const content = await fs.readFile(path.join(REPO_ROOT, relSec), 'utf8');
-      assert.ok(content.includes('3.9.x'), `${relSec} must list 3.9.x as supported`);
+      assert.ok(content.includes('3.10.x'), `${relSec} must list 3.10.x as supported`);
       assert.ok(!content.includes('3.5.x'), `${relSec} must not retain stale 3.5.x supported line`);
     }
 
@@ -1482,7 +1482,7 @@ test('TC-SEC-11: install-plugin & build-renderer ancestor/leaf symlink confineme
 
     // 4. scripts/build-renderer.mjs header comment Extenra version parity
     const buildRendererSrc = await fs.readFile(path.join(REPO_ROOT, 'scripts/build-renderer.mjs'), 'utf8');
-    assert.ok(buildRendererSrc.includes('>= 3.8.3'), 'scripts/build-renderer.mjs must document Extenra >= 3.8.3');
+    assert.ok(buildRendererSrc.includes('>= 3.9.0'), 'scripts/build-renderer.mjs must document Extenra >= 3.9.0');
     assert.ok(!buildRendererSrc.includes('3.3.2'), 'scripts/build-renderer.mjs must not retain stale Extenra 3.3.2');
 
     // 5. docs/reference/configuration*.md autoCompact default matches runtime store default (true)
@@ -1614,7 +1614,7 @@ test('TC-SEC-12 (v3.9.0): NTFS ADS colon rejection, trailing-space DOS device by
       path.join(REPO_ROOT, 'src/adapters/antigravity/addon/bundle-builder.mjs'),
       'utf8',
     );
-    assert.ok(bundleBuilderSrc.includes('>= 3.8.3'), 'bundle-builder.mjs must document Extenra >= 3.8.3');
+    assert.ok(bundleBuilderSrc.includes('>= 3.9.0'), 'bundle-builder.mjs must document Extenra >= 3.9.0');
     assert.ok(!bundleBuilderSrc.includes('3.3.2'), 'bundle-builder.mjs must not retain stale Extenra 3.3.2');
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });

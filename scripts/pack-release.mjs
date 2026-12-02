@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Deterministic release archive (.tar.gz) & SHA256SUMS.txt packager for Extenra v3.8.3+.
+ * Deterministic release archive (.tar.gz) & SHA256SUMS.txt packager for Extenra v3.9.0+.
  *
  * Produces:
  *   - `<outDir>/antigravity-statusbar-v<version>.tar.gz`

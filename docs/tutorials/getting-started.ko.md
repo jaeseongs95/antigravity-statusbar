@@ -8,7 +8,7 @@
 
 - Windows, macOS 또는 Linux
 - Node.js `20.0.0` 이상
-- [Extenra](https://github.com/jaeseongs95/extenra) `3.8.3` 이상이 설치된 Antigravity 데스크톱
+- [Extenra](https://github.com/jaeseongs95/extenra) `3.9.0` 이상이 설치된 Antigravity 데스크톱
 
 ## 1단계: 플러그인 설치
 

@@ -9,6 +9,10 @@ import { createStatusbarService } from '../../core/app/statusbar-service.mjs';
 import { DomainError } from '../../core/i18n/error-codes.mjs';
 import { createJsonSettingsStore } from '../storage/json-settings-store.mjs';
 import { assertRendererPublisherPort } from './addon/ports.mjs';
+import {
+  readHostPortLease,
+  statHostPortLeaseFingerprint,
+} from './addon/port-lease-reader.mjs';
 import { createSettingsBridgePublisher } from './addon/runtime-publisher.mjs';
 import { createAntigravityCompactionAdapter } from './compaction-adapter.mjs';
 import { createLsTransport } from './ls-transport.mjs';
@@ -32,12 +36,44 @@ function sha256Buffer(value) {
   return crypto.createHash('sha256').update(String(value), 'utf8').digest();
 }
 
-function timingSafeTokenMatch(expectedDigest, candidate) {
-  if (typeof candidate !== 'string' || candidate.length < MIN_TOKEN_LENGTH) {
+function timingSafeTokenMatch(expectedDigest, candidate, minLen = MIN_TOKEN_LENGTH) {
+  if (typeof candidate !== 'string' || candidate.length < minLen) {
     return false;
   }
   const candidateDigest = sha256Buffer(candidate);
   return crypto.timingSafeEqual(expectedDigest, candidateDigest);
+}
+
+function normalizeHostLeaseState(lease) {
+  if (!lease || typeof lease !== 'object') return null;
+  const pluginId = typeof lease.pluginId === 'string' ? lease.pluginId.trim() : '';
+  const target = typeof lease.target === 'string' ? lease.target.trim() : '';
+  const leaseId = typeof lease.leaseId === 'string' ? lease.leaseId.trim() : '';
+  const leaseToken = typeof lease.leaseToken === 'string' ? lease.leaseToken.trim() : '';
+  if (!pluginId || !target || leaseId.length < 8 || leaseToken.length < MIN_TOKEN_LENGTH) {
+    return null;
+  }
+  return Object.freeze({
+    pluginId,
+    target,
+    leaseId,
+    leaseIdDigest: sha256Buffer(leaseId),
+    leaseTokenDigest: sha256Buffer(leaseToken),
+  });
+}
+
+function verifyBrokerLeaseHeaders(headers, activeLease) {
+  if (!headers || !activeLease) return false;
+  return (
+    headers['x-addon-host-plugin'] === activeLease.pluginId &&
+    headers['x-addon-host-port-target'] === activeLease.target &&
+    timingSafeTokenMatch(activeLease.leaseIdDigest, headers['x-addon-host-lease-id'], 8) &&
+    timingSafeTokenMatch(
+      activeLease.leaseTokenDigest,
+      headers['x-addon-host-lease-token'],
+      MIN_TOKEN_LENGTH,
+    )
+  );
 }
 
 const ALLOWED_ORIGIN_RE =
@@ -233,6 +269,8 @@ export function createSidecarServer({
   frameAncestors = DEFAULT_FRAME_ANCESTORS,
   port = 0,
   enableStaticUi = true,
+  hostLease = null,
+  onLeaseMismatch = null,
 }) {
   // Fail-Closed token length check
   if (typeof token !== 'string' || token.length < MIN_TOKEN_LENGTH) {
@@ -242,6 +280,7 @@ export function createSidecarServer({
   }
 
   const expectedTokenDigest = sha256Buffer(token);
+  let activeLease = normalizeHostLeaseState(hostLease);
   const defaultUiDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../ui');
   const uiRootReal = fs.realpathSync(uiRootDir || defaultUiDir);
   const bridgeScriptBuf = Buffer.from(renderUiBridgeScript(), 'utf8');
@@ -338,6 +377,27 @@ export function createSidecarServer({
         corsHeaders,
       );
       return;
+    }
+
+    // Extenra v3.9.0 host-owned loopback lease authentication (defense-in-depth on brokered calls)
+    if (req.headers['x-addon-host-broker'] === '1' && activeLease) {
+      let leaseOk = verifyBrokerLeaseHeaders(req.headers, activeLease);
+      if (!leaseOk && typeof onLeaseMismatch === 'function') {
+        const refreshed = normalizeHostLeaseState(onLeaseMismatch());
+        if (refreshed && verifyBrokerLeaseHeaders(req.headers, refreshed)) {
+          activeLease = refreshed;
+          leaseOk = true;
+        }
+      }
+      if (!leaseOk) {
+        sendJson(
+          res,
+          403,
+          { error: { code: 'FORBIDDEN_LEASE', message: 'Invalid host port lease credentials.' } },
+          corsHeaders,
+        );
+        return;
+      }
     }
 
     let body;
@@ -537,6 +597,9 @@ export function createSidecarServer({
 
   return {
     server,
+    setHostLease(nextLease) {
+      activeLease = normalizeHostLeaseState(nextLease);
+    },
     listen() {
       return new Promise((resolve, reject) => {
         server.once('error', reject);
@@ -558,25 +621,147 @@ export function createSidecarServer({
 
 export const DEFAULT_SIDECAR_PORT = 18910;
 
+async function closeServerCleanly(sidecarInstance) {
+  if (!sidecarInstance) return;
+  if (typeof sidecarInstance.server?.closeAllConnections === 'function') {
+    sidecarInstance.server.closeAllConnections();
+  }
+  await sidecarInstance.close();
+}
+
 /**
- * Resolves the preferred Sidecar loopback port from `STATUSBAR_SIDECAR_PORT`.
- * Defaults to `18910` (matching Extenra's pre-authorized `antigravity-sidecar` named loopback
- * target) and intentionally ignores host-injected ephemeral `ANTIGRAVITY_SIDECAR_WEB_PORT` /
- * `ANTIGRAVITY_SIDECAR_PORT` values; accepts `'0'` for explicit OS-assigned ephemeral ports
- * or integers in [1024, 65535].
+ * Resolves an explicit `STATUSBAR_SIDECAR_PORT` override if present and valid; returns `null`
+ * when no explicit override is set (allowing Extenra v3.9.0+ host-owned port lease resolution).
+ *
+ * @param {Record<string, string | undefined>} env
+ * @returns {number | null}
+ */
+export function resolveExplicitSidecarPort(env = process.env) {
+  const raw = env?.STATUSBAR_SIDECAR_PORT ?? '';
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+  if (trimmed === '0') return 0;
+  if (!/^\d+$/.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  if (!Number.isInteger(parsed) || parsed < 1024 || parsed > 65535) return null;
+  return parsed;
+}
+
+/**
+ * Resolves the preferred Sidecar loopback port from `STATUSBAR_SIDECAR_PORT`, falling back
+ * to `DEFAULT_SIDECAR_PORT` (`18910`).
  *
  * @param {Record<string, string | undefined>} env
  * @returns {number}
  */
 export function resolvePreferredSidecarPort(env = process.env) {
-  const raw = env?.STATUSBAR_SIDECAR_PORT ?? '';
-  const trimmed = String(raw).trim();
-  if (!trimmed) return DEFAULT_SIDECAR_PORT;
-  if (trimmed === '0') return 0;
-  if (!/^\d+$/.test(trimmed)) return DEFAULT_SIDECAR_PORT;
-  const parsed = Number(trimmed);
-  if (!Number.isInteger(parsed) || parsed < 1024 || parsed > 65535) return DEFAULT_SIDECAR_PORT;
-  return parsed;
+  const explicit = resolveExplicitSidecarPort(env);
+  return explicit === null ? DEFAULT_SIDECAR_PORT : explicit;
+}
+
+async function bindInitialSidecarServer(makeServer, targetPort, initialLease) {
+  let sidecar = makeServer(targetPort, initialLease);
+  try {
+    const info = await sidecar.listen();
+    return { sidecar, info, lease: initialLease };
+  } catch (listenErr) {
+    if (targetPort > 0 && listenErr?.code === 'EADDRINUSE') {
+      process.stderr.write(
+        `[statusbar-sidecar] preferred port ${targetPort} in use; falling back to ephemeral loopback port\n`,
+      );
+      sidecar = makeServer(0, null);
+      const info = await sidecar.listen();
+      return { sidecar, info, lease: null };
+    }
+    throw listenErr;
+  }
+}
+
+function createHostLeaseReconciler({
+  hostDataDir,
+  token,
+  readLeaseFn,
+  statLeaseFn,
+  makeServer,
+  getState,
+  setState,
+  getPublisher,
+  isShuttingDown,
+  initialFingerprint,
+}) {
+  let lastFingerprint = initialFingerprint;
+  let inFlight = false;
+
+  async function rebindToLease(nextLease) {
+    const nextSidecar = makeServer(nextLease.port, nextLease);
+    let nextInfo;
+    try {
+      nextInfo = await nextSidecar.listen();
+    } catch (rebindErr) {
+      lastFingerprint = null;
+      process.stderr.write(
+        `[statusbar-sidecar] host port lease rebind warning (port ${nextLease.port}): ${rebindErr?.message || String(rebindErr)}\n`,
+      );
+      return false;
+    }
+    if (isShuttingDown()) {
+      await closeServerCleanly(nextSidecar);
+      return false;
+    }
+    const prevSidecar = getState().sidecar;
+    setState({
+      sidecar: nextSidecar,
+      port: nextInfo.port,
+      url: nextInfo.url,
+      lease: nextLease,
+    });
+    const pub = getPublisher();
+    if (pub) {
+      try {
+        await pub.publish({ baseUrl: nextInfo.url, token });
+      } catch (pubErr) {
+        process.stderr.write(
+          `[statusbar-sidecar] settingsBridge runtime publish warning: ${pubErr?.message || String(pubErr)}\n`,
+        );
+      }
+    }
+    await closeServerCleanly(prevSidecar);
+    return true;
+  }
+
+  return async function reconcileHostLease({ force = false } = {}) {
+    if (isShuttingDown() || inFlight) return false;
+    const fp = statLeaseFn({ hostDataDir });
+    if (!force && fp === lastFingerprint) return false;
+    inFlight = true;
+    try {
+      lastFingerprint = fp;
+      const nextLease = readLeaseFn({ hostDataDir });
+      const cur = getState();
+      if (!nextLease) {
+        if (cur.lease) {
+          cur.sidecar.setHostLease(null);
+          setState({ ...cur, lease: null });
+        }
+        return false;
+      }
+      if (nextLease.port === cur.port) {
+        if (
+          !cur.lease ||
+          cur.lease.leaseId !== nextLease.leaseId ||
+          cur.lease.leaseToken !== nextLease.leaseToken
+        ) {
+          cur.sidecar.setHostLease(nextLease);
+          setState({ ...cur, lease: nextLease });
+          return true;
+        }
+        return false;
+      }
+      return await rebindToLease(nextLease);
+    } finally {
+      inFlight = false;
+    }
+  };
 }
 
 /**
@@ -627,36 +812,49 @@ export async function startSidecar(env = process.env, deps = {}) {
   });
 
   const enableStaticUi = env.STATUSBAR_ENABLE_STATIC_UI === '1';
-  const preferredPort = resolvePreferredSidecarPort(env);
-  let sidecar = createSidecarServer({
-    token,
-    service,
-    frameAncestors: env.STATUSBAR_FRAME_ANCESTORS || DEFAULT_FRAME_ANCESTORS,
-    port: preferredPort,
-    enableStaticUi,
-  });
+  const frameAncestors = env.STATUSBAR_FRAME_ANCESTORS || DEFAULT_FRAME_ANCESTORS;
+  const readLeaseFn =
+    typeof deps.readHostPortLease === 'function' ? deps.readHostPortLease : readHostPortLease;
+  const statLeaseFn =
+    typeof deps.statHostPortLeaseFingerprint === 'function'
+      ? deps.statHostPortLeaseFingerprint
+      : statHostPortLeaseFingerprint;
 
-  let listenInfo;
-  try {
-    listenInfo = await sidecar.listen();
-  } catch (listenErr) {
-    if (preferredPort > 0 && listenErr?.code === 'EADDRINUSE') {
-      process.stderr.write(
-        `[statusbar-sidecar] preferred port ${preferredPort} in use; falling back to ephemeral loopback port\n`,
-      );
-      sidecar = createSidecarServer({
-        token,
-        service,
-        frameAncestors: env.STATUSBAR_FRAME_ANCESTORS || DEFAULT_FRAME_ANCESTORS,
-        port: 0,
-        enableStaticUi,
-      });
-      listenInfo = await sidecar.listen();
-    } else {
-      throw listenErr;
-    }
-  }
-  const { port, url } = listenInfo;
+  const explicitEnvPort = resolveExplicitSidecarPort(env);
+  const initialLease = explicitEnvPort === null ? readLeaseFn({ hostDataDir }) : null;
+  const initialFingerprint = explicitEnvPort === null ? statLeaseFn({ hostDataDir }) : null;
+  const preferredPort = explicitEnvPort ?? initialLease?.port ?? DEFAULT_SIDECAR_PORT;
+
+  const runtimeState = {
+    sidecar: null,
+    port: 0,
+    url: '',
+    lease: null,
+  };
+
+  const makeServer = (targetPort, hostLease) =>
+    createSidecarServer({
+      token,
+      service,
+      frameAncestors,
+      port: targetPort,
+      enableStaticUi,
+      hostLease,
+      onLeaseMismatch: () => {
+        const latest = readLeaseFn({ hostDataDir });
+        if (latest && latest.port === runtimeState.port) {
+          runtimeState.lease = latest;
+          return latest;
+        }
+        return null;
+      },
+    });
+
+  const initialBind = await bindInitialSidecarServer(makeServer, preferredPort, initialLease);
+  runtimeState.sidecar = initialBind.sidecar;
+  runtimeState.port = initialBind.info.port;
+  runtimeState.url = initialBind.info.url;
+  runtimeState.lease = initialBind.lease;
 
   // v3.2.0 (trusted): Publish live Desktop loopback connection exclusively via host settingsBridge
   // (`HOST_DATA_DIR/antigravity-statusbar-runtime.json`) so `runtime/statusbar-renderer.js` stays 100% immutable.
@@ -670,7 +868,7 @@ export async function startSidecar(env = process.env, deps = {}) {
             hostDataDir,
           }),
       );
-      await rendererPublisher.publish({ baseUrl: url, token });
+      await rendererPublisher.publish({ baseUrl: runtimeState.url, token });
     } catch (pubErr) {
       // Non-fatal: Sidecar remains operational even if host data directory is read-only
       process.stderr.write(
@@ -683,10 +881,50 @@ export async function startSidecar(env = process.env, deps = {}) {
   process.stdout.write(
     `${JSON.stringify({
       type: 'sidecar_ready',
-      url: `${url}/?token=${encodeURIComponent(token)}`,
-      port,
+      url: `${runtimeState.url}/?token=${encodeURIComponent(token)}`,
+      port: runtimeState.port,
     })}\n`,
   );
+
+  let rendererCleanedUp = false;
+  let shuttingDown = false;
+  let stdinWatched = false;
+
+  // Extenra v3.9.0+ host-owned loopback port lease watcher (handles boot-order race & port rotation)
+  const reconcileHostLease =
+    explicitEnvPort === null
+      ? createHostLeaseReconciler({
+          hostDataDir,
+          token,
+          readLeaseFn,
+          statLeaseFn,
+          makeServer,
+          getState: () => runtimeState,
+          setState: (next) => {
+            runtimeState.sidecar = next.sidecar;
+            runtimeState.port = next.port;
+            runtimeState.url = next.url;
+            runtimeState.lease = next.lease;
+          },
+          getPublisher: () => rendererPublisher,
+          isShuttingDown: () => shuttingDown,
+          initialFingerprint,
+        })
+      : async () => false;
+
+  const leaseSyncIntervalMs = Math.max(
+    200,
+    Number(deps.leaseSyncIntervalMs ?? env.STATUSBAR_LEASE_SYNC_INTERVAL_MS) || 1_000,
+  );
+  const leaseSyncTimer =
+    explicitEnvPort === null
+      ? setInterval(() => {
+          void reconcileHostLease();
+        }, leaseSyncIntervalMs)
+      : null;
+  if (leaseSyncTimer && typeof leaseSyncTimer.unref === 'function') {
+    leaseSyncTimer.unref();
+  }
 
   // Background active-session sweep protects non-focused RUNNING tabs under global/model limits
   let sweepInFlight = false;
@@ -708,9 +946,6 @@ export async function startSidecar(env = process.env, deps = {}) {
     sweepTimer.unref();
   }
 
-  let rendererCleanedUp = false;
-  let shuttingDown = false;
-  let stdinWatched = false;
   const isPipedStdin = () => {
     if (!process.stdin || typeof process.stdin.on !== 'function' || process.stdin.isTTY) {
       return false;
@@ -727,6 +962,7 @@ export async function startSidecar(env = process.env, deps = {}) {
   };
   const cleanupResources = async () => {
     clearInterval(sweepTimer);
+    if (leaseSyncTimer) clearInterval(leaseSyncTimer);
     process.removeListener('SIGTERM', onSigTerm);
     process.removeListener('SIGINT', onSigInt);
     process.removeListener('SIGBREAK', onSigBreak);
@@ -751,10 +987,7 @@ export async function startSidecar(env = process.env, deps = {}) {
     if (typeof lsTransport.dispose === 'function') {
       lsTransport.dispose();
     }
-    if (typeof sidecar.server.closeAllConnections === 'function') {
-      sidecar.server.closeAllConnections();
-    }
-    await sidecar.close();
+    await closeServerCleanly(runtimeState.sidecar);
   };
 
   const stop = async () => {
@@ -816,5 +1049,21 @@ export async function startSidecar(env = process.env, deps = {}) {
   process.once('uncaughtException', onUncaught);
   process.once('exit', onExit);
 
-  return { sidecar, port, url, shutdown, stop };
+  return {
+    get sidecar() {
+      return runtimeState.sidecar;
+    },
+    get port() {
+      return runtimeState.port;
+    },
+    get url() {
+      return runtimeState.url;
+    },
+    getActiveLease() {
+      return runtimeState.lease;
+    },
+    reconcileHostLease,
+    shutdown,
+    stop,
+  };
 }
