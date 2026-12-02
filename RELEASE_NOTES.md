@@ -1,3 +1,53 @@
+# v3.10.2 (2026-12-02)
+
+`antigravity-statusbar` `v3.10.2` aligns host compatibility and conversation DOM streaming performance with **Extenra `v3.9.3`** (`minHostVersion: "3.9.3"`).
+
+## Highlights
+- **Extenra `v3.9.3` Compatibility**: Raised `compatibility.minHostVersion` to `"3.9.3"` and pinned CI and `@extenra/sdk` parity verification to Extenra `v3.9.3` so conversation history loading and message streaming run under Extenra's conversation-view observer isolation.
+- **Leaf-Node Streaming Observer Optimization**: Skipped redundant synchronous `querySelector` scans on childless leaf nodes during conversation history loading and live token streaming while preserving instant structural detection for new composers and subagent views.
+
+## Upgrading & Compatibility
+- **Minimum Host Version**: Requires **Extenra `>= 3.9.3`** (upgraded from `3.9.2`). Upgrade Extenra Desktop (`node ./bin/addon-host.js --upgrade`), restart Antigravity, and rebuild Remote Web bundles (`node ./bin/addon-host.js --build-remote --out-dir ./dist/remote`) before installing or updating `antigravity-statusbar` `v3.10.2`.
+- **Trust Re-Approval**: Because the static renderer bundle changed in `v3.10.2`, approve trust (`extenra trust approve antigravity-statusbar` or from Desktop Settings → Addon Manager) and restart Antigravity.
+
+## What's Changed
+
+### Changed
+- Raised `compatibility.minHostVersion` to `"3.9.3"` across the manifest, CI pipeline, SDK parity suite, and bilingual documentation.
+- Skipped synchronous descendant selector scans on childless leaf DOM elements in the statusbar mutation observer during message loading and streaming.
+
+## Compatibility & Verification
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.3`
+- **Release Assets**: `antigravity-statusbar-v3.10.2.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.10.1...v3.10.2
+
+---
+
+# v3.10.2 (2026-12-02)
+
+`antigravity-statusbar` `v3.10.2`는 **Extenra `v3.9.3`**(`minHostVersion: "3.9.3"`)에 맞춰 호스트 호환성과 대화 DOM 스트리밍 성능을 정렬한 패치 릴리즈입니다.
+
+## 핵심 변경사항
+- **Extenra `v3.9.3` 호환성 정렬**: `compatibility.minHostVersion`을 `"3.9.3"`으로 상향하고 CI 및 `@extenra/sdk` 정합성 검증을 Extenra `v3.9.3` 기준으로 고정해 대화 이력 로딩과 스트리밍이 Extenra의 대화 뷰 격리 옵저버 환경에서 동작하도록 맞췄습니다.
+- **말단 스트리밍 노드 옵저버 스캔 최적화**: 대화 이력 불러오기 및 실시간 응답 스트리밍 중 자식 요소가 없는 말단 DOM 노드에 대한 불필요한 동기 `querySelector` 스캔을 생략하면서도, 새 입력창 및 서브에이전트 뷰 구조 감지는 그대로 유지했습니다.
+
+## 업그레이드 안내 및 호환성
+- **최소 호스트 버전**: **Extenra `3.9.3` 이상**이 필요합니다(`3.9.2`에서 상향). 먼저 Extenra 데스크톱을 업그레이드(`node ./bin/addon-host.js --upgrade`)하고 Antigravity 재시작 및 원격 웹 번들 재빌드(`node ./bin/addon-host.js --build-remote --out-dir ./dist/remote`)를 완료한 뒤 `antigravity-statusbar` `v3.10.2`를 설치 또는 업데이트하세요.
+- **신뢰 핀 재승인**: `v3.10.2`에서 정적 렌더러 번들이 갱신되므로 업그레이드 후 신뢰 승인(`extenra trust approve antigravity-statusbar` 또는 데스크톱 설정 → 애드온 관리)을 실행하고 Antigravity를 재시작하세요.
+
+## 상세 변경 내역
+
+### 변경 (Changed)
+- 매니페스트, CI 파이프라인, SDK 정합성 테스트 및 영·한 문서 전반의 `compatibility.minHostVersion`을 `"3.9.3"`으로 상향했습니다.
+- 상태바 `MutationObserver`에서 메시지 로딩·스트리밍 시 자식 노드가 없는 말단 요소의 동기 하위 선택자 스캔을 건너뛰도록 최적화했습니다.
+
+## 호환성 및 검증
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.3`
+- **릴리즈 산출물**: `antigravity-statusbar-v3.10.2.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.10.1...v3.10.2
+
+---
+
 # v3.10.1 (2026-12-02)
 
 `antigravity-statusbar` `v3.10.1` aligns host compatibility, Remote Web bridge lifecycle handling, and filesystem confinement with **Extenra `v3.9.2`** (`minHostVersion: "3.9.2"`).

@@ -166,7 +166,7 @@ test('plugin.json, sidecars/statusbar/sidecar.json, and addon-manifest.v3.json d
     fs.readFileSync(path.join(REPO_ROOT, 'addon-manifest.v3.json'), 'utf8'),
   );
   assert.equal(pluginManifest.name, 'antigravity-statusbar');
-  assert.equal(pluginManifest.version, '3.10.1');
+  assert.equal(pluginManifest.version, '3.10.2');
   assert.equal(sidecarManifest.has_web_ui, false);
   assert.equal(sidecarManifest.ui_config, undefined);
 
@@ -177,10 +177,10 @@ test('plugin.json, sidecars/statusbar/sidecar.json, and addon-manifest.v3.json d
   assert.equal(addonManifest.schemaVersion, 3);
   assert.equal(addonManifest.apiVersion, 3);
   assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-  assert.equal(addonManifest.version, '3.10.1');
+  assert.equal(addonManifest.version, '3.10.2');
   assert.equal(addonManifest.trustLevel, 'trusted');
   assert.deepEqual(addonManifest.compatibility?.surfaces, ['desktop', 'remote-web']);
-  assert.equal(addonManifest.compatibility?.minHostVersion, '3.9.2');
+  assert.equal(addonManifest.compatibility?.minHostVersion, '3.9.3');
   assert.deepEqual(addonManifest.update, {
     github: 'jaeseongs95/antigravity-statusbar',
     checksumAsset: 'SHA256SUMS.txt',

@@ -58,7 +58,7 @@ flowchart TB
 
 - **호스트–렌더러 경계**: `runtime/statusbar-renderer.js`는 자격증명이 없는 결정론적 파일로 빌드되어 로드 전 SHA-256 신뢰 핀으로 검증됩니다. 실행 시점 루프백 연결 정보는 `ctx.settingsBridge`(데스크톱 원자적 `0o600` 파일, 원격 웹 Host Bridge)로만 전달되며 Sidecar 종료 시 `standby`로 회수됩니다.
 - **렌더러–피어 플러그인 경계**: 상태바는 배타적 Shadow DOM 슬롯에서 동작하며 공유 `window` API 전역을 노출하지 않습니다. 모든 제어 버튼은 실제 사용자 입력만 허용하며, 피어 상태 항목은 Extenra 호스트 내부 `host.statusbar` 브로커(`allowedCallers: []`, `visibility: 'host-only'`)를 통해 수량 제한과 읽기 전용 좌표 정보만으로 연동됩니다.
-- **렌더러–Sidecar 경계**: 루프백 포트 할당 권한은 Extenra 호스트(`>= 3.9.2`)가 단독 소유합니다. 렌더러는 데스크톱과 원격 웹 모두에서 `ctx.net.resolvePort('antigravity-sidecar')`로 호스트 할당 오리진을 조회하고 모든 Sidecar 요청을 `ctx.net.fetch` 브로커로만 전송합니다(미제공 시 `ERR_NET_UNAVAILABLE`로 안전 차단). Sidecar는 호스트가 할당한 리스 포트의 `127.0.0.1`에만 바인딩하며(호스트 리스 회전 시 무중단 재바인딩), 정확한 바인딩 포트 `Host`·`Origin` 검증, `/api/*` `POST` 전용, 256비트 토큰 및 호스트 주입 리스 자격증명의 상수 시간 검증, `16 KB` 본문 상한을 강제합니다.
+- **렌더러–Sidecar 경계**: 루프백 포트 할당 권한은 Extenra 호스트(`>= 3.9.3`)가 단독 소유합니다. 렌더러는 데스크톱과 원격 웹 모두에서 `ctx.net.resolvePort('antigravity-sidecar')`로 호스트 할당 오리진을 조회하고 모든 Sidecar 요청을 `ctx.net.fetch` 브로커로만 전송합니다(미제공 시 `ERR_NET_UNAVAILABLE`로 안전 차단). Sidecar는 호스트가 할당한 리스 포트의 `127.0.0.1`에만 바인딩하며(호스트 리스 회전 시 무중단 재바인딩), 정확한 바인딩 포트 `Host`·`Origin` 검증, `/api/*` `POST` 전용, 256비트 토큰 및 호스트 주입 리스 자격증명의 상수 시간 검증, `16 KB` 본문 상한을 강제합니다.
 - **파일시스템 격리 경계**: 런타임 게시, 설정 저장소, 플러그인 설치 및 릴리즈 패키징(`scripts/pack-release.mjs`)은 읽기·쓰기 전에 심볼릭링크, 조상 디렉터리 NTFS 정션, 경로 이탈, UNC·장치·드라이브 상대 경로, 예약된 호스트 파일명 및 널 바이트를 차단합니다.
 
 ## 설계 트레이드오프
