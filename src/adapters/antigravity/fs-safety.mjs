@@ -39,8 +39,10 @@ export function isWindowsReservedDeviceSegment(rawSegment) {
   if (typeof rawSegment !== 'string') return false;
   const seg = trimTrailingDotsAndSpaces(rawSegment);
   if (!seg) return false;
-  const dotIdx = seg.indexOf('.');
-  const baseRaw = dotIdx === -1 ? seg : seg.slice(0, dotIdx);
+  const colonIdx = seg.indexOf(':');
+  const beforeColon = colonIdx === -1 ? seg : seg.slice(0, colonIdx);
+  const dotIdx = beforeColon.indexOf('.');
+  const baseRaw = dotIdx === -1 ? beforeColon : beforeColon.slice(0, dotIdx);
   const base = trimTrailingDotsAndSpaces(baseRaw);
   return WINDOWS_RESERVED_BASE_RE.test(base) || WINDOWS_DOS_DEVICE_RE.test(seg);
 }

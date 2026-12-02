@@ -265,7 +265,7 @@ export function createBarController({
     draft.feedback = safeText;
     draft.feedbackIsErr = Boolean(isErr);
     if (safeText) {
-      emitToast(safeText, isErr ? 'danger' : 'success', ms, action);
+      emitToast(safeText, isErr ? 'error' : 'success', ms, action);
       state[timerKey] = scheduleTimeout(() => {
         state[timerKey] = null;
         if (!state.disposed) {
@@ -888,7 +888,7 @@ export function createBarController({
     const ok = Boolean(res && res.ok !== false);
     const msg = ok ? tr.summaryCopied : tr.summaryCopyFailed;
     if (state.contextPopupHandle) setPopupFeedback(msg, !ok);
-    else emitToast(msg, ok ? 'success' : 'danger', 3000);
+    else emitToast(msg, ok ? 'success' : 'error', 3000);
     return ok;
   }
 
@@ -1537,7 +1537,7 @@ export function createBarController({
       showNote(`${btnDef.label}: ${i18n.t().cmdSent}`, 4000, 'success');
       if (isFn(onBurstRequested)) onBurstRequested();
     } catch {
-      showNote(`${btnDef.label}: ${i18n.t().cmdFail}`, 4000, 'danger');
+      showNote(`${btnDef.label}: ${i18n.t().cmdFail}`, 4000, 'error');
     } finally {
       if (btnEl) btnEl.disabled = false;
     }
@@ -1688,7 +1688,7 @@ export function createBarController({
             msg: autoErr.message || autoErr.code || 'Error',
           }),
           6000,
-          'danger',
+          'error',
         );
       }
     }
@@ -1830,7 +1830,7 @@ export function createBarController({
       showNote(
         err?.code === 'COMPACTION_IN_PROGRESS' ? i18n.t().compactInProgress : i18n.t().compactFail,
         4000,
-        'danger',
+        'error',
       );
     } finally {
       state.compacting = false;

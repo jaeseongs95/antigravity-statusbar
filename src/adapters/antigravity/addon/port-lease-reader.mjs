@@ -1,5 +1,5 @@
 /**
- * Confined, fail-closed reader for Extenra v3.9.3+ host-owned loopback port leases
+ * Confined, fail-closed reader for Extenra v3.9.5+ host-owned loopback port leases
  * (`<hostDataDir>/port-leases/<pluginId>.json`).
  *
  * Security invariants:

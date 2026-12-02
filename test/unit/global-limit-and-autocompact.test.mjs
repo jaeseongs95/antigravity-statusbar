@@ -616,8 +616,8 @@ test('TC-GLOBAL-04 & TC-GLOBAL-05: Global Limit Modal (all-models + per-model + 
   currentAutoErr = { code: 'COMPACTION_FAILED', message: 'RPC timeout', at: 999999 };
   await ctrl.refreshSnapshot({ waitForFresh: true });
   assert.ok(
-    toasts.some((t) => t.variant === 'danger' && String(t.message || '').includes('RPC timeout')),
-    'Auto-compact failure must emit danger toast',
+    toasts.some((t) => t.variant === 'error' && String(t.message || '').includes('RPC timeout')),
+    'Auto-compact failure must emit error toast',
   );
   assert.equal(
     barView.barEl.querySelector('.agy-inline-status-note').textContent,

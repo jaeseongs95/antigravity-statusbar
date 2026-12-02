@@ -1,3 +1,67 @@
+# v3.11.2 (2026-12-03)
+
+`antigravity-statusbar` `v3.11.2` aligns host compatibility, toast notification semantics, bounded DOM mutation observation, and reserved-device path validation with **Extenra `v3.9.5`** (`minHostVersion: "3.9.5"`).
+
+## Highlights
+- **Extenra `v3.9.5` Compatibility & Bounded Mutation Observation**: Raised `compatibility.minHostVersion` to `"3.9.5"`, pinned CI and `@extenra/sdk` parity verification to Extenra `v3.9.5`, and passed Extenra `v3.9.5`'s bounded `maxPendingRecords` and `maxWaitMs` options to `ctx.dom.observeMutations` so long IME composition or heavy streaming never starves updates.
+- **Official Host Toast Error Semantics**: Updated all error toast emissions to use Extenra's official `'error'` variant instead of `'danger'`, ensuring error notifications render with error styling and `aria-live="assertive"` rather than being downgraded to `'info'`.
+- **Reserved-Device Path Parity**: Aligned local reserved-device segment checks with Extenra `v3.9.5` for colon-delimited stream forms.
+
+## Upgrading & Compatibility
+- **Minimum Host Version**: Requires **Extenra `>= 3.9.5`** (upgraded from `3.9.3`). Upgrade Extenra Desktop (`node ./bin/addon-host.js --upgrade`), restart Antigravity, and rebuild Remote Web bundles (`node ./bin/addon-host.js --build-remote --out-dir ./dist/remote`).
+- **Trust Re-Approval**: Because the static renderer bundle changed in `v3.11.2`, approve trust (`extenra trust approve antigravity-statusbar` or Desktop Settings → Addon Manager) and restart Antigravity after upgrading.
+
+## What's Changed
+
+### Security
+- Aligned reserved-device path segment validation with Extenra `v3.9.5` to handle colon-delimited stream forms consistently.
+
+### Changed
+- Raised `compatibility.minHostVersion` to `"3.9.5"` across the manifest, CI pipeline, SDK parity suite, and bilingual documentation.
+- Passed Extenra `v3.9.5` bounded observer options (`maxPendingRecords`, `maxWaitMs`) to `ctx.dom.observeMutations` across active and standby statusbar bootstraps.
+
+### Fixed
+- Fixed error toast notifications to pass Extenra's official `'error'` variant so host toasts display with error styling and `aria-live="assertive"` instead of falling back to `'info'`.
+
+## Compatibility & Verification
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.5`
+- **Release Assets**: `antigravity-statusbar-v3.11.2.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.11.1...v3.11.2
+
+---
+
+# v3.11.2 (2026-12-03)
+
+`antigravity-statusbar` `v3.11.2`는 **Extenra `v3.9.5`**(`minHostVersion: "3.9.5"`)에 맞춰 호스트 호환성, 오류 토스트 규약, 바운드 DOM 변이 감시 옵션 및 예약 장치 경로 검증을 정렬한 패치 릴리즈입니다.
+
+## 핵심 변경사항
+- **Extenra `v3.9.5` 호환성 및 바운드 DOM 변이 감시**: `compatibility.minHostVersion`을 `"3.9.5"`로 상향하고 CI·`@extenra/sdk` 정합성 검증을 Extenra `v3.9.5` 기준으로 고정했으며, `ctx.dom.observeMutations`에 `v3.9.5`의 `maxPendingRecords`·`maxWaitMs` 옵션을 명시 전달해 장시간 IME 조합이나 대규모 스트리밍 중 버퍼 폭주·갱신 지연을 방지했습니다.
+- **공식 호스트 오류 토스트 규약 정렬**: 오류 토스트 호출의 `variant`를 Extenra 공식 규약인 `'error'`로 교정해, 오류 알림이 `'info'`로 강등되지 않고 오류 스타일 및 `aria-live="assertive"`로 정상 표시되도록 수정했습니다.
+- **예약 장치 경로 검증 정렬**: 콜론 포함 스트림 형태에 대한 예약 장치 세그먼트 검증 로직을 Extenra `v3.9.5`와 일치시켰습니다.
+
+## 업그레이드 안내 및 호환성
+- **최소 호스트 버전**: **Extenra `3.9.5` 이상**이 필요합니다(`3.9.3`에서 상향). 먼저 Extenra 데스크톱을 업그레이드(`node ./bin/addon-host.js --upgrade`)하고 Antigravity 재시작 및 원격 웹 번들 재빌드(`node ./bin/addon-host.js --build-remote --out-dir ./dist/remote`) 후 사용하세요.
+- **신뢰 핀 재승인**: `v3.11.2`에서 정적 렌더러 번들이 갱신되므로 업그레이드 후 신뢰 승인(`extenra trust approve antigravity-statusbar` 또는 데스크톱 설정 → 애드온 관리)을 실행하고 Antigravity를 재시작하세요.
+
+## 상세 변경 내역
+
+### 보안 (Security)
+- 콜론이 포함된 스트림 형태를 포함한 예약 장치 세그먼트 경로 검증을 Extenra `v3.9.5` 기준에 맞춰 정렬했습니다.
+
+### 변경 (Changed)
+- 매니페스트, CI 파이프라인, SDK 정합성 테스트 및 영·한 문서 전반의 `compatibility.minHostVersion`을 `"3.9.5"`로 상향했습니다.
+- 활성 및 대기 상태바 부트스트랩의 `ctx.dom.observeMutations` 호출에 Extenra `v3.9.5` 바운드 옵션(`maxPendingRecords`, `maxWaitMs`)을 명시 전달하도록 변경했습니다.
+
+### 수정 (Fixed)
+- 오류 토스트 호출 시 Extenra 공식 `'error'` variant를 전달하도록 수정해 오류 알림이 `'info'`로 강등되지 않고 오류 스타일 및 `aria-live="assertive"`로 표시되도록 교정했습니다.
+
+## 호환성 및 검증
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.5`
+- **릴리즈 산출물**: `antigravity-statusbar-v3.11.2.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.11.1...v3.11.2
+
+---
+
 # v3.11.1 (2026-12-02)
 
 `antigravity-statusbar` `v3.11.1` is a reliability and security hardening patch release addressing Sidecar host-lease recovery after transient port conflicts, runtime bridge teardown serialization, Remote Web fail-closed disconnect cleanup, leaf settings confinement, release archive collision checks, cross-platform path validation, and documentation consistency.

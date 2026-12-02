@@ -1183,7 +1183,14 @@ export function startAddonStatusbar({
     hostPort,
     handleBodyMutations,
     { childList: true, subtree: true, attributes: true, attributeFilter: ['data-cascade-id'] },
-    { debounceMs: 0, ignoreHostOwned: true, ignoreEditable: true, deferDuringComposition: true },
+    {
+      debounceMs: 0,
+      maxPendingRecords: 1000,
+      maxWaitMs: 250,
+      ignoreHostOwned: true,
+      ignoreEditable: true,
+      deferDuringComposition: true,
+    },
     () => {
       if (!disposed) mountToActiveBox({ force: true });
     },
@@ -1484,7 +1491,7 @@ export function startStandbyStatusbar({
     hostPort,
     handleStandbyMutations,
     { childList: true, subtree: true },
-    { debounceMs: 0, ignoreHostOwned: true },
+    { debounceMs: 0, maxPendingRecords: 1000, maxWaitMs: 250, ignoreHostOwned: true },
     () => {
       if (!disposed) mountIfFound();
     },

@@ -1275,7 +1275,7 @@ test('TC-SEC-10: pack-release confinement (outDir/repoRoot ancestors, checksumAs
     // 5. Documentation, security policy, JSDoc, and RELEASE_NOTES hygiene regression checks
     const manifestJson = JSON.parse(await fs.readFile(path.join(REPO_ROOT, 'addon-manifest.v3.json'), 'utf8'));
     const minHost = manifestJson.compatibility.minHostVersion;
-    assert.equal(minHost, '3.9.3');
+    assert.equal(minHost, '3.9.5');
 
     const docsRequiringMinHost = [
       'README.md',
@@ -1484,7 +1484,7 @@ test('TC-SEC-11: install-plugin & build-renderer ancestor/leaf symlink confineme
 
     // 4. scripts/build-renderer.mjs header comment Extenra version parity
     const buildRendererSrc = await fs.readFile(path.join(REPO_ROOT, 'scripts/build-renderer.mjs'), 'utf8');
-    assert.ok(buildRendererSrc.includes('>= 3.9.3'), 'scripts/build-renderer.mjs must document Extenra >= 3.9.3');
+    assert.ok(buildRendererSrc.includes('>= 3.9.5'), 'scripts/build-renderer.mjs must document Extenra >= 3.9.5');
     assert.ok(!buildRendererSrc.includes('3.3.2'), 'scripts/build-renderer.mjs must not retain stale Extenra 3.3.2');
 
     // 5. docs/reference/configuration*.md autoCompact default matches runtime store default (true)
@@ -1616,15 +1616,18 @@ test('TC-SEC-12 (v3.9.0): NTFS ADS colon rejection, trailing-space DOS device by
       path.join(REPO_ROOT, 'src/adapters/antigravity/addon/bundle-builder.mjs'),
       'utf8',
     );
-    assert.ok(bundleBuilderSrc.includes('>= 3.9.3'), 'bundle-builder.mjs must document Extenra >= 3.9.3');
+    assert.ok(bundleBuilderSrc.includes('>= 3.9.5'), 'bundle-builder.mjs must document Extenra >= 3.9.5');
     assert.ok(!bundleBuilderSrc.includes('3.3.2'), 'bundle-builder.mjs must not retain stale Extenra 3.3.2');
 
-    // Extenra v3.9.2 fs-safety parity: trailing-dot/space DOS devices, normalized UNC, and hop cap
+    // Extenra v3.9.5 fs-safety parity: trailing-dot/space & colon-stream DOS devices, normalized UNC, and hop cap
     assert.equal(isWindowsReservedDeviceSegment(null), false);
     assert.equal(isWindowsReservedDeviceSegment('...   '), false);
     assert.equal(isWindowsReservedDeviceSegment('CON..'), true);
     assert.equal(isWindowsReservedDeviceSegment('NUL . .'), true);
     assert.equal(isWindowsReservedDeviceSegment('COM1 .txt.'), true);
+    assert.equal(isWindowsReservedDeviceSegment('CON:foo.txt'), true);
+    assert.equal(isWindowsReservedDeviceSegment('NUL :stream'), true);
+    assert.equal(isWindowsReservedDeviceSegment('LPT1.:data'), true);
     assert.equal(isWindowsReservedDeviceSegment('config.json'), false);
     assert.equal(isUnsafeWindowsOrUncPath('C:\\tmp\\CON..\\a.js'), true);
     assert.equal(isUnsafeWindowsOrUncPath('C:\\tmp\\NUL . .\\a.js'), true);

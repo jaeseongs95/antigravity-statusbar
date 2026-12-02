@@ -28,7 +28,7 @@ flowchart LR
 
 - **운영체제**: Windows, macOS 또는 Linux
 - **런타임**: Node.js `20.0.0` 이상
-- **호스트**: Antigravity 데스크톱에 설치된 [Extenra](https://github.com/jaeseongs95/extenra) `3.9.3` 이상
+- **호스트**: Antigravity 데스크톱에 설치된 [Extenra](https://github.com/jaeseongs95/extenra) `3.9.5` 이상
 
 ## 설치
 
@@ -75,7 +75,7 @@ npm run install-plugin
 | --- | :---: | --- | --- |
 | `ANTIGRAVITY_PLUGIN_DATA_DIR` | 아니오 | `~/.gemini/config/plugins/antigravity-statusbar/data` | `settings.json` 저장 경로 |
 | `ANTIGRAVITY_ADDON_HOST_DATA_DIR` | 아니오 | `~/.gemini/antigravity` | `settingsBridge` 런타임 메타데이터용 호스트 데이터 경로 |
-| `STATUSBAR_SIDECAR_PORT` | 아니오 | 호스트 할당 리스 (폴백 `18910`) | 루프백 포트 명시 재정의(`1024`–`65535`, `0` 지정 시 OS 임시 포트); 미지정 시 Extenra `v3.9.3+` 호스트 할당 리스 사용 |
+| `STATUSBAR_SIDECAR_PORT` | 아니오 | 호스트 할당 리스 (폴백 `18910`) | 루프백 포트 명시 재정의(`1024`–`65535`, `0` 지정 시 OS 임시 포트); 미지정 시 Extenra `v3.9.5+` 호스트 할당 리스 사용 |
 
 모든 환경변수, `settings.json` 스키마 및 한도 범위는 [설정 레퍼런스](docs/reference/configuration.ko.md)에서 확인하세요.
 

@@ -982,13 +982,13 @@ test('TC-V3-PARITY-05 (Extenra v3.7.0 ctx.updates): Desktop & Remote Web update 
     const manifestValidation = validateAddonManifest(extractedManifest, {
       pluginsRootDir: pluginsRoot,
       checkFilesExist: true,
-      hostVersion: '3.9.3',
+      hostVersion: '3.9.5',
       strictTrustPolicy: true,
       fsPort: createNodeFileSystemPort(),
     });
     assert.equal(manifestValidation.ok, true, `Manifest validation failed: ${JSON.stringify(manifestValidation.errors)}`);
 
-    // 4. Extenra v3.9.3 @extenra/sdk static AST + fallback sink analyzer must report zero violations
+    // 4. Extenra v3.9.5 @extenra/sdk static AST + fallback sink analyzer must report zero violations
     const sdkCli = req(path.join(extenraRoot, 'packages', 'sdk', 'bin', 'ag-addon.js'));
     const extractedBundleSrc = fs.readFileSync(
       path.join(pluginDir, 'runtime', 'statusbar-renderer.js'),
@@ -1318,31 +1318,31 @@ test('TC-V3-PARITY-08 (Extenra v3.9.2): enforces minHostVersion 3.9.2, frozen po
   const extenraRoot = path.resolve(REPO_ROOT, '..', 'extenra');
   const { validateAddonManifest } = req(path.join(extenraRoot, 'src', 'core', 'manifest-validator.js'));
 
-  // 1. minHostVersion 3.9.3 gate rejects 3.9.0 / 3.9.1 / 3.9.2 and accepts 3.9.3
-  const reject390 = validateAddonManifest(manifest, {
-    checkFilesExist: false,
-    hostVersion: '3.9.0',
-    strictTrustPolicy: false,
-  });
-  const reject391 = validateAddonManifest(manifest, {
-    checkFilesExist: false,
-    hostVersion: '3.9.1',
-    strictTrustPolicy: false,
-  });
+  // 1. minHostVersion 3.9.5 gate rejects 3.9.2 / 3.9.3 / 3.9.4 and accepts 3.9.5
   const reject392 = validateAddonManifest(manifest, {
     checkFilesExist: false,
     hostVersion: '3.9.2',
     strictTrustPolicy: false,
   });
-  const accept393 = validateAddonManifest(manifest, {
+  const reject393 = validateAddonManifest(manifest, {
     checkFilesExist: false,
     hostVersion: '3.9.3',
     strictTrustPolicy: false,
   });
-  assert.equal(reject390.ok, false, 'Manifest must reject Extenra 3.9.0');
-  assert.equal(reject391.ok, false, 'Manifest must reject Extenra 3.9.1');
+  const reject394 = validateAddonManifest(manifest, {
+    checkFilesExist: false,
+    hostVersion: '3.9.4',
+    strictTrustPolicy: false,
+  });
+  const accept395 = validateAddonManifest(manifest, {
+    checkFilesExist: false,
+    hostVersion: '3.9.5',
+    strictTrustPolicy: false,
+  });
   assert.equal(reject392.ok, false, 'Manifest must reject Extenra 3.9.2');
-  assert.equal(accept393.ok, true, `Manifest must accept Extenra 3.9.3: ${JSON.stringify(accept393.errors)}`);
+  assert.equal(reject393.ok, false, 'Manifest must reject Extenra 3.9.3');
+  assert.equal(reject394.ok, false, 'Manifest must reject Extenra 3.9.4');
+  assert.equal(accept395.ok, true, `Manifest must accept Extenra 3.9.5: ${JSON.stringify(accept395.errors)}`);
 
   // 2. Extenra v3.9.2 frozen port descriptors + ERR_REMOTE_HOST_DISPOSED during snapshot polling
   let simulateDisposed = false;
@@ -1502,7 +1502,7 @@ test('TC-V3-PARITY-09 (Extenra v3.9.3): uses ctx.dom.observeMutations (IME defer
 
   const host = sdk.createTestHost({
     surface: 'desktop',
-    hostVersion: '3.9.3',
+    hostVersion: '3.9.5',
     locale: 'ko',
     themeMode: 'dark',
     initialPortAllocations: {
@@ -1558,11 +1558,13 @@ test('TC-V3-PARITY-09 (Extenra v3.9.3): uses ctx.dom.observeMutations (IME defer
     });
     await flush(30);
 
-    assert.equal(mountedCtx.env.hostVersion, '3.9.3');
+    assert.equal(mountedCtx.env.hostVersion, '3.9.5');
     assert.equal(observedCalls.length, 1, 'Statusbar bootstrap must delegate MutationObserver to ctx.dom.observeMutations');
     assert.equal(capturedObserveOpts?.ignoreHostOwned, true);
     assert.equal(capturedObserveOpts?.ignoreEditable, true);
     assert.equal(capturedObserveOpts?.deferDuringComposition, true);
+    assert.equal(capturedObserveOpts?.maxPendingRecords, 1000);
+    assert.equal(capturedObserveOpts?.maxWaitMs, 250);
     assert.equal(
       Boolean(decoyBox.querySelector('[data-addon-host-owner="antigravity-statusbar"]')),
       false,
@@ -1609,7 +1611,7 @@ test('TC-V3-PARITY-09 (Extenra v3.9.3): uses ctx.dom.observeMutations (IME defer
   //    bootstrap degrades cleanly to MutationObserver and still mounts the statusbar
   const fallbackHost = sdk.createTestHost({
     surface: 'desktop',
-    hostVersion: '3.9.3',
+    hostVersion: '3.9.5',
     locale: 'ko',
     themeMode: 'dark',
     initialSettings: {
@@ -1661,7 +1663,7 @@ test('TC-V3-PARITY-09 (Extenra v3.9.3): uses ctx.dom.observeMutations (IME defer
   // 5. Early-boot whenDomReady(): when doc.body is initially absent, observer & mount defer until whenDomReady resolves
   const earlyHost = sdk.createTestHost({
     surface: 'desktop',
-    hostVersion: '3.9.3',
+    hostVersion: '3.9.5',
     locale: 'ko',
     themeMode: 'dark',
     netHandler: () => ({ ok: true, status: 200, bodyText: '{}' }),
@@ -1726,7 +1728,7 @@ test('TC-V3-PARITY-10 (v3.11.0): Remote Web one-click ctx.ui.openHostBridgeDialo
   // 1. Remote Web offline: primary CTA opens Extenra Host Bridge dialog on trusted click and surfaces error on unavailable/throw
   const remoteHost = sdk.createTestHost({
     surface: 'remote-web',
-    hostVersion: '3.9.3',
+    hostVersion: '3.9.5',
     remoteBridgeConnected: false,
     locale: 'ko',
     themeMode: 'dark',
@@ -1785,7 +1787,7 @@ test('TC-V3-PARITY-10 (v3.11.0): Remote Web one-click ctx.ui.openHostBridgeDialo
   // 2. Remote Web connected: CTA switches to secondary "Host Bridge 설정" button
   const connectedHost = sdk.createTestHost({
     surface: 'remote-web',
-    hostVersion: '3.9.3',
+    hostVersion: '3.9.5',
     remoteBridgeConnected: true,
     locale: 'ko',
     themeMode: 'dark',
@@ -1815,7 +1817,7 @@ test('TC-V3-PARITY-10 (v3.11.0): Remote Web one-click ctx.ui.openHostBridgeDialo
   // 3. Desktop: openHostBridgeDialog CTA is never rendered
   const desktopHost = sdk.createTestHost({
     surface: 'desktop',
-    hostVersion: '3.9.3',
+    hostVersion: '3.9.5',
     locale: 'ko',
     themeMode: 'dark',
   });
@@ -1867,7 +1869,7 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
 
   const host = sdk.createTestHost({
     surface: 'desktop',
-    hostVersion: '3.9.3',
+    hostVersion: '3.9.5',
     locale: 'ko',
     themeMode: 'dark',
     updateState: {
@@ -2138,7 +2140,7 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
   const remToasts = [];
   const remoteHost = sdk.createTestHost({
     surface: 'remote-web',
-    hostVersion: '3.9.3',
+    hostVersion: '3.9.5',
     remoteBridgeConnected: true,
     locale: 'ko',
     themeMode: 'dark',
@@ -2214,7 +2216,7 @@ test('TC-V3-PARITY-12 (v3.11.1): Remote Web resolvePort and poller ERR_REMOTE_HO
 
   const remoteHost = sdk.createTestHost({
     surface: 'remote-web',
-    hostVersion: '3.9.3',
+    hostVersion: '3.9.5',
     remoteBridgeConnected: true,
     locale: 'ko',
     themeMode: 'dark',
@@ -2316,7 +2318,7 @@ test('TC-V3-PARITY-12 (v3.11.1): Remote Web resolvePort and poller ERR_REMOTE_HO
   let postResolveFetchCount = 0;
   const resolveHost = sdk.createTestHost({
     surface: 'remote-web',
-    hostVersion: '3.9.3',
+    hostVersion: '3.9.5',
     remoteBridgeConnected: true,
     locale: 'ko',
     themeMode: 'dark',
@@ -2411,5 +2413,94 @@ test('TC-V3-PARITY-12 (v3.11.1): Remote Web resolvePort and poller ERR_REMOTE_HO
     assert.equal(postResolveFetchCount, 0, 'resolvePort ERR_REMOTE_HOST_DISPOSED must halt background polling');
   } finally {
     resolveHost.disposePlugin('antigravity-statusbar');
+  }
+});
+
+test('TC-V3-PARITY-13 (Extenra v3.9.5): error toasts render with data-variant="error" & aria-live="assertive" via host toast-manager (never downgraded to info)', async (t) => {
+  const sdk = loadAddonsSdk();
+  if (!sdk || typeof sdk.createTestHost !== 'function') {
+    if (process.env.REQUIRE_ADDONS_SDK === '1') {
+      assert.fail('REQUIRE_ADDONS_SDK=1 set, but @extenra/sdk could not be loaded');
+    }
+    t.skip('@extenra/sdk unavailable');
+    return;
+  }
+
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+  const host = sdk.createTestHost({
+    surface: 'desktop',
+    hostVersion: '3.9.5',
+    locale: 'ko',
+    themeMode: 'dark',
+    initialPortAllocations: {
+      'antigravity-statusbar': {
+        'antigravity-sidecar': { port: 49240, preferredPort: 49240, fallbackUsed: false, leaseId: 'lease-v395-toast' },
+      },
+    },
+    initialSettings: {
+      'antigravity-statusbar': {
+        status: 'ok',
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49240', token: TEST_TOKEN },
+      },
+    },
+    async netHandler(_pluginId, url) {
+      const { pathname } = new URL(url);
+      if (pathname === '/api/sessions') {
+        return { ok: true, status: 200, bodyText: JSON.stringify({ sessions: [{ sessionId: 'sess-toast-395' }] }) };
+      }
+      if (pathname === '/api/snapshot') {
+        return {
+          ok: true,
+          status: 200,
+          bodyText: JSON.stringify({
+            sessionId: 'sess-toast-395',
+            modelName: 'Gemini 4 Neon',
+            usedTokens: 50000,
+            maxContextTokens: 200000,
+            effectiveLimit: 200000,
+            usagePercent: 25,
+            status: 'IDLE',
+            compaction: {
+              inProgress: false,
+              lastError: { code: 'COMPACTION_FAILED', message: 'Compaction RPC failed', at: Date.now() },
+            },
+          }),
+        };
+      }
+      if (pathname === '/api/quota') {
+        return { ok: true, status: 200, bodyText: JSON.stringify({ available: true, groups: [] }) };
+      }
+      if (pathname === '/api/settings/get') {
+        return { ok: true, status: 200, bodyText: JSON.stringify({ autoCompact: true }) };
+      }
+      return { ok: false, status: 500, bodyText: JSON.stringify({ error: 'FAIL' }) };
+    },
+  });
+
+  try {
+    appendConversationInputBox(host.doc, 'sess-toast-395');
+
+    await host.mountPlugin(manifest, (addonCtx) => {
+      setupStatusbarV3(addonCtx, {
+        doc: host.doc,
+        win: host.win,
+        pollConfig: { normalPollMs: 60000, quotaPollMs: 60000 },
+      });
+    });
+    await flush(80);
+
+    const toastRootEl = host.doc.body.querySelector('[data-addon-host-toast-root="1"]');
+    assert.ok(toastRootEl, 'Expected host toast root element');
+    const toastContainer = toastRootEl.shadowRoot || toastRootEl;
+    const toastCards = toastContainer
+      .querySelectorAll('[data-toast-id]')
+      .filter((el) => el.getAttribute('data-addon-host-owner') === 'antigravity-statusbar');
+    assert.ok(toastCards.length >= 1, 'Expected host toast card for auto-compact error');
+    const errToast = toastCards.find((el) => String(el.textContent || '').includes('Compaction RPC failed'));
+    assert.ok(errToast, 'Expected toast containing auto-compact error message');
+    assert.equal(errToast.getAttribute('data-variant'), 'error', 'Error toast must use official Extenra "error" variant, not downgraded "info"');
+    assert.equal(errToast.getAttribute('aria-live'), 'assertive', 'Error toast must carry aria-live="assertive"');
+  } finally {
+    host.disposePlugin('antigravity-statusbar');
   }
 });
