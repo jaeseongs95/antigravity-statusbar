@@ -1,3 +1,73 @@
+# v3.11.3 (2026-12-03)
+
+`antigravity-statusbar` `v3.11.3` is a bug-fix, performance, and security hardening patch release addressing localized destructive-confirmation labels, real quota summary clipboard formatting, immediate post-import snapshot refresh, linear-time static bundle compaction with extra bundle headroom, single-pass settings storage verification, and extended local path validation.
+
+## Highlights
+- **Fixed Status Summary Copy, Delete Confirmation & Settings Import Refresh**: Fixed the custom-button removal dialog to display localized **Remove / 삭제** confirmation labels, updated status summary clipboard formatting to read live 5h/weekly quota buckets matching the active model group, and ensured importing settings JSON immediately refreshes live snapshots and overlay drafts.
+- **100x+ Faster Deterministic Renderer Build & Extra Size Headroom**: Rewrote static renderer JS/CSS compaction to use linear-time array buffers (`< 50 ms` single build) and consolidated duplicate renderer helpers to bring the static bundle down to `~193 KB` (over `6 KB` headroom below the `200 KB` budget).
+- **Storage & Path Validation Hardening**: Unified local settings storage cache updates to use no-follow checks, eliminated duplicate leaf checks on cache misses, and aligned local path validation against additional NT device namespace prefixes.
+
+## Upgrading & Compatibility
+- **Minimum Host Version**: Requires **Extenra `>= 3.9.5`**.
+- **Trust Re-Approval**: Because the static renderer bundle changed in `v3.11.3`, approve trust (`extenra trust approve antigravity-statusbar` or Desktop Settings → Addon Manager) and restart Antigravity after upgrading.
+
+## What's Changed
+
+### Security
+- Extended cross-platform local path validation to reject single-backslash NT namespace prefixes consistently with Extenra `v3.9.5`.
+- Unified local settings cache refreshes after writes to use no-follow metadata verification and fail closed on non-regular entries.
+
+### Fixed
+- Fixed the custom-button delete confirmation dialog to display the localized **Remove / 삭제** label instead of falling back to generic `OK`.
+- Fixed **Copy Summary** (`copy-summary`) to extract 5h and weekly remaining percentages from live quota bucket summaries matched to the active model group.
+- Fixed **Import JSON** settings restoration to trigger immediate snapshot re-fetching and overlay draft synchronization so new context limits take effect right away.
+
+### Changed
+- Rewrote deterministic JS/CSS renderer compaction to linear-time `O(N)` array accumulation and consolidated renderer helpers, reducing static bundle size with comfortable headroom below `200 KB`.
+- Eliminated duplicate leaf validation calls on local settings cache misses and synchronized remaining host version notes to Extenra `3.9.5`.
+
+## Compatibility & Verification
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.5`
+- **Release Assets**: `antigravity-statusbar-v3.11.3.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.11.2...v3.11.3
+
+---
+
+# v3.11.3 (2026-12-03)
+
+`antigravity-statusbar` `v3.11.3`은 커스텀 버튼 삭제 확인 버튼 다국어 교정, 실제 할당량 스키마 기반 요약 복사, 설정 가져오기 직후 스냅샷·오버레이 즉시 갱신, 선형 시간(`O(N)`) 정적 번들 컴팩션 및 크기 여유 확보, 로컬 설정 저장소 단일 패스 검증과 로컬 경로 보안 강화를 담은 패치 릴리즈입니다.
+
+## 핵심 변경사항
+- **삭제 확인 버튼·요약 복사·설정 가져오기 즉시 반영 수정**: 커스텀 버튼 삭제 확인 다이얼로그가 한국어·영어 모두 정상적인 **삭제 / Remove** 버튼을 표시하도록 교정하고, 상태 요약 복사가 활성 모델 그룹의 실제 5시간·주간 할당량 잔여율을 포함하도록 수정했으며, 설정 JSON 가져오기 직후 스냅샷과 오버레이 드래프트가 즉시 갱신되도록 보완했습니다.
+- **정적 번들 빌드 100배 이상 고속화 및 크기 여유 확보**: JS/CSS 컴팩터를 선형 시간(`O(N)`) 배열 버퍼로 전환해 단일 빌드 시간을 수십 ms 수준으로 단축하고, 중복 헬퍼 정리를 통해 정적 번들을 `193 KB`대로 줄여 `200 KB` 예산 대비 충분한 여유를 확보했습니다.
+- **저장소·경로 검증 보강**: 로컬 설정 저장소 쓰기 후 캐시 갱신을 무추적 검증으로 통일하고 캐시 미스 시 중복 검증을 제거했으며, 추가 NT 네임스페이스 접두사에 대한 로컬 경로 검증을 Extenra `v3.9.5` 기준으로 정렬했습니다.
+
+## 업그레이드 안내 및 호환성
+- **최소 호스트 버전**: **Extenra `3.9.5` 이상**이 필요합니다.
+- **신뢰 핀 재승인**: `v3.11.3`에서 정적 렌더러 번들이 갱신되므로 업그레이드 후 신뢰 승인(`extenra trust approve antigravity-statusbar` 또는 데스크톱 설정 → 애드온 관리)을 실행하고 Antigravity를 재시작하세요.
+
+## 상세 변경 내역
+
+### 보안 (Security)
+- 크로스플랫폼 로컬 경로 검증이 단일 백슬래시 NT 네임스페이스 접두사를 Extenra `v3.9.5`와 일관되게 차단하도록 확장했습니다.
+- 로컬 설정 저장소의 쓰기 후 캐시 갱신 경로를 무추적 메타데이터 검증으로 통일하고 비일반 파일 감지 시 캐시를 안전하게 무효화하도록 보강했습니다.
+
+### 수정 (Fixed)
+- 커스텀 버튼 삭제 확인 다이얼로그의 확인 버튼 라벨이 `OK`로 폴백되지 않고 로케일에 맞는 **삭제 / Remove**로 표시되도록 수정했습니다.
+- **요약 복사(`copy-summary`)**가 활성 모델 그룹에 해당하는 실제 할당량 버킷에서 5시간·주간 잔여율을 정확히 추출해 복사하도록 수정했습니다.
+- **설정 가져오기(Import JSON)** 완료 직후 스냅샷 재조회와 퀵 팝오버·모달 드래프트 동기화를 즉시 실행하도록 수정했습니다.
+
+### 변경 (Changed)
+- 결정론적 JS/CSS 렌더러 컴팩터를 `O(N)` 배열 누적 방식으로 재작성하고 중복 헬퍼를 정리해 빌드 속도를 대폭 개선하고 정적 번들에 충분한 크기 여유를 확보했습니다.
+- 로컬 설정 캐시 미스 시 중복 리프 검증 호출을 제거하고 잔여 Extenra 버전 주석을 `3.9.5`로 동기화했습니다.
+
+## 호환성 및 검증
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.5`
+- **릴리즈 산출물**: `antigravity-statusbar-v3.11.3.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.11.2...v3.11.3
+
+---
+
 # v3.11.2 (2026-12-03)
 
 `antigravity-statusbar` `v3.11.2` aligns host compatibility, toast notification semantics, bounded DOM mutation observation, and reserved-device path validation with **Extenra `v3.9.5`** (`minHostVersion: "3.9.5"`).

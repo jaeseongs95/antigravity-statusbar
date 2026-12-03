@@ -10,6 +10,7 @@
  */
 
 export function createBarView({ doc, i18n }) {
+  const isFn = (v) => typeof v === 'function';
   function el(tag, cls = '', text = '') {
     const node = doc.createElement(tag);
     if (cls) node.className = cls;
@@ -116,7 +117,7 @@ export function createBarView({ doc, i18n }) {
 
   function buildSnapshotRenderKey(params) {
     const snap = params.snap;
-    const loc = typeof i18n.getLocale === 'function' ? i18n.getLocale() : '';
+    const loc = isFn(i18n.getLocale) ? i18n.getLocale() : '';
     if (!snap) {
       return `null|${loc}|${params.connected ? 1 : 0}|${params.configured ? 1 : 0}|${params.isRemoteWeb ? 1 : 0}|${params.remoteBridgeConnected ? 1 : 0}|${params.compacting ? 1 : 0}|${params.hasSession ? 1 : 0}|${params.isSubagent ? 1 : 0}`;
     }
@@ -208,9 +209,9 @@ export function createBarView({ doc, i18n }) {
       modelEl.style.display = 'none';
       setText(modelEl, '');
       modelEl.title = '';
-      if (typeof modelEl.removeAttribute === 'function') {
+      if (isFn(modelEl.removeAttribute)) {
         modelEl.removeAttribute('aria-label');
-      } else if (typeof modelEl.setAttribute === 'function') {
+      } else if (isFn(modelEl.setAttribute)) {
         modelEl.setAttribute('aria-label', '');
       }
     }
@@ -315,7 +316,7 @@ export function createBarView({ doc, i18n }) {
   }
 
   function buildQuotaRenderKey(quotaState, modelName) {
-    const loc = typeof i18n.getLocale === 'function' ? i18n.getLocale() : '';
+    const loc = isFn(i18n.getLocale) ? i18n.getLocale() : '';
     if (!quotaState || !quotaState.available || !Array.isArray(quotaState.groups) || quotaState.groups.length === 0) {
       return `empty|${loc}|${modelName || ''}`;
     }
@@ -388,7 +389,7 @@ export function createBarView({ doc, i18n }) {
         }
         const fiveHourPct = bindingFiveHour !== null ? bindingFiveHour.pct : null;
         const fiveHourResetHHMM =
-          bindingFiveHour && bindingFiveHour.resetTime && typeof i18n.formatLocalTimeHHMM === 'function'
+          bindingFiveHour && bindingFiveHour.resetTime && isFn(i18n.formatLocalTimeHHMM)
             ? i18n.formatLocalTimeHHMM(bindingFiveHour.resetTime)
             : '';
         const fiveHourResetPart = fiveHourResetHHMM ? ` (${fiveHourResetHHMM})` : '';
@@ -404,7 +405,7 @@ export function createBarView({ doc, i18n }) {
           .map((b) => {
             const winPart = b.window ? ` (${b.window})` : '';
             const formattedReset =
-              b.resetTime && typeof i18n.formatLocalDateTime === 'function'
+              b.resetTime && isFn(i18n.formatLocalDateTime)
                 ? i18n.formatLocalDateTime(b.resetTime)
                 : b.resetTime;
             const resetPart = formattedReset ? ` · ${resetLabel} ${formattedReset}` : '';
@@ -487,7 +488,7 @@ export function createBarView({ doc, i18n }) {
     }
     b.addEventListener('click', (ev) => {
       if (!ev || ev.isTrusted !== true) return;
-      if (typeof item.onClick === 'function') {
+      if (isFn(item.onClick)) {
         try {
           // SEC-01: Never pass raw Shadow DOM node (anchorEl) to peer plugins; pass frozen geometry snapshot only.
           item.onClick(
@@ -566,7 +567,7 @@ export function createBarView({ doc, i18n }) {
   }
 
   function setRemoteDockMode(active) {
-    if (barEl.classList && typeof barEl.classList.toggle === 'function') {
+    if (barEl.classList && isFn(barEl.classList.toggle)) {
       barEl.classList.toggle('agy-remote-dock', Boolean(active));
     } else if (active) {
       if (!String(barEl.className || '').includes('agy-remote-dock')) {

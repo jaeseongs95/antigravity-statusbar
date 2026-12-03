@@ -1303,7 +1303,7 @@ test('TC-V3-PARITY-07 (Extenra v3.9.0): Host-Owned Loopback Port Allocation rout
   }
 });
 
-test('TC-V3-PARITY-08 (Extenra v3.9.2): enforces minHostVersion 3.9.2, frozen port descriptors, and ERR_REMOTE_HOST_DISPOSED offline fail-closed across bootstrap and controller', async (t) => {
+test('TC-V3-PARITY-08 (Extenra v3.9.5): enforces minHostVersion 3.9.5, frozen port descriptors, and ERR_REMOTE_HOST_DISPOSED offline fail-closed across bootstrap and controller', async (t) => {
   const sdk = loadAddonsSdk();
   if (!sdk || typeof sdk.createTestHost !== 'function') {
     if (process.env.REQUIRE_ADDONS_SDK === '1') {
@@ -1866,6 +1866,9 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
   let importThrow = false;
   const apiUpdates = [];
   let removeApiCalls = 0;
+  let currentEffectiveLimit = 256000;
+  let currentModelName = 'Gemini 4 Neon';
+  let snapshotApiCalls = 0;
 
   const host = sdk.createTestHost({
     surface: 'desktop',
@@ -1906,15 +1909,16 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
         };
       }
       if (parsed.pathname === '/api/snapshot') {
+        snapshotApiCalls += 1;
         return {
           ok: true,
           status: 200,
           bodyText: JSON.stringify({
             sessionId: body.sessionId || 'sess-p11',
-            modelName: 'Gemini 4 Neon',
+            modelName: currentModelName,
             usedTokens: 64000,
-            effectiveLimit: 256000,
-            usagePercent: 25,
+            effectiveLimit: currentEffectiveLimit,
+            usagePercent: Math.round((64000 / currentEffectiveLimit) * 100),
             cacheHitPercent: 88,
             status: 'IDLE',
           }),
@@ -1924,7 +1928,28 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
         return {
           ok: true,
           status: 200,
-          bodyText: JSON.stringify({ available: true, groups: [{ fiveHourPercent: 80, weeklyPercent: 60 }] }),
+          bodyText: JSON.stringify({
+            available: true,
+            groups: [
+              {
+                label: 'Gemini',
+                buckets: [
+                  { window: '5h', remainingPercent: null, resetTime: null },
+                  { window: '5h', remainingPercent: 80, resetTime: '2099-01-01T05:00:00Z' },
+                  { window: 'weekly', remainingPercent: 60, resetTime: '2099-01-07T00:00:00Z' },
+                ],
+              },
+              {
+                label: 'Claude',
+                buckets: [
+                  { window: '5h', remainingPercent: 40, resetTime: '2099-01-01T05:00:00Z' },
+                  { window: '5h', remainingPercent: 35, resetTime: '2099-01-01T06:00:00Z' },
+                  { window: 'weekly', remainingPercent: 30, resetTime: '2099-01-07T00:00:00Z' },
+                  { window: '7d', remainingPercent: 25, resetTime: '2099-01-08T00:00:00Z' },
+                ],
+              },
+            ],
+          }),
         };
       }
       if (parsed.pathname === '/api/addons/remove') {
@@ -1939,6 +1964,11 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
             status: 500,
             bodyText: JSON.stringify({ error: 'Failed with Authorization: Bearer ghp_secretToken1234567890abcd' }),
           };
+        }
+        if (body.modelLimit && typeof body.modelLimit.limit === 'number') {
+          currentEffectiveLimit = body.modelLimit.limit;
+        } else if (typeof body.defaultCustomLimit === 'number') {
+          currentEffectiveLimit = body.defaultCustomLimit;
         }
         return {
           ok: true,
@@ -1957,14 +1987,25 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
     },
   });
 
+  let app = null;
   try {
     appendConversationInputBox(host.doc, 'sess-p11');
-    let app = null;
     let mountedCtx = null;
+    let capturedOnThemeChange = null;
     await host.mountPlugin(manifest, (addonCtx) => {
       mountedCtx = addonCtx;
+      const origOnTheme = addonCtx.theme?.onDidChange?.bind(addonCtx.theme);
       const wrappedCtx = {
         ...addonCtx,
+        theme: addonCtx.theme
+          ? {
+              ...addonCtx.theme,
+              onDidChange(cb) {
+                capturedOnThemeChange = cb;
+                return origOnTheme ? origOnTheme(cb) : () => {};
+              },
+            }
+          : addonCtx.theme,
         ui: {
           ...addonCtx.ui,
           showToast(opts) {
@@ -2019,6 +2060,9 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
     await flush(20);
     assert.equal(clipboardWrites.length, 1);
     assert.ok(clipboardWrites[0].includes('Gemini 4 Neon') && clipboardWrites[0].includes('25%'));
+    assert.ok(clipboardWrites[0].includes('5h: 80%'), `Copied summary must include 5h quota from real QuotaSummary buckets: ${clipboardWrites[0]}`);
+    assert.ok(clipboardWrites[0].includes('Weekly: 60%'), `Copied summary must include Weekly quota from real QuotaSummary buckets: ${clipboardWrites[0]}`);
+    assert.ok(!clipboardWrites[0].includes('5h: 40%'), 'Gemini model must prefer Gemini quota group over Claude group');
     assert.ok(!clipboardWrites[0].includes(TEST_TOKEN), 'Copied summary must never include sidecar token');
 
     // Tier-1 'copy-summary' command is registered and works; failure path surfaces error feedback
@@ -2030,10 +2074,13 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
     clipboardFail = false;
     popHandle.close();
 
-    // Invoking copy-summary command while popover is closed emits a direct toast
+    // Invoking copy-summary command while popover is closed emits a direct toast (success + error on clipboard failure)
     mountedCtx.ui.invokeCommand('antigravity-statusbar', 'copy-summary');
     await flush(20);
     assert.equal(clipboardWrites.length, 3);
+    clipboardFail = true;
+    assert.equal(await app.runtime.copySummary(), false);
+    clipboardFail = false;
 
     // #6 Export settings BEFORE deleting custom button so persisted customButtons serialization is verified
     const settingsHandle = app.runtime.openSettings();
@@ -2070,7 +2117,21 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
     assert.equal(confirmCalls[0].destructive, true);
     assert.equal(confirmCalls[0].variant, 'danger');
     assert.equal(confirmCalls[0].codeBlock, '/clean');
+    assert.equal(confirmCalls[0].confirmLabel, '삭제', 'Korean locale confirmLabel must use localized delBtn (not undefined/OK)');
+    assert.equal(confirmCalls[0].cancelLabel, '취소', 'Korean locale cancelLabel must use localized cancelBtn');
     assert.equal(removeApiCalls, 0, 'Canceling confirm dialog must abort custom button removal');
+
+    // Verify English locale confirmLabel & cancelLabel before accepting deletion
+    host.setLocale('en');
+    await flush(15);
+    confirmResult = false;
+    delBtn.click({ isTrusted: true });
+    await flush(20);
+    assert.equal(confirmCalls.length, 2);
+    assert.equal(confirmCalls[1].confirmLabel, 'Remove', 'English locale confirmLabel must be Remove (not undefined/OK)');
+    assert.equal(confirmCalls[1].cancelLabel, 'Cancel', 'English locale cancelLabel must be Cancel');
+    host.setLocale('ko');
+    await flush(15);
 
     confirmThrow = true;
     delBtn.click({ isTrusted: true });
@@ -2110,10 +2171,80 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
         modelLimits: [{ model: 'Gemini 4 Neon', limit: 200000 }],
       }),
     };
+    const snapshotsBeforeImport = snapshotApiCalls;
     importBtn.click({ isTrusted: true });
-    await flush(30);
+    await flush(40);
     assert.ok(apiUpdates.some((u) => u.defaultCustomLimit === 128000 && u.autoCompactWhileRunning === 'defer'));
     assert.ok(apiUpdates.some((u) => u.modelLimit?.model === 'Gemini 4 Neon' && u.modelLimit?.limit === 200000));
+    assert.ok(snapshotApiCalls > snapshotsBeforeImport, 'Successful settings import must refresh /api/snapshot immediately');
+    const postImportPop = app.runtime.openContextPopup(null, 'context');
+    assert.ok(
+      postImportPop.getElementById('ctx-hero-card').textContent.includes('32%'),
+      'Quick popover hero must reflect newly imported effectiveLimit immediately',
+    );
+    postImportPop.close();
+
+    // Interactive global-limit form controls in settings canvas (presets, custom input, Enter submit, use current model, edit saved model)
+    const defaultPresetBtns = settingsHandle.getElementById('gm-default-preset').querySelectorAll('button');
+    assert.ok(defaultPresetBtns.length >= 2, 'Global default preset chips must render');
+    defaultPresetBtns[0].click({ isTrusted: true });
+    const defaultInput = settingsHandle.getElementById('gm-default-input');
+    assert.equal(defaultInput.value, '', 'Default preset chip clears custom limit input');
+    defaultInput.value = '256000';
+    defaultInput.dispatchEvent({ type: 'input', isTrusted: true });
+    defaultInput.dispatchEvent({ type: 'keydown', key: 'Enter', isTrusted: true, preventDefault() {} });
+    await flush(20);
+
+    const useCurBtn = settingsHandle.getElementById('gm-use-current-model-btn');
+    useCurBtn.click({ isTrusted: true });
+    const modelNameInput = settingsHandle.getElementById('gm-model-name-input');
+    assert.equal(modelNameInput.value, 'Gemini 4 Neon', 'Use-current-model button must populate active model name');
+    modelNameInput.value = 'Gemini 4 Neon';
+    modelNameInput.dispatchEvent({ type: 'input', isTrusted: true });
+    const modelPresetBtns = settingsHandle.getElementById('gm-model-preset').querySelectorAll('button');
+    assert.ok(modelPresetBtns.length >= 1, 'Model preset chips must render');
+    modelPresetBtns[0].click({ isTrusted: true });
+    const modelLimitInput = settingsHandle.getElementById('gm-model-limit-input');
+    assert.ok(Number(modelLimitInput.value) > 0, 'Model preset chip must populate limit input');
+    modelLimitInput.value = '175000';
+    modelLimitInput.dispatchEvent({ type: 'input', isTrusted: true });
+    modelLimitInput.dispatchEvent({ type: 'keydown', key: 'Enter', isTrusted: true, preventDefault() {} });
+    await flush(20);
+    const modelsListEl = settingsHandle.getElementById('gm-models-list');
+    const editModelBtn = Array.from(modelsListEl.querySelectorAll('button')).find(
+      (b) => !String(b.className || '').includes('agy-btn--danger'),
+    );
+    assert.ok(editModelBtn, 'Saved model limit row must render an edit button');
+    editModelBtn.click({ isTrusted: true });
+    assert.equal(modelNameInput.value, 'Gemini 4 Neon');
+    assert.equal(modelLimitInput.value, '175000');
+
+    // Live theme propagation updates open quick popover, global modal, and settings page cleanly
+    assert.equal(typeof capturedOnThemeChange, 'function', 'Host theme change listener must be registered');
+    const themePop = app.runtime.openContextPopup(null, 'context');
+    capturedOnThemeChange({ mode: 'light' });
+    assert.equal(
+      themePop.getElementById('pop-panel-context').parentNode.getAttribute('data-agy-theme'),
+      'light',
+      'Open quick popover must reflect light theme',
+    );
+    capturedOnThemeChange({ mode: 'dark' });
+    assert.equal(
+      themePop.getElementById('pop-panel-context').parentNode.getAttribute('data-agy-theme'),
+      'dark',
+      'Open quick popover must restore dark theme',
+    );
+    themePop.close();
+
+    const themeModal = app.runtime.openGlobalLimits();
+    capturedOnThemeChange({ mode: 'light' });
+    assert.equal(
+      themeModal.getElementById('gm-default-sec').parentNode.getAttribute('data-agy-theme'),
+      'light',
+      'Open global modal must reflect light theme',
+    );
+    capturedOnThemeChange({ mode: 'dark' });
+    themeModal.close();
 
     // #1 ctx.security.redactText masks leaked Bearer tokens in UI error feedback and degrades safely if redactText throws
     importResponse = { ok: true, text: JSON.stringify({ autoCompact: false }) };
@@ -2130,10 +2261,34 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
     const updToast = toastCalls.find((x) => x && x.action && typeof x.action.onClick === 'function');
     assert.ok(updToast, 'Update-available check toast must include an action button');
     updToast.action.onClick();
+
+    // Switching active model to a 3P Claude model selects Claude quota group and takes Math.min across buckets
+    currentModelName = 'Claude 3.7 Sonnet';
+    importResponse = { ok: true, text: JSON.stringify({ autoCompact: true }) };
+    assert.equal(await app.runtime.importSettings(), true);
+    assert.equal(await app.runtime.copySummary(), true);
+    assert.ok(clipboardWrites.at(-1).includes('Claude 3.7 Sonnet'), 'Summary must reflect active Claude model');
+    assert.ok(clipboardWrites.at(-1).includes('5h: 35%'), 'Claude model must take minimum 5h bucket (35%) from Claude group');
+    assert.ok(clipboardWrites.at(-1).includes('Weekly: 25%'), 'Claude model must take minimum weekly/7d bucket (25%) from Claude group');
+
+    // Unrecognized custom model name falls back across all quota groups cleanly
+    currentModelName = 'Custom Lab Model';
+    assert.equal(await app.runtime.importSettings(), true);
+    assert.equal(await app.runtime.copySummary(), true);
+    assert.ok(clipboardWrites.at(-1).includes('Custom Lab Model'));
+    assert.ok(clipboardWrites.at(-1).includes('5h: 35%'), 'Fallback across all groups must take global minimum 5h (35%)');
     settingsHandle.close();
   } finally {
     host.disposePlugin('antigravity-statusbar');
   }
+
+  // Post-dispose fail-closed guard: disposed runtime refuses UI/clipboard/file actions cleanly
+  assert.equal(await app.runtime.copySummary(), false);
+  assert.equal(await app.runtime.exportSettings(), false);
+  assert.equal(await app.runtime.importSettings(), false);
+  assert.equal(app.runtime.openContextPopup(null, 'context'), null);
+  assert.equal(app.runtime.openGlobalLimits(), null);
+  assert.equal(app.runtime.openSettings(), null);
 
   // 2. Remote Web: open-host-bridge Tier-1 command + disconnect toast with one-click action
   let remDialogOpens = 0;
@@ -2254,7 +2409,18 @@ test('TC-V3-PARITY-12 (v3.11.1): Remote Web resolvePort and poller ERR_REMOTE_HO
         return {
           ok: true,
           status: 200,
-          bodyText: JSON.stringify({ available: true, groups: [{ fiveHourPercent: 85, weeklyPercent: 70 }] }),
+          bodyText: JSON.stringify({
+            available: true,
+            groups: [
+              {
+                label: 'Gemini',
+                buckets: [
+                  { window: '5h', remainingPercent: 85, resetTime: '2099-01-01T05:00:00Z' },
+                  { window: 'weekly', remainingPercent: 70, resetTime: '2099-01-07T00:00:00Z' },
+                ],
+              },
+            ],
+          }),
         };
       }
       return { ok: true, status: 200, bodyText: '{}' };
@@ -2355,7 +2521,18 @@ test('TC-V3-PARITY-12 (v3.11.1): Remote Web resolvePort and poller ERR_REMOTE_HO
         return {
           ok: true,
           status: 200,
-          bodyText: JSON.stringify({ available: true, groups: [{ fiveHourPercent: 77, weeklyPercent: 55 }] }),
+          bodyText: JSON.stringify({
+            available: true,
+            groups: [
+              {
+                label: 'Gemini',
+                buckets: [
+                  { window: '5h', remainingPercent: 77, resetTime: '2099-01-01T05:00:00Z' },
+                  { window: 'weekly', remainingPercent: 55, resetTime: '2099-01-07T00:00:00Z' },
+                ],
+              },
+            ],
+          }),
         };
       }
       return { ok: true, status: 200, bodyText: '{}' };

@@ -52,26 +52,23 @@ export function createAddonHostAdapter(addonHost, slotSpec = 'antigravity-status
     typeof envObj.hostVersion === 'string' && envObj.hostVersion.trim()
       ? envObj.hostVersion.trim()
       : '';
-  const capabilities = Object.freeze({
-    get hasLocalLoopback() {
-      return Boolean(addonHost.env?.capabilities?.hasLocalLoopback);
-    },
-    get hasRemoteHostBridge() {
-      return Boolean(addonHost.env?.capabilities?.hasRemoteHostBridge);
-    },
-    get hasNetHttps() {
-      return Boolean(addonHost.env?.capabilities?.hasNetHttps);
-    },
-    get hasConfigBridge() {
-      return Boolean(addonHost.env?.capabilities?.hasConfigBridge);
-    },
-    get hasSettingsBridge() {
-      return Boolean(addonHost.env?.capabilities?.hasSettingsBridge);
-    },
-    get hasDocumentTransform() {
-      return Boolean(addonHost.env?.capabilities?.hasDocumentTransform);
-    },
-  });
+  const capObj = {};
+  for (const capKey of [
+    'hasLocalLoopback',
+    'hasRemoteHostBridge',
+    'hasNetHttps',
+    'hasConfigBridge',
+    'hasSettingsBridge',
+    'hasDocumentTransform',
+  ]) {
+    Object.defineProperty(capObj, capKey, {
+      enumerable: true,
+      get() {
+        return Boolean(addonHost.env?.capabilities?.[capKey]);
+      },
+    });
+  }
+  const capabilities = Object.freeze(capObj);
 
   let lastMountTarget = undefined;
 

@@ -701,9 +701,22 @@ test('TC-PERF-06 (v3.5.0): compactJsSource preserves strings, backslashes, multi
   // Compiles with zero syntax errors
   assert.doesNotThrow(() => new vm.Script(compacted));
 
-  // Static bundle compiles cleanly and stays compacted (< 200 KB)
+  // Verify O(N) operator-spacing, trailing-space trimming, and literal-followed-by-division safety
+  const opCompacted = compactJsSource('function ops(a, b) { return a + +b - -a + (a - b); }   \t\nconst q = "8" / 2;\nconst lead = +1;');
+  assert.doesNotThrow(() => new vm.Script(opCompacted));
+  assert.equal(opCompacted.includes('++'), false, '+ + must never collapse into ++');
+  assert.equal(opCompacted.includes('--'), false, '- - must never collapse into --');
+  assert.equal(opCompacted.includes('   \t\n'), false, 'Trailing horizontal whitespace before newline must be stripped');
+  assert.equal(new vm.Script(`${opCompacted}\nops(10, 3) + q + lead;`).runInNewContext({}), 35);
+  assert.equal(compactJsSource(' +x '), '+x');
+  assert.equal(compactJsSource('a + '), 'a+');
+
+  // Static bundle compiles cleanly, builds in O(N) (<500ms), and stays well below 200KB (<195KB)
+  const buildStartMs = performance.now();
   const bundle = renderAddonStaticBundle();
+  const buildElapsedMs = performance.now() - buildStartMs;
   assert.doesNotThrow(() => new vm.Script(bundle));
   const bundleBytes = Buffer.byteLength(bundle, 'utf8');
-  assert.ok(bundleBytes < 200_000, `Expected compacted static bundle < 200KB, got ${bundleBytes}`);
+  assert.ok(bundleBytes < 195_000, `Expected compacted static bundle < 195KB (headroom for 200KB budget), got ${bundleBytes}`);
+  assert.ok(buildElapsedMs < 500, `Expected O(N) static bundle build < 500ms, got ${buildElapsedMs.toFixed(1)}ms`);
 });

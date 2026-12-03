@@ -1645,10 +1645,16 @@ test('TC-SEC-12 (v3.9.0): NTFS ADS colon rejection, trailing-space DOS device by
 });
 
 test('TC-SEC-16 (v3.11.1): leaf settings.json symlink/junction confinement, archive path collision checks, and leading-separator colon rejection', async () => {
-  // 1. fs-safety: leading-separator /C:/ and \C:\ forms must be rejected while C:\ remains valid
+  // 1. fs-safety: leading-separator /C:/, \C:\, and single-backslash NT namespace \??\... forms must be rejected while C:\ and POSIX paths remain valid
   assert.equal(isUnsafeWindowsOrUncPath('/C:/tmp/out.js'), true);
   assert.equal(isUnsafeWindowsOrUncPath('\\C:\\tmp\\out.js'), true);
+  assert.equal(isUnsafeWindowsOrUncPath('\\??\\GLOBALROOT\\Device\\HarddiskVolume1'), true);
+  assert.equal(isUnsafeWindowsOrUncPath('\\??\\foo'), true);
+  assert.equal(isUnsafeWindowsOrUncPath('/?/foo'), true);
+  assert.equal(isUnsafeWindowsOrUncPath('/./foo'), true);
   assert.equal(isUnsafeWindowsOrUncPath('C:\\tmp\\out.js'), false);
+  assert.equal(isUnsafeWindowsOrUncPath('/tmp/out.js'), false);
+  assert.equal(isUnsafeWindowsOrUncPath('/.gemini/antigravity'), false);
 
   // 2. pack-release: createDeterministicTarGz rejects archive-wide case-insensitive duplicates and file-vs-dir prefix collisions
   assert.throws(
@@ -1746,6 +1752,43 @@ test('TC-SEC-16 (v3.11.1): leaf settings.json symlink/junction confinement, arch
       osLeafVerified = true;
     }
     assert.equal(osLeafVerified, true, 'Real OS leaf symlink/junction rejection must execute');
+
+    // 3e. json-settings-store single-pass leaf verification on cache miss & fsOps.lstat in update()
+    const singlePassDir = path.join(tmpDir, 'single-pass-data');
+    await fs.mkdir(singlePassDir, { recursive: true });
+    const singlePassFile = path.join(singlePassDir, 'settings.json');
+    await fs.writeFile(singlePassFile, JSON.stringify({ autoCompact: true }), 'utf8');
+    let lstatCount = 0;
+    let symlinkOnLstatCall = -1;
+    const trackedStore = createJsonSettingsStore({
+      dataDir: singlePassDir,
+      fsOps: {
+        ...fs,
+        lstat: async (p) => {
+          lstatCount += 1;
+          const st = await fs.lstat(p);
+          if (symlinkOnLstatCall > 0 && lstatCount >= symlinkOnLstatCall) {
+            return { ...st, isSymbolicLink: () => true, isFile: () => false };
+          }
+          return st;
+        },
+      },
+    });
+    lstatCount = 0;
+    await trackedStore.read();
+    assert.equal(lstatCount, 1, 'read() cache miss must run assertSafeSettingsLeaf() once (not twice)');
+
+    // update() must use injected fsOps.lstat (not global fs.stat) for post-write cache refresh
+    lstatCount = 0;
+    await trackedStore.update({ autoCompact: false });
+    assert.equal(lstatCount, 3, 'update() must call fsOps.lstat on read, write, and post-write cache refresh');
+
+    // If post-write lstat detects a symlink during update(), readCache must be cleared and subsequent read must fail closed
+    lstatCount = 0;
+    symlinkOnLstatCall = 3;
+    await trackedStore.update({ autoCompact: true });
+    assert.equal(lstatCount, 3);
+    await assert.rejects(() => trackedStore.read(), /ERR_SYMLINK_FORBIDDEN/);
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }

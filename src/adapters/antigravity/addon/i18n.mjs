@@ -194,12 +194,12 @@ summaryCopyFailed|Failed to copy summary.|요약 복사에 실패했습니다.
 
   function formatTemplate(tpl, vars) {
     return String(tpl || '').replace(/\{(\w+)\}/g, (_, k) =>
-      Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : '',
+      Object.hasOwn(vars, k) ? String(vars[k]) : '',
     );
   }
 
   function localizeBreakdownLabel(rawLabel) {
-    if (locale === 'ko' && Object.prototype.hasOwnProperty.call(KO_BREAKDOWN_LABELS, rawLabel)) {
+    if (locale === 'ko' && Object.hasOwn(KO_BREAKDOWN_LABELS, rawLabel)) {
       return KO_BREAKDOWN_LABELS[rawLabel];
     }
     return rawLabel;
