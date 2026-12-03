@@ -12,7 +12,7 @@ import path from 'node:path';
 
 export const WINDOWS_DOS_DEVICE_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\s*(?:\.|:|$))/i;
 const WINDOWS_RESERVED_BASE_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
-const LEADING_UNC_OR_DEVICE_RE = /^(?:[\\/]{2}|[\\/][?.][\\/])/;
+const LEADING_UNC_OR_DEVICE_RE = /^(?:[\\/]{2}|[\\/]\?|[\\/]\.[\\/])/;
 const WINDOWS_DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/;
 const WINDOWS_DRIVE_PREFIX_RE = /^[A-Za-z]:$/;
 const DARWIN_SYSTEM_ROOT_LINKS = new Set(['/var', '/tmp', '/etc']);

@@ -701,9 +701,12 @@ test('TC-PERF-06 (v3.5.0): compactJsSource preserves strings, backslashes, multi
   // Compiles with zero syntax errors
   assert.doesNotThrow(() => new vm.Script(compacted));
 
-  // Static bundle compiles cleanly and stays compacted (< 200 KB)
+  // Static bundle compiles cleanly, builds in O(N) (<500ms), and stays well below 200KB (<195KB)
+  const buildStartMs = performance.now();
   const bundle = renderAddonStaticBundle();
+  const buildElapsedMs = performance.now() - buildStartMs;
   assert.doesNotThrow(() => new vm.Script(bundle));
   const bundleBytes = Buffer.byteLength(bundle, 'utf8');
-  assert.ok(bundleBytes < 200_000, `Expected compacted static bundle < 200KB, got ${bundleBytes}`);
+  assert.ok(bundleBytes < 195_000, `Expected compacted static bundle < 195KB (headroom for 200KB budget), got ${bundleBytes}`);
+  assert.ok(buildElapsedMs < 500, `Expected O(N) static bundle build < 500ms, got ${buildElapsedMs.toFixed(1)}ms`);
 });

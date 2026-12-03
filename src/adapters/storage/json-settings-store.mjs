@@ -294,8 +294,8 @@ export function createJsonSettingsStore({
     return next;
   }
 
-  async function readStateUnlocked({ backupCorrupt = false } = {}) {
-    const leafStat = await assertSafeSettingsLeaf();
+  async function readStateUnlocked({ backupCorrupt = false, verifiedLeafStat } = {}) {
+    const leafStat = verifiedLeafStat !== undefined ? verifiedLeafStat : await assertSafeSettingsLeaf();
     if (!leafStat) {
       return createDefaultState();
     }
@@ -367,7 +367,7 @@ export function createJsonSettingsStore({
       if (statMatchesCache(st, readCache)) {
         return clonePublicSettings(readCache.state);
       }
-      const state = await readStateUnlocked({ backupCorrupt: false });
+      const state = await readStateUnlocked({ backupCorrupt: false, verifiedLeafStat: st });
       readCache = {
         mtimeMs: st.mtimeMs,
         ctimeMs: st.ctimeMs,
@@ -503,14 +503,18 @@ export function createJsonSettingsStore({
 
         await writeStateUnlocked(current);
         try {
-          const st = await fs.stat(settingsPath);
-          readCache = {
-            mtimeMs: st.mtimeMs,
-            ctimeMs: st.ctimeMs,
-            size: st.size,
-            ino: st.ino,
-            state: current,
-          };
+          const st = await fsOps.lstat(settingsPath);
+          if (st.isSymbolicLink() || !st.isFile()) {
+            readCache = null;
+          } else {
+            readCache = {
+              mtimeMs: st.mtimeMs,
+              ctimeMs: st.ctimeMs,
+              size: st.size,
+              ino: st.ino,
+              state: current,
+            };
+          }
         } catch {
           readCache = null;
         }

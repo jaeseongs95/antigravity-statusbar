@@ -77,19 +77,22 @@ function canStartRegex(prevToken) {
   return /^[([{,=;:!&|?+\-*~^%<>]$/.test(prevToken);
 }
 
-function readPrevSignificantToken(out) {
-  let k = out.length - 1;
-  while (k >= 0 && (out[k] === ' ' || out[k] === '\t' || out[k] === '\n' || out[k] === '\r')) {
+function readPrevSignificantToken(buf) {
+  let k = buf.length - 1;
+  while (k >= 0 && (buf[k] === ' ' || buf[k] === '\t' || buf[k] === '\n' || buf[k] === '\r')) {
     k -= 1;
   }
   if (k < 0) return '';
-  const ch = out[k];
-  if (!/[A-Za-z0-9_$]/.test(ch)) return ch;
-  let start = k;
-  while (start > 0 && /[A-Za-z0-9_$]/.test(out[start - 1])) {
-    start -= 1;
+  const chunk = buf[k];
+  if (chunk.length > 1) return chunk[chunk.length - 1];
+  if (!/[A-Za-z0-9_$]/.test(chunk)) return chunk;
+  const chars = [chunk];
+  k -= 1;
+  while (k >= 0 && buf[k].length === 1 && /[A-Za-z0-9_$]/.test(buf[k])) {
+    chars.push(buf[k]);
+    k -= 1;
   }
-  return out.slice(start, k + 1);
+  return chars.reverse().join('');
 }
 
 function scanQuotedLiteral(src, start, quote) {
@@ -130,88 +133,106 @@ function scanRegexLiteral(src, start) {
   return src.length;
 }
 
-function trimTrailingHorizontalSpace(text) {
-  let end = text.length;
-  while (end > 0 && (text[end - 1] === ' ' || text[end - 1] === '\t')) {
-    end -= 1;
+function trimTrailingHorizontalSpaceBuf(buf) {
+  while (buf.length > 0 && (buf[buf.length - 1] === ' ' || buf[buf.length - 1] === '\t')) {
+    buf.pop();
   }
-  return end === text.length ? text : text.slice(0, end);
 }
 
-const CSS_NO_SPACE_AROUND = new Set(['{', '}', ';', ',']);
-const CSS_NO_SPACE_AFTER = new Set(['{', '}', ':', ';', ',']);
+function tailChar(buf) {
+  if (buf.length === 0) return '';
+  const last = buf[buf.length - 1];
+  return last[last.length - 1];
+}
+
+function tailIs(buf, ch) {
+  return buf.length > 0 && buf[buf.length - 1] === ch;
+}
+
+function tailIsParenSemi(buf) {
+  return buf.length >= 2 && buf[buf.length - 1] === ';' && buf[buf.length - 2] === ')';
+}
+
+const CSS_NO_SPACE_AROUND = new Set(['{', '}', ';', ',', '>', '~']);
+const CSS_NO_SPACE_AFTER = new Set(['{', '}', ':', ';', ',', '>', '~', '(']);
+const CSS_NO_SPACE_BEFORE = new Set([')']);
 
 function isCssWhitespace(ch) {
   return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r';
 }
 
 function stripBlockCommentsLinear(text) {
-  let out = '';
+  const parts = [];
   let i = 0;
   while (i < text.length) {
     const start = text.indexOf('/*', i);
     if (start < 0) {
-      out += text.slice(i);
+      parts.push(text.slice(i));
       break;
     }
-    out += text.slice(i, start);
+    parts.push(text.slice(i, start));
     const end = text.indexOf('*/', start + 2);
     if (end < 0) break;
     i = end + 2;
   }
-  return out;
+  return parts.join('');
 }
 
 function compactCssText(css) {
   const withoutComments = stripBlockCommentsLinear(String(css || ''));
-  let out = '';
+  const buf = [];
   let pendingSpace = false;
   let lastChar = '';
-  for (const ch of withoutComments) {
+  for (let i = 0; i < withoutComments.length; i += 1) {
+    const ch = withoutComments[i];
     if (isCssWhitespace(ch)) {
-      if (out.length > 0 && !CSS_NO_SPACE_AFTER.has(lastChar)) {
+      if (buf.length > 0 && !CSS_NO_SPACE_AFTER.has(lastChar)) {
         pendingSpace = true;
       }
       continue;
     }
-    if (CSS_NO_SPACE_AROUND.has(ch)) {
+    if (CSS_NO_SPACE_AROUND.has(ch) || CSS_NO_SPACE_BEFORE.has(ch)) {
       pendingSpace = false;
       if (ch === '}' && lastChar === ';') {
-        out = out.slice(0, -1);
+        buf.pop();
       }
     } else if (pendingSpace) {
-      out += ' ';
+      buf.push(' ');
       pendingSpace = false;
     }
-    out += ch;
+    buf.push(ch);
     lastChar = ch;
   }
-  return out;
+  return buf
+    .join('')
+    .replace(/\[([a-z][a-z0-9-]*)="([a-z][a-z0-9_-]*)"\]/gi, '[$1=$2]')
+    .replace(/#([0-9a-f])\1([0-9a-f])\2([0-9a-f])\3(?![0-9a-f])/gi, '#$1$2$3')
+    .replace(/(^|[:,(\s])0\.(\d+)/g, '$1.$2');
 }
 
 function consumeTemplateTextChar(src, state) {
   const ch = src[state.i];
   const next = src[state.i + 1];
   if (ch === '\\') {
-    state.out += src.slice(state.i, state.i + 2);
+    state.buf.push(src.slice(state.i, state.i + 2));
     state.i += 2;
     return;
   }
   if (ch === '`') {
-    state.out += ch;
+    state.buf.push(ch);
     state.templateBraceDepths.pop();
     state.atLineStart = false;
     state.i += 1;
     return;
   }
   if (ch === '$' && next === '{') {
-    state.out += '${';
+    state.buf.push('${');
     state.templateBraceDepths[state.templateBraceDepths.length - 1] = 1;
     state.atLineStart = false;
     state.i += 2;
     return;
   }
-  state.out += ch;
+  state.buf.push(ch);
   state.i += 1;
 }
 
@@ -225,12 +246,12 @@ function tryConsumeSlashToken(src, state) {
   if (next === '*') {
     const endIdx = src.indexOf('*/', state.i + 2);
     state.i = endIdx >= 0 ? endIdx + 2 : src.length;
-    if (!state.atLineStart) state.out += ' ';
+    if (!state.atLineStart && !tailIs(state.buf, ' ')) state.buf.push(' ');
     return true;
   }
-  if (canStartRegex(readPrevSignificantToken(state.out))) {
+  if (canStartRegex(readPrevSignificantToken(state.buf))) {
     const end = scanRegexLiteral(src, state.i);
-    state.out += src.slice(state.i, end);
+    state.buf.push(src.slice(state.i, end));
     state.atLineStart = false;
     state.i = end;
     return true;
@@ -254,12 +275,15 @@ const JS_NO_NEWLINE_AFTER = new Set([';', '{', ',', '(', '[', '=', '?', ':', '&'
 const JS_NO_NEWLINE_BEFORE = new Set([')', ']', '}', '.', '?', ':', '&', '|']);
 
 function consumeCodeChar(src, state) {
+  const { buf } = state;
   const ch = src[state.i];
   if (ch === ' ' || ch === '\t') {
     if (!state.atLineStart) {
-      const prev = state.out[state.out.length - 1] || '';
-      if (prev && prev !== ' ' && prev !== '\n' && !JS_NO_SPACE_AFTER.has(prev)) {
-        state.out += ' ';
+      const prev = tailChar(buf);
+      const next = src[state.i + 1] || '';
+      const skipAfterPlusMinus = (prev === '+' || prev === '-') && next !== prev;
+      if (prev && prev !== ' ' && prev !== '\n' && !JS_NO_SPACE_AFTER.has(prev) && !skipAfterPlusMinus) {
+        buf.push(' ');
       }
     }
     state.i += 1;
@@ -267,10 +291,10 @@ function consumeCodeChar(src, state) {
   }
   if (ch === '\n') {
     if (!state.atLineStart) {
-      state.out = trimTrailingHorizontalSpace(state.out);
-      const last = state.out[state.out.length - 1] || '';
+      trimTrailingHorizontalSpaceBuf(buf);
+      const last = tailChar(buf);
       if (last && !JS_NO_NEWLINE_AFTER.has(last) && !(state.stripBlockNewlines && last === '}')) {
-        state.out += '\n';
+        buf.push('\n');
       }
       state.atLineStart = true;
     }
@@ -278,16 +302,16 @@ function consumeCodeChar(src, state) {
     return;
   }
   if (ch === "'" || ch === '"') {
-    if (state.out.endsWith(' ')) state.out = state.out.slice(0, -1);
+    if (tailIs(buf, ' ')) buf.pop();
     const end = scanQuotedLiteral(src, state.i, ch);
-    state.out += src.slice(state.i, end);
+    buf.push(src.slice(state.i, end));
     state.atLineStart = false;
     state.i = end;
     return;
   }
   if (ch === '`') {
-    if (state.out.endsWith(' ')) state.out = state.out.slice(0, -1);
-    state.out += ch;
+    if (tailIs(buf, ' ')) buf.pop();
+    buf.push(ch);
     state.templateBraceDepths.push(0);
     state.atLineStart = false;
     state.i += 1;
@@ -296,26 +320,30 @@ function consumeCodeChar(src, state) {
   if (ch === '/' && tryConsumeSlashToken(src, state)) {
     return;
   }
-  if (JS_NO_SPACE_BEFORE.has(ch) && state.out.endsWith(' ')) {
-    state.out = state.out.slice(0, -1);
+  if (JS_NO_SPACE_BEFORE.has(ch) && tailIs(buf, ' ')) {
+    buf.pop();
+  } else if ((ch === '+' || ch === '-') && tailIs(buf, ' ')) {
+    const beforeSpace = buf.length >= 2 ? buf[buf.length - 2] : '';
+    const prevCh = beforeSpace ? beforeSpace[beforeSpace.length - 1] : '';
+    if (prevCh !== ch) buf.pop();
   }
-  if (JS_NO_NEWLINE_BEFORE.has(ch) && state.out.endsWith('\n')) {
-    state.out = state.out.slice(0, -1);
+  if (JS_NO_NEWLINE_BEFORE.has(ch) && tailIs(buf, '\n')) {
+    buf.pop();
   }
-  if (ch === '}' && state.out.endsWith(';') && !state.out.endsWith(');')) {
-    state.out = state.out.slice(0, -1);
+  if (ch === '}' && tailIs(buf, ';') && !tailIsParenSemi(buf)) {
+    buf.pop();
   }
-  if ((ch === ')' || ch === '}') && state.out.endsWith(',')) {
-    state.out = state.out.slice(0, -1);
+  if ((ch === ')' || ch === '}') && tailIs(buf, ',')) {
+    buf.pop();
   }
   trackTemplateExprBrace(ch, state.templateBraceDepths);
-  state.out += ch;
+  buf.push(ch);
   state.atLineStart = false;
   state.i += 1;
 }
 
 /**
- * Lexer-aware deterministic JS comment & indentation compactor for serialized function bodies.
+ * Lexer-aware deterministic O(N) JS comment & indentation compactor for serialized function bodies.
  * Preserves strings (including trailing escaped backslashes), template literals with nested
  * `${...}` expressions, and regex literals verbatim while stripping comments & blank lines.
  *
@@ -324,7 +352,7 @@ function consumeCodeChar(src, state) {
  */
 export function compactJsSource(source, { stripBlockNewlines = false } = {}) {
   const src = String(source || '').replace(/\r\n/g, '\n');
-  const state = { out: '', i: 0, atLineStart: true, templateBraceDepths: [], stripBlockNewlines };
+  const state = { buf: [], i: 0, atLineStart: true, templateBraceDepths: [], stripBlockNewlines };
 
   while (state.i < src.length) {
     const depths = state.templateBraceDepths;
@@ -336,7 +364,8 @@ export function compactJsSource(source, { stripBlockNewlines = false } = {}) {
     }
   }
 
-  return trimTrailingHorizontalSpace(state.out).trim();
+  trimTrailingHorizontalSpaceBuf(state.buf);
+  return state.buf.join('').trim();
 }
 
 /**
@@ -447,9 +476,6 @@ export function renderAddonRendererBundle(opts = {}) {
     [
       '(function(hostHandle, cfg) {',
       "  if (typeof window === 'undefined' || typeof document === 'undefined') return;",
-      `  ${assertRendererHostPort.toString()}`,
-      `  ${assertStatusbarApiPort.toString()}`,
-      `  ${assertAddonRegistryPort.toString()}`,
       `  ${createAddonHostAdapter.toString()}`,
       `  ${createInlineI18n.toString()}`,
       `  ${createSidecarApiClient.toString()}`,
@@ -459,24 +485,24 @@ export function renderAddonRendererBundle(opts = {}) {
       `  ${createBarController.toString()}`,
       `  ${createBodyMutationObserver.toString()}`,
       `  ${startAddonStatusbar.toString()}`,
-      '  const hostPort = assertRendererHostPort(createAddonHostAdapter(hostHandle, cfg.slotIds));',
+      '  const hostPort = createAddonHostAdapter(hostHandle, cfg.slotIds);',
       "  const isRemoteWeb = hostPort.surface === 'remote-web';",
       '  const hasStaticInitialConnection = Boolean(!isRemoteWeb && cfg.baseUrl && cfg.token);',
       "  const netFetchImpl = typeof hostPort.netFetch === 'function' ? hostPort.netFetch : null;",
-      '  const api = assertStatusbarApiPort(createSidecarApiClient({',
+      '  const api = createSidecarApiClient({',
       '    baseUrl: hasStaticInitialConnection ? cfg.baseUrl : null,',
       '    token: hasStaticInitialConnection ? cfg.token : null,',
       '    netFetchImpl,',
       '    fetchImpl: null,',
-      '  }));',
+      '  });',
       "  const i18n = createInlineI18n('ko');",
       '  let runtimeRef = null;',
-      '  const addons = assertAddonRegistryPort(createAddonRegistry({',
+      '  const addons = createAddonRegistry({',
       '    api,',
       '    onChange() {',
       '      if (runtimeRef && typeof runtimeRef.render === "function") runtimeRef.render();',
       '    },',
-      '  }));',
+      '  });',
       '  runtimeRef = startAddonStatusbar({',
       '    hostPort,',
       '    api,',

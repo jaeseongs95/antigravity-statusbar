@@ -1303,7 +1303,7 @@ test('TC-V3-PARITY-07 (Extenra v3.9.0): Host-Owned Loopback Port Allocation rout
   }
 });
 
-test('TC-V3-PARITY-08 (Extenra v3.9.2): enforces minHostVersion 3.9.2, frozen port descriptors, and ERR_REMOTE_HOST_DISPOSED offline fail-closed across bootstrap and controller', async (t) => {
+test('TC-V3-PARITY-08 (Extenra v3.9.5): enforces minHostVersion 3.9.5, frozen port descriptors, and ERR_REMOTE_HOST_DISPOSED offline fail-closed across bootstrap and controller', async (t) => {
   const sdk = loadAddonsSdk();
   if (!sdk || typeof sdk.createTestHost !== 'function') {
     if (process.env.REQUIRE_ADDONS_SDK === '1') {
@@ -1866,6 +1866,8 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
   let importThrow = false;
   const apiUpdates = [];
   let removeApiCalls = 0;
+  let currentEffectiveLimit = 256000;
+  let snapshotApiCalls = 0;
 
   const host = sdk.createTestHost({
     surface: 'desktop',
@@ -1906,6 +1908,7 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
         };
       }
       if (parsed.pathname === '/api/snapshot') {
+        snapshotApiCalls += 1;
         return {
           ok: true,
           status: 200,
@@ -1913,8 +1916,8 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
             sessionId: body.sessionId || 'sess-p11',
             modelName: 'Gemini 4 Neon',
             usedTokens: 64000,
-            effectiveLimit: 256000,
-            usagePercent: 25,
+            effectiveLimit: currentEffectiveLimit,
+            usagePercent: Math.round((64000 / currentEffectiveLimit) * 100),
             cacheHitPercent: 88,
             status: 'IDLE',
           }),
@@ -1924,7 +1927,25 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
         return {
           ok: true,
           status: 200,
-          bodyText: JSON.stringify({ available: true, groups: [{ fiveHourPercent: 80, weeklyPercent: 60 }] }),
+          bodyText: JSON.stringify({
+            available: true,
+            groups: [
+              {
+                label: 'Gemini',
+                buckets: [
+                  { window: '5h', remainingPercent: 80, resetTime: '2099-01-01T05:00:00Z' },
+                  { window: 'weekly', remainingPercent: 60, resetTime: '2099-01-07T00:00:00Z' },
+                ],
+              },
+              {
+                label: 'Claude',
+                buckets: [
+                  { window: '5h', remainingPercent: 40, resetTime: '2099-01-01T05:00:00Z' },
+                  { window: 'weekly', remainingPercent: 30, resetTime: '2099-01-07T00:00:00Z' },
+                ],
+              },
+            ],
+          }),
         };
       }
       if (parsed.pathname === '/api/addons/remove') {
@@ -1939,6 +1960,11 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
             status: 500,
             bodyText: JSON.stringify({ error: 'Failed with Authorization: Bearer ghp_secretToken1234567890abcd' }),
           };
+        }
+        if (body.modelLimit && typeof body.modelLimit.limit === 'number') {
+          currentEffectiveLimit = body.modelLimit.limit;
+        } else if (typeof body.defaultCustomLimit === 'number') {
+          currentEffectiveLimit = body.defaultCustomLimit;
         }
         return {
           ok: true,
@@ -2019,6 +2045,9 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
     await flush(20);
     assert.equal(clipboardWrites.length, 1);
     assert.ok(clipboardWrites[0].includes('Gemini 4 Neon') && clipboardWrites[0].includes('25%'));
+    assert.ok(clipboardWrites[0].includes('5h: 80%'), `Copied summary must include 5h quota from real QuotaSummary buckets: ${clipboardWrites[0]}`);
+    assert.ok(clipboardWrites[0].includes('Weekly: 60%'), `Copied summary must include Weekly quota from real QuotaSummary buckets: ${clipboardWrites[0]}`);
+    assert.ok(!clipboardWrites[0].includes('5h: 40%'), 'Gemini model must prefer Gemini quota group over Claude group');
     assert.ok(!clipboardWrites[0].includes(TEST_TOKEN), 'Copied summary must never include sidecar token');
 
     // Tier-1 'copy-summary' command is registered and works; failure path surfaces error feedback
@@ -2070,7 +2099,21 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
     assert.equal(confirmCalls[0].destructive, true);
     assert.equal(confirmCalls[0].variant, 'danger');
     assert.equal(confirmCalls[0].codeBlock, '/clean');
+    assert.equal(confirmCalls[0].confirmLabel, '삭제', 'Korean locale confirmLabel must use localized delBtn (not undefined/OK)');
+    assert.equal(confirmCalls[0].cancelLabel, '취소', 'Korean locale cancelLabel must use localized cancelBtn');
     assert.equal(removeApiCalls, 0, 'Canceling confirm dialog must abort custom button removal');
+
+    // Verify English locale confirmLabel & cancelLabel before accepting deletion
+    host.setLocale('en');
+    await flush(15);
+    confirmResult = false;
+    delBtn.click({ isTrusted: true });
+    await flush(20);
+    assert.equal(confirmCalls.length, 2);
+    assert.equal(confirmCalls[1].confirmLabel, 'Remove', 'English locale confirmLabel must be Remove (not undefined/OK)');
+    assert.equal(confirmCalls[1].cancelLabel, 'Cancel', 'English locale cancelLabel must be Cancel');
+    host.setLocale('ko');
+    await flush(15);
 
     confirmThrow = true;
     delBtn.click({ isTrusted: true });
@@ -2110,10 +2153,18 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
         modelLimits: [{ model: 'Gemini 4 Neon', limit: 200000 }],
       }),
     };
+    const snapshotsBeforeImport = snapshotApiCalls;
     importBtn.click({ isTrusted: true });
-    await flush(30);
+    await flush(40);
     assert.ok(apiUpdates.some((u) => u.defaultCustomLimit === 128000 && u.autoCompactWhileRunning === 'defer'));
     assert.ok(apiUpdates.some((u) => u.modelLimit?.model === 'Gemini 4 Neon' && u.modelLimit?.limit === 200000));
+    assert.ok(snapshotApiCalls > snapshotsBeforeImport, 'Successful settings import must refresh /api/snapshot immediately');
+    const postImportPop = app.runtime.openContextPopup(null, 'context');
+    assert.ok(
+      postImportPop.getElementById('ctx-hero-card').textContent.includes('32%'),
+      'Quick popover hero must reflect newly imported effectiveLimit immediately',
+    );
+    postImportPop.close();
 
     // #1 ctx.security.redactText masks leaked Bearer tokens in UI error feedback and degrades safely if redactText throws
     importResponse = { ok: true, text: JSON.stringify({ autoCompact: false }) };
@@ -2254,7 +2305,18 @@ test('TC-V3-PARITY-12 (v3.11.1): Remote Web resolvePort and poller ERR_REMOTE_HO
         return {
           ok: true,
           status: 200,
-          bodyText: JSON.stringify({ available: true, groups: [{ fiveHourPercent: 85, weeklyPercent: 70 }] }),
+          bodyText: JSON.stringify({
+            available: true,
+            groups: [
+              {
+                label: 'Gemini',
+                buckets: [
+                  { window: '5h', remainingPercent: 85, resetTime: '2099-01-01T05:00:00Z' },
+                  { window: 'weekly', remainingPercent: 70, resetTime: '2099-01-07T00:00:00Z' },
+                ],
+              },
+            ],
+          }),
         };
       }
       return { ok: true, status: 200, bodyText: '{}' };
@@ -2355,7 +2417,18 @@ test('TC-V3-PARITY-12 (v3.11.1): Remote Web resolvePort and poller ERR_REMOTE_HO
         return {
           ok: true,
           status: 200,
-          bodyText: JSON.stringify({ available: true, groups: [{ fiveHourPercent: 77, weeklyPercent: 55 }] }),
+          bodyText: JSON.stringify({
+            available: true,
+            groups: [
+              {
+                label: 'Gemini',
+                buckets: [
+                  { window: '5h', remainingPercent: 77, resetTime: '2099-01-01T05:00:00Z' },
+                  { window: 'weekly', remainingPercent: 55, resetTime: '2099-01-07T00:00:00Z' },
+                ],
+              },
+            ],
+          }),
         };
       }
       return { ok: true, status: 200, bodyText: '{}' };
