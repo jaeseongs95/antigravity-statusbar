@@ -1,3 +1,71 @@
+# v3.11.6 (2026-12-03)
+
+`antigravity-statusbar` `v3.11.6` hardens session execution-config sanitization and fixes edge-case state, model detection, error messaging, and API documentation parity issues around `/compact` and Orchestrator model synchronization.
+
+## Highlights
+- **Hardened Session Config Sanitization**: Enforces strict fail-closed depth truncation when cloning session execution configurations so deeply nested payloads never retain raw object references or bypass key filtering.
+- **Accurate Composer Model Detection & Plan-Model Fallback**: Prioritizes real model dropdown controls over attachment file chips in the composer, and excludes internal checkpoint summarization steps from plan-model fallback caching.
+- **Clean Auto/Manual Compaction Recovery & Messaging**: Restores the `compact` button immediately when auto-compaction fails or completes, distinguishes manual vs. automatic compaction error notices in Korean and English, and updates the bilingual API reference.
+
+## Upgrading & Compatibility
+- **Minimum Host Version**: Requires **Extenra `>= 3.9.5`**.
+- **Trust Re-Approval**: Because the static renderer bundle and plugin version metadata changed in `v3.11.6`, approve trust (`extenra trust approve antigravity-statusbar` or Desktop Settings → Addon Manager) and restart Antigravity after upgrading.
+
+## What's Changed
+
+### Security
+- Enforced strict fail-closed depth bounds during session execution configuration cloning to guarantee isolated deep copies and prevent deeply nested structures from bypassing key sanitization.
+
+### Fixed
+- Fixed checkpoint summarization steps polluting the cached conversation model fallback used for subsequent `/compact` requests in oversized trajectories.
+- Fixed the **Auto-compacting…** badge remaining stuck and keeping the `compact` button hidden right after an automatic compaction fails or finishes.
+- Fixed composer model detection picking up attachment file chips placed ahead of the model selector dropdown, ensuring model badges, quota matching, and per-model context limits stay accurate.
+- Fixed manual `/compact` asynchronous failure notifications displaying the automatic compaction error template instead of the manual compaction error message (Korean & English).
+
+### Documentation
+- Updated `docs/reference/api.md` and `docs/reference/api.ko.md` to document the `selectedModelName` contract on `POST /api/snapshot` as well as the `FORBIDDEN_LEASE` and `ERR_REMOTE_HOST_DISPOSED` error codes.
+
+## Compatibility & Verification
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.5`
+- **Release Assets**: `antigravity-statusbar-v3.11.6.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.11.5...v3.11.6
+
+---
+
+# v3.11.6 (2026-12-03)
+
+`antigravity-statusbar` `v3.11.6`은 세션 실행 설정 정제 경계를 강화하고 `/compact` 상태 복원, Orchestrator 모델 선택기 인식, 수동·자동 오류 문구 구분 및 영·한 API 레퍼런스 문서를 정비한 패치 릴리즈입니다.
+
+## 핵심 변경사항
+- **세션 실행 설정 정제 강화**: 세션 실행 설정 복제 시 깊이 상한을 초과하는 중첩 구조를 즉시 차단(fail-closed)하여 원본 참조 공유와 키 필터 우회를 원천 방지했습니다.
+- **컴포저 모델 인식 및 플랜 모델 폴백 정확도 향상**: 컴포저의 첨부 파일 칩을 배제하고 실제 모델 선택 드롭다운을 우선 인식하며, 내부 체크포인트 요약 스텝이 대화 플랜 모델 폴백 캐시를 오염시키지 않도록 개선했습니다.
+- **자동·수동 컴팩션 복원 및 오류 안내 정비**: 자동 컴팩션이 실패하거나 완료된 직후 배지를 즉시 해제하고 `compact` 버튼을 복원하며, 수동과 자동 컴팩션 오류 문구를 한·영 모두 정확히 구분해 표시하고 API 레퍼런스 문서를 최신 계약에 맞게 동기화했습니다.
+
+## 업그레이드 안내 및 호환성
+- **최소 호스트 버전**: **Extenra `3.9.5` 이상**이 필요합니다.
+- **신뢰 핀 재승인**: `v3.11.6`에서는 정적 렌더러 번들과 플러그인 버전 메타데이터가 변경되었으므로, 업그레이드 후 신뢰 승인(`extenra trust approve antigravity-statusbar` 또는 데스크톱 설정 → 애드온 관리)을 실행하고 Antigravity를 재시작하세요.
+
+## 상세 변경 내역
+
+### 보안 강화 (Security)
+- 세션 실행 설정 복제 과정에서 허용 깊이를 초과하는 중첩 데이터에 대해 엄격한 fail-closed 절단을 적용해 참조 격리와 키 정제 보장을 강화했습니다.
+
+### 수정 (Fixed)
+- 초대형 대화의 `/compact` 폴백 경로에서 내부 체크포인트 요약 모델이 대화 플랜 모델 캐시를 덮어쓰던 문제를 수정했습니다.
+- 자동 컴팩션이 실패하거나 완료된 직후에도 **자동 컴팩션 중…** 배지가 유지되고 `compact` 버튼이 숨겨지던 문제를 수정했습니다.
+- 컴포저에 첨부된 파일 칩이 모델 드롭다운보다 앞에 있을 때 모델 배지·할당량 그룹·모델별 한도가 오인식되던 문제를 수정했습니다.
+- 수동 `/compact` 실행 후 비동기 오류가 발생했을 때 자동 컴팩션 실패 문구가 표시되던 문제를 수정해 한·영 모두 수동/자동 오류 안내를 구분했습니다.
+
+### 문서 (Documentation)
+- `docs/reference/api.md` 및 `docs/reference/api.ko.md`에 `POST /api/snapshot`의 `selectedModelName` 요청·응답 계약과 `FORBIDDEN_LEASE`, `ERR_REMOTE_HOST_DISPOSED` 오류 코드를 반영했습니다.
+
+## 호환성 및 검증
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.5`
+- **릴리즈 산출물**: `antigravity-statusbar-v3.11.6.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.11.5...v3.11.6
+
+---
+
 # v3.11.5 (2026-12-03)
 
 `antigravity-statusbar` `v3.11.5` fixes `/compact` execution failures and stuck message queuing in Antigravity 2.x Orchestrator / CoreDirect sessions by preserving the active session's execution configuration and immediately clearing the compacting indicator when an asynchronous host error occurs.

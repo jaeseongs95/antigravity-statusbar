@@ -367,7 +367,6 @@ export function extractLatestUsageMetadata(metadataList, opts = {}) {
   let fallbackAnyModel = null;
   let bestConversationModelId = null;
   let bestNonCheckpointModelId = null;
-  let fallbackAnyModelId = null;
   let bestBreakdown = null;
   let fallbackBreakdown = null;
   let bestStepIndex = null;
@@ -427,15 +426,12 @@ export function extractLatestUsageMetadata(metadataList, opts = {}) {
         fallbackAnyModel = candidateModel;
       }
     }
-    if (candidateModelId) {
-      if (!isCheckpointCall && hasContextWindow && bestConversationModelId === null) {
+    if (candidateModelId && !isCheckpointCall) {
+      if (hasContextWindow && bestConversationModelId === null) {
         bestConversationModelId = candidateModelId;
       }
-      if (!isCheckpointCall && bestNonCheckpointModelId === null) {
+      if (bestNonCheckpointModelId === null) {
         bestNonCheckpointModelId = candidateModelId;
-      }
-      if (fallbackAnyModelId === null) {
-        fallbackAnyModelId = candidateModelId;
       }
     }
 
@@ -507,7 +503,7 @@ export function extractLatestUsageMetadata(metadataList, opts = {}) {
   }
 
   const bestModel = bestConversationModel ?? bestNonCheckpointModel ?? fallbackAnyModel;
-  const bestModelId = bestConversationModelId ?? bestNonCheckpointModelId ?? fallbackAnyModelId;
+  const bestModelId = bestConversationModelId ?? bestNonCheckpointModelId;
   const resolvedUsage = bestUsage ?? fallbackUsage;
   const resolvedUsageStepIndex = bestUsage ? bestUsageStepIndex : fallbackUsageStepIndex;
   const resolvedBreakdown = bestBreakdown ?? fallbackBreakdown;
@@ -550,11 +546,17 @@ const MAX_CASCADE_CONFIG_DEPTH = 16;
 const FORBIDDEN_CONFIG_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 function cloneSafeConfigValue(value, depth = 0) {
-  if (depth > MAX_CASCADE_CONFIG_DEPTH || value === null || value === undefined) return value;
+  if (depth > MAX_CASCADE_CONFIG_DEPTH) return undefined;
+  if (value === null || value === undefined) return value;
   const t = typeof value;
   if (t === 'string' || t === 'number' || t === 'boolean') return value;
   if (Array.isArray(value)) {
-    return value.map((item) => cloneSafeConfigValue(item, depth + 1));
+    const arr = [];
+    for (const item of value) {
+      const cloned = cloneSafeConfigValue(item, depth + 1);
+      if (cloned !== undefined) arr.push(cloned);
+    }
+    return arr;
   }
   if (t !== 'object') return undefined;
   const out = {};
@@ -738,6 +740,20 @@ export function extractTailCheckpoint(tailSteps, stepOffset = 0) {
   };
 }
 
+function buildCheckpointStepSet(update, tailCheckpoint, knownCheckpoint) {
+  const checkpointStepSet = extractCompactedStepSet(update);
+  if (Array.isArray(tailCheckpoint?.checkpointSteps)) {
+    for (const cpStep of tailCheckpoint.checkpointSteps) {
+      checkpointStepSet.add(cpStep);
+    }
+  }
+  const knownCpStep = toNonNegativeIntOrNull(knownCheckpoint?.lastCompletedStep);
+  if (knownCpStep !== null) {
+    checkpointStepSet.add(knownCpStep);
+  }
+  return checkpointStepSet;
+}
+
 function isSystemOrToolGroupKey(rawKey) {
   const key = String(rawKey || '').toUpperCase();
   return key.includes('SYSTEM') || key.includes('TOOL');
@@ -790,13 +806,7 @@ export function mapSessionTelemetry({
   const tailCheckpoint = extractTailCheckpoint(tailSteps, tailStepsOffset);
   const knownCpStep = toNonNegativeIntOrNull(knownCheckpoint?.lastCompletedStep);
   const knownCpSummaryChars = toNonNegativeIntOrNull(knownCheckpoint?.summaryChars) ?? 0;
-  const checkpointStepSet = extractCompactedStepSet(update);
-  for (const cpStep of tailCheckpoint.checkpointSteps) {
-    checkpointStepSet.add(cpStep);
-  }
-  if (knownCpStep !== null) {
-    checkpointStepSet.add(knownCpStep);
-  }
+  const checkpointStepSet = buildCheckpointStepSet(update, tailCheckpoint, knownCheckpoint);
 
   const latestUsage = extractLatestUsageMetadata(generatorMetadata, {
     skipCheckpointSteps: checkpointStepSet,
@@ -1323,11 +1333,18 @@ export function createAntigravityTelemetryAdapter(
       if (liveTailConfig) {
         rememberCascadeConfig(sessionId, liveTailConfig);
       }
-      const liveMeta = extractLatestUsageMetadata(generatorMetadata);
+      const knownCheckpoint = knownCheckpoints.get(sessionId) ?? null;
+      const liveCheckpointSteps = buildCheckpointStepSet(
+        streamFrame?.update ?? streamFrame ?? {},
+        liveTailCheckpoint,
+        knownCheckpoint,
+      );
+      const liveMeta = extractLatestUsageMetadata(generatorMetadata, {
+        skipCheckpointSteps: liveCheckpointSteps,
+      });
       if (liveMeta?.modelId) {
         rememberRawModelId(sessionId, liveMeta.modelId);
       }
-      const knownCheckpoint = knownCheckpoints.get(sessionId) ?? null;
       const hasActiveSubagents = Boolean(fetchedTrajectories?.activeParents?.has(sessionId));
 
       const mapped = mapSessionTelemetry({
@@ -1376,10 +1393,12 @@ export function createAntigravityTelemetryAdapter(
         return sanitizeCascadeConfig(cachedCfg);
       }
 
+      let tailForCheckpoint = null;
       const stepCount = toNonNegativeIntOrNull(summary?.stepCount);
       if (stepCount !== null && typeof lsTransport.getTailTrajectorySteps === 'function') {
         try {
           const tail = await lsTransport.getTailTrajectorySteps(sid, stepCount);
+          tailForCheckpoint = tail;
           const extracted = extractLatestCascadeConfig(tail?.steps);
           if (extracted) {
             return sanitizeCascadeConfig(rememberCascadeConfig(sid, extracted));
@@ -1394,7 +1413,15 @@ export function createAntigravityTelemetryAdapter(
         try {
           const totalMetaLen = toNonNegativeIntOrNull(summary?.generatorMetadataLength);
           const meta = await lsTransport.getTailGeneratorMetadata(sid, totalMetaLen);
-          const latest = extractLatestUsageMetadata(meta);
+          const tailCp = tailForCheckpoint
+            ? extractTailCheckpoint(tailForCheckpoint.steps, tailForCheckpoint.stepOffset)
+            : null;
+          const skipCheckpointSteps = buildCheckpointStepSet(
+            summary,
+            tailCp,
+            knownCheckpoints.get(sid) ?? null,
+          );
+          const latest = extractLatestUsageMetadata(meta, { skipCheckpointSteps });
           if (latest?.modelId) {
             rememberRawModelId(sid, latest.modelId);
             rawModelId = latest.modelId;

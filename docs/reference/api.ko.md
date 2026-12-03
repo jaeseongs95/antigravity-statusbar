@@ -22,7 +22,7 @@ Sidecar는 오직 `127.0.0.1:<boundPort>`에만 바인딩됩니다.
 | 엔드포인트 | 요청 본문 | 응답 (`200 OK`) |
 | --- | --- | --- |
 | `POST /api/sessions` | `{}` | `{ sessions: Array<{ sessionId, title?, status?, isSubagent?, hasActiveSubagents? }> }` |
-| `POST /api/snapshot` | `{ sessionId: string }` | 실시간 컨텍스트 사용량, 유효 한도, 캐시 적중률, 모델명, 토큰 상세 및 압축 상태. |
+| `POST /api/snapshot` | `{ sessionId: string, selectedModelName?: string }` | 실시간 컨텍스트 사용량, 유효 한도(`selectedModelName` 전달 시 모델별 전역 한도 우선 매칭), 캐시 적중률, 모델명, `selectedModelName`, 토큰 상세 및 압축 상태. |
 | `POST /api/quota` | `{ forceRefresh?: boolean }` | 로컬 시각 기반 5시간·주간 계정 할당량 요약(`available`, `stale`, `groups`). |
 | `POST /api/settings/get` | `{}` | 정규화된 `settings.json` 객체. |
 | `POST /api/settings/update` | 부분 설정 패치 (`locale`, `autoCompact`, `autoCompactWhileRunning`, `defaultCustomLimit`, `modelLimit`, `sessionLimit`) | 갱신된 정규화 설정 객체. |
@@ -69,6 +69,7 @@ Sidecar는 오직 `127.0.0.1:<boundPort>`에만 바인딩됩니다.
 | `UNAUTHORIZED` | `401` | 아니오 | `X-Statusbar-Token` 헤더 누락 또는 불일치. |
 | `FORBIDDEN_HOST` | `403` | 아니오 | `Host` 헤더가 바인딩된 루프백 주소·포트와 일치하지 않음. |
 | `FORBIDDEN_ORIGIN` | `403` | 아니오 | `Origin` 헤더가 허용된 루프백/Antigravity 출처 범위를 벗어남. |
+| `FORBIDDEN_LEASE` | `403` | 아니오 | 호스트 포트 리스 자격 증명 헤더(`X-Addon-Host-Plugin`, `X-Addon-Host-Port-Target`, `X-Addon-Host-Lease-Id`, `X-Addon-Host-Lease-Token`) 누락 또는 불일치. |
 | `NOT_FOUND` | `404` | 아니오 | 알 수 없는 `/api/*` 엔드포인트. |
 | `STATIC_UI_DISABLED` | `404` | 아니오 | 헤드리스 모드에서 정적 웹 UI 서빙이 비활성화됨. |
 | `SESSION_NOT_FOUND` | `404` | 아니오 | Language Server 텔레메트리에 요청한 세션이 존재하지 않음. |
@@ -87,6 +88,7 @@ Sidecar는 오직 `127.0.0.1:<boundPort>`에만 바인딩됩니다.
 | --- | --- |
 | `ERR_NET_UNAVAILABLE` | 호스트 컨텍스트에 `ctx.net.fetch`가 없어 Sidecar 요청이 안전하게 차단됨. |
 | `ERR_REMOTE_HOST_NOT_CONNECTED` | 원격 웹 Remote Host Bridge가 오프라인이거나 미페어링 상태임. |
+| `ERR_REMOTE_HOST_DISPOSED` | 원격 웹 Remote Host Bridge 또는 렌더러 호스트 핸들이 이미 정리(dispose)됨. |
 | `ERR_INVALID_STATUS_ITEM_ID` | 위임 항목의 `pluginId` 또는 `id`가 식별자 검증에 실패함. |
 | `ERR_STATUS_ITEM_OWNERSHIP_DENIED` | 소유권 토큰 없이 기존 위임 항목을 덮어쓰려 함. |
 | `ERR_STATUS_ITEM_LIMIT_EXCEEDED` | 플러그인당(`8`) 또는 전체(`32`) 위임 항목 상한을 초과함. |

@@ -197,7 +197,7 @@ export function createBarController({
     };
   }
 
-  function isRemoteBridgeConnected() {
+  function isBridgeOn() {
     return readRemoteBridgeState().connected;
   }
 
@@ -254,11 +254,11 @@ export function createBarController({
     const draft = isModal ? st.modalDraft : isSettings ? st.settingsDraft : st.popupDraft;
     const ms = isModal ? 4000 : 3500;
     const sync = () => {
-      if (isModal) updateGlobalModalInPlace();
+      if (isModal) patchModal();
       else if (isSettings) {
-        updateSettingsPageInPlace();
-        updateContextPopupInPlace();
-      } else updateContextPopupInPlace();
+        patchSettings();
+        patchPopup();
+      } else patchPopup();
     };
     if (st[timerKey]) {
       cancelTimeout(st[timerKey]);
@@ -282,7 +282,7 @@ export function createBarController({
 
   const setPopupFeedback = (text, isErr = false, action = null) => setDraftFeedback('popup', text, isErr, action);
   const setModalFeedback = (text, isErr = false, action = null) => setDraftFeedback('modal', text, isErr, action);
-  const setSettingsFeedback = (text, isErr = false, action = null) => setDraftFeedback('settings', text, isErr, action);
+  const setSf = (text, isErr = false, action = null) => setDraftFeedback('settings', text, isErr, action);
 
   function isConversationViewTestId(tid) {
     return tid === 'conversation-view' || tid.endsWith('-tab-conversation');
@@ -292,7 +292,7 @@ export function createBarController({
     return tid.endsWith('-tab-conversation');
   }
 
-  function isConversationViewEl(el) {
+  function isConvEl(el) {
     if (!el || !isFn(el.getAttribute)) return false;
     const tid = String(el.getAttribute('data-testid') || '').trim();
     return Boolean(tid && isConversationViewTestId(tid));
@@ -326,10 +326,10 @@ export function createBarController({
       if (attr) return attr;
       // Stop at the nearest conversation/subagent view boundary so an unattributed nested
       // subagent view never inherits an outer parent conversation's data-cascade-id.
-      if (isConversationViewEl(cur)) break;
+      if (isConvEl(cur)) break;
       cur = cur.parentElement;
     }
-    if (isConversationViewEl(st.viewEl) && st.viewEl.childNodes) {
+    if (isConvEl(st.viewEl) && st.viewEl.childNodes) {
       let foundId = '';
       let ambiguous = false;
       const walk = (node) => {
@@ -338,7 +338,7 @@ export function createBarController({
           const ch = node.childNodes[i];
           if (!ch || ch.nodeType !== 1) continue;
           // Never descend into nested conversation/subagent views when resolving the parent's ID.
-          if (isConversationViewEl(ch)) continue;
+          if (isConvEl(ch)) continue;
           const cid = readCascadeId(ch);
           if (cid) {
             if (!foundId) foundId = cid;
@@ -365,7 +365,7 @@ export function createBarController({
           return true;
         }
       }
-      if (isConversationViewEl(cur)) break;
+      if (isConvEl(cur)) break;
       cur = cur.parentElement;
     }
     return false;
@@ -379,13 +379,15 @@ export function createBarController({
     const domSid = resolveDomSessionId();
     if (domSid) return domSid;
     if (isIsolatedSubagentView(st.viewEl)) return '';
-    if (isRemoteWeb && (hasRemoteSessionPlaceholder(st.viewEl) || isConversationViewEl(st.viewEl))) {
+    if (isRemoteWeb && (hasRemoteSessionPlaceholder(st.viewEl) || isConvEl(st.viewEl))) {
       return sh.fallbackSessionId || '';
     }
     return '';
   }
 
   const MODEL_HINT_RE = /\b(?:orchestrator|gemini|claude|gpt|openai|sonnet|opus|haiku|neon|hydrogen|carbon|o[134](?:-[a-z0-9]+)?|deepseek|llama|qwen|mistral|grok)\b/i;
+  const FILE_CHIP_RE = /[\\/]|(?:\.[a-z][a-z0-9]{0,7})(?:$|\s|\))/i;
+  const ATTACH_META_RE = /(?:attach|file|chip|remove|dismiss|delete|close|clear)/i;
   const SKIP_TAGS = new Set(['SVG', 'STYLE', 'SCRIPT', 'TEXTAREA', 'INPUT']);
   const EDGE_CHEV = ' \t\n\r+•·▸▾▴◂⌄⌃∨∧▼▲›‹';
   const ga = (el, k) => (isFn(el?.getAttribute) ? el.getAttribute(k) : null);
@@ -438,6 +440,7 @@ export function createBarController({
     if (isIsolatedSubagentView(st.viewEl)) return '';
     const box = st.composerEl || (ga(st.viewEl, 'data-testid') === 'agent-input-box' ? st.viewEl : null);
     if (!box) return '';
+    let dd = '';
     let fb = '';
     const q = [box];
     for (let v = 0; q.length > 0 && v < 180; v += 1) {
@@ -445,11 +448,16 @@ export function createBarController({
       if (!n || n.nodeType !== 1 || isSkippedNode(n)) continue;
       if (n !== box) {
         const role = String(ga(n, 'role') || '').toLowerCase();
-        if (String(n.tagName || '').toUpperCase() === 'BUTTON' || role === 'button' || role === 'combobox' || ga(n, 'aria-haspopup') !== null) {
+        const hp = ga(n, 'aria-haspopup');
+        const isDrop = role === 'combobox' || (hp !== null && String(hp).toLowerCase() !== 'false');
+        if (String(n.tagName || '').toUpperCase() === 'BUTTON' || role === 'button' || isDrop) {
+          const tid = String(ga(n, 'data-testid') || '').toLowerCase();
+          const meta = `${tid} ${String(ga(n, 'aria-label') || '').toLowerCase()}`;
+          const isModelId = tid.includes('model');
           const txt = readBtnLabel(n);
-          if (txt && MODEL_HINT_RE.test(txt)) {
-            if (String(ga(n, 'data-testid') || '').toLowerCase().includes('model')) return txt;
-            if (!fb) fb = txt;
+          if (txt && MODEL_HINT_RE.test(txt) && !FILE_CHIP_RE.test(txt) && (isModelId || meta.includes('model') || !ATTACH_META_RE.test(meta))) {
+            if (isModelId) return txt;
+            if (isDrop) { if (!dd) dd = txt; } else if (!fb) fb = txt;
           }
           continue;
         }
@@ -457,7 +465,7 @@ export function createBarController({
       const kids = n.childNodes;
       if (kids?.length) for (let i = 0; i < kids.length; i += 1) q.push(kids[i]);
     }
-    return fb;
+    return dd || fb;
   }
 
   function resolveModelDisplay(snap) {
@@ -623,8 +631,8 @@ export function createBarController({
   }
 
   function refreshUpdateSurfaces() {
-    updateSettingsPageInPlace();
-    updateContextPopupInPlace();
+    patchSettings();
+    patchPopup();
   }
 
   function applyUpdateStatusPayload(rawPayload) {
@@ -808,22 +816,22 @@ export function createBarController({
       if (notify) {
         const tr = i18n.t();
         if (res && (res.supported === false || res.reason === 'ERR_UPDATE_DESKTOP_ONLY')) {
-          setSettingsFeedback(tr.updateSummaryDesktopOnly, true);
+          setSf(tr.updateSummaryDesktopOnly, true);
         } else if (!res || res.ok === false) {
-          setSettingsFeedback(
+          setSf(
             i18n.formatTemplate(tr.updateSummaryError, {
               reason: (res && res.reason) || 'ERR_UPDATE_CHECK_FAILED',
             }),
             true,
           );
         } else if (res.updateAvailable && res.latestVersion) {
-          setSettingsFeedback(
+          setSf(
             i18n.formatTemplate(tr.updateCheckDoneAvailable, { ver: res.latestVersion }),
             false,
             { label: tr.settingsTitle, onClick: () => openSettings() },
           );
         } else {
-          setSettingsFeedback(
+          setSf(
             i18n.formatTemplate(tr.updateCheckDoneUpToDate, {
               ver: res.currentVersion || st.updateState.currentVersion || '--',
             }),
@@ -837,7 +845,7 @@ export function createBarController({
         const reason = err?.message || 'ERR_UPDATE_CHECK_FAILED';
         st.updateState.ok = false;
         st.updateState.reason = reason;
-        setSettingsFeedback(i18n.formatTemplate(i18n.t().updateSummaryError, { reason }), true);
+        setSf(i18n.formatTemplate(i18n.t().updateSummaryError, { reason }), true);
       }
       return null;
     } finally {
@@ -860,7 +868,7 @@ export function createBarController({
       if (res && (res.supported === false || res.reason === 'ERR_UPDATE_DESKTOP_ONLY')) {
         st.updateState.supported = false;
         st.updateState.reason = 'ERR_UPDATE_DESKTOP_ONLY';
-        setSettingsFeedback(tr.updateSummaryDesktopOnly, true);
+        setSf(tr.updateSummaryDesktopOnly, true);
         return res;
       }
       if (res && res.ok && res.applied) {
@@ -876,7 +884,7 @@ export function createBarController({
         st.updateState.updateAvailable = false;
         st.updateState.ok = true;
         st.updateState.reason = '';
-        setSettingsFeedback(
+        setSf(
           i18n.formatTemplate(
             needsTrust ? tr.updateSummaryAppliedTrust : tr.updateSummaryApplied,
             { ver },
@@ -890,7 +898,7 @@ export function createBarController({
         st.updateState.requiresHostApproval = true;
         st.updateState.ok = true;
         st.updateState.reason = failReason;
-        setSettingsFeedback(
+        setSf(
           i18n.formatTemplate(tr.updateSummaryHostApproval, {
             ver: st.updateState.latestVersion || st.updateState.currentVersion || '--',
           }),
@@ -900,7 +908,7 @@ export function createBarController({
       }
       st.updateState.ok = false;
       st.updateState.reason = failReason;
-      setSettingsFeedback(
+      setSf(
         resolveUpdateFailureMessage(tr, failReason) ||
           i18n.formatTemplate(tr.updateApplyFailed, { reason: failReason }),
         true,
@@ -911,7 +919,7 @@ export function createBarController({
         const reason = err?.message || 'ERR_PLUGIN_UPDATE_FAILED';
         st.updateState.ok = false;
         st.updateState.reason = reason;
-        setSettingsFeedback(i18n.formatTemplate(i18n.t().updateApplyFailed, { reason }), true);
+        setSf(i18n.formatTemplate(i18n.t().updateApplyFailed, { reason }), true);
       }
       return null;
     } finally {
@@ -939,7 +947,7 @@ export function createBarController({
       res = { ok: false };
     }
     if (res && res.ok === false) {
-      setSettingsFeedback(i18n.t().remoteBridgeOpenFailed, true);
+      setSf(i18n.t().remoteBridgeOpenFailed, true);
       return false;
     }
     closeContextPopup();
@@ -1042,7 +1050,7 @@ export function createBarController({
       res = { ok: false };
     }
     const ok = Boolean(res && res.ok !== false);
-    setSettingsFeedback(ok ? tr.settingsExported : tr.settingsExportFailed, !ok);
+    setSf(ok ? tr.settingsExported : tr.settingsExportFailed, !ok);
     return ok;
   }
 
@@ -1053,23 +1061,23 @@ export function createBarController({
     try {
       res = await hp.importText({ accept: '.json,application/json', maxBytes: 16384 });
     } catch {
-      setSettingsFeedback(tr.settingsImportFailed, true);
+      setSf(tr.settingsImportFailed, true);
       return false;
     }
     if (!res || res.cancelled) return false;
     if (res.ok === false || typeof res.text !== 'string') {
-      setSettingsFeedback(tr.settingsImportFailed, true);
+      setSf(tr.settingsImportFailed, true);
       return false;
     }
     let parsed;
     try {
       parsed = JSON.parse(res.text);
     } catch {
-      setSettingsFeedback(tr.settingsImportInvalid, true);
+      setSf(tr.settingsImportInvalid, true);
       return false;
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      setSettingsFeedback(tr.settingsImportInvalid, true);
+      setSf(tr.settingsImportInvalid, true);
       return false;
     }
     const patch = {};
@@ -1102,7 +1110,7 @@ export function createBarController({
           .slice(0, 32)
       : [];
     if (Object.keys(patch).length === 0 && validModelLimits.length === 0) {
-      setSettingsFeedback(tr.settingsImportInvalid, true);
+      setSf(tr.settingsImportInvalid, true);
       return false;
     }
     try {
@@ -1117,11 +1125,11 @@ export function createBarController({
         if (isFn(onSettingsChanged)) onSettingsChanged(latest);
         await finishSettingsMutation({ resetModalDefault: true });
       }
-      setSettingsFeedback(tr.settingsImported, false);
+      setSf(tr.settingsImported, false);
       render();
       return true;
     } catch (err) {
-      setSettingsFeedback(err?.message || tr.settingsImportFailed, true);
+      setSf(err?.message || tr.settingsImportFailed, true);
       return false;
     }
   }
@@ -1151,7 +1159,7 @@ export function createBarController({
       modalFeedback: st.modalDraft.feedback,
       modalFeedbackIsErr: st.modalDraft.feedbackIsErr,
       isRemoteWeb,
-      remoteBridgeConnected: isRemoteBridgeConnected(),
+      remoteBridgeConnected: isBridgeOn(),
       canOpenHostBridgeDialog: Boolean(isRemoteWeb && isFn(hp?.openHostBridgeDialog)),
       canCopySummary: isFn(hp?.writeClipboardText),
       canExportSettings: isFn(hp?.exportText),
@@ -1207,22 +1215,22 @@ export function createBarController({
     } catch {}
   }
 
-  function updateContextPopupInPlace() {
+  function patchPopup() {
     if (!st.contextPopupHandle) return;
     syncOverlaySurface(st.contextPopupHandle, st.contextPopupView, 'lastPopupPatchKey', i18n.t().settingsTitle, true);
   }
 
-  function updateGlobalModalInPlace() {
+  function patchModal() {
     if (st.disposed) return;
     if (st.globalModalHandle) {
       syncOverlaySurface(st.globalModalHandle, st.globalModalView, 'lastModalPatchKey', i18n.t().globalModalTitle);
     }
     if (st.settingsPageOpen && st.settingsPageView) {
-      updateSettingsPageInPlace();
+      patchSettings();
     }
   }
 
-  function updateSettingsPageInPlace() {
+  function patchSettings() {
     if (!st.settingsPageOpen) return;
     syncOverlaySurface(null, st.settingsPageView, 'lastSettingsPatchKey', '');
   }
@@ -1284,7 +1292,7 @@ export function createBarController({
         st.modalDraft.defaultPreset = String(val || '');
         st.modalDraft.defaultLimitInput = String(val || '');
         st.modalDraft.feedback = '';
-        updateGlobalModalInPlace();
+        patchModal();
       },
       onDefaultInput: (val) => {
         st.modalDraft.defaultDirty = true;
@@ -1293,7 +1301,7 @@ export function createBarController({
         const parsed = raw ? Number(raw) : Number.NaN;
         st.modalDraft.defaultPreset = PRESETS.includes(parsed) ? String(parsed) : '';
         st.modalDraft.feedback = '';
-        updateGlobalModalInPlace();
+        patchModal();
       },
       onDefaultApply: () => void handleSaveGlobalDefault(st.modalDraft.defaultLimitInput),
       onDefaultReset: () => {
@@ -1305,7 +1313,7 @@ export function createBarController({
         const curModel = resolveModelDisplay(st.snapshot).displayModelName;
         if (curModel) {
           st.modalDraft.modelNameInput = curModel;
-          updateGlobalModalInPlace();
+          patchModal();
         }
       },
       onModelNameInput: (val) => {
@@ -1316,7 +1324,7 @@ export function createBarController({
         st.modalDraft.modelPreset = String(val || '');
         st.modalDraft.modelLimitInput = String(val || '');
         st.modalDraft.feedback = '';
-        updateGlobalModalInPlace();
+        patchModal();
       },
       onModelLimitInput: (val) => {
         st.modalDraft.modelLimitInput = String(val ?? '');
@@ -1324,7 +1332,7 @@ export function createBarController({
         const parsed = raw ? Number(raw) : Number.NaN;
         st.modalDraft.modelPreset = PRESETS.includes(parsed) ? String(parsed) : '';
         st.modalDraft.feedback = '';
-        updateGlobalModalInPlace();
+        patchModal();
       },
       onModelSave: () => void handleSaveModelLimit(st.modalDraft.modelNameInput, st.modalDraft.modelLimitInput),
       onModelEdit: (item) => {
@@ -1332,7 +1340,7 @@ export function createBarController({
         st.modalDraft.modelNameInput = String(item.model || '');
         st.modalDraft.modelLimitInput = String(item.limit || '');
         st.modalDraft.modelPreset = PRESETS.includes(item.limit) ? String(item.limit) : '';
-        updateGlobalModalInPlace();
+        patchModal();
       },
       onModelRemove: (modelName) => void handleSaveModelLimit(modelName, null),
     };
@@ -1346,14 +1354,14 @@ export function createBarController({
       parseStrictLimitInput(st.popupDraft.customLimit, { allowBlank: false }).ok
     ) {
       st.popupDraft.feedback = '';
-      updateContextPopupInPlace();
+      patchPopup();
       return;
     }
     st.popupDraft.dirty = false;
     st.popupDraft.syncedKey = '';
     st.popupDraft.feedback = '';
     syncPopupLimitDraft(true);
-    updateContextPopupInPlace();
+    patchPopup();
   }
 
   function openContextPopup(anchorEl, initialTab = 'context') {
@@ -1450,7 +1458,7 @@ export function createBarController({
           st.popupDraft.preset = String(val || '');
           st.popupDraft.customLimit = String(val || '');
           st.popupDraft.feedback = '';
-          updateContextPopupInPlace();
+          patchPopup();
         },
         onCustomLimitInput: (val) => {
           st.popupDraft.dirty = true;
@@ -1459,7 +1467,7 @@ export function createBarController({
           const parsed = raw ? Number(raw) : Number.NaN;
           st.popupDraft.preset = PRESETS.includes(parsed) ? String(parsed) : '';
           st.popupDraft.feedback = '';
-          updateContextPopupInPlace();
+          patchPopup();
         },
         onApplyLimit: () => void handleApplyLimit(),
         onOpenFullSettings: () => {
@@ -1490,7 +1498,7 @@ export function createBarController({
     if (st.disposed || !hp || !isFn(hp.openModal)) return null;
     closeContextPopup();
     if (st.globalModalHandle) {
-      updateGlobalModalInPlace();
+      patchModal();
       return wrapCanvasHandle(st.globalModalHandle, st.globalModalView);
     }
     st.modalDraft.feedback = '';
@@ -1636,10 +1644,10 @@ export function createBarController({
     try {
       const updated = await api.post('/api/addons/toggle', { id, enabled, runtime: isRuntime });
       addons.applyPersistedSettings(updated);
-      setSettingsFeedback(i18n.t().applied, false);
+      setSf(i18n.t().applied, false);
       render();
     } catch (err) {
-      setSettingsFeedback(err?.message || 'Error', true);
+      setSf(err?.message || 'Error', true);
     }
   }
 
@@ -1677,10 +1685,10 @@ export function createBarController({
     try {
       const updated = await api.post('/api/addons/remove', { id });
       addons.applyPersistedSettings(updated);
-      setSettingsFeedback(i18n.t().applied, false);
+      setSf(i18n.t().applied, false);
       render();
     } catch (err) {
-      setSettingsFeedback(err?.message || 'Error', true);
+      setSf(err?.message || 'Error', true);
     }
   }
 
@@ -1723,7 +1731,7 @@ export function createBarController({
     renderAddons();
 
     const configured = isApiConfigured();
-    const remoteBridgeConnected = isRemoteBridgeConnected();
+    const remoteBridgeConnected = isBridgeOn();
     const isSubagentView = Boolean(snap?.isSubagent || isIsolatedSubagentView(st.viewEl));
     barView.renderSnapshot({
       snap,
@@ -1744,12 +1752,16 @@ export function createBarController({
     }
     if (snap) {
       syncPopupLimitDraft(false);
-      const autoErr = snap.compaction?.lastError;
-      if (autoErr && typeof autoErr.at === 'number' && autoErr.at > st.lastAutoErrAt) {
-        st.lastAutoErrAt = autoErr.at;
+      const compactErr = snap.compaction?.lastError;
+      if (compactErr && typeof compactErr.at === 'number' && compactErr.at > st.lastAutoErrAt) {
+        st.lastAutoErrAt = compactErr.at;
+        const errTpl =
+          (compactErr.trigger || snap.compaction?.trigger) === 'manual'
+            ? i18n.t().compactError
+            : i18n.t().autoCompactError;
         showNote(
-          i18n.formatTemplate(i18n.t().autoCompactError, {
-            msg: autoErr.message || autoErr.code || 'Error',
+          i18n.formatTemplate(errTpl, {
+            msg: compactErr.message || compactErr.code || 'Error',
           }),
           6000,
           'error',
@@ -1759,21 +1771,21 @@ export function createBarController({
     barView.renderQuota(sh.quotaState, resolveModelDisplay(st.snapshot).displayModelName);
 
     if (st.contextPopupHandle) {
-      updateContextPopupInPlace();
+      patchPopup();
     }
     if (st.globalModalHandle) {
       syncModalDefaultDraft(false);
-      updateGlobalModalInPlace();
+      patchModal();
     }
     if (st.settingsPageOpen && st.settingsPageView) {
       syncModalDefaultDraft(false);
-      updateSettingsPageInPlace();
+      patchSettings();
     }
   }
 
   async function refreshSnapshot({ waitForFresh = false } = {}) {
     if (st.disposed) return;
-    if (!isApiConfigured() || (isRemoteWeb && !isRemoteBridgeConnected())) {
+    if (!isApiConfigured() || (isRemoteWeb && !isBridgeOn())) {
       if (st.snapshot !== null) {
         st.snapshot = null;
         render();
@@ -1866,7 +1878,7 @@ export function createBarController({
             barView.setReconnecting();
           }
           if (isRemoteWeb && st.settingsPageOpen) {
-            updateSettingsPageInPlace();
+            patchSettings();
           }
         }
       } finally {
@@ -2053,11 +2065,11 @@ export function createBarController({
     try {
       const updated = await api.post('/api/settings/update', { autoCompact: next });
       if (isFn(onSettingsChanged)) onSettingsChanged(updated);
-      setSettingsFeedback(i18n.t().applied, false);
+      setSf(i18n.t().applied, false);
     } catch (err) {
       sh.autoCompactEnabled = prev;
       render();
-      setSettingsFeedback(err?.message || 'Error', true);
+      setSf(err?.message || 'Error', true);
     }
   }
 
@@ -2073,17 +2085,17 @@ export function createBarController({
         st.snapshot.autoCompactWhileRunning = next;
       }
       if (isFn(onSettingsChanged)) onSettingsChanged(updated);
-      setSettingsFeedback(i18n.t().applied, false);
+      setSf(i18n.t().applied, false);
     } catch (err) {
       sh.autoCompactWhileRunning = prev;
       render();
-      setSettingsFeedback(err?.message || 'Error', true);
+      setSf(err?.message || 'Error', true);
     }
   }
 
   barView.ctxBtn.addEventListener('click', (ev) => {
     if (!ev || ev.isTrusted !== true) return;
-    if (isRemoteWeb && (!isRemoteBridgeConnected() || !isApiConfigured())) {
+    if (isRemoteWeb && (!isBridgeOn() || !isApiConfigured())) {
       openContextPopup(barView.ctxBtn, 'settings');
       return;
     }

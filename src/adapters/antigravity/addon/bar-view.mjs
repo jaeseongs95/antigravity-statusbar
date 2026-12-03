@@ -176,12 +176,14 @@ export function createBarView({ doc, i18n }) {
 
     const tr = i18n.t();
     const isBackendCompacting = Boolean(snap?.compaction?.inProgress);
+    const isAutoCompacting = Boolean(
+      snap && (snap.autoCompactTriggered || (isBackendCompacting && snap.compaction?.trigger === 'auto')),
+    );
     const hasCompactionBadge = Boolean(
       snap &&
         (snap.autoResumeTriggered ||
           snap.autoResumePending ||
-          snap.autoCompactTriggered ||
-          snap.compaction?.trigger === 'auto' ||
+          isAutoCompacting ||
           isBackendCompacting),
     );
     const isCompactingNow = Boolean(compacting || isBackendCompacting);
@@ -253,7 +255,7 @@ export function createBarView({ doc, i18n }) {
     if (snap.autoResumeTriggered || snap.autoResumePending) {
       softBadgeEl.style.display = '';
       setText(softBadgeEl, tr.autoResuming || tr.autoCompacting);
-    } else if (snap.autoCompactTriggered || snap.compaction?.trigger === 'auto') {
+    } else if (isAutoCompacting) {
       softBadgeEl.style.display = '';
       setText(softBadgeEl, tr.autoCompacting);
     } else if (isBackendCompacting) {
