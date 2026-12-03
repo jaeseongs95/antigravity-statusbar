@@ -1934,6 +1934,7 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
               {
                 label: 'Gemini',
                 buckets: [
+                  { window: '5h', remainingPercent: null, resetTime: null },
                   { window: '5h', remainingPercent: 80, resetTime: '2099-01-01T05:00:00Z' },
                   { window: 'weekly', remainingPercent: 60, resetTime: '2099-01-07T00:00:00Z' },
                 ],
@@ -1986,14 +1987,25 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
     },
   });
 
+  let app = null;
   try {
     appendConversationInputBox(host.doc, 'sess-p11');
-    let app = null;
     let mountedCtx = null;
+    let capturedOnThemeChange = null;
     await host.mountPlugin(manifest, (addonCtx) => {
       mountedCtx = addonCtx;
+      const origOnTheme = addonCtx.theme?.onDidChange?.bind(addonCtx.theme);
       const wrappedCtx = {
         ...addonCtx,
+        theme: addonCtx.theme
+          ? {
+              ...addonCtx.theme,
+              onDidChange(cb) {
+                capturedOnThemeChange = cb;
+                return origOnTheme ? origOnTheme(cb) : () => {};
+              },
+            }
+          : addonCtx.theme,
         ui: {
           ...addonCtx.ui,
           showToast(opts) {
@@ -2062,10 +2074,13 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
     clipboardFail = false;
     popHandle.close();
 
-    // Invoking copy-summary command while popover is closed emits a direct toast
+    // Invoking copy-summary command while popover is closed emits a direct toast (success + error on clipboard failure)
     mountedCtx.ui.invokeCommand('antigravity-statusbar', 'copy-summary');
     await flush(20);
     assert.equal(clipboardWrites.length, 3);
+    clipboardFail = true;
+    assert.equal(await app.runtime.copySummary(), false);
+    clipboardFail = false;
 
     // #6 Export settings BEFORE deleting custom button so persisted customButtons serialization is verified
     const settingsHandle = app.runtime.openSettings();
@@ -2169,6 +2184,68 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
     );
     postImportPop.close();
 
+    // Interactive global-limit form controls in settings canvas (presets, custom input, Enter submit, use current model, edit saved model)
+    const defaultPresetBtns = settingsHandle.getElementById('gm-default-preset').querySelectorAll('button');
+    assert.ok(defaultPresetBtns.length >= 2, 'Global default preset chips must render');
+    defaultPresetBtns[0].click({ isTrusted: true });
+    const defaultInput = settingsHandle.getElementById('gm-default-input');
+    assert.equal(defaultInput.value, '', 'Default preset chip clears custom limit input');
+    defaultInput.value = '256000';
+    defaultInput.dispatchEvent({ type: 'input', isTrusted: true });
+    defaultInput.dispatchEvent({ type: 'keydown', key: 'Enter', isTrusted: true, preventDefault() {} });
+    await flush(20);
+
+    const useCurBtn = settingsHandle.getElementById('gm-use-current-model-btn');
+    useCurBtn.click({ isTrusted: true });
+    const modelNameInput = settingsHandle.getElementById('gm-model-name-input');
+    assert.equal(modelNameInput.value, 'Gemini 4 Neon', 'Use-current-model button must populate active model name');
+    modelNameInput.value = 'Gemini 4 Neon';
+    modelNameInput.dispatchEvent({ type: 'input', isTrusted: true });
+    const modelPresetBtns = settingsHandle.getElementById('gm-model-preset').querySelectorAll('button');
+    assert.ok(modelPresetBtns.length >= 1, 'Model preset chips must render');
+    modelPresetBtns[0].click({ isTrusted: true });
+    const modelLimitInput = settingsHandle.getElementById('gm-model-limit-input');
+    assert.ok(Number(modelLimitInput.value) > 0, 'Model preset chip must populate limit input');
+    modelLimitInput.value = '175000';
+    modelLimitInput.dispatchEvent({ type: 'input', isTrusted: true });
+    modelLimitInput.dispatchEvent({ type: 'keydown', key: 'Enter', isTrusted: true, preventDefault() {} });
+    await flush(20);
+    const modelsListEl = settingsHandle.getElementById('gm-models-list');
+    const editModelBtn = Array.from(modelsListEl.querySelectorAll('button')).find(
+      (b) => !String(b.className || '').includes('agy-btn--danger'),
+    );
+    assert.ok(editModelBtn, 'Saved model limit row must render an edit button');
+    editModelBtn.click({ isTrusted: true });
+    assert.equal(modelNameInput.value, 'Gemini 4 Neon');
+    assert.equal(modelLimitInput.value, '175000');
+
+    // Live theme propagation updates open quick popover, global modal, and settings page cleanly
+    assert.equal(typeof capturedOnThemeChange, 'function', 'Host theme change listener must be registered');
+    const themePop = app.runtime.openContextPopup(null, 'context');
+    capturedOnThemeChange({ mode: 'light' });
+    assert.equal(
+      themePop.getElementById('pop-panel-context').parentNode.getAttribute('data-agy-theme'),
+      'light',
+      'Open quick popover must reflect light theme',
+    );
+    capturedOnThemeChange({ mode: 'dark' });
+    assert.equal(
+      themePop.getElementById('pop-panel-context').parentNode.getAttribute('data-agy-theme'),
+      'dark',
+      'Open quick popover must restore dark theme',
+    );
+    themePop.close();
+
+    const themeModal = app.runtime.openGlobalLimits();
+    capturedOnThemeChange({ mode: 'light' });
+    assert.equal(
+      themeModal.getElementById('gm-default-sec').parentNode.getAttribute('data-agy-theme'),
+      'light',
+      'Open global modal must reflect light theme',
+    );
+    capturedOnThemeChange({ mode: 'dark' });
+    themeModal.close();
+
     // #1 ctx.security.redactText masks leaked Bearer tokens in UI error feedback and degrades safely if redactText throws
     importResponse = { ok: true, text: JSON.stringify({ autoCompact: false }) };
     assert.equal(await app.runtime.importSettings(), false);
@@ -2193,10 +2270,25 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
     assert.ok(clipboardWrites.at(-1).includes('Claude 3.7 Sonnet'), 'Summary must reflect active Claude model');
     assert.ok(clipboardWrites.at(-1).includes('5h: 35%'), 'Claude model must take minimum 5h bucket (35%) from Claude group');
     assert.ok(clipboardWrites.at(-1).includes('Weekly: 25%'), 'Claude model must take minimum weekly/7d bucket (25%) from Claude group');
+
+    // Unrecognized custom model name falls back across all quota groups cleanly
+    currentModelName = 'Custom Lab Model';
+    assert.equal(await app.runtime.importSettings(), true);
+    assert.equal(await app.runtime.copySummary(), true);
+    assert.ok(clipboardWrites.at(-1).includes('Custom Lab Model'));
+    assert.ok(clipboardWrites.at(-1).includes('5h: 35%'), 'Fallback across all groups must take global minimum 5h (35%)');
     settingsHandle.close();
   } finally {
     host.disposePlugin('antigravity-statusbar');
   }
+
+  // Post-dispose fail-closed guard: disposed runtime refuses UI/clipboard/file actions cleanly
+  assert.equal(await app.runtime.copySummary(), false);
+  assert.equal(await app.runtime.exportSettings(), false);
+  assert.equal(await app.runtime.importSettings(), false);
+  assert.equal(app.runtime.openContextPopup(null, 'context'), null);
+  assert.equal(app.runtime.openGlobalLimits(), null);
+  assert.equal(app.runtime.openSettings(), null);
 
   // 2. Remote Web: open-host-bridge Tier-1 command + disconnect toast with one-click action
   let remDialogOpens = 0;

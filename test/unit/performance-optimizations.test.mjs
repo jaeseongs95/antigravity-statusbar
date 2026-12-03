@@ -701,12 +701,15 @@ test('TC-PERF-06 (v3.5.0): compactJsSource preserves strings, backslashes, multi
   // Compiles with zero syntax errors
   assert.doesNotThrow(() => new vm.Script(compacted));
 
-  // Verify O(N) operator-spacing safety (+ + and - - must never merge into ++ / --)
-  const opCompacted = compactJsSource('function ops(a, b) { return a + +b - -a + (a - b); }');
+  // Verify O(N) operator-spacing, trailing-space trimming, and literal-followed-by-division safety
+  const opCompacted = compactJsSource('function ops(a, b) { return a + +b - -a + (a - b); }   \t\nconst q = "8" / 2;\nconst lead = +1;');
   assert.doesNotThrow(() => new vm.Script(opCompacted));
   assert.equal(opCompacted.includes('++'), false, '+ + must never collapse into ++');
   assert.equal(opCompacted.includes('--'), false, '- - must never collapse into --');
-  assert.equal(new vm.Script(`${opCompacted}\nops(10, 3);`).runInNewContext({}), 30);
+  assert.equal(opCompacted.includes('   \t\n'), false, 'Trailing horizontal whitespace before newline must be stripped');
+  assert.equal(new vm.Script(`${opCompacted}\nops(10, 3) + q + lead;`).runInNewContext({}), 35);
+  assert.equal(compactJsSource(' +x '), '+x');
+  assert.equal(compactJsSource('a + '), 'a+');
 
   // Static bundle compiles cleanly, builds in O(N) (<500ms), and stays well below 200KB (<195KB)
   const buildStartMs = performance.now();
