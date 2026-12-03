@@ -426,7 +426,7 @@ export function createBarController({
     let out = '';
     for (const c of parts) out = !out ? c : /[(\/-]$/.test(out) || /^[),.]/.test(c) ? out + c : `${out} ${c}`;
     const clean = out.replace(/^[\s+•·▸▾⌄∨▼›]+|[\s▾▴▸◂⌄⌃∨∧▼▲›‹]+$/g, '').trim();
-    return !clean || clean.length > 96 || /^[/|@]/.test(clean) || /[\x00-\x1f\x7f]/.test(clean) ? '' : clean;
+    return !clean || clean.length > 96 || /^[/@]/.test(clean) || /[\x00-\x1f\x7f]/.test(clean) ? '' : clean;
   }
 
   function readComposerModelName() {

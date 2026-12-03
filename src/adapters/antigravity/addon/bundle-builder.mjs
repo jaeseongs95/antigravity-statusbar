@@ -209,7 +209,7 @@ function compactCssText(css) {
     .replace(/\[([a-z][a-z0-9-]*)="([a-z][a-z0-9_-]*)"\]/gi, '[$1=$2]')
     .replace(/#([0-9a-f])\1([0-9a-f])\2([0-9a-f])\3(?![0-9a-f])/gi, '#$1$2$3')
     .replace(/(^|[:,(\s])0\.(\d+)/g, '$1.$2')
-    .replace(/(^|[:,(\s])0px\b/g, '$10')
+    .replace(/(^|[:,(\s])0px\b/g, (_, pre) => `${pre}0`)
     .replace(/--agy-[a-z0-9-]+/g, (name) => {
       let shortName = varMap.get(name);
       if (!shortName) {
