@@ -107,6 +107,7 @@ function attachBoundedDrain(stream, maxBytes = MAX_STDIO_BYTES) {
  *   agentApiExePath?: string | null,
  *   fallbackTimeoutMs?: number,
  *   spawnFn?: typeof spawn,
+ *   resolveCascadeConfig?: ((sessionId: string) => Promise<Record<string, unknown> | null>) | null,
  * }} options
  */
 export function createAntigravityCompactionAdapter({
@@ -114,9 +115,20 @@ export function createAntigravityCompactionAdapter({
   agentApiExePath = null,
   fallbackTimeoutMs = DEFAULT_FALLBACK_TIMEOUT_MS,
   spawnFn = spawn,
+  resolveCascadeConfig = null,
 }) {
   /** @type {Set<import('node:child_process').ChildProcess>} */
   const activeChildren = new Set();
+
+  async function loadCascadeConfig(sessionId) {
+    if (typeof resolveCascadeConfig !== 'function') return null;
+    try {
+      const cfg = await resolveCascadeConfig(sessionId);
+      return cfg && typeof cfg === 'object' && !Array.isArray(cfg) ? cfg : null;
+    } catch {
+      return null;
+    }
+  }
 
   function isSafeAgentApiSessionId(sessionId) {
     return typeof sessionId === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(sessionId);
@@ -219,12 +231,17 @@ export function createAntigravityCompactionAdapter({
       ];
 
       // 1. Primary path: async SendUserCascadeMessage RPC with structured slashCommand ContextScopeItem (F1)
+      // Attach the session's active cascadeConfig (plannerConfig.planModel / executorConfig) so
+      // Antigravity 2.x CoreDirect/Orchestrator sessions never fail with "plan model not specified"
+      // or leave /compact stuck in the message queue.
+      const cascadeConfig = await loadCascadeConfig(sessionId);
       try {
         await lsTransport.callUnaryRpc(
           'SendUserCascadeMessage',
           {
             cascadeId: sessionId,
             items,
+            ...(cascadeConfig ? { cascadeConfig } : {}),
           },
           { timeoutMs: COMPACT_RPC_TIMEOUT_MS },
         );
@@ -290,10 +307,12 @@ export function createAntigravityCompactionAdapter({
         }
         agentApiError = res.reason || 'agentapi send-message failed';
       }
+      const cascadeConfig = await loadCascadeConfig(sessionId);
       try {
         await lsTransport.callUnaryRpc('SendUserCascadeMessage', {
           cascadeId: sessionId,
           items: [{ text: trimmed }],
+          ...(cascadeConfig ? { cascadeConfig } : {}),
         });
         return { accepted: true, method: 'rpc' };
       } catch (rpcErr) {

@@ -75,7 +75,7 @@ export function createStatusbarService({
   assertCompactionPort(compactionPort);
   assertSettingsPort(settingsPort);
 
-  /** @type {Map<string, { attemptToken: string, startedAt: number, acceptedAt: number | null, lastHostCompactingAt: number | null, method: string | null, trigger: 'manual' | 'auto', baselineCompactedStep: number | null, baselineUsedTokens: number | null, baselineStepCount: number | null, status: 'pending' | 'accepted' }>} */
+  /** @type {Map<string, { attemptToken: string, startedAt: number, acceptedAt: number | null, lastHostCompactingAt: number | null, method: string | null, trigger: 'manual' | 'auto', baselineCompactedStep: number | null, baselineUsedTokens: number | null, baselineStepCount: number | null, baselineErrorStep: number | null, status: 'pending' | 'accepted' }>} */
   const compactingSessions = new Map();
   /** @type {Map<string, { cooldownUntil: number, waitingForDrop: boolean, lastTriggeredTokens: number | null, lastTriggeredStep: number | null, lastTriggeredCompactedStep: number | null, failedWhileRunning: boolean }>} */
   const autoCompactState = new Map();
@@ -236,6 +236,37 @@ export function createStatusbarService({
           method: preEntry.method,
           trigger: preEntry.trigger,
           lastError: null,
+        };
+      }
+
+      const currentErrorStep =
+        typeof telemetry.lastErrorStep === 'number' ? telemetry.lastErrorStep : null;
+      const errorAdvanced =
+        currentErrorStep !== null &&
+        (preEntry.baselineErrorStep !== null
+          ? currentErrorStep > preEntry.baselineErrorStep
+          : typeof preEntry.baselineStepCount === 'number' &&
+            currentErrorStep >= preEntry.baselineStepCount);
+      if (errorAdvanced && !isRunningStatus(telemetry.status)) {
+        compactingSessions.delete(sessionId);
+        pendingAutoResume.delete(sessionId);
+        const curAuto = autoCompactState.get(sessionId);
+        if (curAuto) {
+          curAuto.waitingForDrop = false;
+        }
+        const errMsg =
+          typeof telemetry.lastErrorMessage === 'string' && telemetry.lastErrorMessage.trim()
+            ? telemetry.lastErrorMessage.trim()
+            : 'Compaction execution terminated with a host error.';
+        recordAutoCompactError(sessionId, ERROR_CODES.COMPACTION_FAILED, errMsg);
+        pruneCompactingSessions(now, sessionId, false);
+        return {
+          inProgress: false,
+          status: 'failed',
+          startedAt: preEntry.startedAt,
+          method: preEntry.method,
+          trigger: preEntry.trigger,
+          lastError: lastAutoCompactErrors.get(sessionId) ?? null,
         };
       }
     }
@@ -597,7 +628,11 @@ export function createStatusbarService({
           autoCompactState.set(sessionId, prevAuto);
         }
         const existingErr = lastAutoCompactErrors.get(sessionId);
-        if (existingErr && (existingErr.code !== AUTO_RESUME_ERROR_CODE || isRunning)) {
+        if (
+          compaction.status !== 'failed' &&
+          existingErr &&
+          (existingErr.code !== AUTO_RESUME_ERROR_CODE || isRunning)
+        ) {
           lastAutoCompactErrors.delete(sessionId);
           compaction.lastError = null;
         }
@@ -1078,6 +1113,7 @@ export function createStatusbarService({
         baselineCompactedStep: null,
         baselineUsedTokens: null,
         baselineStepCount: null,
+        baselineErrorStep: null,
         status: 'pending',
       });
 
@@ -1090,6 +1126,7 @@ export function createStatusbarService({
       let baselineCompactedStep = null;
       let baselineUsedTokens = null;
       let baselineStepCount = null;
+      let baselineErrorStep = null;
 
       try {
         const currentTelemetry = await telemetryPort.getSessionTelemetry(sessionId, {
@@ -1123,6 +1160,10 @@ export function createStatusbarService({
           baselineStepCount =
             typeof currentTelemetry.stepCount === 'number'
               ? currentTelemetry.stepCount
+              : null;
+          baselineErrorStep =
+            typeof currentTelemetry.lastErrorStep === 'number'
+              ? currentTelemetry.lastErrorStep
               : null;
           if (trigger === 'auto') {
             syncAutoResumeBaseline(sessionId, options?.resumeAttemptToken, {
@@ -1168,6 +1209,7 @@ export function createStatusbarService({
             baselineCompactedStep,
             baselineUsedTokens,
             baselineStepCount,
+            baselineErrorStep,
             status: 'accepted',
           });
         }

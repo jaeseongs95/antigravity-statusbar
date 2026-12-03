@@ -19,6 +19,7 @@ import {
 } from '../../src/adapters/antigravity/sidecar-entry.mjs';
 import {
   createAntigravityTelemetryAdapter,
+  extractLatestCascadeConfig,
   extractLatestUsageMetadata,
   extractParentSessionId,
   extractTailCheckpoint,
@@ -27,6 +28,7 @@ import {
   mapSessionTelemetry,
   mapTrajectorySummaries,
   normalizeResetTime,
+  sanitizeCascadeConfig,
 } from '../../src/adapters/antigravity/telemetry-mapper.mjs';
 import { createStatusbarService } from '../../src/core/app/statusbar-service.mjs';
 
@@ -825,7 +827,7 @@ test('F4: real sidecars/statusbar/main.mjs (startSidecar + createAntigravityTele
     assert.equal(compactRes.status, 200);
     const compactData = await compactRes.json();
     assert.equal(compactData.accepted, true);
-    // R3-F1: Verify exact structured slashCommand ContextScopeItem payload received by LS
+    // R3-F1 + v3.11.5: Verify exact structured slashCommand ContextScopeItem + resolved cascadeConfig received by LS
     assert.deepEqual(seenCompactPayloads[0], {
       cascadeId: 'sess-live-1',
       items: [
@@ -841,6 +843,11 @@ test('F4: real sidecars/statusbar/main.mjs (startSidecar + createAntigravityTele
           },
         },
       ],
+      cascadeConfig: {
+        plannerConfig: {
+          planModel: 'gemini-2.5-pro',
+        },
+      },
     });
     // Verify settingsBridge active payload was published strictly in isolated hostDataDir
     const bridgeRuntimePath = path.join(hostDataDir, 'antigravity-statusbar-runtime.json');
@@ -903,14 +910,14 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
     const preserved = await fs.readFile(path.join(dataDir, 'settings.json'), 'utf8');
     assert.equal(preserved, '{"locale":"ko"}');
     const manifest = JSON.parse(await fs.readFile(path.join(destDir, 'plugin.json'), 'utf8'));
-    assert.equal(manifest.version, '3.11.4');
+    assert.equal(manifest.version, '3.11.5');
     const addonManifest = JSON.parse(
       await fs.readFile(path.join(destDir, 'addon-manifest.v3.json'), 'utf8'),
     );
     assert.equal(addonManifest.schemaVersion, 3);
     assert.equal(addonManifest.apiVersion, 3);
     assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-    assert.equal(addonManifest.version, '3.11.4');
+    assert.equal(addonManifest.version, '3.11.5');
     assert.equal(addonManifest.trustLevel, 'trusted');
     assert.deepEqual(addonManifest.compatibility.surfaces, ['desktop', 'remote-web']);
     assert.deepEqual(addonManifest.compatibility.hostProfiles, [
@@ -1928,4 +1935,237 @@ test('TC-ADDON-15 (v3.10.0): Sidecar binds Extenra v3.9.0 host-owned port lease,
     if (startedFb) await startedFb.stop();
     await fs.rm(tmpFallback, { recursive: true, force: true });
   }
+});
+
+test('TC-COMPACT-CFG-01: sanitizeCascadeConfig, extractLatestCascadeConfig, and extractTailCheckpoint handle CoreDirect configs and superseded/error steps', () => {
+  // 1. Rejects non-objects, arrays, missing model, oversized payloads, and strips prototype-polluting keys
+  assert.equal(sanitizeCascadeConfig(null), null);
+  assert.equal(sanitizeCascadeConfig([]), null);
+  assert.equal(sanitizeCascadeConfig({ plannerConfig: {} }), null);
+  assert.equal(
+    sanitizeCascadeConfig({
+      plannerConfig: { planModel: 'MODEL_PLACEHOLDER_M532', bigBlob: 'x'.repeat(70_000) },
+    }),
+    null,
+  );
+
+  const polluted = JSON.parse(
+    '{"__proto__":{"polluted":true},"plannerConfig":{"planModel":"MODEL_PLACEHOLDER_M532","nested":[1,{"constructor":"bad","ok":true}]},"executorConfig":{"useCoreDirect":true}}',
+  );
+  const cleaned = sanitizeCascadeConfig(polluted);
+  assert.equal(cleaned.plannerConfig.planModel, 'MODEL_PLACEHOLDER_M532');
+  assert.equal(cleaned.executorConfig.useCoreDirect, true);
+  assert.equal(Object.hasOwn(cleaned, '__proto__'), false);
+  assert.equal(Object.hasOwn(cleaned.plannerConfig.nested[1], 'constructor'), false);
+  assert.equal(cleaned.plannerConfig.nested[1].ok, true);
+
+  // Supports requestedModel (string and object forms) in addition to planModel
+  assert.equal(
+    sanitizeCascadeConfig({ plannerConfig: { requestedModel: 'MODEL_PLACEHOLDER_M525' } })
+      ?.plannerConfig?.requestedModel,
+    'MODEL_PLACEHOLDER_M525',
+  );
+  assert.equal(
+    sanitizeCascadeConfig({ plannerConfig: { requestedModel: { model: 'MODEL_PLACEHOLDER_M533' } } })
+      ?.plannerConfig?.requestedModel?.model,
+    'MODEL_PLACEHOLDER_M533',
+  );
+
+  // 2. extractLatestCascadeConfig scans backwards and skips model-less USER_INPUT steps (e.g., bare /compact)
+  assert.equal(extractLatestCascadeConfig([]), null);
+  const steps = [
+    {
+      type: 'CORTEX_STEP_TYPE_USER_INPUT',
+      userInput: {
+        lastUserConfig: { plannerConfig: { planModel: 'MODEL_PLACEHOLDER_M532' } },
+      },
+    },
+    {
+      type: 'CORTEX_STEP_TYPE_USER_INPUT',
+      userInput: {
+        userConfig: { plannerConfig: {} }, // model-less must be skipped
+      },
+    },
+    {
+      type: 'CORTEX_STEP_TYPE_USER_INPUT',
+      userInput: { items: [{ text: '/compact' }] }, // no userConfig must be skipped
+    },
+  ];
+  assert.equal(extractLatestCascadeConfig(steps)?.plannerConfig?.planModel, 'MODEL_PLACEHOLDER_M532');
+
+  // 3. extractTailCheckpoint tracks ERROR_MESSAGE steps and prevents superseded RUNNING checkpoints from sticking
+  const cpWithError = extractTailCheckpoint(
+    [
+      { type: 'CORTEX_STEP_TYPE_CHECKPOINT', status: 'CORTEX_STEP_STATUS_RUNNING' },
+      {
+        type: 'CORTEX_STEP_TYPE_ERROR_MESSAGE',
+        status: 'CORTEX_STEP_STATUS_DONE',
+        errorMessage: {
+          error: {
+            shortError: 'failed to construct executor: plan model not specified',
+            userErrorMessage: 'Agent execution terminated due to error.',
+          },
+        },
+      },
+    ],
+    20995,
+  );
+  assert.equal(cpWithError.inProgress, false, 'RUNNING checkpoint superseded by ERROR_MESSAGE must NOT stick inProgress');
+  assert.equal(cpWithError.lastErrorStep, 20996);
+  assert.match(cpWithError.lastErrorMessage, /plan model not specified/);
+
+  // Completed checkpoint after an older RUNNING checkpoint also clears inProgress
+  const cpSupersededByDone = extractTailCheckpoint(
+    [
+      { type: 'CORTEX_STEP_TYPE_CHECKPOINT', status: 'CORTEX_STEP_STATUS_PENDING' },
+      {
+        type: 'CORTEX_STEP_TYPE_CHECKPOINT',
+        status: 'CORTEX_STEP_STATUS_DONE',
+        checkpoint: { includedStepIndexEnd: 105, sessionSummary: 'summary' },
+      },
+    ],
+    104,
+  );
+  assert.equal(cpSupersededByDone.inProgress, false);
+  assert.equal(cpSupersededByDone.lastCompletedStep, 105);
+  assert.equal(cpSupersededByDone.lastErrorStep, null);
+});
+
+test('TC-COMPACT-CFG-02: telemetryAdapter.getCascadeConfig resolves via lastUserInputStepIndex -> cache -> tailSteps -> generatorMetadata fallback and compactionAdapter attaches cascadeConfig', async () => {
+  const stepCalls = [];
+  let failLastUiLookup = false;
+  let tailStepsForSession = [];
+  let metaForSession = [];
+
+  const mockTransport = {
+    callUnaryRpc: async (method, payload) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            'sess-direct': { stepCount: 120, lastUserInputStepIndex: 115, status: 'CASCADE_RUN_STATUS_IDLE' },
+            'sess-tail': { stepCount: 200, lastUserInputStepIndex: 10, status: 'CASCADE_RUN_STATUS_IDLE' },
+            'sess-meta': { stepCount: 500, lastUserInputStepIndex: 5, status: 'CASCADE_RUN_STATUS_IDLE' },
+            'sess-empty': { stepCount: 10, status: 'CASCADE_RUN_STATUS_IDLE' },
+          },
+        };
+      }
+      if (method === 'GetCascadeTrajectorySteps') {
+        stepCalls.push(payload);
+        if (payload.cascadeId === 'sess-direct' && !failLastUiLookup) {
+          return {
+            steps: [
+              {
+                type: 'CORTEX_STEP_TYPE_USER_INPUT',
+                userInput: {
+                  userConfig: {
+                    plannerConfig: { planModel: 'MODEL_PLACEHOLDER_M532' },
+                    executorConfig: { useCoreDirect: true },
+                  },
+                },
+              },
+            ],
+          };
+        }
+        throw new Error('LS RPC GetCascadeTrajectorySteps exceeded 4MB response cap.');
+      }
+      return {};
+    },
+    readFirstStreamFrame: async () => {
+      throw new Error('exceeds 4MB cap');
+    },
+    getTailTrajectorySteps: async (cid) => ({
+      stepOffset: 160,
+      steps: cid === 'sess-tail' ? tailStepsForSession : [],
+    }),
+    getTailGeneratorMetadata: async (cid) => (cid === 'sess-meta' ? metaForSession : []),
+    getQuotaSummaryRaw: async () => ({ data: null, stale: false, fetchedAt: 0 }),
+  };
+
+  const telemetryAdapter = createAntigravityTelemetryAdapter(mockTransport);
+
+  // 1. Priority 1: Direct lastUserInputStepIndex lookup
+  const cfgDirect = await telemetryAdapter.getCascadeConfig('sess-direct');
+  assert.equal(cfgDirect?.plannerConfig?.planModel, 'MODEL_PLACEHOLDER_M532');
+  assert.equal(cfgDirect?.executorConfig?.useCoreDirect, true);
+  assert.equal(stepCalls.some((c) => c.cascadeId === 'sess-direct' && c.stepOffset === 115), true);
+
+  // 2. Priority 2: Cached config survives subsequent >4MB lastUserInputStepIndex overflow
+  failLastUiLookup = true;
+  const cfgCached = await telemetryAdapter.getCascadeConfig('sess-direct');
+  assert.equal(cfgCached?.plannerConfig?.planModel, 'MODEL_PLACEHOLDER_M532');
+  assert.equal(cfgCached?.executorConfig?.useCoreDirect, true);
+
+  // 3. Priority 3: Tail steps scan when lastUserInputStepIndex overflows and cache is cold
+  tailStepsForSession = [
+    {
+      type: 'CORTEX_STEP_TYPE_USER_INPUT',
+      userInput: {
+        lastUserConfig: { plannerConfig: { planModel: 'MODEL_PLACEHOLDER_M533' } },
+      },
+    },
+  ];
+  const cfgTail = await telemetryAdapter.getCascadeConfig('sess-tail');
+  assert.equal(cfgTail?.plannerConfig?.planModel, 'MODEL_PLACEHOLDER_M533');
+
+  // 4. Priority 4: Minimal planModel fallback from generatorMetadata chatModel.model when steps yield no config
+  metaForSession = [
+    {
+      stepIndices: [499],
+      chatModel: {
+        model: 'MODEL_PLACEHOLDER_M525',
+        modelDisplayName: 'Gemini 4 Hydrogen (High)',
+        chatStartMetadata: { contextWindowMetadata: { estimatedTokensUsed: 100_000, maxContextTokens: 512_000 } },
+      },
+    },
+  ];
+  const cfgMeta = await telemetryAdapter.getCascadeConfig('sess-meta');
+  assert.deepEqual(cfgMeta, { plannerConfig: { planModel: 'MODEL_PLACEHOLDER_M525' } });
+
+  // 5. Priority 5: Empty/invalid session returns null cleanly
+  assert.equal(await telemetryAdapter.getCascadeConfig('sess-empty'), null);
+  assert.equal(await telemetryAdapter.getCascadeConfig('   '), null);
+
+  // 6. Compaction adapter attaches resolved cascadeConfig to BOTH compactSession and sendCommand RPC
+  const sentRpcPayloads = [];
+  const compactAdapter = createAntigravityCompactionAdapter({
+    lsTransport: {
+      callUnaryRpc: async (method, payload) => {
+        sentRpcPayloads.push({ method, payload });
+        return {};
+      },
+    },
+    resolveCascadeConfig: (sid) => telemetryAdapter.getCascadeConfig(sid),
+  });
+
+  const cRes = await compactAdapter.compactSession('sess-direct');
+  assert.equal(cRes.accepted, true);
+  assert.equal(sentRpcPayloads[0].method, 'SendUserCascadeMessage');
+  assert.equal(sentRpcPayloads[0].payload.cascadeConfig?.plannerConfig?.planModel, 'MODEL_PLACEHOLDER_M532');
+  assert.equal(sentRpcPayloads[0].payload.cascadeConfig?.executorConfig?.useCoreDirect, true);
+
+  const cmdRes = await compactAdapter.sendCommand('sess-meta', '-leading-dash-command');
+  assert.equal(cmdRes.accepted, true);
+  assert.equal(sentRpcPayloads[1].method, 'SendUserCascadeMessage');
+  assert.deepEqual(sentRpcPayloads[1].payload.cascadeConfig, {
+    plannerConfig: { planModel: 'MODEL_PLACEHOLDER_M525' },
+  });
+
+  // 7. Resolver error is fail-open (still dispatches RPC without throwing)
+  const throwingAdapter = createAntigravityCompactionAdapter({
+    lsTransport: {
+      callUnaryRpc: async (method, payload) => {
+        sentRpcPayloads.push({ method, payload });
+        return {};
+      },
+    },
+    resolveCascadeConfig: async () => {
+      throw new Error('Transient lookup failure');
+    },
+  });
+  const fallbackRes = await throwingAdapter.compactSession('sess-direct');
+  assert.equal(fallbackRes.accepted, true);
+  assert.equal('cascadeConfig' in sentRpcPayloads[2].payload, false);
+
+  await compactAdapter.dispose();
+  await throwingAdapter.dispose();
 });

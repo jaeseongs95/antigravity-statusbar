@@ -1,3 +1,55 @@
+# v3.11.5 (2026-12-03)
+
+`antigravity-statusbar` `v3.11.5` fixes `/compact` execution failures and stuck message queuing in Antigravity 2.x Orchestrator / CoreDirect sessions by preserving the active session's execution configuration and immediately clearing the compacting indicator when an asynchronous host error occurs.
+
+## Highlights
+- **Session Execution Config Preservation for `/compact` & Commands**: Resolves and attaches the active session's execution configuration (including the active plan model, with automatic cache, tail-step, and generator-metadata fallbacks for oversized trajectories) when sending `/compact` and fallback RPC commands so sessions no longer terminate with an unspecified plan model error or leave `/compact` stuck in the pending message queue (`Send all (1)`).
+- **Immediate Error Recovery for the Compacting Indicator**: Detects asynchronous host error steps right after compaction is requested, immediately clears the **Compacting…** badge, restores the `compact` button, cancels pending auto-resume, and surfaces the error cleanly even when context usage is below the soft limit.
+
+## Upgrading & Compatibility
+- **Minimum Host Version**: Requires **Extenra `>= 3.9.5`**.
+- **Trust Re-Approval**: Because the plugin version metadata changed in `v3.11.5`, approve trust (`extenra trust approve antigravity-statusbar` or Desktop Settings → Addon Manager) and restart Antigravity after upgrading.
+
+## What's Changed
+
+### Fixed
+- Fixed `/compact` requests failing with an unspecified plan model error and getting stuck in the conversation message queue (`Send all (1)`) on Antigravity 2.x Orchestrator and CoreDirect sessions by attaching the session's active execution configuration.
+- Fixed the **Compacting…** badge remaining locked and hiding the `compact` button after an asynchronous host execution error or a superseded checkpoint step in oversized trajectories.
+- Fixed manual compaction error feedback being cleared on the same poll when current context usage is below the configured soft limit.
+
+## Compatibility & Verification
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.5`
+- **Release Assets**: `antigravity-statusbar-v3.11.5.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.11.4...v3.11.5
+
+---
+
+# v3.11.5 (2026-12-03)
+
+`antigravity-statusbar` `v3.11.5`는 Antigravity 2.x Orchestrator / CoreDirect 세션에서 상태바 `/compact` 실행 시 모델 미지정 오류가 발생하고 명령이 메시지 대기열(`Send all (1)`)에 잔류하며 **컴팩션 중…** 배지가 고착되던 문제를 해결한 패치 릴리즈입니다.
+
+## 핵심 변경사항
+- **`/compact` 및 명령 전송 시 세션 실행 설정 보존**: `/compact` 및 폴백 RPC 명령 전송 시 활성 세션의 실행 설정(선택된 플랜 모델 포함)을 함께 전달하고, 초대형 대화를 위해 캐시·최근 스텝·메타데이터 폴백을 단계적으로 적용해 모델 미지정 오류 및 `Send all (1)` 대기열 잔류 현상을 해소했습니다.
+- **비동기 호스트 오류 시 컴팩션 상태 즉시 복구**: 컴팩션 요청 직후 백그라운드 실행기에서 오류 스텝이 발생하면 **컴팩션 중…** 배지를 즉시 해제하고 `compact` 버튼을 복원하며, 대기 중인 자동 재개를 취소하고 소프트 한도 미만 구간에서도 오류 피드백이 정상 표시되도록 개선했습니다.
+
+## 업그레이드 안내 및 호환성
+- **최소 호스트 버전**: **Extenra `3.9.5` 이상**이 필요합니다.
+- **신뢰 핀 재승인**: `v3.11.5` 업그레이드 후 신뢰 승인(`extenra trust approve antigravity-statusbar` 또는 데스크톱 설정 → 애드온 관리)을 실행하고 Antigravity를 재시작하세요.
+
+## 상세 변경 내역
+
+### 수정 (Fixed)
+- Antigravity 2.x Orchestrator 및 CoreDirect 세션에서 상태바 `/compact` 실행 시 활성 세션 실행 설정이 누락되어 에이전트 실행 오류가 발생하고 `/compact`가 메시지 대기열(`Send all (1)`)에 머물던 결함을 수정했습니다.
+- 비동기 호스트 실행 오류 또는 후속 완료·오류 스텝으로 대체된 체크포인트 이후에도 **컴팩션 중…** 배지가 유지되고 `compact` 버튼이 숨겨지던 문제를 수정했습니다.
+- 현재 컨텍스트 사용량이 소프트 한도 미만일 때 수동 컴팩션 오류 피드백이 같은 폴링 주기에 지워지던 문제를 수정했습니다.
+
+## 호환성 및 검증
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.5`
+- **릴리즈 산출물**: `antigravity-statusbar-v3.11.5.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.11.4...v3.11.5
+
+---
+
 # v3.11.4 (2026-12-03)
 
 `antigravity-statusbar` `v3.11.4` fixes the model badge and per-model context limit mismatch in multi-model Orchestrator sessions by synchronizing the active composer selection with the executed turn telemetry.
