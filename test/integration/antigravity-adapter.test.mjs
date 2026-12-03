@@ -910,14 +910,14 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
     const preserved = await fs.readFile(path.join(dataDir, 'settings.json'), 'utf8');
     assert.equal(preserved, '{"locale":"ko"}');
     const manifest = JSON.parse(await fs.readFile(path.join(destDir, 'plugin.json'), 'utf8'));
-    assert.equal(manifest.version, '3.11.5');
+    assert.equal(manifest.version, '3.11.6');
     const addonManifest = JSON.parse(
       await fs.readFile(path.join(destDir, 'addon-manifest.v3.json'), 'utf8'),
     );
     assert.equal(addonManifest.schemaVersion, 3);
     assert.equal(addonManifest.apiVersion, 3);
     assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-    assert.equal(addonManifest.version, '3.11.5');
+    assert.equal(addonManifest.version, '3.11.6');
     assert.equal(addonManifest.trustLevel, 'trusted');
     assert.deepEqual(addonManifest.compatibility.surfaces, ['desktop', 'remote-web']);
     assert.deepEqual(addonManifest.compatibility.hostProfiles, [
@@ -1959,6 +1959,33 @@ test('TC-COMPACT-CFG-01: sanitizeCascadeConfig, extractLatestCascadeConfig, and 
   assert.equal(Object.hasOwn(cleaned.plannerConfig.nested[1], 'constructor'), false);
   assert.equal(cleaned.plannerConfig.nested[1].ok, true);
 
+  // Depth boundary (>16): must truncate (fail-closed) without returning raw references or bypassing forbidden-key filtering
+  const deepPoison = JSON.parse('{"__proto__":{"polluted":true},"constructor":"bad","prototype":"bad","leaf":1}');
+  let nested = deepPoison;
+  for (let d = 0; d < 18; d += 1) {
+    nested = { child: nested };
+  }
+  const deepConfig = {
+    plannerConfig: { planModel: 'MODEL_PLACEHOLDER_M532' },
+    deepBranch: nested,
+    deepArrayBranch: [nested],
+  };
+  const deepCleaned = sanitizeCascadeConfig(deepConfig);
+  assert.equal(deepCleaned?.plannerConfig?.planModel, 'MODEL_PLACEHOLDER_M532');
+  let cursor = deepCleaned.deepBranch;
+  let reachedDepth = 0;
+  let foundSharedRef = false;
+  while (cursor && typeof cursor === 'object' && 'child' in cursor) {
+    if (cursor === deepPoison) foundSharedRef = true;
+    cursor = cursor.child;
+    reachedDepth += 1;
+  }
+  assert.equal(foundSharedRef, false, 'Depth > 16 must NEVER return raw object reference');
+  assert.ok(reachedDepth <= 16, `Expected depth truncation at <= 16, got ${reachedDepth}`);
+  assert.equal(JSON.stringify(deepCleaned).includes('"polluted"'), false, 'Forbidden keys beyond depth 16 must be stripped');
+  assert.equal(JSON.stringify(deepCleaned).includes('"constructor"'), false, 'Forbidden constructor key beyond depth 16 must be stripped');
+  assert.equal(Array.isArray(deepCleaned.deepArrayBranch), true);
+
   // Supports requestedModel (string and object forms) in addition to planModel
   assert.equal(
     sanitizeCascadeConfig({ plannerConfig: { requestedModel: 'MODEL_PLACEHOLDER_M525' } })
@@ -2108,18 +2135,96 @@ test('TC-COMPACT-CFG-02: telemetryAdapter.getCascadeConfig resolves via lastUser
   assert.equal(cfgTail?.plannerConfig?.planModel, 'MODEL_PLACEHOLDER_M533');
 
   // 4. Priority 4: Minimal planModel fallback from generatorMetadata chatModel.model when steps yield no config
+  //    AND checkpoint summarization model IDs MUST be skipped in both getSessionTelemetry() and getCascadeConfig()
   metaForSession = [
     {
-      stepIndices: [499],
+      stepIndices: [498],
       chatModel: {
         model: 'MODEL_PLACEHOLDER_M525',
         modelDisplayName: 'Gemini 4 Hydrogen (High)',
         chatStartMetadata: { contextWindowMetadata: { estimatedTokensUsed: 100_000, maxContextTokens: 512_000 } },
       },
     },
+    {
+      stepIndices: [499],
+      chatModel: {
+        model: 'MODEL_CHECKPOINT_SUMMARIZER_FLASH',
+        modelDisplayName: 'Gemini Flash Summarizer',
+      },
+    },
   ];
   const cfgMeta = await telemetryAdapter.getCascadeConfig('sess-meta');
   assert.deepEqual(cfgMeta, { plannerConfig: { planModel: 'MODEL_PLACEHOLDER_M525' } });
+
+  // Verify skipCheckpointSteps on getSessionTelemetry() & cold getCascadeConfig() when checkpoint step is in tailSteps
+  const cpMetaList = [
+    {
+      stepIndices: [10],
+      chatModel: {
+        model: 'MODEL_CONVERSATION_MAIN',
+        modelDisplayName: 'Gemini 4 Neon (High)',
+        chatStartMetadata: { contextWindowMetadata: { estimatedTokensUsed: 90_000, maxContextTokens: 512_000 } },
+      },
+    },
+    {
+      stepIndices: [11],
+      chatModel: {
+        model: 'MODEL_CHECKPOINT_SUMMARIZER_FLASH',
+        modelDisplayName: 'Gemini Flash Summarizer',
+        chatStartMetadata: { contextWindowMetadata: { estimatedTokensUsed: 12_000, maxContextTokens: 512_000 } },
+      },
+    },
+  ];
+  const cpTransport = {
+    callUnaryRpc: async (method) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            'sess-cp-tel': { stepCount: 12, status: 'CASCADE_RUN_STATUS_IDLE' },
+            'sess-cp-cold': { stepCount: 12, status: 'CASCADE_RUN_STATUS_IDLE' },
+            'sess-cp-only': { stepCount: 12, status: 'CASCADE_RUN_STATUS_IDLE' },
+          },
+        };
+      }
+      throw new Error('oversize');
+    },
+    readFirstStreamFrame: async (cid) => ({
+      update: {
+        conversationId: cid,
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        compactionInfo: { compactedAtStepIndices: [11] },
+      },
+    }),
+    getTailTrajectorySteps: async () => ({
+      stepOffset: 11,
+      steps: [
+        {
+          type: 'CORTEX_STEP_TYPE_CHECKPOINT',
+          status: 'CORTEX_STEP_STATUS_DONE',
+          checkpoint: { includedStepIndexEnd: 11, sessionSummary: 'summary' },
+        },
+      ],
+    }),
+    getTailGeneratorMetadata: async (cid) => (cid === 'sess-cp-only' ? [cpMetaList[1]] : cpMetaList),
+    getQuotaSummaryRaw: async () => ({ data: null, stale: false, fetchedAt: 0 }),
+  };
+  const cpAdapter = createAntigravityTelemetryAdapter(cpTransport);
+  await cpAdapter.getSessionTelemetry('sess-cp-tel', { forceFresh: true });
+  assert.deepEqual(
+    await cpAdapter.getCascadeConfig('sess-cp-tel'),
+    { plannerConfig: { planModel: 'MODEL_CONVERSATION_MAIN' } },
+    'getSessionTelemetry() must skip checkpoint summarizer modelId when populating knownRawModelIds',
+  );
+  assert.deepEqual(
+    await cpAdapter.getCascadeConfig('sess-cp-cold'),
+    { plannerConfig: { planModel: 'MODEL_CONVERSATION_MAIN' } },
+    'Cold getCascadeConfig() fallback must pass skipCheckpointSteps and exclude summarizer modelId',
+  );
+  assert.equal(
+    await cpAdapter.getCascadeConfig('sess-cp-only'),
+    null,
+    'Checkpoint-only generatorMetadata must NOT fall back to summarizer modelId',
+  );
 
   // 5. Priority 5: Empty/invalid session returns null cleanly
   assert.equal(await telemetryAdapter.getCascadeConfig('sess-empty'), null);

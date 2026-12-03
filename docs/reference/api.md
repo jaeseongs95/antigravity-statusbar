@@ -22,7 +22,7 @@ The Sidecar listens exclusively on `127.0.0.1:<boundPort>`.
 | Endpoint | Request Body | Response (`200 OK`) |
 | --- | --- | --- |
 | `POST /api/sessions` | `{}` | `{ sessions: Array<{ sessionId, title?, status?, isSubagent?, hasActiveSubagents? }> }` |
-| `POST /api/snapshot` | `{ sessionId: string }` | Live context usage, effective limit, cache hit %, model name, token breakdown, and compaction state. |
+| `POST /api/snapshot` | `{ sessionId: string, selectedModelName?: string }` | Live context usage, effective limit (prioritizing `selectedModelName` for per-model limits when provided), cache hit %, model name, `selectedModelName`, token breakdown, and compaction state. |
 | `POST /api/quota` | `{ forceRefresh?: boolean }` | Localized 5-hour and weekly account quota summary (`available`, `stale`, `groups`). |
 | `POST /api/settings/get` | `{}` | Current normalized `settings.json` object. |
 | `POST /api/settings/update` | Partial settings patch (`locale`, `autoCompact`, `autoCompactWhileRunning`, `defaultCustomLimit`, `modelLimit`, `sessionLimit`) | Updated normalized settings object. |
@@ -69,6 +69,7 @@ Peer plugins do not call `host.statusbar` directly (`allowedCallers: []`). Inste
 | `UNAUTHORIZED` | `401` | No | Missing or invalid `X-Statusbar-Token` header. |
 | `FORBIDDEN_HOST` | `403` | No | `Host` header does not match exact bound loopback address and port. |
 | `FORBIDDEN_ORIGIN` | `403` | No | Request `Origin` header is outside allowed loopback/Antigravity origins. |
+| `FORBIDDEN_LEASE` | `403` | No | Missing or invalid host port lease credentials (`X-Addon-Host-Plugin`, `X-Addon-Host-Port-Target`, `X-Addon-Host-Lease-Id`, `X-Addon-Host-Lease-Token`). |
 | `NOT_FOUND` | `404` | No | Unknown `/api/*` endpoint. |
 | `STATIC_UI_DISABLED` | `404` | No | Static web UI serving is disabled in headless mode. |
 | `SESSION_NOT_FOUND` | `404` | No | Requested session does not exist in Language Server telemetry. |
@@ -87,6 +88,7 @@ Peer plugins do not call `host.statusbar` directly (`allowedCallers: []`). Inste
 | --- | --- |
 | `ERR_NET_UNAVAILABLE` | Host context did not provide `ctx.net.fetch`; Sidecar calls fail closed without fallback. |
 | `ERR_REMOTE_HOST_NOT_CONNECTED` | Remote Web Host Bridge is offline or unpaired. |
+| `ERR_REMOTE_HOST_DISPOSED` | Remote Web Host Bridge or renderer host handle has been disposed. |
 | `ERR_INVALID_STATUS_ITEM_ID` | Delegated `pluginId` or `id` failed identifier validation. |
 | `ERR_STATUS_ITEM_OWNERSHIP_DENIED` | Attempted to overwrite an existing delegated item without its ownership token. |
 | `ERR_STATUS_ITEM_LIMIT_EXCEEDED` | Per-plugin (`8`) or global (`32`) delegated item cap reached. |

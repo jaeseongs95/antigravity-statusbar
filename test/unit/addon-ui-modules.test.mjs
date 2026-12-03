@@ -3008,3 +3008,163 @@ test('TC-UNIT-11 (v3.10.0): Home / Project List / New-Chat screen hides context,
     }
   }
 });
+
+test('TC-UI-COMPACT-STATE-01: auto-compaction failed/completed restores compact button immediately and manual vs auto errors use distinct ko/en templates', async () => {
+  const { doc } = createUnitMockDom();
+  const i18n = createInlineI18n('ko');
+  const view = createBarView({ doc, i18n, isRemoteWeb: false });
+  const softBadgeEl = view.barEl.querySelector('.agy-inline-badge');
+
+  const baseSnap = {
+    sessionId: 'sess-ui-compact',
+    modelName: 'Gemini 4 Neon (High)',
+    usedTokens: 200_000,
+    effectiveLimit: 512_000,
+    maxContextTokens: 512_000,
+    usagePercent: 39,
+    cacheHitPercent: 95,
+    exceededSoftLimit: false,
+  };
+
+  // 1. Active auto-compaction shows badge & hides compact button
+  view.renderSnapshot({
+    snap: { ...baseSnap, compaction: { inProgress: true, status: 'running', trigger: 'auto', lastError: null } },
+    connected: true,
+    configured: true,
+    compacting: false,
+    hasSession: true,
+  });
+  assert.equal(softBadgeEl.style.display, '');
+  assert.equal(softBadgeEl.textContent, i18n.t().autoCompacting);
+  assert.equal(view.compactBtn.style.display, 'none');
+
+  // 2. Auto-compaction failed (inProgress: false, trigger: 'auto') MUST clear badge & restore compact button
+  view.renderSnapshot({
+    snap: {
+      ...baseSnap,
+      compaction: {
+        inProgress: false,
+        status: 'failed',
+        trigger: 'auto',
+        lastError: { code: 'COMPACTION_FAILED', message: 'boom', trigger: 'auto', at: 100 },
+      },
+    },
+    connected: true,
+    configured: true,
+    compacting: false,
+    hasSession: true,
+  });
+  assert.equal(softBadgeEl.style.display, 'none', 'Failed auto-compaction must clear stuck badge');
+  assert.equal(view.compactBtn.style.display, '', 'Failed auto-compaction must restore compact button');
+  assert.equal(view.compactBtn.disabled, false);
+
+  // 3. Auto-compaction completed (inProgress: false, trigger: 'auto') MUST keep badge cleared & button visible
+  view.renderSnapshot({
+    snap: {
+      ...baseSnap,
+      compaction: { inProgress: false, status: 'completed', trigger: 'auto', lastError: null },
+    },
+    connected: true,
+    configured: true,
+    compacting: false,
+    hasSession: true,
+  });
+  assert.equal(softBadgeEl.style.display, 'none', 'Completed auto-compaction must clear badge');
+  assert.equal(view.compactBtn.style.display, '', 'Completed auto-compaction must keep compact button visible');
+  assert.equal(view.compactBtn.disabled, false);
+
+  // 4. Manual vs Auto asynchronous compaction error messages in both Korean and English
+  for (const locale of ['ko', 'en']) {
+    const { doc: cDoc, El: CEl } = createUnitMockDom();
+    const conv = new CEl('div', cDoc);
+    conv.setAttribute('data-testid', 'conversation-view');
+    conv.setAttribute('data-cascade-id', `sess-err-${locale}`);
+    const box = new CEl('div', cDoc);
+    box.setAttribute('data-testid', 'agent-input-box');
+    conv.appendChild(box);
+    cDoc.body.appendChild(conv);
+
+    const toasts = [];
+    const fakeHost = createFakeV3HostPort({ surface: 'desktop', doc: cDoc, El: CEl });
+    const hostPort = {
+      ...fakeHost.hostPort,
+      showToast(opts) {
+        toasts.push(opts);
+        return true;
+      },
+    };
+    const cI18n = createInlineI18n(locale);
+    const cBarView = createBarView({ doc: cDoc, i18n: cI18n, isRemoteWeb: false });
+    const cSurfaceViews = createSurfaceViews({ doc: cDoc, i18n: cI18n, presets: [32000, 64000, 128000] });
+    let snapPayload = {
+      ...baseSnap,
+      sessionId: `sess-err-${locale}`,
+      compaction: {
+        inProgress: false,
+        status: 'failed',
+        trigger: 'manual',
+        lastError: { code: 'COMPACTION_FAILED', message: 'plan model missing', trigger: 'manual', at: 1000 },
+      },
+    };
+    const api = {
+      isConfigured: () => true,
+      isConnected: () => true,
+      abortAll() {},
+      async post(pathname) {
+        if (pathname === '/api/snapshot') return snapPayload;
+        if (pathname === '/api/settings/get') return { locale, autoCompact: true, customButtons: [], disabledRuntimeAddonIds: [] };
+        return {};
+      },
+    };
+    const ctrl = createBarController({
+      api,
+      i18n: cI18n,
+      addons: createAddonRegistry({ api, onChange() {} }),
+      barView: cBarView,
+      surfaceViews: cSurfaceViews,
+      hostPort,
+      sharedState: {
+        autoCompactEnabled: true,
+        autoCompactWhileRunning: 'resume',
+        defaultCustomLimit: null,
+        modelLimits: [],
+        sessionLimits: new Map(),
+        quotaState: null,
+        fallbackSessionId: '',
+      },
+      onSettingsChanged() {},
+      onBurstRequested() {},
+    });
+    ctrl.setTargetView(conv, box);
+    await ctrl.refreshSnapshot({ waitForFresh: true });
+
+    const manualMsg = toasts.at(-1)?.message || '';
+    if (locale === 'ko') {
+      assert.equal(manualMsg, '컴팩션 실패: plan model missing');
+      assert.equal(manualMsg.includes('자동 컴팩션'), false);
+    } else {
+      assert.equal(manualMsg, 'Compaction failed: plan model missing');
+      assert.equal(manualMsg.includes('Auto-compact'), false);
+    }
+
+    // Now simulate an automatic compaction error
+    snapPayload = {
+      ...baseSnap,
+      sessionId: `sess-err-${locale}`,
+      compaction: {
+        inProgress: false,
+        status: 'failed',
+        trigger: 'auto',
+        lastError: { code: 'COMPACTION_FAILED', message: 'quota exhausted', trigger: 'auto', at: 2000 },
+      },
+    };
+    await ctrl.refreshSnapshot({ waitForFresh: true });
+    const autoMsg = toasts.at(-1)?.message || '';
+    if (locale === 'ko') {
+      assert.equal(autoMsg, '자동 컴팩션 실패: quota exhausted');
+    } else {
+      assert.equal(autoMsg, 'Auto-compact failed: quota exhausted');
+    }
+    ctrl.destroy();
+  }
+});

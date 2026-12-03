@@ -94,10 +94,11 @@ export function createStatusbarService({
   let attemptSeq = 0;
   let snapshotSeq = 0;
 
-  function recordAutoCompactError(sessionId, code, message) {
+  function recordAutoCompactError(sessionId, code, message, trigger = 'auto') {
     lastAutoCompactErrors.set(sessionId, {
       code: code || ERROR_CODES.COMPACTION_FAILED,
       message: message || 'Auto-compaction failed.',
+      trigger: trigger === 'manual' ? 'manual' : 'auto',
       at: clock(),
     });
     while (lastAutoCompactErrors.size > MAX_SESSION_OVERRIDES) {
@@ -258,7 +259,12 @@ export function createStatusbarService({
           typeof telemetry.lastErrorMessage === 'string' && telemetry.lastErrorMessage.trim()
             ? telemetry.lastErrorMessage.trim()
             : 'Compaction execution terminated with a host error.';
-        recordAutoCompactError(sessionId, ERROR_CODES.COMPACTION_FAILED, errMsg);
+        recordAutoCompactError(
+          sessionId,
+          ERROR_CODES.COMPACTION_FAILED,
+          errMsg,
+          preEntry.trigger,
+        );
         pruneCompactingSessions(now, sessionId, false);
         return {
           inProgress: false,

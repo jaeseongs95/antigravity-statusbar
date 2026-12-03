@@ -777,6 +777,8 @@ test('TC-TDD-AC-10: asynchronous host ERROR_MESSAGE right after accepted compact
   const snapFailed = await h.service.getSessionSnapshot('sess-err-clear');
   assert.equal(snapFailed.compaction.inProgress, false, 'Host ERROR_MESSAGE must clear compacting badge immediately');
   assert.equal(snapFailed.compaction.status, 'failed');
+  assert.equal(snapFailed.compaction.trigger, 'manual');
+  assert.equal(snapFailed.compaction.lastError?.trigger, 'manual');
   assert.match(snapFailed.compaction.lastError?.message || '', /plan model not specified/);
 
   // 3. Subsequent manual retry is allowed immediately (mutex was released)

@@ -25,6 +25,7 @@ compacting|…|…
 compactSent|Compaction requested|컴팩션 요청됨
 compactInProgress|Compaction already in progress|이미 컴팩션 진행 중
 compactFail|Compaction failed|컴팩션 실패
+compactError|Compaction failed: {msg}|컴팩션 실패: {msg}
 noActiveSession|No active session found|활성 세션을 찾을 수 없습니다.
 settingsTitle|Statusbar|상태바
 tabContext|Context|컨텍스트

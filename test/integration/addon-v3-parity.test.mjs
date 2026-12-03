@@ -2794,6 +2794,26 @@ test('TC-V3-PARITY-14 (v3.11.4): Orchestrator composer model syncs primary badge
     plusBtn.textContent = '+';
     box.appendChild(plusBtn);
 
+    // Attachment file chips & generic non-dropdown buttons placed BEFORE the model selector
+    // MUST NOT hijack selectedModelName, quota group, or per-model context limit
+    const fileChipBtn = host.doc.createElement('button');
+    fileChipBtn.textContent = 'claude-notes.md';
+    box.appendChild(fileChipBtn);
+
+    const extlessChipBtn = host.doc.createElement('button');
+    extlessChipBtn.setAttribute('data-testid', 'attached-file-chip');
+    extlessChipBtn.textContent = 'gemini-plan';
+    box.appendChild(extlessChipBtn);
+
+    const removeChipBtn = host.doc.createElement('button');
+    removeChipBtn.setAttribute('aria-label', 'Remove attachment sonnet');
+    removeChipBtn.textContent = 'sonnet draft';
+    box.appendChild(removeChipBtn);
+
+    const genericBtn = host.doc.createElement('button');
+    genericBtn.textContent = 'opus overview';
+    box.appendChild(genericBtn);
+
     // Real Orchestrator model selector button with nested spans + hidden SVG icon
     const modelBtn = host.doc.createElement('button');
     modelBtn.setAttribute('aria-haspopup', 'listbox');
@@ -2862,11 +2882,19 @@ test('TC-V3-PARITY-14 (v3.11.4): Orchestrator composer model syncs primary badge
     assert.equal(modal.getElementById('gm-model-name-input').value, 'Orchestrator Gemini 4 Neon High');
     modal.close();
 
-    // 5. Explicit data-testid="model-selector" takes priority and matching model hides runtime sub-badge
+    // 5. Explicit data-testid="model-selector" takes priority and matching model hides runtime sub-badge;
+    //    decimal version names (e.g., Gemini 2.5 Pro) are never misclassified as attachment filenames
     const explicitBtn = host.doc.createElement('button');
     explicitBtn.setAttribute('data-testid', 'model-selector-btn');
-    explicitBtn.textContent = 'Gemini 4 Hydrogen High ▾';
+    explicitBtn.textContent = 'Gemini 2.5 Pro ▾';
     box.appendChild(explicitBtn);
+    app.runtime.mountToActiveBox();
+    await flush(50);
+    assert.ok(
+      snapshotPayloads.some((p) => p.sessionId === 'sess-orch-main' && p.selectedModelName === 'Gemini 2.5 Pro'),
+      'Decimal model versions like Gemini 2.5 Pro must not be excluded by file extension filter',
+    );
+    explicitBtn.textContent = 'Gemini 4 Hydrogen High ▾';
     app.runtime.mountToActiveBox();
     await flush(50);
     const popMatched = app.runtime.openContextPopup(null, 'context');
