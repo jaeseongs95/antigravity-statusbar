@@ -283,8 +283,16 @@ export function createStatusbarService({
       };
     },
 
-    async getSessionSnapshot(rawSessionId) {
+    async getSessionSnapshot(rawSessionId, opts = {}) {
       const sessionId = validateSessionId(rawSessionId);
+      let selectedModelName = null;
+      if (typeof opts?.selectedModelName === 'string' && opts.selectedModelName.trim()) {
+        try {
+          selectedModelName = validateModelName(opts.selectedModelName);
+        } catch {
+          selectedModelName = null;
+        }
+      }
       const reqSeq = ++snapshotSeq;
       const prePollAuto = autoCompactState.get(sessionId);
       const needsTailCheck =
@@ -313,7 +321,9 @@ export function createStatusbarService({
       }
 
       const sessionOverrideEntry = settings.sessions.get(sessionId) ?? null;
-      const modelCustomLimit = resolveModelCustomLimit(settings.modelLimits, telemetry.modelName);
+      const modelCustomLimit =
+        (selectedModelName ? resolveModelCustomLimit(settings.modelLimits, selectedModelName) : null) ??
+        resolveModelCustomLimit(settings.modelLimits, telemetry.modelName);
       const limitInfo = resolveEffectiveLimit({
         hostMaxTokens: telemetry.maxContextTokens,
         sessionCustomLimit: sessionOverrideEntry ? sessionOverrideEntry.limit : null,
@@ -719,6 +729,7 @@ export function createStatusbarService({
         isSubagent: Boolean(telemetry.isSubagent),
         hasActiveSubagents: Boolean(telemetry.hasActiveSubagents),
         modelName: telemetry.modelName ?? null,
+        selectedModelName,
         stepCount: telemetry.stepCount ?? null,
         usedTokens: telemetry.usedTokens ?? null,
         usedTokensSource: telemetry.usedTokensSource ?? 'unavailable',

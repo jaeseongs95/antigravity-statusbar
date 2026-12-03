@@ -36,6 +36,8 @@ export function createBarController({
   const st = {
     disposed: false,
     viewEl: null,
+    composerEl: null,
+    lastComposerModel: '',
     themeMode: 'dark',
     contextPopupHandle: null,
     contextPopupView: null,
@@ -381,6 +383,90 @@ export function createBarController({
       return sh.fallbackSessionId || '';
     }
     return '';
+  }
+
+  const MODEL_HINT_RE = /\b(?:orchestrator|gemini|claude|gpt|openai|sonnet|opus|haiku|neon|hydrogen|carbon|o[134](?:-[a-z0-9]+)?|deepseek|llama|qwen|mistral|grok)\b/i;
+  const SKIP_TAGS = new Set(['SVG', 'STYLE', 'SCRIPT', 'TEXTAREA', 'INPUT']);
+  const EDGE_CHEV = ' \t\n\r+•·▸▾▴◂⌄⌃∨∧▼▲›‹';
+  const ga = (el, k) => (isFn(el?.getAttribute) ? el.getAttribute(k) : null);
+  const normModel = (s) => String(s || '').toLowerCase().replace(/[()]/g, ' ').replace(/\s+/g, ' ').trim();
+
+  function isSkippedNode(el) {
+    return (
+      SKIP_TAGS.has(String(el.tagName || '').toUpperCase()) ||
+      Boolean(
+        ga(el, 'data-addon-host-owner') ||
+          ga(el, 'data-addon-host-ignore') !== null ||
+          ga(el, 'data-addon-host-slot') !== null ||
+          ga(el, 'aria-hidden') === 'true' ||
+          ga(el, 'contenteditable') === 'true' ||
+          ga(el, 'role') === 'textbox',
+      )
+    );
+  }
+
+  function readBtnLabel(root) {
+    const parts = [];
+    const walk = (n) => {
+      if (!n) return;
+      if (n.nodeType === 3) {
+        const t = String(n.nodeValue ?? n.textContent ?? '').replace(/\s+/g, ' ').trim();
+        if (t) parts.push(t);
+        return;
+      }
+      if (n.nodeType !== 1 || isSkippedNode(n)) return;
+      const kids = n.childNodes;
+      if (kids?.length) {
+        for (let i = 0; i < kids.length; i += 1) walk(kids[i]);
+      } else {
+        const t = String(n.textContent || '').replace(/\s+/g, ' ').trim();
+        if (t) parts.push(t);
+      }
+    };
+    walk(root);
+    let out = '';
+    for (const c of parts) out = !out ? c : /[(\/-]$/.test(out) || /^[),.]/.test(c) ? out + c : `${out} ${c}`;
+    let s = 0;
+    let e = out.length;
+    while (s < e && EDGE_CHEV.includes(out[s])) s += 1;
+    while (e > s && EDGE_CHEV.includes(out[e - 1])) e -= 1;
+    const clean = out.slice(s, e).trim();
+    return !clean || clean.length > 96 || /^[/@]/.test(clean) || /[\x00-\x1f\x7f]/.test(clean) ? '' : clean;
+  }
+
+  function readComposerModelName() {
+    if (isIsolatedSubagentView(st.viewEl)) return '';
+    const box = st.composerEl || (ga(st.viewEl, 'data-testid') === 'agent-input-box' ? st.viewEl : null);
+    if (!box) return '';
+    let fb = '';
+    const q = [box];
+    for (let v = 0; q.length > 0 && v < 180; v += 1) {
+      const n = q.shift();
+      if (!n || n.nodeType !== 1 || isSkippedNode(n)) continue;
+      if (n !== box) {
+        const role = String(ga(n, 'role') || '').toLowerCase();
+        if (String(n.tagName || '').toUpperCase() === 'BUTTON' || role === 'button' || role === 'combobox' || ga(n, 'aria-haspopup') !== null) {
+          const txt = readBtnLabel(n);
+          if (txt && MODEL_HINT_RE.test(txt)) {
+            if (String(ga(n, 'data-testid') || '').toLowerCase().includes('model')) return txt;
+            if (!fb) fb = txt;
+          }
+          continue;
+        }
+      }
+      const kids = n.childNodes;
+      if (kids?.length) for (let i = 0; i < kids.length; i += 1) q.push(kids[i]);
+    }
+    return fb;
+  }
+
+  function resolveModelDisplay(snap) {
+    const sel = readComposerModelName() || (typeof snap?.selectedModelName === 'string' ? snap.selectedModelName.trim() : '');
+    const exec = typeof snap?.modelName === 'string' ? snap.modelName.trim() : '';
+    if (sel && exec && normModel(sel) !== normModel(exec)) {
+      return { displayModelName: sel, runtimeModelName: exec };
+    }
+    return { displayModelName: exec || sel || '', runtimeModelName: '' };
   }
 
   function parseStrictLimitInput(rawValue, { allowBlank = true } = {}) {
@@ -864,9 +950,13 @@ export function createBarController({
     if (st.disposed || !isFn(hp?.writeClipboardText)) return false;
     const tr = i18n.t();
     const s = st.snapshot;
+    const modelInfo = resolveModelDisplay(s);
+    const modelSummary = modelInfo.runtimeModelName
+      ? `${modelInfo.displayModelName} (Active: ${modelInfo.runtimeModelName})`
+      : modelInfo.displayModelName || '--';
     const parts = [
       `Antigravity Statusbar v${hp.pluginVersion || '--'} (${hp.surface || 'desktop'})`,
-      `Model: ${s?.modelName || '--'}`,
+      `Model: ${modelSummary}`,
       s
         ? `Context: ${Math.round(s.usagePercent || 0)}% (${i18n.formatTokens(s.usedTokens)} / ${i18n.formatTokens(s.effectiveLimit)})`
         : 'Context: --',
@@ -874,7 +964,7 @@ export function createBarController({
     if (s && typeof s.cacheHitPercent === 'number') parts.push(`Cache: ${Math.round(s.cacheHitPercent)}%`);
     const q = sh.quotaState;
     if (q && q.available && Array.isArray(q.groups) && q.groups.length > 0) {
-      const mLower = typeof s?.modelName === 'string' ? s.modelName.toLowerCase() : '';
+      const mLower = modelInfo.displayModelName.toLowerCase();
       let targetGroups = q.groups;
       if (mLower) {
         const is3p = /(?:^|[^a-z0-9])(?:claude|gpt|openai|o1|o3|o4)(?:$|[^a-z0-9])/.test(mLower);
@@ -1038,8 +1128,11 @@ export function createBarController({
 
   function buildSurfaceData() {
     const remoteBridge = buildRemoteBridgeSummary();
+    const modelInfo = resolveModelDisplay(st.snapshot);
     return {
       snap: st.snapshot,
+      displayModelName: modelInfo.displayModelName,
+      runtimeModelName: modelInfo.runtimeModelName,
       scope: st.popupDraft.scope,
       customLimit: st.popupDraft.customLimit,
       preset: st.popupDraft.preset,
@@ -1050,7 +1143,7 @@ export function createBarController({
       defaultLimitInput: st.modalDraft.defaultLimitInput,
       defaultPreset: st.modalDraft.defaultPreset,
       modelLimits: Array.isArray(sh.modelLimits) ? sh.modelLimits : [],
-      currentModelName: st.snapshot?.modelName || '',
+      currentModelName: modelInfo.displayModelName,
       modelNameInput: st.modalDraft.modelNameInput,
       modelLimitInput: st.modalDraft.modelLimitInput,
       modelPreset: st.modalDraft.modelPreset,
@@ -1209,7 +1302,7 @@ export function createBarController({
         void handleSaveGlobalDefault('');
       },
       onUseCurrentModel: () => {
-        const curModel = st.snapshot?.modelName || '';
+        const curModel = resolveModelDisplay(st.snapshot).displayModelName;
         if (curModel) {
           st.modalDraft.modelNameInput = curModel;
           updateGlobalModalInPlace();
@@ -1663,7 +1756,7 @@ export function createBarController({
         );
       }
     }
-    barView.renderQuota(sh.quotaState, st.snapshot?.modelName || '');
+    barView.renderQuota(sh.quotaState, resolveModelDisplay(st.snapshot).displayModelName);
 
     if (st.contextPopupHandle) {
       updateContextPopupInPlace();
@@ -1733,7 +1826,12 @@ export function createBarController({
     st.abortCtrl = new AbortController();
     const runPromise = (async () => {
       try {
-        const snap = await api.post('/api/snapshot', { sessionId: sid }, st.abortCtrl.signal);
+        const composerModel = readComposerModelName();
+        st.lastComposerModel = composerModel;
+        const payload = composerModel
+          ? { sessionId: sid, selectedModelName: composerModel }
+          : { sessionId: sid };
+        const snap = await api.post('/api/snapshot', payload, st.abortCtrl.signal);
         if (st.disposed || reqEpoch !== st.epoch) return;
         if (getSessionId() !== sid) return;
         if (snap && typeof snap.sessionId === 'string' && snap.sessionId && snap.sessionId !== sid) {
@@ -2015,12 +2113,21 @@ export function createBarController({
     } catch {}
   }
 
-  function setTargetView(viewEl) {
+  function setTargetView(viewEl, composerEl = undefined) {
     const nextView = viewEl || null;
     const prevView = st.viewEl;
+    const prevComposer = st.composerEl;
     st.viewEl = nextView;
+    if (composerEl !== undefined) {
+      st.composerEl = composerEl || null;
+    } else if (!nextView) {
+      st.composerEl = null;
+    }
     const nextSid = getSessionId();
-    if (prevView === nextView && nextSid === st.lastSessionId) return;
+    const nextModel = readComposerModelName();
+    const modelChanged = nextModel !== st.lastComposerModel;
+    st.lastComposerModel = nextModel;
+    if (prevView === nextView && prevComposer === st.composerEl && nextSid === st.lastSessionId && !modelChanged) return;
     void refreshSnapshot();
   }
 
