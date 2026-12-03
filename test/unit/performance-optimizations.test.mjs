@@ -701,6 +701,13 @@ test('TC-PERF-06 (v3.5.0): compactJsSource preserves strings, backslashes, multi
   // Compiles with zero syntax errors
   assert.doesNotThrow(() => new vm.Script(compacted));
 
+  // Verify O(N) operator-spacing safety (+ + and - - must never merge into ++ / --)
+  const opCompacted = compactJsSource('function ops(a, b) { return a + +b - -a + (a - b); }');
+  assert.doesNotThrow(() => new vm.Script(opCompacted));
+  assert.equal(opCompacted.includes('++'), false, '+ + must never collapse into ++');
+  assert.equal(opCompacted.includes('--'), false, '- - must never collapse into --');
+  assert.equal(new vm.Script(`${opCompacted}\nops(10, 3);`).runInNewContext({}), 30);
+
   // Static bundle compiles cleanly, builds in O(N) (<500ms), and stays well below 200KB (<195KB)
   const buildStartMs = performance.now();
   const bundle = renderAddonStaticBundle();

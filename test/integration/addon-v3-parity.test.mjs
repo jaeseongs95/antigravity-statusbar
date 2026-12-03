@@ -1867,6 +1867,7 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
   const apiUpdates = [];
   let removeApiCalls = 0;
   let currentEffectiveLimit = 256000;
+  let currentModelName = 'Gemini 4 Neon';
   let snapshotApiCalls = 0;
 
   const host = sdk.createTestHost({
@@ -1914,7 +1915,7 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
           status: 200,
           bodyText: JSON.stringify({
             sessionId: body.sessionId || 'sess-p11',
-            modelName: 'Gemini 4 Neon',
+            modelName: currentModelName,
             usedTokens: 64000,
             effectiveLimit: currentEffectiveLimit,
             usagePercent: Math.round((64000 / currentEffectiveLimit) * 100),
@@ -1941,7 +1942,9 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
                 label: 'Claude',
                 buckets: [
                   { window: '5h', remainingPercent: 40, resetTime: '2099-01-01T05:00:00Z' },
+                  { window: '5h', remainingPercent: 35, resetTime: '2099-01-01T06:00:00Z' },
                   { window: 'weekly', remainingPercent: 30, resetTime: '2099-01-07T00:00:00Z' },
+                  { window: '7d', remainingPercent: 25, resetTime: '2099-01-08T00:00:00Z' },
                 ],
               },
             ],
@@ -2181,6 +2184,15 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
     const updToast = toastCalls.find((x) => x && x.action && typeof x.action.onClick === 'function');
     assert.ok(updToast, 'Update-available check toast must include an action button');
     updToast.action.onClick();
+
+    // Switching active model to a 3P Claude model selects Claude quota group and takes Math.min across buckets
+    currentModelName = 'Claude 3.7 Sonnet';
+    importResponse = { ok: true, text: JSON.stringify({ autoCompact: true }) };
+    assert.equal(await app.runtime.importSettings(), true);
+    assert.equal(await app.runtime.copySummary(), true);
+    assert.ok(clipboardWrites.at(-1).includes('Claude 3.7 Sonnet'), 'Summary must reflect active Claude model');
+    assert.ok(clipboardWrites.at(-1).includes('5h: 35%'), 'Claude model must take minimum 5h bucket (35%) from Claude group');
+    assert.ok(clipboardWrites.at(-1).includes('Weekly: 25%'), 'Claude model must take minimum weekly/7d bucket (25%) from Claude group');
     settingsHandle.close();
   } finally {
     host.disposePlugin('antigravity-statusbar');

@@ -1603,31 +1603,6 @@ export function createBarController({
       isFn(addons.getSortedDelegatedItems)
         ? addons.getSortedDelegatedItems()
         : { left: [], right: [] };
-    if (!isFn(addons.getVersion)) {
-      const nextAddonsKey = JSON.stringify({
-        locale: i18n.getLocale(),
-        p: persistedSorted.map((b) => [
-          b.id,
-          b.label,
-          b.command,
-          b.description,
-          b.enabled !== false,
-          b.source,
-        ]),
-        r: runtimeSorted.map((r) => [
-          r.id,
-          r.label,
-          r.title,
-          r.description,
-          !addons.isRuntimeDisabled(r.id),
-          r.source,
-        ]),
-        dl: delegated.left.map((d) => [d.key, d.label, d.icon, d.badge, d.tooltip, d.priority]),
-        dr: delegated.right.map((d) => [d.key, d.label, d.icon, d.badge, d.tooltip, d.priority]),
-      });
-      if (st.lastAddonsKey === nextAddonsKey) return;
-      st.lastAddonsKey = nextAddonsKey;
-    }
 
     if (isFn(barView.renderDelegatedItems)) {
       barView.renderDelegatedItems({
