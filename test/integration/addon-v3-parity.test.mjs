@@ -2681,3 +2681,218 @@ test('TC-V3-PARITY-13 (Extenra v3.9.5): error toasts render with data-variant="e
     host.disposePlugin('antigravity-statusbar');
   }
 });
+
+test('TC-V3-PARITY-14 (v3.11.4): Orchestrator composer model syncs primary badge, shows localized active-turn sub-badge, forwards selectedModelName, and isolates subagents', async (t) => {
+  const sdk = loadAddonsSdk();
+  if (!sdk || typeof sdk.createTestHost !== 'function') {
+    if (process.env.REQUIRE_ADDONS_SDK === '1') {
+      assert.fail('REQUIRE_ADDONS_SDK=1 set, but @extenra/sdk could not be loaded');
+    }
+    t.skip('@extenra/sdk unavailable');
+    return;
+  }
+
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+  const snapshotPayloads = [];
+  const clipboardWrites = [];
+  const host = sdk.createTestHost({
+    surface: 'desktop',
+    hostVersion: '3.9.5',
+    locale: 'ko',
+    themeMode: 'dark',
+    initialPortAllocations: {
+      'antigravity-statusbar': {
+        'antigravity-sidecar': { port: 49241, preferredPort: 49241, fallbackUsed: false, leaseId: 'lease-v3114-orch' },
+      },
+    },
+    initialSettings: {
+      'antigravity-statusbar': {
+        status: 'ok',
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49241', token: TEST_TOKEN },
+      },
+    },
+    async netHandler(_pluginId, url, opts) {
+      const { pathname } = new URL(url);
+      const body = opts?.body ? JSON.parse(String(opts.body)) : {};
+      if (pathname === '/api/sessions') {
+        return {
+          ok: true,
+          status: 200,
+          bodyText: JSON.stringify({
+            sessions: [
+              { sessionId: 'sess-orch-main', isSubagent: false },
+              { sessionId: 'sess-orch-sub', isSubagent: true },
+            ],
+          }),
+        };
+      }
+      if (pathname === '/api/snapshot') {
+        snapshotPayloads.push(body);
+        const isSub = body.sessionId === 'sess-orch-sub';
+        return {
+          ok: true,
+          status: 200,
+          bodyText: JSON.stringify({
+            sessionId: body.sessionId,
+            isSubagent: isSub,
+            modelName: 'Gemini 4 Hydrogen (High)',
+            selectedModelName: body.selectedModelName || null,
+            stepCount: isSub ? 42 : 20424,
+            usedTokens: 269100,
+            maxContextTokens: 512000,
+            effectiveLimit: 512000,
+            usagePercent: 53,
+            limitSource: 'default',
+            cacheHitPercent: 99,
+            status: 'CASCADE_RUN_STATUS_RUNNING',
+          }),
+        };
+      }
+      if (pathname === '/api/quota') {
+        return {
+          ok: true,
+          status: 200,
+          bodyText: JSON.stringify({
+            available: true,
+            groups: [
+              {
+                label: 'Gemini',
+                buckets: [
+                  { window: '5h', remainingPercent: 87, resetTime: '2099-01-01T10:30:00Z' },
+                  { window: 'weekly', remainingPercent: 21, resetTime: '2099-01-07T00:00:00Z' },
+                ],
+              },
+              {
+                label: 'Claude',
+                buckets: [{ window: '5h', remainingPercent: 12, resetTime: '2099-01-01T10:30:00Z' }],
+              },
+            ],
+          }),
+        };
+      }
+      if (pathname === '/api/settings/get') {
+        return { ok: true, status: 200, bodyText: JSON.stringify({ autoCompact: true, defaultCustomLimit: 512000 }) };
+      }
+      return { ok: true, status: 200, bodyText: '{}' };
+    },
+  });
+
+  try {
+    const { view, box } = appendConversationInputBox(host.doc, 'sess-orch-main');
+
+    // Noise elements that MUST be ignored (contenteditable draft, slash chip, attach button)
+    const draft = host.doc.createElement('div');
+    draft.setAttribute('contenteditable', 'true');
+    draft.textContent = 'Claude Opus 999';
+    box.appendChild(draft);
+
+    const slashBtn = host.doc.createElement('button');
+    slashBtn.textContent = '/gemini-helper';
+    box.appendChild(slashBtn);
+
+    const plusBtn = host.doc.createElement('button');
+    plusBtn.textContent = '+';
+    box.appendChild(plusBtn);
+
+    // Real Orchestrator model selector button with nested spans + hidden SVG icon
+    const modelBtn = host.doc.createElement('button');
+    modelBtn.setAttribute('aria-haspopup', 'listbox');
+    const orchSpan = host.doc.createElement('span');
+    orchSpan.textContent = 'Orchestrator';
+    const nameSpan = host.doc.createElement('span');
+    nameSpan.textContent = 'Gemini 4 Neon High';
+    const chevSvg = host.doc.createElement('svg');
+    chevSvg.textContent = 'v';
+    modelBtn.appendChild(orchSpan);
+    modelBtn.appendChild(nameSpan);
+    modelBtn.appendChild(chevSvg);
+    box.appendChild(modelBtn);
+
+    let app = null;
+    await host.mountPlugin(manifest, (addonCtx) => {
+      const wrappedCtx = {
+        ...addonCtx,
+        clipboard: {
+          async writeText(text) {
+            clipboardWrites.push(text);
+            return { ok: true, reason: null };
+          },
+        },
+      };
+      app = setupStatusbarV3(wrappedCtx, {
+        doc: host.doc,
+        win: host.win,
+        pollConfig: { normalPollMs: 60000, quotaPollMs: 60000 },
+      });
+    });
+    await flush(80);
+
+    // 1. /api/snapshot receives selectedModelName from composer
+    assert.ok(
+      snapshotPayloads.some((p) => p.sessionId === 'sess-orch-main' && p.selectedModelName === 'Orchestrator Gemini 4 Neon High'),
+      `Expected /api/snapshot to include selectedModelName, got ${JSON.stringify(snapshotPayloads)}`,
+    );
+
+    // 2. Quick popover primary badge matches composer & shows localized active-turn sub-badge
+    const pop = app.runtime.openContextPopup(null, 'context');
+    assert.equal(pop.getElementById('ctx-model-badge').textContent, 'Orchestrator Gemini 4 Neon High');
+    const runtimeBadge = pop.getElementById('ctx-model-runtime');
+    assert.equal(runtimeBadge.hidden, false);
+    assert.equal(runtimeBadge.textContent, '실행: Gemini 4 Hydrogen (High)');
+
+    // English locale updates active-turn sub-badge cleanly
+    host.setLocale('en');
+    await flush(20);
+    assert.equal(runtimeBadge.textContent, 'Active: Gemini 4 Hydrogen (High)');
+    host.setLocale('ko');
+    await flush(20);
+
+    // 3. Copy summary includes both selected Orchestrator model and active executed model + Gemini quota
+    assert.equal(await app.runtime.copySummary(), true);
+    assert.ok(
+      clipboardWrites.at(-1).includes('Model: Orchestrator Gemini 4 Neon High (Active: Gemini 4 Hydrogen (High))'),
+      `Unexpected summary: ${clipboardWrites.at(-1)}`,
+    );
+    assert.ok(clipboardWrites.at(-1).includes('5h: 87%'));
+    pop.close();
+
+    // 4. "Use current model" button populates Orchestrator composer model
+    const modal = app.runtime.openGlobalLimits();
+    modal.getElementById('gm-use-current-model-btn').click({ isTrusted: true });
+    assert.equal(modal.getElementById('gm-model-name-input').value, 'Orchestrator Gemini 4 Neon High');
+    modal.close();
+
+    // 5. Explicit data-testid="model-selector" takes priority and matching model hides runtime sub-badge
+    const explicitBtn = host.doc.createElement('button');
+    explicitBtn.setAttribute('data-testid', 'model-selector-btn');
+    explicitBtn.textContent = 'Gemini 4 Hydrogen High ▾';
+    box.appendChild(explicitBtn);
+    app.runtime.mountToActiveBox();
+    await flush(50);
+    const popMatched = app.runtime.openContextPopup(null, 'context');
+    assert.equal(popMatched.getElementById('ctx-model-badge').textContent, 'Gemini 4 Hydrogen (High)');
+    assert.equal(popMatched.getElementById('ctx-model-runtime').hidden, true);
+    popMatched.close();
+
+    // 6. Subagent view NEVER inherits composer model (isolated subagent keeps exact LS modelName)
+    const subView = host.doc.createElement('div');
+    subView.setAttribute('data-testid', 'subagent-tab-conversation');
+    subView.setAttribute('data-cascade-id', 'sess-orch-sub');
+    const subBox = host.doc.createElement('div');
+    subBox.setAttribute('data-testid', 'agent-input-box');
+    const subFakeBtn = host.doc.createElement('button');
+    subFakeBtn.setAttribute('data-testid', 'model-selector-btn');
+    subFakeBtn.textContent = 'Orchestrator Gemini 4 Neon High';
+    subBox.appendChild(subFakeBtn);
+    subView.appendChild(subBox);
+    host.doc.body.appendChild(subView);
+    host.doc.dispatchEvent({ type: 'pointerdown', target: subBox, isTrusted: true });
+    await flush(60);
+    const subPop = app.runtime.openContextPopup(null, 'context');
+    assert.equal(subPop.getElementById('ctx-model-badge').textContent, 'Gemini 4 Hydrogen (High)');
+    assert.equal(subPop.getElementById('ctx-model-runtime').hidden, true);
+    subPop.close();
+  } finally {
+    host.disposePlugin('antigravity-statusbar');
+  }
+});

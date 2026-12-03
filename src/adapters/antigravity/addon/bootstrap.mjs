@@ -851,14 +851,14 @@ export function startAddonStatusbar({
       if (controller.rootEl.parentNode !== anchorSlotEl) {
         anchorSlotEl.appendChild(controller.rootEl);
       }
-      controller.setTargetView(null);
+      controller.setTargetView(null, null);
       return true;
     }
 
     if (!force && mountedBoxEl === boxEl && isCurrentMountHealthy()) {
       activeBoxEl = boxEl;
       const viewEl = resolveConversationView(boxEl) || boxEl;
-      controller.setTargetView(viewEl);
+      controller.setTargetView(viewEl, boxEl);
       return true;
     }
 
@@ -874,7 +874,7 @@ export function startAddonStatusbar({
       slotEl.appendChild(controller.rootEl);
     }
     const viewEl = resolveConversationView(boxEl) || boxEl;
-    controller.setTargetView(viewEl);
+    controller.setTargetView(viewEl, boxEl);
     return true;
   }
 

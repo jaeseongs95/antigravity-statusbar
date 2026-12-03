@@ -1,3 +1,61 @@
+# v3.11.4 (2026-12-03)
+
+`antigravity-statusbar` `v3.11.4` fixes the model badge and per-model context limit mismatch in multi-model Orchestrator sessions by synchronizing the active composer selection with the executed turn telemetry.
+
+## Highlights
+- **Orchestrator & Selected Model Alignment**: In Orchestrator mode (for example, `Orchestrator Gemini 4 Neon High`), Antigravity dynamically routes individual turns across different underlying models. The Context popover now keeps the primary model badge aligned with the active composer model while transparently displaying a compact secondary **Active / 실행** badge whenever the latest executed turn ran on a different underlying model.
+- **Consistent Per-Model Limits, Quota Matching & Copy Summary**: Passes the active composer selection to the sidecar snapshot API so per-model global limits, the **Current model** shortcut, quota group matching, and **Copy Summary** all stay consistent across Orchestrator model switches while preserving strict subagent view isolation.
+
+## Upgrading & Compatibility
+- **Minimum Host Version**: Requires **Extenra `>= 3.9.5`**.
+- **Trust Re-Approval**: Because the static renderer bundle changed in `v3.11.4`, approve trust (`extenra trust approve antigravity-statusbar` or Desktop Settings → Addon Manager) and restart Antigravity after upgrading.
+
+## What's Changed
+
+### Fixed
+- Fixed model badge mismatch in Orchestrator sessions where the Context popover showed only the last executed sub-model instead of the selected composer model.
+- Aligned per-model global context limit resolution, **Current model** autofill, quota group matching, and **Copy Summary** with the active composer selection while keeping subagent tabs isolated.
+
+### Changed
+- Added a compact secondary active-turn model indicator (`Active: ...` / `실행: ...`) in the Context popover when the executed turn model differs from the selected composer model.
+- Extended deterministic CSS compaction in the static renderer bundler to shorten private overlay custom property tokens while keeping the static bundle comfortably below `195 KB`.
+
+## Compatibility & Verification
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.5`
+- **Release Assets**: `antigravity-statusbar-v3.11.4.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.11.3...v3.11.4
+
+---
+
+# v3.11.4 (2026-12-03)
+
+`antigravity-statusbar` `v3.11.4`는 다중 모델 Orchestrator 세션에서 컴포저 선택 모델과 상태바 팝업 모델 배지·모델별 한도가 불일치하던 문제를 해결한 패치 릴리즈입니다.
+
+## 핵심 변경사항
+- **Orchestrator 선택 모델 및 실행 턴 모델 동기화**: Orchestrator 모드(예: `Orchestrator Gemini 4 Neon High`)에서는 Antigravity가 대화 중 계획·실행 턴을 서로 다른 하위 모델로 동적 라우팅합니다. 이제 컨텍스트 팝업의 기본 모델 배지가 컴포저에 선택된 모델과 항상 일치하며, 최근 실행 턴이 다른 하위 모델에서 수행된 경우 보조 배지(`실행: ...`)로 투명하게 함께 표시합니다.
+- **모델별 한도·할당량 그룹·요약 복사 일관성 확보**: 현재 컴포저 선택 모델을 사이드카 스냅샷 요청에 함께 전달해 모델별 전역 한도 적용, **현재 모델** 자동 입력, 할당량 그룹 매칭, **요약 복사**가 모두 일관되게 동작하며 서브에이전트 뷰 격리는 그대로 유지합니다.
+
+## 업그레이드 안내 및 호환성
+- **최소 호스트 버전**: **Extenra `3.9.5` 이상**이 필요합니다.
+- **신뢰 핀 재승인**: `v3.11.4`에서 정적 렌더러 번들이 갱신되므로 업그레이드 후 신뢰 승인(`extenra trust approve antigravity-statusbar` 또는 데스크톱 설정 → 애드온 관리)을 실행하고 Antigravity를 재시작하세요.
+
+## 상세 변경 내역
+
+### 수정 (Fixed)
+- Orchestrator 세션에서 컨텍스트 팝업이 컴포저 선택 모델 대신 마지막 실행 하위 모델만 단독 표시해 모델이 불일치하던 결함을 수정했습니다.
+- 모델별 전역 컨텍스트 한도 적용, **현재 모델** 자동 채우기, 할당량 그룹 매칭, **요약 복사**가 컴포저 선택 모델과 일관되게 연동되도록 보강하고 서브에이전트 탭 격리를 유지했습니다.
+
+### 변경 (Changed)
+- 최근 실행 턴 모델이 컴포저 선택 모델과 다를 때 컨텍스트 팝업에 보조 실행 모델 배지(`실행: ...` / `Active: ...`)를 표시하도록 개선했습니다.
+- 정적 렌더러 번들러의 결정론적 CSS 컴팩션이 내부 오버레이 전용 CSS 변수 토큰을 축약하도록 확장해 번들 크기를 `195 KB` 미만으로 유지했습니다.
+
+## 호환성 및 검증
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.5`
+- **릴리즈 산출물**: `antigravity-statusbar-v3.11.4.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.11.3...v3.11.4
+
+---
+
 # v3.11.3 (2026-12-03)
 
 `antigravity-statusbar` `v3.11.3` is a bug-fix, performance, and security hardening patch release addressing localized destructive-confirmation labels, real quota summary clipboard formatting, immediate post-import snapshot refresh, linear-time static bundle compaction with extra bundle headroom, single-pass settings storage verification, and extended local path validation.

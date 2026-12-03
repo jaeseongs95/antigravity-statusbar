@@ -919,9 +919,13 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     // Hero Context Telemetry Card
     const heroCard = elId('section', 'agy-card agy-card--compact', 'ctx-hero-card', nodeMap);
     const heroMeta = createEl('div', 'agy-hero-meta');
+    const heroModelWrap = createEl('div', 'agy-hero-model-wrap');
     const modelBadge = elId('span', 'agy-model-badge', 'ctx-model-badge', nodeMap);
+    const modelRuntimeBadge = elId('span', 'agy-model-runtime', 'ctx-model-runtime', nodeMap);
+    setHidden(modelRuntimeBadge, true);
+    appendAll(heroModelWrap, modelBadge, modelRuntimeBadge);
     const stepsText = elId('span', 'agy-muted', 'ctx-steps-text', nodeMap);
-    appendAll(heroMeta, modelBadge, stepsText);
+    appendAll(heroMeta, heroModelWrap, stepsText);
 
     const heroStats = createEl('div', 'agy-hero-stats');
     const heroPct = createEl('span', 'agy-hero-pct', '--%');
@@ -1086,10 +1090,24 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
     applyTabState(false);
 
-    function syncHero(snap, tr) {
-      const modelName = snap && typeof snap.modelName === 'string' && snap.modelName ? snap.modelName : '--';
+    function syncHero(snap, tr, data) {
+      const displayName =
+        (typeof data?.displayModelName === 'string' && data.displayModelName) ||
+        (snap && typeof snap.modelName === 'string' && snap.modelName) ||
+        '--';
+      const runtimeName = typeof data?.runtimeModelName === 'string' ? data.runtimeModelName : '';
       const stepCount = snap && typeof snap.stepCount === 'number' ? snap.stepCount.toLocaleString() : '--';
-      setText(modelBadge, modelName);
+      setText(modelBadge, displayName);
+      if (runtimeName) {
+        const runtimeText = i18n.formatTemplate(tr.runtimeModelLabel, { model: runtimeName });
+        setText(modelRuntimeBadge, runtimeText);
+        setHidden(modelRuntimeBadge, false);
+        attr(modelBadge, 'title', runtimeText);
+      } else {
+        setText(modelRuntimeBadge, '');
+        setHidden(modelRuntimeBadge, true);
+        if (isFn(modelBadge.removeAttribute)) modelBadge.removeAttribute('title');
+      }
       setText(stepsText, `${tr.steps}: ${stepCount}`);
       if (!snap) {
         setText(heroPct, '--%');
@@ -1124,7 +1142,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       setText(tabCtxBtn, tr.tabContext);
       setText(tabSetBtn, tr.tabSettings);
 
-      syncHero(data.snap || null, tr);
+      syncHero(data.snap || null, tr, data);
       setText(bdTitle, tr.breakdownTitle);
       breakdown.sync(data.snap || null);
 

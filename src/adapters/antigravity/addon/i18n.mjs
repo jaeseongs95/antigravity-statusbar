@@ -83,6 +83,7 @@ sourceHost|Host default|호스트 기본값
 overModelMax|over {max} max|최대 {max} 초과
 invalidLimit|Enter 32,000–980,000 or leave blank for host default.|32,000~980,000 사이 숫자 또는 비움(기본값)을 입력하세요.
 steps|Steps|스텝
+runtimeModelLabel|Active: {model}|실행: {model}
 model|Model|모델
 close|Close|닫기
 stale|stale|오래됨

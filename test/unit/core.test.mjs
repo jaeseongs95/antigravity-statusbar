@@ -462,3 +462,62 @@ test('I-0042: compactPrompt validates bounds, normalizes to empty, and never for
   assert.equal(updated.compactPrompt, '');
   assert.equal(settingsState.compactPrompt, '');
 });
+
+test('TC-MODEL-SYNC-01 (v3.11.4): getSessionSnapshot prioritizes selectedModelName for per-model limits and safely ignores invalid hints', async () => {
+  const settingsState = {
+    locale: 'ko',
+    autoCompact: true,
+    defaultCustomLimit: 512_000,
+    modelLimits: new Map([
+      ['Orchestrator Gemini 4 Neon High', { limit: 384_000, updatedAt: 100 }],
+      ['Gemini 4 Hydrogen (High)', { limit: 256_000, updatedAt: 100 }],
+    ]),
+    sessions: new Map(),
+  };
+
+  const service = createStatusbarService({
+    clock: () => 8_000_000,
+    telemetryPort: {
+      listSessions: async () => [],
+      getSessionTelemetry: async () => ({
+        sessionId: 'sess-orch',
+        status: 'CASCADE_RUN_STATUS_RUNNING',
+        modelName: 'Gemini 4 Hydrogen (High)',
+        usedTokens: 192_000,
+        maxContextTokens: 512_000,
+        lastCompactedStep: null,
+        tokenBreakdown: [],
+      }),
+      getQuotaSummary: async () => ({ available: false, groups: [], stale: false, fetchedAt: 0 }),
+    },
+    compactionPort: { compactSession: async () => ({ accepted: true, method: 'rpc' }) },
+    settingsPort: {
+      read: async () => settingsState,
+      update: async () => settingsState,
+    },
+  });
+
+  // 1. Orchestrator selectedModelName matches its per-model limit (384K) even while executed turn ran on Hydrogen (256K)
+  const snapOrch = await service.getSessionSnapshot('sess-orch', {
+    selectedModelName: 'Orchestrator Gemini 4 Neon High',
+  });
+  assert.equal(snapOrch.modelName, 'Gemini 4 Hydrogen (High)');
+  assert.equal(snapOrch.selectedModelName, 'Orchestrator Gemini 4 Neon High');
+  assert.equal(snapOrch.limitSource, 'model');
+  assert.equal(snapOrch.effectiveLimit, 384_000);
+
+  // 2. When selectedModelName has no saved limit, falls back to telemetry.modelName (256K)
+  const snapFallback = await service.getSessionSnapshot('sess-orch', {
+    selectedModelName: 'Orchestrator Unconfigured',
+  });
+  assert.equal(snapFallback.selectedModelName, 'Orchestrator Unconfigured');
+  assert.equal(snapFallback.limitSource, 'model');
+  assert.equal(snapFallback.effectiveLimit, 256_000);
+
+  // 3. Invalid control-char selectedModelName is ignored safely without failing snapshot
+  const snapInvalid = await service.getSessionSnapshot('sess-orch', {
+    selectedModelName: 'bad\nmodel',
+  });
+  assert.equal(snapInvalid.selectedModelName, null);
+  assert.equal(snapInvalid.effectiveLimit, 256_000);
+});

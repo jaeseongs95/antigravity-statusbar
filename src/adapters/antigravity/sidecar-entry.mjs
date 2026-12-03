@@ -423,7 +423,9 @@ export function createSidecarServer({
         return;
       }
       if (pathname === '/api/snapshot') {
-        const result = await service.getSessionSnapshot(body.sessionId);
+        const result = await service.getSessionSnapshot(body.sessionId, {
+          selectedModelName: body.selectedModelName,
+        });
         sendJson(res, 200, result, corsHeaders);
         return;
       }
