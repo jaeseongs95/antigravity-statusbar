@@ -387,6 +387,7 @@ export function createBarController({
 
   const MODEL_HINT_RE = /\b(?:orchestrator|gemini|claude|gpt|openai|sonnet|opus|haiku|neon|hydrogen|carbon|o[134](?:-[a-z0-9]+)?|deepseek|llama|qwen|mistral|grok)\b/i;
   const SKIP_TAGS = new Set(['SVG', 'STYLE', 'SCRIPT', 'TEXTAREA', 'INPUT']);
+  const EDGE_CHEV = ' \t\n\r+•·▸▾▴◂⌄⌃∨∧▼▲›‹';
   const ga = (el, k) => (isFn(el?.getAttribute) ? el.getAttribute(k) : null);
   const normModel = (s) => String(s || '').toLowerCase().replace(/[()]/g, ' ').replace(/\s+/g, ' ').trim();
 
@@ -425,7 +426,11 @@ export function createBarController({
     walk(root);
     let out = '';
     for (const c of parts) out = !out ? c : /[(\/-]$/.test(out) || /^[),.]/.test(c) ? out + c : `${out} ${c}`;
-    const clean = out.replace(/^[\s+•·▸▾⌄∨▼›]+|[\s▾▴▸◂⌄⌃∨∧▼▲›‹]+$/g, '').trim();
+    let s = 0;
+    let e = out.length;
+    while (s < e && EDGE_CHEV.includes(out[s])) s += 1;
+    while (e > s && EDGE_CHEV.includes(out[e - 1])) e -= 1;
+    const clean = out.slice(s, e).trim();
     return !clean || clean.length > 96 || /^[/@]/.test(clean) || /[\x00-\x1f\x7f]/.test(clean) ? '' : clean;
   }
 

@@ -274,9 +274,11 @@ export const OVERLAY_SURFACE_STYLES = `
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28), inset 0 0 0 1px var(--agy-border-strong);
 }
 
-.agy-tab:focus-visible {
+.agy-tab:focus-visible,
+.agy-btn:focus-visible,
+.agy-switch:focus-visible {
   outline: 2px solid var(--agy-accent);
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 
 .agy-tabpanel {
@@ -634,11 +636,6 @@ export const OVERLAY_SURFACE_STYLES = `
   border-color: rgba(148, 163, 184, 0.34);
 }
 
-.agy-btn:focus-visible {
-  outline: 2px solid var(--agy-accent);
-  outline-offset: 2px;
-}
-
 .agy-btn:disabled {
   opacity: 0.42;
   cursor: not-allowed;
@@ -736,11 +733,6 @@ export const OVERLAY_SURFACE_STYLES = `
 
 .agy-switch[aria-checked="true"] .agy-switch-thumb {
   transform: translateX(18px);
-}
-
-.agy-switch:focus-visible {
-  outline: 2px solid var(--agy-accent);
-  outline-offset: 2px;
 }
 
 .agy-field-group {
