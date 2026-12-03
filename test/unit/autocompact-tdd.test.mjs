@@ -733,3 +733,59 @@ test('TC-TDD-AC-08 (v3.4.7): subagent direct snapshot skips auto-compact, parent
   assert.equal(raceResumeCmds.length, 1);
   assert.equal(raceResumeCmds[0].sid, 'sess-race-a261');
 });
+
+test('TC-TDD-AC-10: asynchronous host ERROR_MESSAGE right after accepted compaction immediately clears compacting lock, cancels auto-resume, and surfaces error', async () => {
+  const h = createHarness({
+    initialSettings: { autoCompact: false },
+    initialTelemetryBySession: {
+      'sess-err-clear': {
+        sessionId: 'sess-err-clear',
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        modelName: 'Gemini 4 Neon (High)',
+        stepCount: 20996,
+        usedTokens: 392_700,
+        maxContextTokens: 512_000,
+        lastCompactedStep: 20500,
+        compactionJustCompleted: false,
+        hostCompactionInProgress: false,
+        lastErrorStep: null,
+        lastErrorMessage: null,
+        tokenBreakdown: [],
+      },
+    },
+  });
+
+  // 1. User triggers manual /compact -> RPC returns 200 OK asynchronously
+  const req = await h.service.requestCompaction('sess-err-clear');
+  assert.equal(req.accepted, true);
+
+  // Immediately after acceptance (no error step yet), compaction is inProgress
+  const snapAccepted = await h.service.getSessionSnapshot('sess-err-clear');
+  assert.equal(snapAccepted.compaction.inProgress, true);
+  assert.equal(snapAccepted.compaction.status, 'accepted');
+
+  // 2. 1s later (< 15s cooldown), host emits ERROR_MESSAGE at step 20997 while IDLE ->
+  //    compacting lock MUST clear immediately (no stuck "Compacting..." badge) and surface error!
+  h.advance(1_000);
+  h.telemetryBySession.set('sess-err-clear', {
+    ...h.telemetryBySession.get('sess-err-clear'),
+    stepCount: 20998,
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    lastErrorStep: 20997,
+    lastErrorMessage: 'failed to construct executor: plan model not specified',
+  });
+  const snapFailed = await h.service.getSessionSnapshot('sess-err-clear');
+  assert.equal(snapFailed.compaction.inProgress, false, 'Host ERROR_MESSAGE must clear compacting badge immediately');
+  assert.equal(snapFailed.compaction.status, 'failed');
+  assert.match(snapFailed.compaction.lastError?.message || '', /plan model not specified/);
+
+  // 3. Subsequent manual retry is allowed immediately (mutex was released)
+  const retryReq = await h.service.requestCompaction('sess-err-clear');
+  assert.equal(retryReq.accepted, true);
+  assert.equal(h.compactCalls.length, 2);
+
+  // 4. An already-existing baselineErrorStep (20997) must NOT falsely fail the retry!
+  const snapRetryInFlight = await h.service.getSessionSnapshot('sess-err-clear');
+  assert.equal(snapRetryInFlight.compaction.inProgress, true);
+  assert.equal(snapRetryInFlight.compaction.status, 'accepted');
+});

@@ -804,6 +804,7 @@ export async function startSidecar(env = process.env, deps = {}) {
   const compactionPort = createAntigravityCompactionAdapter({
     lsTransport,
     agentApiExePath: env.ANTIGRAVITY_AGENTAPI_EXE || null,
+    resolveCascadeConfig: (sessionId) => telemetryPort.getCascadeConfig(sessionId),
   });
   const settingsPort = createJsonSettingsStore({ dataDir });
 

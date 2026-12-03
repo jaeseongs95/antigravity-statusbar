@@ -365,6 +365,9 @@ export function extractLatestUsageMetadata(metadataList, opts = {}) {
   let bestConversationModel = null;
   let bestNonCheckpointModel = null;
   let fallbackAnyModel = null;
+  let bestConversationModelId = null;
+  let bestNonCheckpointModelId = null;
+  let fallbackAnyModelId = null;
   let bestBreakdown = null;
   let fallbackBreakdown = null;
   let bestStepIndex = null;
@@ -406,9 +409,11 @@ export function extractLatestUsageMetadata(metadataList, opts = {}) {
       : null;
     const hasContextWindow = cwmEst !== null || cwmMax !== null || cwmGroups !== null;
 
+    const candidateModelId =
+      typeof chatModel.model === 'string' && chatModel.model.trim() ? chatModel.model.trim() : null;
     const candidateModel =
       (typeof chatModel.modelDisplayName === 'string' && chatModel.modelDisplayName.trim()) ||
-      (typeof chatModel.model === 'string' && chatModel.model.trim()) ||
+      candidateModelId ||
       (typeof chatModel.modelName === 'string' && chatModel.modelName.trim()) ||
       null;
     if (candidateModel) {
@@ -420,6 +425,17 @@ export function extractLatestUsageMetadata(metadataList, opts = {}) {
       }
       if (fallbackAnyModel === null) {
         fallbackAnyModel = candidateModel;
+      }
+    }
+    if (candidateModelId) {
+      if (!isCheckpointCall && hasContextWindow && bestConversationModelId === null) {
+        bestConversationModelId = candidateModelId;
+      }
+      if (!isCheckpointCall && bestNonCheckpointModelId === null) {
+        bestNonCheckpointModelId = candidateModelId;
+      }
+      if (fallbackAnyModelId === null) {
+        fallbackAnyModelId = candidateModelId;
       }
     }
 
@@ -491,6 +507,7 @@ export function extractLatestUsageMetadata(metadataList, opts = {}) {
   }
 
   const bestModel = bestConversationModel ?? bestNonCheckpointModel ?? fallbackAnyModel;
+  const bestModelId = bestConversationModelId ?? bestNonCheckpointModelId ?? fallbackAnyModelId;
   const resolvedUsage = bestUsage ?? fallbackUsage;
   const resolvedUsageStepIndex = bestUsage ? bestUsageStepIndex : fallbackUsageStepIndex;
   const resolvedBreakdown = bestBreakdown ?? fallbackBreakdown;
@@ -515,6 +532,7 @@ export function extractLatestUsageMetadata(metadataList, opts = {}) {
 
   return {
     modelName: bestModel,
+    modelId: bestModelId,
     apiProvider: resolvedUsage?.apiProvider ?? null,
     inputTokens: resolvedUsage?.inputTokens ?? null,
     cacheReadTokens: resolvedUsage?.cacheReadTokens ?? null,
@@ -527,17 +545,115 @@ export function extractLatestUsageMetadata(metadataList, opts = {}) {
   };
 }
 
+const MAX_CASCADE_CONFIG_BYTES = 64 * 1024;
+const MAX_CASCADE_CONFIG_DEPTH = 16;
+const FORBIDDEN_CONFIG_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function cloneSafeConfigValue(value, depth = 0) {
+  if (depth > MAX_CASCADE_CONFIG_DEPTH || value === null || value === undefined) return value;
+  const t = typeof value;
+  if (t === 'string' || t === 'number' || t === 'boolean') return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => cloneSafeConfigValue(item, depth + 1));
+  }
+  if (t !== 'object') return undefined;
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (FORBIDDEN_CONFIG_KEYS.has(k) || v === undefined) continue;
+    const cloned = cloneSafeConfigValue(v, depth + 1);
+    if (cloned !== undefined) out[k] = cloned;
+  }
+  return out;
+}
+
+function hasValidCascadePlanModel(cfg) {
+  const planner = cfg?.plannerConfig;
+  if (!planner || typeof planner !== 'object') return false;
+  if (typeof planner.planModel === 'string' && planner.planModel.trim()) return true;
+  if (typeof planner.requestedModel === 'string' && planner.requestedModel.trim()) return true;
+  if (
+    planner.requestedModel &&
+    typeof planner.requestedModel === 'object' &&
+    typeof planner.requestedModel.model === 'string' &&
+    planner.requestedModel.model.trim()
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /**
- * Extracts completed or in-progress compaction checkpoint info from a bounded tail of
- * GetCascadeTrajectorySteps (CORTEX_STEP_TYPE_CHECKPOINT).
+ * Validates and deep-clones a session cascadeConfig payload so SendUserCascadeMessage
+ * preserves the active session's planModel/executorConfig without mutating cached state
+ * or exceeding size/depth bounds.
+ *
+ * @param {unknown} rawConfig
+ * @returns {Record<string, unknown> | null}
+ */
+export function sanitizeCascadeConfig(rawConfig) {
+  if (!rawConfig || typeof rawConfig !== 'object' || Array.isArray(rawConfig)) {
+    return null;
+  }
+  const cloned = cloneSafeConfigValue(rawConfig, 0);
+  if (!cloned || !hasValidCascadePlanModel(cloned)) {
+    return null;
+  }
+  try {
+    if (Buffer.byteLength(JSON.stringify(cloned), 'utf8') > MAX_CASCADE_CONFIG_BYTES) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+  return cloned;
+}
+
+/**
+ * Extracts the most recent valid cascadeConfig (`userConfig` or `lastUserConfig`)
+ * from a trajectory steps slice by scanning backwards over USER_INPUT steps.
+ *
+ * @param {unknown[]} steps
+ * @returns {Record<string, unknown> | null}
+ */
+export function extractLatestCascadeConfig(steps) {
+  if (!Array.isArray(steps) || steps.length === 0) return null;
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const ui = steps[i]?.userInput;
+    if (!ui || typeof ui !== 'object') continue;
+    const candidate = sanitizeCascadeConfig(ui.userConfig) ?? sanitizeCascadeConfig(ui.lastUserConfig);
+    if (candidate) return candidate;
+  }
+  return null;
+}
+
+function extractStepErrorSummary(step) {
+  const errObj = step?.errorMessage?.error ?? step?.errorMessage;
+  if (!errObj || typeof errObj !== 'object') return null;
+  const raw =
+    readTrimmedString(errObj, 'shortError') ||
+    readTrimmedString(errObj, 'userErrorMessage') ||
+    readTrimmedString(errObj, 'modelErrorMessage');
+  return raw ? raw.slice(0, 200) : null;
+}
+
+/**
+ * Extracts completed or in-progress compaction checkpoint info and recent host errors from
+ * a bounded tail of GetCascadeTrajectorySteps (CORTEX_STEP_TYPE_CHECKPOINT / ERROR_MESSAGE).
  *
  * @param {unknown[]} tailSteps
  * @param {number} [stepOffset=0]
- * @returns {{ lastCompletedStep: number | null, summaryChars: number, inProgress: boolean, checkpointSteps: number[] }}
+ * @returns {{ lastCompletedStep: number | null, summaryChars: number, inProgress: boolean, checkpointSteps: number[], lastErrorStep: number | null, lastErrorMessage: string | null }}
  */
 export function extractTailCheckpoint(tailSteps, stepOffset = 0) {
   if (!Array.isArray(tailSteps) || tailSteps.length === 0) {
-    return { lastCompletedStep: null, summaryChars: 0, inProgress: false, checkpointSteps: [] };
+    return {
+      lastCompletedStep: null,
+      summaryChars: 0,
+      inProgress: false,
+      checkpointSteps: [],
+      lastErrorStep: null,
+      lastErrorMessage: null,
+    };
   }
   const baseOffset =
     typeof stepOffset === 'number' && Number.isFinite(stepOffset) && stepOffset >= 0
@@ -547,23 +663,37 @@ export function extractTailCheckpoint(tailSteps, stepOffset = 0) {
   let lastCompletedStep = null;
   let summaryChars = 0;
   let inProgress = false;
+  let lastErrorStep = null;
+  let lastErrorMessage = null;
   const checkpointStepSet = new Set();
 
   for (let i = tailSteps.length - 1; i >= 0; i -= 1) {
     const step = tailSteps[i];
     if (!step || typeof step !== 'object') continue;
     const stepType = String(step.type || '').toUpperCase();
+    const explicitStep = toNonNegativeIntOrNull(
+      step.stepIndex ?? step.metadata?.sourceTrajectoryStepInfo?.stepIndex,
+    );
+    const positionalStep = toNonNegativeIntOrNull(baseOffset + i);
+
+    const isErrorStep =
+      stepType === 'CORTEX_STEP_TYPE_ERROR_MESSAGE' ||
+      Boolean(step.errorMessage && typeof step.errorMessage === 'object');
+    if (isErrorStep) {
+      if (lastErrorStep === null) {
+        lastErrorStep = explicitStep ?? positionalStep;
+        lastErrorMessage = extractStepErrorSummary(step);
+      }
+      continue;
+    }
+
     const isCheckpoint =
       stepType === 'CORTEX_STEP_TYPE_CHECKPOINT' ||
       stepType.includes('CHECKPOINT') ||
       (step.checkpoint && typeof step.checkpoint === 'object');
     if (!isCheckpoint) continue;
 
-    const explicitStep = toNonNegativeIntOrNull(
-      step.stepIndex ?? step.metadata?.sourceTrajectoryStepInfo?.stepIndex,
-    );
     const includedEnd = toNonNegativeIntOrNull(step.checkpoint?.includedStepIndexEnd);
-    const positionalStep = toNonNegativeIntOrNull(baseOffset + i);
     const resolvedStep =
       explicitStep ??
       (positionalStep !== null && includedEnd !== null
@@ -577,7 +707,11 @@ export function extractTailCheckpoint(tailSteps, stepOffset = 0) {
     const isRunning =
       status.includes('RUNNING') || status.includes('PENDING') || status.includes('IN_PROGRESS');
     if (isRunning) {
-      inProgress = true;
+      // Only treat a checkpoint as active when neither a newer completed checkpoint
+      // nor a newer host execution error has already superseded it in the tail window.
+      if (lastCompletedStep === null && lastErrorStep === null) {
+        inProgress = true;
+      }
       continue;
     }
 
@@ -599,6 +733,8 @@ export function extractTailCheckpoint(tailSteps, stepOffset = 0) {
     summaryChars,
     inProgress,
     checkpointSteps: Array.from(checkpointStepSet),
+    lastErrorStep,
+    lastErrorMessage,
   };
 }
 
@@ -868,6 +1004,8 @@ export function mapSessionTelemetry({
     estimatedAfterCompaction: afterCompactBool !== null ? afterCompactBool : afterCompactTokens,
     compactionJustCompleted,
     hostCompactionInProgress: Boolean(tailCheckpoint.inProgress),
+    lastErrorStep: tailCheckpoint.lastErrorStep,
+    lastErrorMessage: tailCheckpoint.lastErrorMessage,
     tokenBreakdown,
   };
 }
@@ -969,8 +1107,28 @@ export function createAntigravityTelemetryAdapter(
   const oversizedStreamUntil = new Map();
   /** @type {Map<string, { lastCompletedStep: number, summaryChars: number }>} */
   const knownCheckpoints = new Map();
+  /** @type {Map<string, Record<string, unknown>>} */
+  const knownCascadeConfigs = new Map();
+  /** @type {Map<string, string>} */
+  const knownRawModelIds = new Map();
   /** @type {Map<string, { signature: string, cachedAt: number, telemetry: any }>} */
   const idleTelemetryCache = new Map();
+
+  function rememberCascadeConfig(sessionId, config) {
+    const safe = sanitizeCascadeConfig(config);
+    if (!sessionId || !safe) return null;
+    knownCascadeConfigs.delete(sessionId);
+    knownCascadeConfigs.set(sessionId, safe);
+    pruneBoundedMap(knownCascadeConfigs, MAX_TRACKED_SESSIONS);
+    return safe;
+  }
+
+  function rememberRawModelId(sessionId, rawModelId) {
+    if (!sessionId || typeof rawModelId !== 'string' || !rawModelId.trim()) return;
+    knownRawModelIds.delete(sessionId);
+    knownRawModelIds.set(sessionId, rawModelId.trim());
+    pruneBoundedMap(knownRawModelIds, MAX_TRACKED_SESSIONS);
+  }
 
   let trajectoriesCache = null; // { resp, activeParents, expiresAt }
   let trajectoriesInFlight = null;
@@ -1161,6 +1319,14 @@ export function createAntigravityTelemetryAdapter(
         tailStepsResult.steps,
         tailStepsResult.stepOffset,
       );
+      const liveTailConfig = extractLatestCascadeConfig(tailStepsResult.steps);
+      if (liveTailConfig) {
+        rememberCascadeConfig(sessionId, liveTailConfig);
+      }
+      const liveMeta = extractLatestUsageMetadata(generatorMetadata);
+      if (liveMeta?.modelId) {
+        rememberRawModelId(sessionId, liveMeta.modelId);
+      }
       const knownCheckpoint = knownCheckpoints.get(sessionId) ?? null;
       const hasActiveSubagents = Boolean(fetchedTrajectories?.activeParents?.has(sessionId));
 
@@ -1179,6 +1345,66 @@ export function createAntigravityTelemetryAdapter(
       updateIdleTelemetryCache(sessionId, trajectorySummary, hasActiveSubagents, mapped);
 
       return mapped;
+    },
+
+    async getCascadeConfig(sessionId) {
+      if (typeof sessionId !== 'string' || !sessionId.trim()) return null;
+      const sid = sessionId.trim();
+      const trajectoriesEntry = await fetchTrajectories({ forceFresh: false }).catch(() => null);
+      const summary = getOwnTrajectorySummary(trajectoriesEntry?.resp, sid);
+
+      const lastUiIdx = toNonNegativeIntOrNull(summary?.lastUserInputStepIndex);
+      if (lastUiIdx !== null && typeof lsTransport.callUnaryRpc === 'function') {
+        try {
+          const resp = await lsTransport.callUnaryRpc('GetCascadeTrajectorySteps', {
+            cascadeId: sid,
+            stepOffset: lastUiIdx,
+          });
+          const extracted = extractLatestCascadeConfig(resp?.steps);
+          if (extracted) {
+            return sanitizeCascadeConfig(rememberCascadeConfig(sid, extracted));
+          }
+        } catch {
+          // Oversize (>4MB) or transient RPC failure -> fall through to cache/tail/model fallback
+        }
+      }
+
+      const cachedCfg = knownCascadeConfigs.get(sid);
+      if (cachedCfg) {
+        knownCascadeConfigs.delete(sid);
+        knownCascadeConfigs.set(sid, cachedCfg);
+        return sanitizeCascadeConfig(cachedCfg);
+      }
+
+      const stepCount = toNonNegativeIntOrNull(summary?.stepCount);
+      if (stepCount !== null && typeof lsTransport.getTailTrajectorySteps === 'function') {
+        try {
+          const tail = await lsTransport.getTailTrajectorySteps(sid, stepCount);
+          const extracted = extractLatestCascadeConfig(tail?.steps);
+          if (extracted) {
+            return sanitizeCascadeConfig(rememberCascadeConfig(sid, extracted));
+          }
+        } catch {
+          // Fall through to generatorMetadata model fallback
+        }
+      }
+
+      let rawModelId = knownRawModelIds.get(sid) ?? null;
+      if (!rawModelId && typeof lsTransport.getTailGeneratorMetadata === 'function') {
+        try {
+          const totalMetaLen = toNonNegativeIntOrNull(summary?.generatorMetadataLength);
+          const meta = await lsTransport.getTailGeneratorMetadata(sid, totalMetaLen);
+          const latest = extractLatestUsageMetadata(meta);
+          if (latest?.modelId) {
+            rememberRawModelId(sid, latest.modelId);
+            rawModelId = latest.modelId;
+          }
+        } catch {
+          rawModelId = null;
+        }
+      }
+
+      return rawModelId ? { plannerConfig: { planModel: rawModelId } } : null;
     },
 
     async getQuotaSummary(opts = {}) {
