@@ -1044,12 +1044,12 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
   }
   assert.ok(fakeHost.toasts.some((t) => t.variant === 'success' && t.message === i18n.t().compactSent));
 
-  // COMPACTION_IN_PROGRESS emits danger toast WITHOUT duplicate inline status note when host toast is available
+  // COMPACTION_IN_PROGRESS emits error toast WITHOUT duplicate inline status note when host toast is available
   compactError = { code: 'COMPACTION_IN_PROGRESS', message: 'busy' };
   barView.compactBtn.click();
   await flush();
   assert.equal(barView.barEl.querySelector('.agy-inline-status-note').textContent, '');
-  assert.ok(fakeHost.toasts.some((t) => t.variant === 'danger' && t.message === i18n.t().compactInProgress));
+  assert.ok(fakeHost.toasts.some((t) => t.variant === 'error' && t.message === i18n.t().compactInProgress));
 
   // Fallback path without hostPort.showToast still surfaces inline status note
   const fallbackBarView = createBarView({ doc, i18n });

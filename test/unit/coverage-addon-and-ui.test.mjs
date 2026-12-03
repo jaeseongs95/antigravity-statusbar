@@ -696,7 +696,7 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
     await flush();
     assert.ok(apiCalls.some((c) => c.pathname === '/api/snapshot' && c.body?.sessionId === 'sess-a'));
     assert.ok(barView.ctxBtn.textContent.includes('50.0K'));
-    assert.ok(toasts.some((t) => t.variant === 'danger' && t.message.includes('auto err')));
+    assert.ok(toasts.some((t) => t.variant === 'error' && t.message.includes('auto err')));
 
     // Click persisted custom command button (success + fail) and runtime button
     const addonBtns = barView.barEl
@@ -716,8 +716,8 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
     persistedBtn.click();
     await flush();
     assert.ok(
-      toasts.slice(toastsBeforeCmdErr).some((t) => t.variant === 'danger' && t.message === `Cmd1: ${tr.cmdFail}`),
-      'Failed custom command must surface danger toast with localized failure message',
+      toasts.slice(toastsBeforeCmdErr).some((t) => t.variant === 'error' && t.message === `Cmd1: ${tr.cmdFail}`),
+      'Failed custom command must surface error toast with localized failure message',
     );
 
     // Ambiguous second carrier clears sessionId and issues zero /api/snapshot calls
