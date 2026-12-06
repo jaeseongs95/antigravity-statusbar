@@ -440,7 +440,7 @@ export function computeReportedPromptTokens(usage) {
     return null;
   }
   const total = providerInputIncludesCache(usage.apiProvider)
-    ? (input ?? cacheRead ?? 0)
+    ? Math.max(input ?? 0, cacheRead ?? 0)
     : (input ?? 0) + (cacheRead ?? 0) + (cacheWrite ?? 0);
   return total > 0 ? total : null;
 }
@@ -523,10 +523,7 @@ export function scaleTokenBreakdownGroups(rawGroups, targetPromptTokens, visible
     }));
 
   if (extraResponse > 0) {
-    const chatGroup = out.find((g) => {
-      const k = pickTokenGroupField(g, ['source', 'groupType', 'type', 'name', 'category']) ?? '';
-      return !isSystemOrToolGroupKey(k);
-    });
+    const chatGroup = findChatMessageGroup(out);
     if (chatGroup) {
       chatGroup.numTokens += extraResponse;
     } else {
@@ -949,6 +946,55 @@ function isSystemOrToolGroupKey(rawKey) {
   return key.includes('SYSTEM') || key.includes('TOOL');
 }
 
+function isPrimaryChatOrAssistantGroupKey(rawKey) {
+  const key = String(rawKey || '').toUpperCase();
+  if (!key || isSystemOrToolGroupKey(key)) return false;
+  return key.includes('CHAT') || key.includes('ASSISTANT') || key.includes('CONVERSATION');
+}
+
+function isSecondaryChatMessageGroupKey(rawKey) {
+  const key = String(rawKey || '').toUpperCase();
+  if (!key || isSystemOrToolGroupKey(key)) return false;
+  return key.includes('MESSAGE') || key.includes('USER');
+}
+
+function findChatMessageGroup(groups) {
+  const keyOf = (g) =>
+    pickTokenGroupField(g, ['source', 'groupType', 'type', 'name', 'category', 'displayName']) ?? '';
+  return (
+    groups.find((g) => isPrimaryChatOrAssistantGroupKey(keyOf(g))) ??
+    groups.find((g) => isSecondaryChatMessageGroupKey(keyOf(g))) ??
+    null
+  );
+}
+
+function resolveScaledMetaGroups({
+  streamGroups,
+  metaGroups,
+  usedCalibratedFallback,
+  streamEstimatedUsed,
+  usedTokens,
+  compactionJustCompleted,
+  latestUsage,
+  reportedPromptTokens,
+  visibleResponseTokens,
+}) {
+  if (streamGroups || !metaGroups) return null;
+  if (usedCalibratedFallback && reportedPromptTokens !== null) {
+    return scaleTokenBreakdownGroups(metaGroups, reportedPromptTokens, visibleResponseTokens);
+  }
+  if (streamEstimatedUsed === null || usedTokens === null) return null;
+  if (usedTokens === 0) return [];
+  const useVisibleSplit =
+    !compactionJustCompleted &&
+    visibleResponseTokens > 0 &&
+    usedTokens > visibleResponseTokens &&
+    isUsageAlignedWithCwm(latestUsage, reportedPromptTokens);
+  const targetPrompt = useVisibleSplit ? usedTokens - visibleResponseTokens : usedTokens;
+  const extraResp = useVisibleSplit ? visibleResponseTokens : 0;
+  return scaleTokenBreakdownGroups(metaGroups, targetPrompt, extraResp);
+}
+
 function buildPostCompactEstimate(latestUsage, effectiveSummaryChars, estimatedUsed) {
   let systemTokens = 0;
   const prevGroups = Array.isArray(latestUsage?.tokenBreakdownGroups)
@@ -1224,10 +1270,17 @@ export function mapSessionTelemetry({
     Array.isArray(latestUsage?.tokenBreakdownGroups) && latestUsage.tokenBreakdownGroups.length > 0
       ? latestUsage.tokenBreakdownGroups
       : null;
-  const scaledMetaGroups =
-    usedCalibratedFallback && metaGroups && reportedPromptTokens !== null
-      ? scaleTokenBreakdownGroups(metaGroups, reportedPromptTokens, visibleResponseTokens)
-      : null;
+  const scaledMetaGroups = resolveScaledMetaGroups({
+    streamGroups,
+    metaGroups,
+    usedCalibratedFallback,
+    streamEstimatedUsed,
+    usedTokens,
+    compactionJustCompleted,
+    latestUsage,
+    reportedPromptTokens,
+    visibleResponseTokens,
+  });
 
   // Prefer calibrated stream `cwu.tokenGroups` (matches `cwu.estimatedTokensUsed`) over raw pre-call `metaGroups`
   const rawGroups =
@@ -1675,6 +1728,30 @@ export function createAntigravityTelemetryAdapter(
     idleTelemetryCache.delete(sessionId);
   }
 
+  function rememberLiveMetadataModels(sessionId, liveMeta) {
+    if (liveMeta?.modelId) {
+      rememberRawModelId(sessionId, liveMeta.modelId);
+    }
+    if (liveMeta?.modelName) {
+      rememberModelName(sessionId, liveMeta.modelName);
+    }
+  }
+
+  function persistVerifiedSessionTelemetry(
+    sessionId,
+    mapped,
+    liveTailCheckpoint,
+    trajectorySummary,
+    hasActiveSubagents,
+  ) {
+    if (mapped.sessionId === sessionId) {
+      recordKnownCheckpoint(sessionId, mapped, liveTailCheckpoint);
+      updateIdleTelemetryCache(sessionId, trajectorySummary, hasActiveSubagents, mapped);
+      return;
+    }
+    idleTelemetryCache.delete(sessionId);
+  }
+
   return {
     async listSessions() {
       const entry = await fetchTrajectories({ forceFresh: false });
@@ -1719,11 +1796,19 @@ export function createAntigravityTelemetryAdapter(
         throw streamOutcome.error;
       }
 
-      // F4: Read total generator metadata length from trajectorySlice or mainTrajectoryUpdate first
+      const matchingStreamUpdate = streamOutcome.ok
+        ? extractMatchingStreamUpdate(streamFrame, sessionId)
+        : null;
+      const streamMatchesSession = matchingStreamUpdate !== null;
+      const trustedStreamUpdate = streamOutcome.ok
+        ? matchingStreamUpdate
+        : (streamFrame?.update ?? null);
+
+      // F4: Read total generator metadata length from verified stream update or trajectorySummary only
       const totalMetaLen = toNonNegativeIntOrNull(
-        streamFrame?.update?.trajectorySlice?.totalGeneratorMetadataLength ??
-          streamFrame?.update?.mainTrajectoryUpdate?.generatorMetadatasUpdate?.totalLength ??
-          streamFrame?.update?.contextWindowUsage?.generatorMetadataIndex ??
+        trustedStreamUpdate?.trajectorySlice?.totalGeneratorMetadataLength ??
+          trustedStreamUpdate?.mainTrajectoryUpdate?.generatorMetadatasUpdate?.totalLength ??
+          trustedStreamUpdate?.contextWindowUsage?.generatorMetadataIndex ??
           trajectorySummary?.generatorMetadataLength,
       );
 
@@ -1746,12 +1831,10 @@ export function createAntigravityTelemetryAdapter(
       }
       const knownCheckpoint = knownCheckpoints.get(sessionId) ?? null;
       const liveCheckpointSteps = buildCheckpointStepSet(
-        streamFrame?.update ?? streamFrame ?? {},
+        trustedStreamUpdate ?? {},
         liveTailCheckpoint,
         knownCheckpoint,
       );
-      const streamMatchesSession =
-        streamOutcome.ok && extractMatchingStreamUpdate(streamFrame, sessionId) !== null;
       const verifiedStepBounds = streamMatchesSession
         ? null
         : toVerifiedStepBounds(tailStepsResult);
@@ -1759,11 +1842,8 @@ export function createAntigravityTelemetryAdapter(
         skipCheckpointSteps: liveCheckpointSteps,
         verifiedStepBounds,
       });
-      if (liveMeta?.modelId) {
-        rememberRawModelId(sessionId, liveMeta.modelId);
-      }
-      if (liveMeta?.modelName) {
-        rememberModelName(sessionId, liveMeta.modelName);
+      if (!streamOutcome.ok || streamMatchesSession) {
+        rememberLiveMetadataModels(sessionId, liveMeta);
       }
       const hasActiveSubagents = Boolean(fetchedTrajectories?.activeParents?.has(sessionId));
 
@@ -1786,8 +1866,13 @@ export function createAntigravityTelemetryAdapter(
         mapped.modelName = knownModelNames.get(sessionId);
       }
 
-      recordKnownCheckpoint(sessionId, mapped, liveTailCheckpoint);
-      updateIdleTelemetryCache(sessionId, trajectorySummary, hasActiveSubagents, mapped);
+      persistVerifiedSessionTelemetry(
+        sessionId,
+        mapped,
+        liveTailCheckpoint,
+        trajectorySummary,
+        hasActiveSubagents,
+      );
 
       return mapped;
     },
