@@ -45,7 +45,7 @@ flowchart TB
 ### 계층 분리
 
 - **벤더 중립 코어 (`src/core/`)**: 순수 자바스크립트 도메인 모델, 4단계 컨텍스트 정책, 자동 압축 상태 머신, 도메인 오류 코드, 포트 계약을 포함합니다. 파일시스템 I/O, 환경변수 직접 접근, 벤더 고유 식별자를 일절 포함하지 않습니다.
-- **저장소 어댑터 (`src/adapters/storage/`)**: 크로스 프로세스 파일 잠금(`proper-lockfile`), 원자적 쓰기(`write-file-atomic`, `0o600`, `fsync: true`), 복제 격리 기반 파일 상태(`stat`) 읽기 캐시 및 손상 파일 자동 복구로 `settings.json`을 관리합니다.
+- **저장소 어댑터 (`src/adapters/storage/`)**: 외부 의존성 없는 Node.js 내장 크로스 프로세스 원자적 디렉터리 잠금과 임시 파일 원자적 쓰기(`fs-atomic-lock.mjs`, `0o600`, `fsync: true`), 복제 격리 기반 파일 상태(`stat`) 읽기 캐시 및 손상 파일 자동 복구로 `settings.json`을 관리합니다.
 - **Antigravity · Extenra 어댑터 (`src/adapters/antigravity/`)**: Language Server Connect RPC 전송(HTTP Keep-Alive 풀링 및 선형 시간 스트림 프레이밍), 텔레메트리 매핑(선형 시간 서브에이전트 부모 인덱싱 및 단기 IDLE 캐시), 컴팩션 전송, 헤드리스 로컬 HTTP Sidecar 및 모듈화된 `AddonManifest.v3` 렌더러를 구현합니다.
 
 ### 3-Tier API-First UI

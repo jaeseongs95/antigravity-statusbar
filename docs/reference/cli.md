@@ -22,7 +22,7 @@ node scripts/install-plugin.mjs [--target <dir>] [--dry-run]
 | Code | Meaning |
 | :---: | --- |
 | `0` | Installation or dry-run completed; JSON summary written to `stdout`. |
-| `1` | Missing `node_modules` dependency, symlink target detected, invalid `--target`, or filesystem failure; error written to `stderr`. |
+| `1` | Symlink target detected, invalid `--target`, or filesystem failure; error written to `stderr`. |
 
 ## `scripts/build-renderer.mjs`
 

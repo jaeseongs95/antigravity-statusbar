@@ -884,14 +884,13 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
   const hostDataDir = path.join(tempRoot, 'host-data');
 
   try {
-    // 1. R3-F3: Fail-Closed when node_modules is missing on non-dry-run install
+    // 1. Zero-dependency install succeeds cleanly without node_modules
     await fs.mkdir(emptyRepo, { recursive: true });
     await fs.mkdir(hostDataDir, { recursive: true });
     await fs.writeFile(path.join(emptyRepo, 'plugin.json'), '{}', 'utf8');
-    await assert.rejects(
-      () => installPlugin({ repoRoot: emptyRepo, destDir, dryRun: false }),
-      /Missing runtime dependency/,
-    );
+    const emptyInstall = await installPlugin({ repoRoot: emptyRepo, destDir, dryRun: false });
+    assert.equal(emptyInstall.installed, true);
+    assert.equal(emptyInstall.entries.includes('node_modules'), false);
 
     // 2. Full install from REPO_ROOT preserves existing data/settings.json
     await fs.mkdir(dataDir, { recursive: true });
@@ -910,14 +909,14 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
     const preserved = await fs.readFile(path.join(dataDir, 'settings.json'), 'utf8');
     assert.equal(preserved, '{"locale":"ko"}');
     const manifest = JSON.parse(await fs.readFile(path.join(destDir, 'plugin.json'), 'utf8'));
-    assert.equal(manifest.version, '3.11.7');
+    assert.equal(manifest.version, '3.11.8');
     const addonManifest = JSON.parse(
       await fs.readFile(path.join(destDir, 'addon-manifest.v3.json'), 'utf8'),
     );
     assert.equal(addonManifest.schemaVersion, 3);
     assert.equal(addonManifest.apiVersion, 3);
     assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-    assert.equal(addonManifest.version, '3.11.7');
+    assert.equal(addonManifest.version, '3.11.8');
     assert.equal(addonManifest.trustLevel, 'trusted');
     assert.deepEqual(addonManifest.compatibility.surfaces, ['desktop', 'remote-web']);
     assert.deepEqual(addonManifest.compatibility.hostProfiles, [

@@ -85,7 +85,7 @@ Extenra `v3.9.5+` 환경에 설치된 경우 **설정 → 상태바 → 업데�
 
 | 증상 / 오류 | 원인 | 해결 방법 |
 | --- | --- | --- |
-| `Missing runtime dependency 'proper-lockfile'` | `install-plugin` 실행 전 `node_modules`가 설치되지 않았습니다. | `npm ci --omit=dev` 실행 후 `npm run install-plugin`을 다시 실행합니다. |
+| 수동 클론 설치 후 Sidecar가 부팅되지 않음 | Node.js 버전이 최소 요구사항(`>= 20.0.0`) 미만입니다. | Node.js `20.0.0` 이상으로 업그레이드한 뒤 `npm run install-plugin`을 다시 실행합니다. |
 | 업그레이드 후 플러그인이 로드되지 않음 | 정적 렌더러 SHA-256 해시가 변경되어 재승인이 필요합니다. | `node bin/addon-host.js trust approve antigravity-statusbar` 실행 후 Antigravity를 새로고침합니다. |
 | `Refusing to install over symlink destination` | 대상 플러그인 또는 `data/` 경로가 심볼릭링크입니다. | 심볼릭링크를 실제 디렉터리로 교체한 뒤 다시 설치합니다. |
 | 원격 웹에 `Host Bridge 미연결` 표시 | Remote Host Bridge가 꺼져 있거나 미페어링 상태입니다. | 데스크톱 설정에서 **Remote Host Bridge**를 켜고 원격 웹 **Addons → Host Bridge**에서 페어링합니다. |

@@ -85,7 +85,7 @@ Once installed on Extenra `v3.9.5+`, you can check for official checksum-verifie
 
 | Symptom / Error | Cause | Resolution |
 | --- | --- | --- |
-| `Missing runtime dependency 'proper-lockfile'` | `node_modules` was not installed before `install-plugin`. | Run `npm ci --omit=dev`, then run `npm run install-plugin`. |
+| Sidecar fails to boot after manual clone | Node.js version is below the minimum requirement (`>= 20.0.0`). | Upgrade Node.js to `20.0.0` or later and re-run `npm run install-plugin`. |
 | Plugin does not load after an upgrade | The static renderer SHA-256 hash changed and awaits trust approval. | Run `node bin/addon-host.js trust approve antigravity-statusbar` and reload Antigravity. |
 | `Refusing to install over symlink destination` | Target plugin or `data/` directory is a symbolic link. | Replace the symbolic link with a real directory before installing. |
 | Remote Web shows `Host Bridge Disconnected` | Remote Host Bridge is offline or unpaired. | Enable **Remote Host Bridge** in Desktop Settings and pair under **Addons → Host Bridge**. |

@@ -20,8 +20,7 @@ const INSTALL_SCRIPT = path.join(REPO_ROOT, 'scripts', 'install-plugin.mjs');
 const ADDON_CLI_SCRIPT = path.join(REPO_ROOT, 'scripts', 'statusbar-addon.mjs');
 
 async function createMinimalInstallRepo(rootDir) {
-  await fs.mkdir(path.join(rootDir, 'node_modules', 'proper-lockfile'), { recursive: true });
-  await fs.mkdir(path.join(rootDir, 'node_modules', 'write-file-atomic'), { recursive: true });
+  await fs.mkdir(rootDir, { recursive: true });
   await fs.writeFile(path.join(rootDir, 'plugin.json'), '{"name":"antigravity-statusbar"}\n', 'utf8');
   await fs.writeFile(path.join(rootDir, 'package.json'), '{"name":"antigravity-statusbar"}\n', 'utf8');
 }
@@ -161,7 +160,7 @@ test('COV-SCRIPTS-02: scripts/install-plugin.mjs parseArgs, resolveInstallWorkPa
     });
     assert.equal(winDiffDrive, 'C:\\Users\\test');
 
-    // 3. installPlugin dryRun & missing node_modules fail-closed
+    // 3. installPlugin dryRun & zero-node_modules real install succeeds cleanly
     const emptyRepo = path.join(tmpDir, 'empty-repo');
     await fs.mkdir(emptyRepo, { recursive: true });
     await fs.writeFile(path.join(emptyRepo, 'plugin.json'), '{}', 'utf8');
@@ -174,14 +173,12 @@ test('COV-SCRIPTS-02: scripts/install-plugin.mjs parseArgs, resolveInstallWorkPa
     assert.equal(dryRes.dryRun, true);
     assert.deepEqual(dryRes.entries, ['plugin.json']);
 
-    await assert.rejects(
-      () =>
-        installPlugin({
-          repoRoot: emptyRepo,
-          destDir: path.join(tmpDir, 'dest-missing-deps'),
-        }),
-      /Missing runtime dependency 'proper-lockfile'/,
-    );
+    const zeroDepInstall = await installPlugin({
+      repoRoot: emptyRepo,
+      destDir: path.join(tmpDir, 'dest-zero-dep'),
+    });
+    assert.equal(zeroDepInstall.installed, true);
+    assert.equal(zeroDepInstall.entries.includes('node_modules'), false);
 
     // 4. Minimal valid repo for symlink / non-dir data / retry / non-fallback rename tests
     const miniRepo = path.join(tmpDir, 'mini-repo');

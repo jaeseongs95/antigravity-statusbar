@@ -45,7 +45,7 @@ flowchart TB
 ### Layer separation
 
 - **Vendor-neutral core (`src/core/`)**: Pure JavaScript domain models, 4-tier context policy, auto-compaction state machine, domain error codes, and port contracts. It performs no filesystem I/O, reads no environment variables, and holds no vendor-specific identifiers.
-- **Storage adapter (`src/adapters/storage/`)**: Persists `settings.json` with cross-process file locking (`proper-lockfile`), atomic writes (`write-file-atomic`, `0o600`, `fsync: true`), file-stat read caching with clone isolation, and automatic recovery from malformed files.
+- **Storage adapter (`src/adapters/storage/`)**: Persists `settings.json` with zero-dependency Node.js built-in cross-process atomic directory locking and atomic temp-file writes (`fs-atomic-lock.mjs`, `0o600`, `fsync: true`), file-stat read caching with clone isolation, and automatic recovery from malformed files.
 - **Antigravity and Extenra adapters (`src/adapters/antigravity/`)**: Implements Language Server Connect RPC transport (HTTP Keep-Alive pooling and linear-time stream framing), telemetry mapping (linear-time subagent parent indexing and short-TTL idle caching), compaction dispatch, the headless local HTTP Sidecar, and the modular `AddonManifest.v3` renderer.
 
 ### 3-Tier API-First UI

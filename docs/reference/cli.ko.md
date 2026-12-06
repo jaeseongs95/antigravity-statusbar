@@ -22,7 +22,7 @@ node scripts/install-plugin.mjs [--target <dir>] [--dry-run]
 | 코드 | 의미 |
 | :---: | --- |
 | `0` | 설치 또는 드라이런 성공; `stdout`으로 JSON 결과 출력. |
-| `1` | `node_modules` 의존성 누락, 심볼릭링크 대상 감지, 잘못된 `--target` 또는 파일시스템 오류; `stderr`로 오류 출력. |
+| `1` | 심볼릭링크 대상 감지, 잘못된 `--target` 또는 파일시스템 오류; `stderr`로 오류 출력. |
 
 ## `scripts/build-renderer.mjs`
 

@@ -4,7 +4,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import writeFileAtomic from 'write-file-atomic';
+
+import { writeFileAtomic } from '../src/adapters/storage/fs-atomic-lock.mjs';
 
 import { renderAddonRendererBundle } from '../src/adapters/antigravity/addon/bundle-builder.mjs';
 import {
@@ -26,9 +27,9 @@ const INCLUDE_ENTRIES = [
   'skills',
   'scripts',
   'src',
-  'node_modules',
   'LICENSE',
   'README.md',
+  'README.ko.md',
 ];
 const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
 const FALLBACK_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'EXDEV']);
@@ -254,18 +255,6 @@ export async function installPlugin({
 
   if (dryRun) {
     return { installed: false, dryRun: true, destDir: safeDestDir, entries: plannedFiles };
-  }
-
-  // F3: Fail-Closed when runtime dependencies (node_modules) are missing on real install
-  const requiredDeps = ['proper-lockfile', 'write-file-atomic'];
-  for (const dep of requiredDeps) {
-    try {
-      await fs.access(path.join(safeRepoRoot, 'node_modules', dep));
-    } catch {
-      throw new Error(
-        `Missing runtime dependency '${dep}' in node_modules. Run 'npm ci --omit=dev' before installing the plugin.`,
-      );
-    }
   }
 
   await fs.mkdir(parentDir, { recursive: true });
