@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { renderAddonRendererBundle } from '../../src/adapters/antigravity/addon/bundle-builder.mjs';
+import { renderAddonStaticBundle } from '../../src/adapters/antigravity/addon/bundle-builder.mjs';
 import { createInlineI18n } from '../../src/adapters/antigravity/addon/i18n.mjs';
 import { OVERLAY_SURFACE_STYLES } from '../../src/adapters/antigravity/addon/surface-styles.mjs';
 import { createSurfaceViews } from '../../src/adapters/antigravity/addon/surface-views.mjs';
@@ -134,7 +134,7 @@ function connectCdpWebSocket(wsUrl) {
   });
 }
 
-test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99.7% rounding, localized 5h/weekly quota, host.statusbar delegation, Tier-2 popup/modal ID in-place focus stability, Desktop settings hiding Remote Sidecar, and disconnect indicator', async (t) => {
+test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies credential-free static bundle via settingsBridge + resolvePort, subagent model pill, 99.7% rounding, localized 5h/weekly quota, host.statusbar delegation, focus stability, header locale switch, and disconnect indicator', async (t) => {
   const browserPath = findHeadlessBrowser();
   if (!browserPath) {
     if (process.env.CI === 'true') {
@@ -157,7 +157,10 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
     token,
     service: {
       listSessions: async () => ({
-        sessions: [{ sessionId: 'sess-e2e-1', title: 'Shadow DOM E2E' }],
+        sessions: [
+          { sessionId: 'sess-e2e-1', title: 'Shadow DOM E2E', isSubagent: false },
+          { sessionId: 'sess-e2e-sub', title: 'Subagent Worker', isSubagent: true },
+        ],
         fetchedAt: Date.now(),
       }),
       getSessionSnapshot: async (sid) => {
@@ -167,9 +170,42 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
           err.code = 'TELEMETRY_UNAVAILABLE';
           throw err;
         }
+        if (sid === 'sess-e2e-sub') {
+          return {
+            sessionId: sid,
+            isSubagent: true,
+            usedTokens: 64_000,
+            effectiveLimit: 256_000,
+            customLimit: null,
+            limitSource: 'host',
+            isCustomLimitActive: false,
+            isClampedByHost: false,
+            maxContextTokens: 512_000,
+            usagePercent: 25,
+            thresholdLevel: 'normal',
+            exceededSoftLimit: false,
+            autoCompact: true,
+            autoCompactWhileRunning,
+            autoCompactTriggered: false,
+            compactPrompt: '',
+            cacheHitPercent: 88,
+            cacheReadTokens: 44_000,
+            inputTokens: 6_000,
+            modelName: 'Gemini 4 Flash (Subagent)',
+            stepCount: 6,
+            tokenBreakdown: [{ key: 'sys', label: 'System Prompt', tokens: 4000 }],
+            compaction: { inProgress: false, status: 'idle', lastError: null },
+            locale: 'ko',
+            customButtons: [
+              { id: 'plan', label: 'plan', command: '/plan', description: 'Plan mode', enabled: true },
+            ],
+            disabledRuntimeAddonIds: [],
+          };
+        }
         const eff = sessionLimit ?? defaultLimit ?? 512_000;
         return {
           sessionId: sid,
+          isSubagent: false,
           usedTokens: 255_232,
           effectiveLimit: eff,
           customLimit: sessionLimit,
@@ -254,15 +290,24 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
   });
 
   const { port: sidecarPort, url: sidecarUrl } = await sidecar.listen();
-  const bundleSource = renderAddonRendererBundle({ baseUrl: sidecarUrl, token });
+  const bundleSource = renderAddonStaticBundle();
+  assert.equal(bundleSource.includes(token), false, 'Static immutable bundle must contain zero Sidecar tokens');
+  assert.equal(/http:\/\/127\.0\.0\.1:\d+/.test(bundleSource), false, 'Static immutable bundle must contain zero loopback URLs');
 
   // Lightweight v3 host harness with ID-based in-place schema reconciliation mirroring ui-schema-renderer.js
   const harnessHtml = `<!DOCTYPE html>
 <html lang="ko">
 <head><meta charset="utf-8"><title>Addon V3 Shadow DOM E2E Harness</title></head>
 <body>
-  <div data-cascade-id="sess-e2e-1" style="margin-top: 320px;">
-    <div data-testid="agent-input-box" style="width: 720px; height: 60px; border: 1px solid #444;">
+  <div id="sub-conv-view" data-testid="subagent-tab-conversation" data-cascade-id="sess-e2e-sub" style="margin-top: 24px; padding: 12px; border: 1px solid #334;">
+    <div id="sub-transcript" style="height: 28px; cursor: pointer;">Subagent transcript</div>
+    <div id="sub-input-box" data-testid="agent-input-box" style="width: 720px; height: 48px; border: 1px solid #444;">
+      <textarea aria-label="Subagent chat input"></textarea>
+    </div>
+  </div>
+  <div id="main-conv-view" data-testid="conversation-view" data-cascade-id="sess-e2e-1" style="margin-top: 220px; padding: 12px; border: 1px solid #444;">
+    <div id="main-transcript" style="height: 28px; cursor: pointer;">Main conversation transcript</div>
+    <div id="main-input-box" data-testid="agent-input-box" style="width: 720px; height: 60px; border: 1px solid #444;">
       <textarea aria-label="Chat input"></textarea>
     </div>
   </div>
@@ -561,17 +606,54 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
 
       const hostNativeFetch = window.fetch.bind(window);
       window.__e2eWindowFetchCalls = 0;
+      window.__e2eNetUrls = [];
       window.fetch = function forbiddenWindowFetch() {
         window.__e2eWindowFetchCalls += 1;
         return Promise.reject(new Error('FORBIDDEN_WINDOW_FETCH'));
       };
 
+      const settingsBridgeListeners = new Set();
+      let currentBridgeSnap = {
+        status: 'ok',
+        data: { mode: 'standby', baseUrl: null, token: null },
+      };
+      window.__publishSettingsBridgeActive = () => {
+        currentBridgeSnap = {
+          status: 'ok',
+          data: {
+            mode: 'active',
+            baseUrl: 'http://127.0.0.1:18910',
+            token: ${JSON.stringify(token)},
+          },
+        };
+        Array.from(settingsBridgeListeners).forEach((cb) => {
+          try { cb(currentBridgeSnap); } catch {}
+        });
+      };
+
       window.addonHost = {
         apiVersion: 3,
-        meta: { pluginId: 'antigravity-statusbar', displayName: 'Antigravity Statusbar', version: '3.5.2', trustLevel: 'trusted' },
-        env: { surface: 'desktop', layoutMode: 'desktop', capabilities: { hasLocalLoopback: true, hasNetHttps: false, hasSettingsBridge: false } },
+        meta: { pluginId: 'antigravity-statusbar', displayName: 'Antigravity Statusbar', version: '3.11.10', trustLevel: 'trusted' },
+        env: { surface: 'desktop', hostVersion: '3.9.5', layoutMode: 'desktop', capabilities: { hasLocalLoopback: true, hasNetHttps: false, hasSettingsBridge: true } },
+        settingsBridge: {
+          getSnapshot: () => currentBridgeSnap,
+          onDidChange(cb) {
+            settingsBridgeListeners.add(cb);
+            return () => settingsBridgeListeners.delete(cb);
+          },
+        },
         net: {
+          async resolvePort(target) {
+            return Object.freeze({
+              ok: true,
+              target,
+              host: '127.0.0.1',
+              port: ${sidecarPort},
+              origin: ${JSON.stringify(sidecarUrl)},
+            });
+          },
           async fetch(url, init) {
+            window.__e2eNetUrls.push(String(url));
             const resp = await hostNativeFetch(url, {
               method: init && init.method ? init.method : 'POST',
               headers: init && init.headers ? init.headers : {},
@@ -810,10 +892,45 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies 99
 
     await cdp.call('Page.navigate', { url: `http://127.0.0.1:${harnessPort}/` });
 
-    // 1. Live metrics & 99.7% -> 99% non-exceeded rounding
+    // 0. Credential-free static bundle boots in standby with zero Sidecar calls, then activates via settingsBridge + resolvePort
+    await waitFor("Boolean(window.__e2eShadows?.root?.querySelector('.agy-inline-metric-btn')?.textContent?.includes('대기'))");
+    assert.deepEqual(
+      await evalExpr('window.__e2eNetUrls'),
+      [],
+      'Static immutable bundle must issue zero Sidecar calls while settingsBridge is in standby',
+    );
+    await evalExpr('window.__publishSettingsBridgeActive()');
+
+    // 1. Live metrics via host-resolved port (ignoring stale 18910) & 99.7% -> 99% non-exceeded rounding
     await waitFor("Boolean(window.__e2eShadows?.root?.querySelector('.agy-inline-metric-btn')?.textContent?.includes('255.2K'))");
+    const liveUrls = await evalExpr('window.__e2eNetUrls');
+    assert.ok(liveUrls.length > 0 && liveUrls.every((u) => u.startsWith(`${sidecarUrl}/`)), `Expected all fetches to use resolvePort origin ${sidecarUrl}, got: ${JSON.stringify(liveUrls)}`);
     const ctxText = await evalExpr("window.__e2eShadows.root.querySelector('.agy-inline-metric-btn').textContent");
     assert.ok(ctxText.includes('99%'));
+
+    // 1b. Subagent model pill renders on subagent-tab-conversation and hides again on main conversation-view
+    assert.equal(
+      await evalExpr("window.__e2eShadows.root.querySelector('.agy-inline-model-pill')?.style?.display"),
+      'none',
+      'Subagent model pill must remain hidden on main conversation-view',
+    );
+    await trustedClick("document.getElementById('sub-transcript')");
+    await waitFor("window.__e2eShadows.root.querySelector('.agy-inline-model-pill')?.style?.display === '' && window.__e2eShadows.root.querySelector('.agy-inline-model-pill')?.textContent === 'Gemini 4 Flash (Subagent)'");
+    await waitFor("Boolean(window.__e2eShadows.root.querySelector('.agy-inline-metric-btn')?.textContent?.includes('64.0K'))");
+    const subPillInfo = await evalExpr(`(() => {
+      const pill = window.__e2eShadows.root.querySelector('.agy-inline-model-pill');
+      return {
+        text: pill?.textContent || '',
+        title: pill?.title || '',
+        ariaLabel: pill?.getAttribute('aria-label') || '',
+      };
+    })()`);
+    assert.equal(subPillInfo.text, 'Gemini 4 Flash (Subagent)');
+    assert.ok(subPillInfo.title.includes('Gemini 4 Flash (Subagent)'));
+    assert.equal(subPillInfo.ariaLabel, subPillInfo.title);
+
+    await trustedClick("document.getElementById('main-transcript')");
+    await waitFor("window.__e2eShadows.root.querySelector('.agy-inline-model-pill')?.style?.display === 'none' && Boolean(window.__e2eShadows.root.querySelector('.agy-inline-metric-btn')?.textContent?.includes('255.2K'))");
 
     // 2. Localized 5h HH:mm + Weekly quota + click forceRefresh
     const expectedBrowserQuota = await evalExpr(`(() => {

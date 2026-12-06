@@ -265,7 +265,15 @@ test('TC-FS-LOCK-01: acquireDirLock handles ELOCKED, idempotent release, stale r
     await rel1();
 
     // 2. Stale lock recovery works even when retries=0, and old owner release() does NOT delete stolen lock
-    const oldHolderRelease = await acquireDirLock(targetDir, { staleMs: 100, retries: 0 });
+    // Disable heartbeat utimes on oldHolderRelease to model a frozen/crashed holder deterministically.
+    const oldHolderRelease = await acquireDirLock(targetDir, {
+      staleMs: 10_000,
+      retries: 0,
+      fsOps: {
+        ...fs,
+        utimes: async () => {},
+      },
+    });
     const pastSec = (Date.now() - 10_000) / 1000;
     await fs.utimes(lockPath, pastSec, pastSec);
 

@@ -1693,7 +1693,7 @@ test('TC-ADDON-15 (v3.10.0): Sidecar binds Extenra v3.9.0 host-owned port lease,
         ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
         ANTIGRAVITY_CSRF_TOKEN: 'csrf-lease-test',
         STATUSBAR_SWEEP_INTERVAL_MS: '600000',
-        STATUSBAR_LEASE_SYNC_INTERVAL_MS: '200',
+        STATUSBAR_LEASE_SYNC_INTERVAL_MS: '600000',
       },
       { watchStdin: false },
     );
@@ -1702,7 +1702,6 @@ test('TC-ADDON-15 (v3.10.0): Sidecar binds Extenra v3.9.0 host-owned port lease,
     assert.equal(started.getActiveLease()?.leaseId, lease1.leaseId);
     // No-op reconcile on unchanged lease returns false
     assert.equal(await started.reconcileHostLease({ force: true }), false);
-    await new Promise((resolve) => setTimeout(resolve, 230));
 
     const bridge1 = JSON.parse(
       await fs.readFile(path.join(hostDataDir, 'antigravity-statusbar-runtime.json'), 'utf8'),
@@ -1938,6 +1937,58 @@ test('TC-ADDON-15 (v3.10.0): Sidecar binds Extenra v3.9.0 host-owned port lease,
     }
     if (startedFb) await startedFb.stop();
     await fs.rm(tmpFallback, { recursive: true, force: true });
+  }
+
+  // 7. Background leaseSyncTimer automatically reconciles lease rotation without manual calls
+  const tmpTimer = await fs.mkdtemp(path.join(os.tmpdir(), 'statusbar-lease-timer-'));
+  const timerHostDir = path.join(tmpTimer, 'host-data');
+  const timerDataDir = path.join(tmpTimer, 'plugin-data');
+  await fs.mkdir(timerHostDir, { recursive: true });
+  await fs.mkdir(timerDataDir, { recursive: true });
+  const timerPort = await allocateFreeEphemeralPort();
+  await writePortLeaseFile(timerHostDir, {
+    port: timerPort,
+    leaseId: 'lease-timer-1-012345',
+    leaseToken: 'lease-timer-token-1-0123456789',
+  });
+  let startedTimer = null;
+  try {
+    startedTimer = await startSidecar(
+      {
+        ANTIGRAVITY_SIDECAR_UI_TOKEN: sidecarToken,
+        ANTIGRAVITY_ADDON_HOST_DATA_DIR: timerHostDir,
+        ANTIGRAVITY_PLUGIN_DATA_DIR: timerDataDir,
+        ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
+        ANTIGRAVITY_CSRF_TOKEN: 'csrf-timer',
+        STATUSBAR_DISABLE_ADDON_PUBLISH: '1',
+        STATUSBAR_SWEEP_INTERVAL_MS: '600000',
+        STATUSBAR_LEASE_SYNC_INTERVAL_MS: '200',
+      },
+      { watchStdin: false },
+    );
+    assert.equal(startedTimer.getActiveLease()?.leaseId, 'lease-timer-1-012345');
+
+    await writePortLeaseFile(timerHostDir, {
+      port: timerPort,
+      leaseId: 'lease-timer-2-987654',
+      leaseToken: 'lease-timer-token-2-9876543210',
+    });
+
+    const deadline = Date.now() + 3_000;
+    while (
+      startedTimer.getActiveLease()?.leaseId !== 'lease-timer-2-987654' &&
+      Date.now() < deadline
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.equal(
+      startedTimer.getActiveLease()?.leaseId,
+      'lease-timer-2-987654',
+      'Background leaseSyncTimer must detect and apply rotated host lease automatically',
+    );
+  } finally {
+    if (startedTimer) await startedTimer.stop();
+    await fs.rm(tmpTimer, { recursive: true, force: true });
   }
 });
 

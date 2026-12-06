@@ -53,6 +53,9 @@ jobs:
       - name: Run static vendor-neutral boundary checks
         run: npm run test:static
 
+      - name: Verify deterministic static renderer bundle
+        run: node scripts/build-renderer.mjs --check
+
       - name: Run unit tests
         run: npm run test:unit
 
