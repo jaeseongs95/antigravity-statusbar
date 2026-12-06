@@ -83,7 +83,7 @@ test('src/ui has zero vendor references, zero innerHTML, zero ../core imports, a
   }
 });
 
-test('no runtime source code touches app.asar, hooks.json, SetMendelFlagOverrides, or legacy statusbar_autoinject', () => {
+test('no runtime source code touches app.asar, hooks.json, SetMendelFlagOverrides, legacy statusbar_autoinject, HTML sinks, or direct <style> creation', () => {
   const runtimeDirs = [
     path.join(REPO_ROOT, 'src'),
     path.join(REPO_ROOT, 'sidecars'),
@@ -97,6 +97,11 @@ test('no runtime source code touches app.asar, hooks.json, SetMendelFlagOverride
     /SidecarApp\.sendMessage/,
     /execFileSync/,
     /statusbar_autoinject/i,
+    /\binnerHTML\b/,
+    /\bouterHTML\b/,
+    /\binsertAdjacentHTML\b/,
+    /\bdocument\.write\b/,
+    /createElement\s*\(\s*['"]style['"]\s*\)/,
   ];
   for (const dir of runtimeDirs) {
     for (const file of walkFiles(dir)) {

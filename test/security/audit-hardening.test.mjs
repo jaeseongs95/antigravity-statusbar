@@ -1591,8 +1591,7 @@ test('TC-SEC-12 (v3.9.0): NTFS ADS colon rejection, trailing-space DOS device by
     }
 
     const fakeRepo = path.join(realTmpDir, 'install-repo');
-    await fs.mkdir(path.join(fakeRepo, 'node_modules', 'proper-lockfile'), { recursive: true });
-    await fs.mkdir(path.join(fakeRepo, 'node_modules', 'write-file-atomic'), { recursive: true });
+    await fs.mkdir(fakeRepo, { recursive: true });
     await fs.writeFile(path.join(fakeRepo, 'package.json'), '{"version":"1.0.0"}\n', 'utf8');
     const installStatCalls = [];
     await assert.rejects(
