@@ -427,8 +427,9 @@ test('F1: mapSessionTelemetry is Fail-Closed on missing conversationId and parse
   assert.equal(realSchema.compactionJustCompleted, true);
   assert.equal(realSchema.cacheHitPercent, 98.5);
   assert.equal(realSchema.tokenBreakdown.length, 2);
-  assert.equal(realSchema.tokenBreakdown[0].tokens, 4200);
-  assert.equal(realSchema.tokenBreakdown[1].tokens, 9100);
+  // Partial stream missing cwu.tokenGroups scales metaGroups (4200:9100) proportionally to usedTokens (28500)
+  assert.equal(realSchema.tokenBreakdown[0].tokens, 9_000);
+  assert.equal(realSchema.tokenBreakdown[1].tokens, 19_500);
 
   // 3. R2-F1: estimatedAfterCompaction: true with newer steps (lastStepIndex 18 > lastCompactedStep 14) -> compactionJustCompleted MUST be false
   const staleAfterCompact = mapSessionTelemetry({
@@ -809,7 +810,8 @@ test('F4: real sidecars/statusbar/main.mjs (startSidecar + createAntigravityTele
     const snap = await snapRes.json();
     assert.equal(snap.usedTokens, 64_000);
     assert.equal(snap.cacheHitPercent, 90);
-    assert.equal(snap.tokenBreakdown[0].tokens, 3500);
+    // Partial stream omitting cwu.tokenGroups scales metaGroups to match usedTokens (64_000)
+    assert.equal(snap.tokenBreakdown[0].tokens, 64_000);
     // F1: Verify tail offset used trajectorySlice.totalGeneratorMetadataLength (5100 - 20 = 5080), NOT 0!
     assert.equal(seenOffsets[0], 5080);
 
@@ -913,14 +915,14 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
     const preserved = await fs.readFile(path.join(dataDir, 'settings.json'), 'utf8');
     assert.equal(preserved, '{"locale":"ko"}');
     const manifest = JSON.parse(await fs.readFile(path.join(destDir, 'plugin.json'), 'utf8'));
-    assert.equal(manifest.version, '3.11.10');
+    assert.equal(manifest.version, '3.11.11');
     const addonManifest = JSON.parse(
       await fs.readFile(path.join(destDir, 'addon-manifest.v3.json'), 'utf8'),
     );
     assert.equal(addonManifest.schemaVersion, 3);
     assert.equal(addonManifest.apiVersion, 3);
     assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-    assert.equal(addonManifest.version, '3.11.10');
+    assert.equal(addonManifest.version, '3.11.11');
     assert.equal(addonManifest.trustLevel, 'trusted');
     assert.deepEqual(addonManifest.compatibility.surfaces, ['desktop', 'remote-web']);
     assert.deepEqual(addonManifest.compatibility.hostProfiles, [
@@ -3214,4 +3216,381 @@ test('TC-COMPACT-CFG-05: real createLsTransport >4MB full & partial narrow tail 
     server.closeAllConnections?.();
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('TC-TELEM-ISOLATION-01 (v3.11.11): mismatched stream frame never contaminates knownCheckpoints, idleTelemetryCache, or subsequent >4MB fallback', async () => {
+  let now = 100_000;
+  let streamPhase = 'mismatch'; // 'mismatch' | 'healthy' | 'oversized' | 'missing-id'
+  let streamCalls = 0;
+  const seenMetaLengths = [];
+
+  const mockTransport = {
+    async callUnaryRpc(method) {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            'sess-A': {
+              summary: 'Main Session A',
+              status: 'CASCADE_RUN_STATUS_IDLE',
+              stepCount: 15,
+              generatorMetadataLength: 15,
+              lastModifiedTime: '2026-12-06T00:00:00Z',
+            },
+          },
+        };
+      }
+      throw new Error(`Unexpected RPC: ${method}`);
+    },
+    async readFirstStreamFrame(method) {
+      if (method !== 'StreamAgentStateUpdates') {
+        throw new Error(`Unexpected stream: ${method}`);
+      }
+      streamCalls += 1;
+      if (streamPhase === 'mismatch') {
+        return {
+          update: {
+            conversationId: 'sess-B',
+            status: 'CASCADE_RUN_STATUS_IDLE',
+            compactionInfo: { compactedAtStepIndices: [100] },
+            trajectorySlice: { totalGeneratorMetadataLength: 999 },
+            contextWindowUsage: {
+              estimatedTokensUsed: 9_000,
+              maxContextTokens: 200_000,
+              lastStepIndex: 100,
+            },
+          },
+        };
+      }
+      if (streamPhase === 'missing-id') {
+        return {
+          update: {
+            status: 'CASCADE_RUN_STATUS_IDLE',
+            compactionInfo: { compactedAtStepIndices: [105] },
+            contextWindowUsage: {
+              estimatedTokensUsed: 8_000,
+              maxContextTokens: 200_000,
+              lastStepIndex: 105,
+            },
+          },
+        };
+      }
+      if (streamPhase === 'healthy') {
+        return {
+          update: {
+            conversationId: 'sess-A',
+            status: 'CASCADE_RUN_STATUS_IDLE',
+            contextWindowUsage: {
+              estimatedTokensUsed: 25_000,
+              maxContextTokens: 200_000,
+              lastStepIndex: 14,
+            },
+          },
+        };
+      }
+      const err = new Error('Stream frame exceeds 4MB cap');
+      err.code = 'RESPONSE_CAP_EXCEEDED';
+      throw err;
+    },
+    async getTailGeneratorMetadata(_sid, totalLen) {
+      seenMetaLengths.push(totalLen);
+      return [
+        {
+          stepIndices: [14],
+          chatModel: {
+            model: 'MODEL_PLACEHOLDER_MAIN',
+            modelDisplayName: 'Gemini 4 Neon',
+            usage: {
+              apiProvider: 'API_PROVIDER_GOOGLE_GEMINI',
+              inputTokens: '5000',
+              cacheReadTokens: '20000',
+            },
+            chatStartMetadata: {
+              startStepIndex: 14,
+              contextWindowMetadata: {
+                estimatedTokensUsed: 25_000,
+                maxContextTokens: 200_000,
+                tokenBreakdown: {
+                  groups: [
+                    { source: 'TOKEN_SOURCE_SYSTEM', numTokens: '10000' },
+                    { type: 'TOKEN_TYPE_CHAT_MESSAGES', numTokens: '15000' },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      ];
+    },
+    async getTailSteps() {
+      return {
+        steps: Array.from({ length: 15 }, (_, idx) => ({
+          type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+          stepIndex: idx,
+        })),
+        stepOffset: 0,
+      };
+    },
+  };
+
+  const adapter = createAntigravityTelemetryAdapter(mockTransport, {
+    clock: () => now,
+    trajectoriesCacheTtlMs: 0,
+    idleTelemetryCacheTtlMs: 5_000,
+  });
+
+  const service = createStatusbarService({
+    telemetryPort: adapter,
+    compactionPort: { compactSession: async () => ({ accepted: true }), sendCommand: async () => ({ accepted: true }) },
+    settingsPort: {
+      read: async () => ({
+        locale: 'en',
+        autoCompact: false,
+        autoCompactWhileRunning: 'resume',
+        compactPrompt: '',
+        defaultCustomLimit: null,
+        modelLimits: new Map(),
+        sessions: new Map(),
+        customButtons: [],
+        disabledRuntimeAddonIds: [],
+      }),
+      update: async (fn) => fn({}),
+    },
+    clock: () => now,
+  });
+
+  // 1. One-shot mismatched stream frame is rejected with 409 SESSION_MISMATCH by service
+  await assert.rejects(
+    () => service.getSessionSnapshot('sess-A'),
+    (err) => err?.code === 'SESSION_MISMATCH' && err?.httpStatus === 409,
+    'Mismatched stream frame must fail closed with 409 SESSION_MISMATCH',
+  );
+  assert.equal(streamCalls, 1);
+  assert.deepEqual(
+    seenMetaLengths,
+    [15],
+    'Mismatched frame totalGeneratorMetadataLength (999) must not leak into tail metadata request',
+  );
+
+  // 2. 1s later (inside 5s idleTelemetryCacheTtlMs): must NOT hit poisoned cache; recovers immediately
+  now += 1_000;
+  streamPhase = 'healthy';
+  const r2 = await service.getSessionSnapshot('sess-A');
+  assert.equal(streamCalls, 2, 'Mismatched frame must never populate idleTelemetryCache');
+  assert.equal(r2.sessionId, 'sess-A');
+  assert.equal(r2.usedTokens, 25_000);
+  assert.equal(r2.lastCompactedStep, null, 'Mismatched frame must never pollute lastCompactedStep');
+  assert.equal(r2.cacheHitPercent, 80);
+
+  // 3. 10s later (cache expired): >4MB stream fallback must NOT see poisoned lastCompactedStep=100
+  now += 10_000;
+  streamPhase = 'oversized';
+  const r3 = await adapter.getSessionTelemetry('sess-A');
+  assert.equal(r3.sessionId, 'sess-A');
+  assert.equal(r3.lastCompactedStep, null, 'knownCheckpoints must remain uncontaminated on >4MB fallback');
+  assert.equal(r3.usedTokens, 25_000, 'Fallback usedTokens must not collapse to post-compaction estimate');
+  assert.notEqual(r3.usedTokensSource, 'after_compaction');
+  assert.equal(r3.cacheHitPercent, 80, 'Fallback cacheHitPercent must remain intact');
+
+  // 4. Missing conversationId frame with forceFresh (after 30s oversized skip window) must also leave caches & checkpoints untouched
+  now += 35_000;
+  streamPhase = 'missing-id';
+  const r4 = await adapter.getSessionTelemetry('sess-A', { includeTailSteps: true });
+  assert.equal(r4.sessionId, '');
+
+  now += 1_000;
+  streamPhase = 'oversized';
+  const r5 = await adapter.getSessionTelemetry('sess-A');
+  assert.equal(r5.sessionId, 'sess-A');
+  assert.equal(r5.lastCompactedStep, null);
+  assert.equal(r5.usedTokens, 25_000);
+  assert.equal(r5.cacheHitPercent, 80);
+});
+
+test('TC-TELEM-BREAKDOWN-01 (v3.11.11): scaleTokenBreakdownGroups targets chat buckets, mapSessionTelemetry scales partial streams, and computeReportedPromptTokens handles OpenAI inputTokens=0', () => {
+  // 1. Leading Files/Thoughts groups must NOT absorb visible response tokens when Chat Messages exists
+  const withLeadingFiles = scaleTokenBreakdownGroups(
+    [
+      { source: 'TOKEN_SOURCE_SYSTEM', numTokens: 20_000 },
+      { type: 'TOKEN_TYPE_FILES', numTokens: 5_000 },
+      { type: 'TOKEN_TYPE_CHAT_MESSAGES', numTokens: 10_000 },
+    ],
+    35_000,
+    500,
+  );
+  assert.equal(withLeadingFiles.find((g) => g.type === 'TOKEN_TYPE_FILES')?.numTokens, 5_000);
+  assert.equal(withLeadingFiles.find((g) => g.type === 'TOKEN_TYPE_CHAT_MESSAGES')?.numTokens, 10_500);
+
+  // 1b. Prefers ASSISTANT/CHAT over USER when both exist, and falls back to USER when ASSISTANT/CHAT absent
+  const withAssistant = scaleTokenBreakdownGroups(
+    [
+      { groupType: 'TOKEN_GROUP_SYSTEM_PROMPT', numTokens: 10_000 },
+      { groupType: 'TOKEN_GROUP_THOUGHTS', numTokens: 3_000 },
+      { groupType: 'TOKEN_GROUP_USER_MESSAGES', numTokens: 4_000 },
+      { groupType: 'TOKEN_GROUP_ASSISTANT_MESSAGES', numTokens: 3_000 },
+    ],
+    20_000,
+    400,
+  );
+  assert.equal(withAssistant.find((g) => g.groupType === 'TOKEN_GROUP_THOUGHTS')?.numTokens, 3_000);
+  assert.equal(withAssistant.find((g) => g.groupType === 'TOKEN_GROUP_USER_MESSAGES')?.numTokens, 4_000);
+  assert.equal(withAssistant.find((g) => g.groupType === 'TOKEN_GROUP_ASSISTANT_MESSAGES')?.numTokens, 3_400);
+
+  const withUserOnly = scaleTokenBreakdownGroups(
+    [
+      { groupType: 'TOKEN_GROUP_SYSTEM_PROMPT', numTokens: 10_000 },
+      { groupType: 'TOKEN_GROUP_FILES', numTokens: 5_000 },
+      { groupType: 'TOKEN_GROUP_USER_MESSAGES', numTokens: 5_000 },
+    ],
+    20_000,
+    300,
+  );
+  assert.equal(withUserOnly.find((g) => g.groupType === 'TOKEN_GROUP_FILES')?.numTokens, 5_000);
+  assert.equal(withUserOnly.find((g) => g.groupType === 'TOKEN_GROUP_USER_MESSAGES')?.numTokens, 5_300);
+
+  // 1c. When only System/Files/Thoughts/untyped groups exist (no chat/message bucket), append TOKEN_TYPE_CHAT_MESSAGES
+  const noChatBucket = scaleTokenBreakdownGroups(
+    [
+      { source: 'TOKEN_SOURCE_SYSTEM', numTokens: 12_000 },
+      { type: 'TOKEN_TYPE_FILES', numTokens: 4_000 },
+      { type: 'TOKEN_TYPE_THOUGHTS', numTokens: 3_000 },
+      { numTokens: 1_000 },
+    ],
+    20_000,
+    600,
+  );
+  assert.equal(noChatBucket.find((g) => g.type === 'TOKEN_TYPE_FILES')?.numTokens, 4_000);
+  assert.equal(noChatBucket.find((g) => g.type === 'TOKEN_TYPE_THOUGHTS')?.numTokens, 3_000);
+  assert.equal(noChatBucket.find((g) => g.type === 'TOKEN_TYPE_CHAT_MESSAGES')?.numTokens, 600);
+
+  // 2. Partial stream frame with estimatedTokensUsed but omitted/empty tokenGroups scales metaGroups to match usedTokens
+  const partialStream = mapSessionTelemetry({
+    requestedSessionId: 'sess-partial',
+    streamFrame: {
+      update: {
+        conversationId: 'sess-partial',
+        contextWindowUsage: {
+          estimatedTokensUsed: 29_700,
+          tokenGroups: [],
+          maxContextTokens: 512_000,
+          lastStepIndex: 10,
+        },
+      },
+    },
+    generatorMetadata: [
+      {
+        stepIndices: [10],
+        chatModel: {
+          usage: {
+            apiProvider: 'API_PROVIDER_GOOGLE_GEMINI',
+            inputTokens: '5000',
+            cacheReadTokens: '24200',
+            responseOutputTokens: '500',
+          },
+          chatStartMetadata: {
+            startStepIndex: 10,
+            contextWindowMetadata: {
+              estimatedTokensUsed: 37_387,
+              maxContextTokens: 512_000,
+              tokenBreakdown: {
+                groups: [
+                  { source: 'TOKEN_SOURCE_SYSTEM', numTokens: '20000' },
+                  { type: 'TOKEN_TYPE_FILES', numTokens: '5000' },
+                  { type: 'TOKEN_TYPE_CHAT_MESSAGES', numTokens: '12387' },
+                ],
+              },
+            },
+          },
+        },
+      },
+    ],
+  });
+  assert.equal(partialStream.usedTokens, 29_700);
+  const partialSum = partialStream.tokenBreakdown.reduce((acc, g) => acc + g.tokens, 0);
+  assert.equal(
+    partialSum,
+    29_700,
+    'Partial stream missing cwu.tokenGroups must scale metaGroups so tokenBreakdown sum matches usedTokens',
+  );
+
+  // 2b. Zero stream estimatedTokensUsed with empty tokenGroups must yield empty tokenBreakdown (not unscaled metaGroups)
+  const zeroStream = mapSessionTelemetry({
+    requestedSessionId: 'sess-zero',
+    streamFrame: {
+      update: {
+        conversationId: 'sess-zero',
+        contextWindowUsage: {
+          estimatedTokensUsed: 0,
+          maxContextTokens: 512_000,
+          lastStepIndex: 1,
+        },
+      },
+    },
+    generatorMetadata: [
+      {
+        stepIndices: [1],
+        chatModel: {
+          chatStartMetadata: {
+            startStepIndex: 1,
+            contextWindowMetadata: {
+              tokenBreakdown: {
+                groups: [{ source: 'TOKEN_SOURCE_SYSTEM', numTokens: '15000' }],
+              },
+            },
+          },
+        },
+      },
+    ],
+  });
+  assert.equal(zeroStream.usedTokens, 0);
+  assert.deepEqual(zeroStream.tokenBreakdown, []);
+
+  // 3. OpenAI computeReportedPromptTokens boundary: inputTokens=0 with cacheReadTokens>0 matches inputTokens=null
+  assert.equal(
+    computeReportedPromptTokens({
+      apiProvider: 'API_PROVIDER_OPENAI',
+      inputTokens: null,
+      cacheReadTokens: 8_000,
+    }),
+    8_000,
+  );
+  assert.equal(
+    computeReportedPromptTokens({
+      apiProvider: 'API_PROVIDER_OPENAI',
+      inputTokens: 0,
+      cacheReadTokens: 8_000,
+    }),
+    8_000,
+  );
+  assert.equal(
+    computeReportedPromptTokens({
+      apiProvider: 'API_PROVIDER_OPENAI',
+      inputTokens: 2_000,
+      cacheReadTokens: 8_000,
+    }),
+    8_000,
+  );
+  assert.equal(
+    computeReportedPromptTokens({
+      apiProvider: 'API_PROVIDER_OPENAI',
+      inputTokens: 10_000,
+      cacheReadTokens: 8_000,
+    }),
+    10_000,
+  );
+  assert.equal(
+    computeReportedPromptTokens({
+      apiProvider: 'API_PROVIDER_OPENAI',
+      inputTokens: 10_000,
+      cacheReadTokens: null,
+    }),
+    10_000,
+  );
+  assert.equal(
+    computeReportedPromptTokens({
+      apiProvider: 'API_PROVIDER_OPENAI',
+      inputTokens: 0,
+      cacheReadTokens: 0,
+    }),
+    null,
+  );
 });

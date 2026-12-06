@@ -1,3 +1,65 @@
+# v3.11.11 (2026-12-06)
+
+`antigravity-statusbar` `v3.11.11` strengthens cross-session telemetry isolation against mismatched host stream updates, aligns token breakdown totals and message-bucket attribution across partial streams and multi-bucket responses, and expands static bundle and cross-platform CI verification.
+
+## Highlights
+- **Stricter Cross-Session Telemetry Isolation**: Prevents mismatched conversation updates from entering per-session caches or checkpoint tracking, ensuring clean immediate recovery on subsequent refreshes.
+- **Accurate Token Breakdown Parity & Bucket Attribution**: Proportionally scales breakdown totals to match reported context usage when partial host updates omit token group arrays, assigns visible assistant response tokens to conversation message buckets, and handles zero uncached input boundaries consistently on OpenAI-compatible usage payloads.
+- **Stronger Static Bundle & Cross-Platform Verification**: Runs real credential-free static bundle and subagent model-pill E2E checks in Headless Chromium and enforces deterministic renderer bundle verification in CI on both Linux and Windows.
+
+## Upgrading & Compatibility
+- **Minimum Host Version**: Requires **Extenra `>= 3.9.5`** and **Node.js `>= 20.0.0`**.
+- **Seamless Update**: Because the static renderer bundle is unchanged from `v3.11.10`, updating via Extenra's built-in updater or `npm run install-plugin` and restarting Antigravity applies all fixes immediately without trust re-approval. Users on `v3.11.x` are recommended to upgrade to `v3.11.11`.
+
+## What's Changed
+
+### Security
+- Hardened cross-session isolation in the telemetry adapter so mismatched conversation updates are rejected without mutating per-session caches or checkpoint state.
+
+### Fixed
+- Aligned token breakdown totals with reported context usage when host state updates provide estimated usage without pre-computed token group arrays.
+- Assigned visible assistant response tokens to conversation/message breakdown buckets rather than preceding non-system buckets such as files or thoughts.
+- Fixed OpenAI-compatible prompt token calculation when uncached input tokens are reported as `0` alongside positive cached read tokens.
+- Expanded runtime static boundary checks, upgraded Headless Chromium E2E to test the credential-free static bundle and subagent model pill directly, added explicit renderer bundle verification to CI, and eliminated background-timer test races.
+
+## Compatibility & Verification
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.5`
+- **Release Assets**: `antigravity-statusbar-v3.11.11.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.11.10...v3.11.11
+
+---
+
+# v3.11.11 (2026-12-06)
+
+`antigravity-statusbar` `v3.11.11`은 세션이 불일치하는 호스트 상태 스트림 응답에 대한 세션 간 텔레메트리 격리를 강화하고, 부분 스트림·다중 버킷 응답에서의 토큰 구성 합계 및 대화 버킷 귀속 정확도와 크로스플랫폼 CI 검증을 보강한 패치 릴리즈입니다.
+
+## 핵심 변경사항
+- **세션 간 텔레메트리 격리 강화**: 요청 세션과 일치하지 않는 호스트 상태 응답이 세션별 캐시나 체크포인트 상태에 기록되지 않도록 차단해, 후속 갱신 시 즉시 정상 복구되도록 보장합니다.
+- **토큰 구성 합계 일치 및 대화 버킷 귀속 개선**: 토큰 그룹 배열이 생략된 부분 스트림 응답에서도 토큰 구성 합계가 표시된 컨텍스트 사용량과 일치하도록 비례 보정하고, 어시스턴트 가시 응답 토큰이 파일·사고 버킷 대신 대화 메시지 버킷에 귀속되며 OpenAI 호환 페이로드의 `0` 미캐시 입력 경계도 일관 처리합니다.
+- **정적 번들 실브라우저 E2E 및 양 OS CI 검증 강화**: Headless Chromium E2E에서 자격 증명 무포함 정적 번들과 서브에이전트 모델 배지 전환을 직접 검증하고, Linux·Windows CI에 결정론적 렌더러 번들 검증 단계를 추가했습니다.
+
+## 업그레이드 안내 및 호환성
+- **최소 호스트 버전**: **Extenra `3.9.5` 이상** 및 **Node.js `20.0.0` 이상**이 필요합니다.
+- **업데이트 안내**: 정적 렌더러 번들은 `v3.11.10`과 동일하므로 별도의 신뢰 재승인 없이 Extenra 내장 업데이터 또는 `npm run install-plugin` 업데이트 후 Antigravity를 재시작하면 즉시 적용됩니다. `v3.11.x` 사용자에게 `v3.11.11` 업그레이드를 권장합니다.
+
+## 상세 변경 내역
+
+### 보안 강화 (Security)
+- 텔레메트리 어댑터의 세션 간 격리 경계를 강화해 요청 세션과 일치하지 않는 상태 스트림 응답이 세션별 캐시나 체크포인트 상태를 오염시키지 않도록 차단했습니다.
+
+### 버그 수정 (Fixed)
+- 호스트 상태 스트림이 예상 토큰 사용량만 제공하고 토큰 그룹 배열을 생략한 부분 응답에서도 토큰 구성 합계가 총 사용량과 일치하도록 비례 보정했습니다.
+- 다중 버킷 토큰 구성에서 어시스턴트 가시 응답 토큰이 선행 파일·사고 버킷이 아닌 대화/메시지 버킷에 귀속되도록 개선했습니다.
+- OpenAI 호환 사용량 페이로드에서 미캐시 입력 토큰이 `0`이고 캐시 읽기 토큰이 양수일 때 프롬프트 토큰 계산이 누락되던 경계 불일치를 수정했습니다.
+- 런타임 전역 정적 경계 검사 확장, 자격 증명 무포함 정적 번들 및 서브에이전트 모델 배지 실브라우저 E2E 보강, CI 결정론적 렌더러 번들 검증 추가, 백그라운드 타이머 테스트 경합 해소를 반영했습니다.
+
+## 호환성 및 검증
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.5`
+- **릴리즈 산출물**: `antigravity-statusbar-v3.11.11.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.11.10...v3.11.11
+
+---
+
 # v3.11.10 (2026-12-06)
 
 `antigravity-statusbar` `v3.11.10` hardens conversation model resolution when oversized trajectory step responses return empty or narrowed tail slices, completes end-to-end `clock` and `fsOps` port forwarding in the settings storage adapter, and aligns all user installation guides with the zero-dependency runtime architecture.
