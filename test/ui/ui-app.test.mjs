@@ -656,8 +656,15 @@ test('R2-F6: interactive Headless Chromium/Edge CDP E2E verifies load, session s
     const waitForCondition = async (expression, timeoutMs = 8_000) => {
       const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline) {
-        const val = await evalExpr(expression);
-        if (val) return val;
+        try {
+          const val = await evalExpr(expression);
+          if (val) return val;
+        } catch (err) {
+          const msg = String(err?.message || '');
+          if (!/Inspected target navigated|Execution context was destroyed|Cannot find context/i.test(msg)) {
+            throw err;
+          }
+        }
         await new Promise((r) => setTimeout(r, 100));
       }
       throw new Error(`Timed out waiting for browser condition: ${expression}`);
