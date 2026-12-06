@@ -3168,3 +3168,282 @@ test('TC-UI-COMPACT-STATE-01: auto-compaction failed/completed restores compact 
     ctrl.destroy();
   }
 });
+
+test('TC-UI-MODEL-FILTER-01: readComposerModelName structurally excludes file, metadata, dialog, container, and extensionless chips across dropdown and plain-button layouts', async () => {
+  async function readModelFromComposer(buildComposerFn) {
+    const { doc, El } = createUnitMockDom();
+    const conv = new El('div', doc);
+    conv.setAttribute('data-testid', 'conversation-view');
+    conv.setAttribute('data-cascade-id', 'sess-model-filter');
+    const box = new El('div', doc);
+    box.setAttribute('data-testid', 'agent-input-box');
+    buildComposerFn(doc, El, box);
+    conv.appendChild(box);
+    doc.body.appendChild(conv);
+
+    const sentPayloads = [];
+    const fakeHost = createFakeV3HostPort({ surface: 'desktop', doc, El });
+    const i18n = createInlineI18n('ko');
+    const barView = createBarView({ doc, i18n, isRemoteWeb: false });
+    const surfaceViews = createSurfaceViews({ doc, i18n, presets: [32000, 64000, 128000] });
+    const api = {
+      isConfigured: () => true,
+      isConnected: () => true,
+      abortAll() {},
+      async post(pathname, body) {
+        if (pathname === '/api/snapshot') {
+          sentPayloads.push(body);
+          return {
+            sessionId: 'sess-model-filter',
+            modelName: 'Gemini 4 Hydrogen (High)',
+            selectedModelName: body.selectedModelName || null,
+            usedTokens: 100_000,
+            effectiveLimit: 512_000,
+            maxContextTokens: 512_000,
+            usagePercent: 20,
+            cacheHitPercent: 90,
+            exceededSoftLimit: false,
+            compaction: { inProgress: false, status: 'idle', trigger: null, lastError: null },
+          };
+        }
+        return {};
+      },
+    };
+    const ctrl = createBarController({
+      api,
+      i18n,
+      addons: createAddonRegistry({ api, onChange() {} }),
+      barView,
+      surfaceViews,
+      hostPort: fakeHost.hostPort,
+      sharedState: {
+        autoCompactEnabled: true,
+        autoCompactWhileRunning: 'resume',
+        defaultCustomLimit: null,
+        modelLimits: [],
+        sessionLimits: new Map(),
+        quotaState: null,
+        fallbackSessionId: '',
+      },
+      onSettingsChanged() {},
+      onBurstRequested() {},
+    });
+    try {
+      ctrl.setTargetView(conv, box);
+      await ctrl.refreshSnapshot({ waitForFresh: true });
+      return sentPayloads.at(-1)?.selectedModelName ?? '';
+    } finally {
+      ctrl.destroy();
+    }
+  }
+
+  // 1. Dropdown file-extension chip placed before dropdown model selector (kills FILE_CHIP_RE extension mutation)
+  assert.equal(
+    await readModelFromComposer((doc, El, box) => {
+      const chip = new El('button', doc);
+      chip.setAttribute('aria-haspopup', 'listbox');
+      chip.textContent = 'gemini-4-notes.md';
+      box.appendChild(chip);
+      const model = new El('button', doc);
+      model.setAttribute('aria-haspopup', 'listbox');
+      model.textContent = 'Gemini 4 Neon High';
+      box.appendChild(model);
+    }),
+    'Gemini 4 Neon High',
+  );
+
+  // 2. Combobox path chip placed before combobox model selector (kills FILE_CHIP_RE path mutation)
+  assert.equal(
+    await readModelFromComposer((doc, El, box) => {
+      const chip = new El('button', doc);
+      chip.setAttribute('role', 'combobox');
+      chip.textContent = 'src/claude-4';
+      box.appendChild(chip);
+      const model = new El('button', doc);
+      model.setAttribute('role', 'combobox');
+      model.textContent = 'Gemini 4 Neon High';
+      box.appendChild(model);
+    }),
+    'Gemini 4 Neon High',
+  );
+
+  // 3. Dropdown attachment-metadata chip placed before dropdown model selector (kills ATTACH_META_RE mutation)
+  assert.equal(
+    await readModelFromComposer((doc, El, box) => {
+      const chip = new El('button', doc);
+      chip.setAttribute('aria-haspopup', 'listbox');
+      chip.setAttribute('aria-label', 'Remove attachment');
+      chip.textContent = 'Claude 4 Sonnet';
+      box.appendChild(chip);
+      const chip2 = new El('button', doc);
+      chip2.setAttribute('role', 'combobox');
+      chip2.setAttribute('data-testid', 'attached-file-chip');
+      chip2.textContent = 'Claude 4 Opus';
+      box.appendChild(chip2);
+      const model = new El('button', doc);
+      model.setAttribute('aria-haspopup', 'listbox');
+      model.textContent = 'Gemini 4 Neon High';
+      box.appendChild(model);
+    }),
+    'Gemini 4 Neon High',
+  );
+
+  // 4. Plain-button model selector with plain-button file & attachment metadata chips
+  assert.equal(
+    await readModelFromComposer((doc, El, box) => {
+      const fileBtn = new El('button', doc);
+      fileBtn.textContent = 'claude-4-notes.md';
+      box.appendChild(fileBtn);
+      const metaBtn = new El('button', doc);
+      metaBtn.setAttribute('aria-label', 'Dismiss attachment');
+      metaBtn.textContent = 'Claude 4 Sonnet';
+      box.appendChild(metaBtn);
+      const model = new El('button', doc);
+      model.textContent = 'Gemini 4 Neon High';
+      box.appendChild(model);
+    }),
+    'Gemini 4 Neon High',
+  );
+
+  // 5. aria-haspopup="dialog" extensionless folder chips (slug and non-slug) before dropdown or plain-button model selector
+  assert.equal(
+    await readModelFromComposer((doc, El, box) => {
+      const slugDialog = new El('button', doc);
+      slugDialog.setAttribute('aria-haspopup', 'dialog');
+      slugDialog.textContent = 'claude-hooks';
+      box.appendChild(slugDialog);
+      const titleDialog = new El('button', doc);
+      titleDialog.setAttribute('aria-haspopup', 'dialog');
+      titleDialog.textContent = 'Claude 4 Workspace';
+      box.appendChild(titleDialog);
+      const model = new El('button', doc);
+      model.setAttribute('aria-haspopup', 'listbox');
+      model.textContent = 'Gemini 4 Neon High';
+      box.appendChild(model);
+    }),
+    'Gemini 4 Neon High',
+  );
+  assert.equal(
+    await readModelFromComposer((doc, El, box) => {
+      const titleDialog = new El('button', doc);
+      titleDialog.setAttribute('aria-haspopup', 'dialog');
+      titleDialog.textContent = 'Claude 4 Workspace';
+      box.appendChild(titleDialog);
+      const model = new El('button', doc);
+      model.textContent = 'Gemini 4 Neon High';
+      box.appendChild(model);
+    }),
+    'Gemini 4 Neon High',
+  );
+
+  // 6. Plain-button extensionless folder slug ('opus-plan') before plain-button model selector
+  assert.equal(
+    await readModelFromComposer((doc, El, box) => {
+      const folderChip = new El('button', doc);
+      folderChip.textContent = 'opus-plan';
+      box.appendChild(folderChip);
+      const model = new El('button', doc);
+      model.textContent = 'Claude Opus';
+      box.appendChild(model);
+    }),
+    'Claude Opus',
+  );
+
+  // 7. Structural attachment container pruning (ATTACH_BOX_RE and data-attachment) & model-container preservation
+  assert.equal(
+    await readModelFromComposer((doc, El, box) => {
+      const attachList = new El('div', doc);
+      attachList.setAttribute('data-testid', 'attachment-list');
+      const folderInList = new El('button', doc);
+      folderInList.setAttribute('aria-haspopup', 'listbox');
+      folderInList.textContent = 'Claude 4 Sonnet';
+      attachList.appendChild(folderInList);
+      box.appendChild(attachList);
+
+      const dataAttWrap = new El('div', doc);
+      dataAttWrap.setAttribute('data-attachment', 'true');
+      const folderInAttr = new El('button', doc);
+      folderInAttr.setAttribute('aria-haspopup', 'listbox');
+      folderInAttr.textContent = 'Claude 4 Opus';
+      dataAttWrap.appendChild(folderInAttr);
+      box.appendChild(dataAttWrap);
+
+      const modelWrap = new El('div', doc);
+      modelWrap.setAttribute('class', 'model-chip-bar');
+      const model = new El('button', doc);
+      model.setAttribute('aria-haspopup', 'listbox');
+      model.textContent = 'Gemini 4 Neon High';
+      modelWrap.appendChild(model);
+      box.appendChild(modelWrap);
+    }),
+    'Gemini 4 Neon High',
+  );
+
+  // 8. Chip with nested remove trigger button is excluded structurally
+  assert.equal(
+    await readModelFromComposer((doc, El, box) => {
+      const chip = new El('div', doc);
+      chip.setAttribute('role', 'button');
+      chip.setAttribute('aria-haspopup', 'listbox');
+      const lbl = new El('span', doc);
+      lbl.textContent = 'Claude 4 Sonnet';
+      const rm = new El('button', doc);
+      rm.setAttribute('aria-label', 'Remove');
+      rm.textContent = '×';
+      chip.appendChild(lbl);
+      chip.appendChild(rm);
+      box.appendChild(chip);
+
+      const model = new El('button', doc);
+      model.setAttribute('aria-haspopup', 'listbox');
+      model.textContent = 'Gemini 4 Neon High';
+      box.appendChild(model);
+    }),
+    'Gemini 4 Neon High',
+  );
+
+  // 9. Structural position relative to composer textbox (buttons after textbox outrank pre-textbox chips)
+  assert.equal(
+    await readModelFromComposer((doc, El, box) => {
+      const topChip = new El('button', doc);
+      topChip.textContent = 'Claude Docs';
+      box.appendChild(topChip);
+      const editor = new El('div', doc);
+      editor.setAttribute('contenteditable', 'true');
+      editor.textContent = 'Draft prompt';
+      box.appendChild(editor);
+      const model = new El('button', doc);
+      model.textContent = 'Claude Opus';
+      box.appendChild(model);
+    }),
+    'Claude Opus',
+  );
+
+  // 10. Real hyphenated/decimal model identifiers are NEVER falsely excluded,
+  //     and explicit aria-label model selector with DOM text node outranks generic dropdowns
+  for (const realModel of ['o3-mini', 'gpt-4o', 'claude-sonnet-4', 'DeepSeek-R1', 'Gemini 2.5 Pro']) {
+    assert.equal(
+      await readModelFromComposer((doc, El, box) => {
+        const model = new El('button', doc);
+        model.setAttribute('aria-haspopup', 'listbox');
+        model.textContent = realModel;
+        box.appendChild(model);
+      }),
+      realModel,
+      `Real model identifier ${realModel} must not be excluded`,
+    );
+  }
+  assert.equal(
+    await readModelFromComposer((doc, El, box) => {
+      const otherDrop = new El('button', doc);
+      otherDrop.setAttribute('aria-haspopup', 'listbox');
+      otherDrop.textContent = 'Claude 4 Notes';
+      box.appendChild(otherDrop);
+      const labeledModel = new El('button', doc);
+      labeledModel.setAttribute('aria-label', 'Select active model');
+      labeledModel.childNodes.push({ nodeType: 3, nodeValue: 'Gemini 4 Neon High' });
+      box.appendChild(labeledModel);
+    }),
+    'Gemini 4 Neon High',
+  );
+});

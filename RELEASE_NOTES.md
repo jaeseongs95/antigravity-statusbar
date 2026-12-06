@@ -1,9 +1,69 @@
+# v3.11.7 (2026-12-06)
+
+`antigravity-statusbar` `v3.11.7` strengthens checkpoint model isolation across degraded `/compact` fallback paths and improves structural composer model selector detection so attachment and folder chips never override the active model badge, quota group, or per-model context limit.
+
+## Highlights
+- **Fail-Closed Plan-Model Fallback & Stream Compaction Sync**: Falls back to verified stream compaction metadata when tail trajectory step lookups fail, and skips fallback model caching whenever checkpoint state cannot be verified so internal summarization models never overwrite the conversation plan model.
+- **Consistent Active-Model Display & Per-Model Limit Isolation**: Excludes internal checkpoint summarization calls from the displayed active-turn model name as well as per-model context limit resolution, preserving the last verified conversation model across checkpoint-only windows.
+- **Structural Composer Model Detection**: Excludes attachment containers, nested remove triggers, dialog preview triggers, and extensionless folder chips while ranking toolbar controls after the composer input so only the real model selector is read.
+
+## Upgrading & Compatibility
+- **Minimum Host Version**: Requires **Extenra `>= 3.9.5`**.
+- **Trust Re-Approval**: Because the static renderer bundle and plugin version metadata changed in `v3.11.7`, approve trust (`extenra trust approve antigravity-statusbar` or Desktop Settings → Addon Manager) and restart Antigravity after upgrading.
+
+## What's Changed
+
+### Fixed
+- Fixed cold `/compact` plan-model fallback adopting or caching a checkpoint summarization model when tail trajectory step retrieval fails, by consulting verified stream compaction metadata and failing closed when checkpoint evidence is unavailable.
+- Fixed checkpoint summarization display names leaking into the popup active-turn badge and per-model context limit lookup when the recent metadata window contains only a summarization call.
+- Fixed composer model detection picking up extensionless folder chips, dialog-style preview triggers, or attachment container items ahead of the model selector across both dropdown and plain-button layouts.
+
+### Documentation
+- Aligned `v3.11.6` release note security wording with high-level hardening guidelines.
+
+## Compatibility & Verification
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.5`
+- **Release Assets**: `antigravity-statusbar-v3.11.7.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.11.6...v3.11.7
+
+---
+
+# v3.11.7 (2026-12-06)
+
+`antigravity-statusbar` `v3.11.7`은 `/compact` 폴백 및 원격 텔레메트리 경로에서 체크포인트 요약 모델 격리를 강화하고, 컴포저 내 첨부·폴더 칩이 모델 배지·할당량 그룹·모델별 한도를 덮어쓰지 않도록 구조 기반 모델 선택기 인식을 개선한 패치 릴리즈입니다.
+
+## 핵심 변경사항
+- **Fail-Closed 플랜 모델 폴백 및 스트림 컴팩션 동기화**: 최근 스텝 조회가 실패할 때 세션이 일치하는 스트림 컴팩션 정보를 함께 참조하고, 체크포인트 여부를 검증할 수 없으면 폴백 모델 캐싱을 건너뛰어 요약 모델이 대화 플랜 모델을 덮어쓰지 않도록 보강했습니다.
+- **표시 모델명 및 모델별 한도 조회 일관 격리**: 내부 체크포인트 요약 호출이 실행 모델 표시명과 모델별 컨텍스트 한도 조회 키에 사용되지 않도록 통일하고, 체크포인트 단독 창에서는 이전 대화 모델을 유지합니다.
+- **구조 기반 컴포저 모델 선택기 인식 강화**: 첨부 칩 컨테이너, 내부 삭제 버튼이 포함된 칩, 대화상자 미리보기 트리거, 확장자 없는 폴더 칩을 구조적으로 배제하고 입력창 하단 툴바의 실제 모델 선택기만 정확히 읽습니다.
+
+## 업그레이드 안내 및 호환성
+- **최소 호스트 버전**: **Extenra `3.9.5` 이상**이 필요합니다.
+- **신뢰 핀 재승인**: `v3.11.7`에서는 정적 렌더러 번들과 플러그인 버전 메타데이터가 변경되었으므로, 업그레이드 후 신뢰 승인(`extenra trust approve antigravity-statusbar` 또는 데스크톱 설정 → 애드온 관리)을 실행하고 Antigravity를 재시작하세요.
+
+## 상세 변경 내역
+
+### 수정 (Fixed)
+- 최근 스텝 조회가 실패한 콜드 `/compact` 폴백 경로에서 체크포인트 근거 없이 요약 모델이 플랜 모델로 채택·캐시되던 문제를 수정해 스트림 컴팩션 정보 참조 및 fail-closed 처리를 적용했습니다.
+- 최근 메타데이터 창에 체크포인트 요약 호출만 남아 있을 때 요약 모델 표시명이 팝업 실행 배지와 모델별 컨텍스트 한도 조회 키로 노출되던 문제를 수정했습니다.
+- 드롭다운형·일반 버튼형 레이아웃 모두에서 확장자 없는 폴더 칩, 다이얼로그 트리거, 첨부 컨테이너 항목이 모델 선택기보다 먼저 인식되던 문제를 수정했습니다.
+
+### 문서 (Documentation)
+- `v3.11.6` 릴리즈 노트의 보안 강화 문구를 고수준 보장 중심으로 정비했습니다.
+
+## 호환성 및 검증
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.5`
+- **릴리즈 산출물**: `antigravity-statusbar-v3.11.7.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.11.6...v3.11.7
+
+---
+
 # v3.11.6 (2026-12-03)
 
 `antigravity-statusbar` `v3.11.6` hardens session execution-config sanitization and fixes edge-case state, model detection, error messaging, and API documentation parity issues around `/compact` and Orchestrator model synchronization.
 
 ## Highlights
-- **Hardened Session Config Sanitization**: Enforces strict fail-closed depth truncation when cloning session execution configurations so deeply nested payloads never retain raw object references or bypass key filtering.
+- **Hardened Session Config Sanitization**: Strengthens bounded deep-copy isolation and key sanitization guarantees when preparing session execution configurations.
 - **Accurate Composer Model Detection & Plan-Model Fallback**: Prioritizes real model dropdown controls over attachment file chips in the composer, and excludes internal checkpoint summarization steps from plan-model fallback caching.
 - **Clean Auto/Manual Compaction Recovery & Messaging**: Restores the `compact` button immediately when auto-compaction fails or completes, distinguishes manual vs. automatic compaction error notices in Korean and English, and updates the bilingual API reference.
 
@@ -14,7 +74,7 @@
 ## What's Changed
 
 ### Security
-- Enforced strict fail-closed depth bounds during session execution configuration cloning to guarantee isolated deep copies and prevent deeply nested structures from bypassing key sanitization.
+- Strengthened session execution configuration cloning with strict bounded isolation and sanitization guarantees.
 
 ### Fixed
 - Fixed checkpoint summarization steps polluting the cached conversation model fallback used for subsequent `/compact` requests in oversized trajectories.
@@ -37,7 +97,7 @@
 `antigravity-statusbar` `v3.11.6`은 세션 실행 설정 정제 경계를 강화하고 `/compact` 상태 복원, Orchestrator 모델 선택기 인식, 수동·자동 오류 문구 구분 및 영·한 API 레퍼런스 문서를 정비한 패치 릴리즈입니다.
 
 ## 핵심 변경사항
-- **세션 실행 설정 정제 강화**: 세션 실행 설정 복제 시 깊이 상한을 초과하는 중첩 구조를 즉시 차단(fail-closed)하여 원본 참조 공유와 키 필터 우회를 원천 방지했습니다.
+- **세션 실행 설정 정제 강화**: 세션 실행 설정 준비 과정에서 엄격한 경계 기반 참조 격리와 키 정제 보장을 강화했습니다.
 - **컴포저 모델 인식 및 플랜 모델 폴백 정확도 향상**: 컴포저의 첨부 파일 칩을 배제하고 실제 모델 선택 드롭다운을 우선 인식하며, 내부 체크포인트 요약 스텝이 대화 플랜 모델 폴백 캐시를 오염시키지 않도록 개선했습니다.
 - **자동·수동 컴팩션 복원 및 오류 안내 정비**: 자동 컴팩션이 실패하거나 완료된 직후 배지를 즉시 해제하고 `compact` 버튼을 복원하며, 수동과 자동 컴팩션 오류 문구를 한·영 모두 정확히 구분해 표시하고 API 레퍼런스 문서를 최신 계약에 맞게 동기화했습니다.
 
@@ -48,7 +108,7 @@
 ## 상세 변경 내역
 
 ### 보안 강화 (Security)
-- 세션 실행 설정 복제 과정에서 허용 깊이를 초과하는 중첩 데이터에 대해 엄격한 fail-closed 절단을 적용해 참조 격리와 키 정제 보장을 강화했습니다.
+- 세션 실행 설정 복제 과정에서 엄격한 경계 기반 참조 격리와 정제 보장을 강화했습니다.
 
 ### 수정 (Fixed)
 - 초대형 대화의 `/compact` 폴백 경로에서 내부 체크포인트 요약 모델이 대화 플랜 모델 캐시를 덮어쓰던 문제를 수정했습니다.
