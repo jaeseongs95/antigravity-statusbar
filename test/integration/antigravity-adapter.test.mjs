@@ -18,6 +18,8 @@ import {
   startSidecar,
 } from '../../src/adapters/antigravity/sidecar-entry.mjs';
 import {
+  buildStreamAgentStatePayload,
+  computeReportedPromptTokens,
   createAntigravityTelemetryAdapter,
   extractLatestCascadeConfig,
   extractLatestUsageMetadata,
@@ -29,6 +31,7 @@ import {
   mapTrajectorySummaries,
   normalizeResetTime,
   sanitizeCascadeConfig,
+  scaleTokenBreakdownGroups,
 } from '../../src/adapters/antigravity/telemetry-mapper.mjs';
 import { createStatusbarService } from '../../src/core/app/statusbar-service.mjs';
 
@@ -551,7 +554,8 @@ test('F1: mapSessionTelemetry is Fail-Closed on missing conversationId and parse
   assert.equal(postCompactOversized.hostCompactionInProgress, false);
 
   // Once the next post-compaction PLANNER_RESPONSE runs (stepIndices [18872] > 18866),
-  // switch seamlessly back to live cwmEst even though startStepIndex stays 18866.
+  // switch seamlessly back to calibrated live usage (33,061 reported prompt tokens rather than
+  // uncalibrated pre-call heuristic 41,065) even though startStepIndex stays 18866.
   const nextTurnAfterCompact = mapSessionTelemetry({
     requestedSessionId: 'sess-oversized',
     streamFrame: { update: { conversationId: 'sess-oversized', status: 'CASCADE_RUN_STATUS_IDLE' } },
@@ -579,7 +583,7 @@ test('F1: mapSessionTelemetry is Fail-Closed on missing conversationId and parse
       },
     ],
   });
-  assert.equal(nextTurnAfterCompact.usedTokens, 41_065);
+  assert.equal(nextTurnAfterCompact.usedTokens, 33_061);
   assert.equal(nextTurnAfterCompact.usedTokensSource, 'estimated');
   assert.equal(nextTurnAfterCompact.compactionJustCompleted, false);
 
@@ -909,14 +913,14 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
     const preserved = await fs.readFile(path.join(dataDir, 'settings.json'), 'utf8');
     assert.equal(preserved, '{"locale":"ko"}');
     const manifest = JSON.parse(await fs.readFile(path.join(destDir, 'plugin.json'), 'utf8'));
-    assert.equal(manifest.version, '3.11.8');
+    assert.equal(manifest.version, '3.11.9');
     const addonManifest = JSON.parse(
       await fs.readFile(path.join(destDir, 'addon-manifest.v3.json'), 'utf8'),
     );
     assert.equal(addonManifest.schemaVersion, 3);
     assert.equal(addonManifest.apiVersion, 3);
     assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-    assert.equal(addonManifest.version, '3.11.8');
+    assert.equal(addonManifest.version, '3.11.9');
     assert.equal(addonManifest.trustLevel, 'trusted');
     assert.deepEqual(addonManifest.compatibility.surfaces, ['desktop', 'remote-web']);
     assert.deepEqual(addonManifest.compatibility.hostProfiles, [
@@ -2544,4 +2548,316 @@ test('TC-COMPACT-CFG-04: checkpoint summarization display modelName never leaks 
   );
   assert.equal(warmAfter.effectiveLimit, 256_000);
   assert.equal(warmAfter.limitSource, 'model');
+});
+
+test('TC-CTX-CAL-01 (v3.11.9): StreamAgentStateUpdates sends empty page bounds + PROD_UI verbosity, reads mainTrajectoryUpdate totalLength, and retries legacy payload only on schema rejection', async () => {
+  const seenStreamPayloads = [];
+  const seenMetaTotals = [];
+
+  const adapter = createAntigravityTelemetryAdapter({
+    callUnaryRpc: async (method) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            'sess-large': { summary: 'Large', stepCount: 616, status: 'CASCADE_RUN_STATUS_IDLE' },
+            'sess-legacy': { summary: 'Legacy', stepCount: 40, status: 'CASCADE_RUN_STATUS_IDLE' },
+            'sess-legacy-fail': { summary: 'Fail', stepCount: 40, status: 'CASCADE_RUN_STATUS_IDLE' },
+          },
+        };
+      }
+      return {};
+    },
+    readFirstStreamFrame: async (_method, payload) => {
+      seenStreamPayloads.push(payload);
+      if (payload?.conversationId === 'sess-legacy' && payload.initialStepsPageBounds) {
+        throw new Error('LS stream StreamAgentStateUpdates invalid status/content-type (400, application/json).');
+      }
+      if (payload?.conversationId === 'sess-legacy-fail') {
+        if (payload.initialStepsPageBounds) {
+          throw new Error('unknown field "initialStepsPageBounds"');
+        }
+        throw new Error('LS stream StreamAgentStateUpdates frame length 5000000 exceeds 4MB cap.');
+      }
+      return {
+        update: {
+          conversationId: payload.conversationId,
+          compactionInfo: { compactedAtStepIndices: [376] },
+          mainTrajectoryUpdate: {
+            status: 'CASCADE_RUN_STATUS_RUNNING',
+            metadata: { parentConversationId: 'parent-main' },
+            generatorMetadatasUpdate: { totalLength: 420 },
+          },
+          contextWindowUsage: {
+            estimatedTokensUsed: 29_700,
+            maxContextTokens: 512_000,
+            lastStepIndex: 379,
+            tokenGroups: [
+              { source: 'TOKEN_SOURCE_SYSTEM', type: 'TOKEN_TYPE_SYSTEM_PROMPT', numTokens: 21_269 },
+              { source: 'TOKEN_SOURCE_UNSPECIFIED', type: 'TOKEN_TYPE_CHAT_MESSAGES', numTokens: 8_431 },
+            ],
+          },
+        },
+      };
+    },
+    getTailGeneratorMetadata: async (_sid, totalMetaLen) => {
+      seenMetaTotals.push(totalMetaLen);
+      return [
+        {
+          stepIndices: [379],
+          chatModel: {
+            modelDisplayName: 'Gemini 4 Neon (XHigh)',
+            usage: {
+              apiProvider: 'API_PROVIDER_GOOGLE_GEMINI',
+              inputTokens: '2849',
+              cacheReadTokens: '26544',
+              responseOutputTokens: '307',
+            },
+            chatStartMetadata: {
+              startStepIndex: 376,
+              contextWindowMetadata: {
+                estimatedTokensUsed: 37_387,
+                maxContextTokens: 512_000,
+                tokenBreakdown: {
+                  groups: [
+                    { source: 'TOKEN_SOURCE_SYSTEM', numTokens: '27054' },
+                    { type: 'TOKEN_TYPE_CHAT_MESSAGES', numTokens: '10333' },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      ];
+    },
+    getTailTrajectorySteps: async () => ({ stepOffset: 0, steps: [] }),
+    getQuotaSummaryRaw: async () => ({ data: null, stale: false, fetchedAt: 0 }),
+  });
+
+  // 1. Primary path: bounded empty page slices + PROD_UI verbosity
+  const large = await adapter.getSessionTelemetry('sess-large');
+  assert.deepEqual(seenStreamPayloads[0], buildStreamAgentStatePayload('sess-large'));
+  assert.deepEqual(seenStreamPayloads[0].initialStepsPageBounds, { startIndex: 0, endIndexExclusive: 0 });
+  assert.deepEqual(seenStreamPayloads[0].initialGeneratorMetadatasPageBounds, { startIndex: 0, endIndexExclusive: 0 });
+  assert.deepEqual(seenStreamPayloads[0].initialExecutorMetadatasPageBounds, { startIndex: 0, endIndexExclusive: 0 });
+  assert.equal(seenStreamPayloads[0].trajectoryVerbosity, 'CLIENT_TRAJECTORY_VERBOSITY_PROD_UI');
+  assert.equal(seenMetaTotals[0], 420, 'Must read mainTrajectoryUpdate.generatorMetadatasUpdate.totalLength');
+  assert.equal(large.status, 'CASCADE_RUN_STATUS_RUNNING', 'Must read mainTrajectoryUpdate.status fallback');
+  assert.equal(large.isSubagent, true, 'Must inspect mainTrajectoryUpdate.metadata for subagent parent');
+  assert.equal(large.lastCompactedStep, 376);
+  assert.equal(large.usedTokens, 29_700);
+  // Scaled cwu.tokenGroups (21,269 + 8,431 = 29,700) MUST take precedence over raw pre-call 37,387 groups
+  assert.deepEqual(large.tokenBreakdown, [
+    { key: 'TOKEN_SOURCE_SYSTEM', label: 'System', tokens: 21_269 },
+    { key: 'TOKEN_TYPE_CHAT_MESSAGES', label: 'Chat Messages', tokens: 8_431 },
+  ]);
+
+  // 2. Legacy schema rejection (HTTP 400) falls back once to { conversationId }
+  const legacy = await adapter.getSessionTelemetry('sess-legacy');
+  assert.equal(legacy.usedTokens, 29_700);
+  assert.deepEqual(seenStreamPayloads[1], buildStreamAgentStatePayload('sess-legacy'));
+  assert.deepEqual(seenStreamPayloads[2], { conversationId: 'sess-legacy' });
+
+  // 3. Schema rejection followed by >4MB fallback failure falls back to calibrated generatorMetadata
+  const legacyFail = await adapter.getSessionTelemetry('sess-legacy-fail');
+  assert.equal(legacyFail.usedTokens, 29_700);
+  assert.deepEqual(legacyFail.tokenBreakdown, [
+    { key: 'TOKEN_SOURCE_SYSTEM', label: 'System', tokens: 21_269 },
+    { key: 'TOKEN_TYPE_CHAT_MESSAGES', label: 'Chat Messages', tokens: 8_431 },
+  ]);
+});
+
+test('TC-CTX-CAL-02 (v3.11.9): calibrated fallback matches LS reportedPromptTokens + scaleTokenGroups across Gemini, Anthropic, OpenAI, and in-flight streaming boundaries', () => {
+  // 1. Gemini fallback when StreamAgentStateUpdates fails: 2,849 + 26,544 = 29,393 prompt + 307 response = 29,700
+  const geminiCal = mapSessionTelemetry({
+    requestedSessionId: 'sess-cal-gem',
+    streamFrame: { update: { conversationId: 'sess-cal-gem', status: 'CASCADE_RUN_STATUS_IDLE' } },
+    generatorMetadata: [
+      {
+        stepIndices: [379],
+        chatModel: {
+          modelDisplayName: 'Gemini 4 Neon (XHigh)',
+          usage: {
+            apiProvider: 'API_PROVIDER_GOOGLE_GEMINI',
+            inputTokens: '2849',
+            cacheReadTokens: '26544',
+            responseOutputTokens: '307',
+          },
+          chatStartMetadata: {
+            startStepIndex: 376,
+            contextWindowMetadata: {
+              estimatedTokensUsed: 37_387,
+              maxContextTokens: 512_000,
+              tokenBreakdown: {
+                groups: [
+                  { source: 'TOKEN_SOURCE_SYSTEM', numTokens: '27054' },
+                  { source: 'TOKEN_SOURCE_UNSPECIFIED', type: 'TOKEN_TYPE_CHAT_MESSAGES', numTokens: '10333' },
+                ],
+              },
+            },
+          },
+        },
+      },
+    ],
+  });
+  assert.equal(geminiCal.usedTokens, 29_700);
+  assert.equal(geminiCal.usedTokensSource, 'estimated');
+  assert.equal(
+    geminiCal.tokenBreakdown.reduce((a, g) => a + g.tokens, 0),
+    29_700,
+    'Scaled breakdown sum must equal calibrated usedTokens exactly',
+  );
+  assert.deepEqual(geminiCal.tokenBreakdown, [
+    { key: 'TOKEN_SOURCE_SYSTEM', label: 'System', tokens: 21_269 },
+    { key: 'TOKEN_TYPE_CHAT_MESSAGES', label: 'Chat Messages', tokens: 8_431 },
+  ]);
+
+  // 2. Anthropic: cacheWriteTokens included in prompt; visible response derived from outputTokens - thinkingOutputTokens
+  const anthCal = mapSessionTelemetry({
+    requestedSessionId: 'sess-cal-anth',
+    streamFrame: { update: { conversationId: 'sess-cal-anth', status: 'CASCADE_RUN_STATUS_IDLE' } },
+    generatorMetadata: [
+      {
+        stepIndices: [20],
+        chatModel: {
+          modelDisplayName: 'Claude Sonnet',
+          usage: {
+            apiProvider: 'API_PROVIDER_ANTHROPIC',
+            inputTokens: '1000',
+            cacheReadTokens: '15000',
+            cacheWriteTokens: '4000',
+            outputTokens: '1500',
+            thinkingOutputTokens: '1100',
+          },
+          chatStartMetadata: {
+            contextWindowMetadata: {
+              estimatedTokensUsed: 25_000,
+              maxContextTokens: 200_000,
+              tokenBreakdown: {
+                groups: [{ source: 'TOKEN_SOURCE_SYSTEM', numTokens: '25000' }],
+              },
+            },
+          },
+        },
+      },
+    ],
+  });
+  // Prompt = 1000 + 15000 + 4000 = 20,000; visible response = 1500 - 1100 = 400 -> 20,400
+  assert.equal(anthCal.usedTokens, 20_400);
+  assert.deepEqual(anthCal.tokenBreakdown, [
+    { key: 'TOKEN_SOURCE_SYSTEM', label: 'System', tokens: 20_000 },
+    { key: 'TOKEN_TYPE_CHAT_MESSAGES', label: 'Chat Messages', tokens: 400 },
+  ]);
+
+  // 3. OpenAI: inputTokens already includes cacheReadTokens (never double-counted)
+  assert.equal(
+    computeReportedPromptTokens({
+      apiProvider: 'API_PROVIDER_OPENAI',
+      inputTokens: 120_000,
+      cacheReadTokens: 80_000,
+    }),
+    120_000,
+  );
+  assert.equal(computeReportedPromptTokens(null), null);
+  assert.equal(computeReportedPromptTokens({ inputTokens: '0', cacheReadTokens: '0' }), null);
+
+  // 4. In-flight streaming turn (step 50 has empty usage: {}, older step 45 had usage) MUST NOT use stale step 45 usage
+  const inFlight = mapSessionTelemetry({
+    requestedSessionId: 'sess-inflight',
+    streamFrame: { update: { conversationId: 'sess-inflight', status: 'CASCADE_RUN_STATUS_RUNNING' } },
+    generatorMetadata: [
+      {
+        stepIndices: [45],
+        chatModel: {
+          usage: { apiProvider: 'API_PROVIDER_GOOGLE_GEMINI', inputTokens: '5000', cacheReadTokens: '20000' },
+        },
+      },
+      {
+        stepIndices: [50],
+        chatModel: {
+          usage: {},
+          chatStartMetadata: {
+            contextWindowMetadata: {
+              estimatedTokensUsed: 42_000,
+              maxContextTokens: 512_000,
+            },
+          },
+        },
+      },
+    ],
+  });
+  assert.equal(inFlight.usedTokens, 42_000);
+  assert.equal(inFlight.usedTokensSource, 'estimated');
+
+  // 5. Usage without stepIndex when cwm is present must not blindly override cwm
+  const noStepIdx = mapSessionTelemetry({
+    requestedSessionId: 'sess-nostep',
+    streamFrame: { update: { conversationId: 'sess-nostep', status: 'CASCADE_RUN_STATUS_IDLE' } },
+    generatorMetadata: [
+      {
+        chatModel: {
+          usage: { apiProvider: 'API_PROVIDER_GOOGLE_GEMINI', inputTokens: '5000', cacheReadTokens: '15000' },
+          chatStartMetadata: {
+            contextWindowMetadata: { estimatedTokensUsed: 30_000, maxContextTokens: 512_000 },
+          },
+        },
+      },
+    ],
+  });
+  assert.equal(noStepIdx.usedTokens, 30_000);
+
+  // 6. afterCompactBool === true without streamEstimatedUsed still scales breakdown when calibrated fallback applies
+  const compactBoolFallback = mapSessionTelemetry({
+    requestedSessionId: 'sess-cpbool-fb',
+    streamFrame: {
+      update: {
+        conversationId: 'sess-cpbool-fb',
+        compactionInfo: { compactedAtStepIndices: [10] },
+        contextWindowUsage: { estimatedAfterCompaction: true, lastStepIndex: 10 },
+      },
+    },
+    generatorMetadata: [
+      {
+        stepIndices: [10],
+        chatModel: {
+          usage: { apiProvider: 'API_PROVIDER_GOOGLE_GEMINI', inputTokens: '1000', cacheReadTokens: '9000' },
+          chatStartMetadata: {
+            contextWindowMetadata: {
+              estimatedTokensUsed: 20_000,
+              tokenBreakdown: {
+                groups: [
+                  { source: 'TOKEN_SOURCE_SYSTEM', numTokens: '15000' },
+                  { type: 'TOKEN_TYPE_CHAT_MESSAGES', numTokens: '5000' },
+                ],
+              },
+            },
+          },
+        },
+      },
+    ],
+  });
+  assert.equal(compactBoolFallback.usedTokens, 10_000);
+  assert.equal(compactBoolFallback.usedTokensSource, 'after_compaction');
+  assert.deepEqual(compactBoolFallback.tokenBreakdown, [
+    { key: 'TOKEN_SOURCE_SYSTEM', label: 'System', tokens: 7_500 },
+    { key: 'TOKEN_TYPE_CHAT_MESSAGES', label: 'Chat Messages', tokens: 2_500 },
+  ]);
+
+  // 7. scaleTokenBreakdownGroups boundary checks: invalid inputs, zero-token entries, largest-remainder exact sum
+  assert.equal(scaleTokenBreakdownGroups([], 100), null);
+  assert.equal(scaleTokenBreakdownGroups([{ type: 'A', numTokens: 10 }], 0), null);
+  assert.equal(scaleTokenBreakdownGroups([{ type: 'A', numTokens: 0 }], 100), null);
+  const rounded = scaleTokenBreakdownGroups(
+    [
+      { source: 'TOKEN_SOURCE_SYSTEM', numTokens: 1 },
+      { type: 'TOKEN_TYPE_CHAT_MESSAGES', numTokens: 1 },
+      { type: 'TOKEN_TYPE_FILES', numTokens: 1 },
+      { type: 'TOKEN_TYPE_OTHER', numTokens: 0 },
+    ],
+    10,
+  );
+  assert.equal(
+    rounded.reduce((a, g) => a + g.numTokens, 0),
+    10,
+    'Largest-remainder rounding must conserve exact target total',
+  );
 });

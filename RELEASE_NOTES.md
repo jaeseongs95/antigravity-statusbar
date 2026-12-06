@@ -1,3 +1,55 @@
+# v3.11.9 (2026-12-06)
+
+`antigravity-statusbar` `v3.11.9` aligns context window usage and token breakdown totals with Antigravity Desktop's native Context Window panel across long multi-hundred-step conversations by requesting bounded lightweight state streams and calibrating degraded fallback counts against model-reported usage.
+
+## Highlights
+- **Bounded State Stream Paging**: Requests empty initial step and metadata page slices with production UI verbosity on `StreamAgentStateUpdates`, keeping the initial frame small on long conversations so host-calibrated context usage and compaction metadata stay intact without exceeding the 4 MiB frame cap.
+- **Calibrated Context & Breakdown Parity**: Prioritizes host-scaled `contextWindowUsage.tokenGroups` over raw pre-call breakdown estimates, and calibrates degraded fallback counts and group shares against provider-reported prompt and visible response tokens when the stream is unavailable.
+
+## Upgrading & Compatibility
+- **Minimum Host Version**: Requires **Extenra `>= 3.9.5`** and **Node.js `>= 20.0.0`**.
+- **Seamless Update**: Because the static renderer bundle is unchanged from `v3.11.8`, updating via Extenra's built-in updater or `npm run install-plugin` and restarting Antigravity applies the telemetry accuracy fix immediately without trust re-approval.
+
+## What's Changed
+
+### Fixed
+- Fixed context token drift (e.g., over-reporting right after compaction or under-reporting on long sessions) caused by unbounded `StreamAgentStateUpdates` requests exceeding the 4 MiB frame cap and falling back to uncalibrated pre-call heuristic token estimates.
+- Fixed token breakdown mismatches where unscaled pre-call metadata groups overrode host-scaled `contextWindowUsage.tokenGroups`, and skipped `*_UNSPECIFIED` enum sentinels when resolving group keys and labels.
+- Added calibrated fallback token scaling (including provider prompt tokens, cache-write tokens, and visible assistant output while protecting in-flight streaming turns) and read `mainTrajectoryUpdate` metadata length and status fields.
+
+## Compatibility & Verification
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.5`
+- **Release Assets**: `antigravity-statusbar-v3.11.9.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.11.8...v3.11.9
+
+---
+
+# v3.11.9 (2026-12-06)
+
+`antigravity-statusbar` `v3.11.9`는 긴 대화(수백 스텝 이상)에서도 경량 페이지 경계로 상태 스트림을 수신하고 폴백 시 실제 모델 응답 토큰으로 보정·스케일링하여, 상태바 컨텍스트 사용량과 토큰 구성을 Antigravity 기본 Context Window 팝업과 정확히 일치시킨 패치 릴리즈입니다.
+
+## 핵심 변경사항
+- **상태 스트림 경량 페이지 경계 요청**: `StreamAgentStateUpdates` 요청 시 스텝·메타데이터 초기 페이지 경계를 빈 슬라이스로 지정하고 프로덕션 UI 상세도를 적용해, 긴 세션에서도 4 MiB 프레임 상한을 넘지 않고 호스트의 공식 보정 컨텍스트 사용량과 압축 이력을 안정적으로 수신합니다.
+- **보정 컨텍스트·토큰 구성 일치화**: 호스트가 스케일링한 `contextWindowUsage.tokenGroups`를 호출 전 미보정 추정치보다 우선 적용하고, 스트림을 사용할 수 없는 폴백 상황에서도 실제 프로바이더 보고 프롬프트·가시 응답 토큰 기준으로 사용량과 그룹 비율을 보정합니다.
+
+## 업그레이드 안내 및 호환성
+- **최소 호스트 버전**: **Extenra `3.9.5` 이상** 및 **Node.js `20.0.0` 이상**이 필요합니다.
+- **업데이트 안내**: 정적 렌더러 번들은 `v3.11.8`과 동일하므로 별도의 신뢰 재승인 없이 Extenra 내장 업데이터 또는 `npm run install-plugin` 업데이트 후 Antigravity를 재시작하면 즉시 적용됩니다.
+
+## 상세 변경 내역
+
+### 수정 (Fixed)
+- 스텝 수가 많은 세션에서 `StreamAgentStateUpdates` 첫 프레임이 4 MiB 상한을 초과해 호출 전 휴리스틱 추정치로 폴백되면서 Antigravity 기본 팝업과 컨텍스트 사용량(압축 직후 과대 표시 또는 대형 세션 과소 표시)이 어긋나던 문제를 수정했습니다.
+- 호출 전 미보정 토큰 구성이 호스트 보정 `contextWindowUsage.tokenGroups`를 덮어쓰던 우선순위 결함을 수정하고, 그룹 키·레이블 해석 시 `*_UNSPECIFIED` 기본값을 건너뛰도록 개선했습니다.
+- 스트림 불가 폴백 시에도 프로바이더별 프롬프트·캐시 쓰기·가시 응답 토큰으로 사용량과 토큰 구성을 비례 보정(진행 중인 스트리밍 턴 보호 포함)하고 `mainTrajectoryUpdate` 메타데이터 길이·상태를 읽도록 보강했습니다.
+
+## 호환성 및 검증
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.5`
+- **릴리즈 산출물**: `antigravity-statusbar-v3.11.9.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.11.8...v3.11.9
+
+---
+
 # v3.11.8 (2026-12-06)
 
 `antigravity-statusbar` `v3.11.8` eliminates all external runtime npm dependencies by replacing third-party lock and atomic-write packages with zero-dependency Node.js `>= 20` built-in primitives, fixing Sidecar startup failures (`Reconnecting…`) after Extenra GitHub Release automatic updates.

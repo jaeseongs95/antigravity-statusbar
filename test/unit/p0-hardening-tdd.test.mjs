@@ -1480,7 +1480,7 @@ test('TC-P0-12a (v3.1.2): oversized >4MB tail probe widens to 40 steps and telem
   const t3 = await adapter.getSessionTelemetry('sess-2b0577cb');
   assert.equal(t3.lastCompactedStep, 5036);
   assert.equal(t3.usedTokensSource, 'estimated');
-  assert.equal(t3.usedTokens, 48_000);
+  assert.equal(t3.usedTokens, 45_000);
 });
 
 test('TC-P0-12b (v3.1.2): partial post-compaction generatorMetadata without token fields and checkpoint-step summarization metadata must not leak pre-compaction tokens', () => {
