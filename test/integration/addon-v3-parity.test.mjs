@@ -2797,21 +2797,37 @@ test('TC-V3-PARITY-14 (v3.11.4): Orchestrator composer model syncs primary badge
     // Attachment file chips & generic non-dropdown buttons placed BEFORE the model selector
     // MUST NOT hijack selectedModelName, quota group, or per-model context limit
     const fileChipBtn = host.doc.createElement('button');
-    fileChipBtn.textContent = 'claude-notes.md';
+    fileChipBtn.setAttribute('aria-haspopup', 'listbox');
+    fileChipBtn.textContent = 'gemini-4-notes.md';
     box.appendChild(fileChipBtn);
 
     const extlessChipBtn = host.doc.createElement('button');
+    extlessChipBtn.setAttribute('aria-haspopup', 'listbox');
     extlessChipBtn.setAttribute('data-testid', 'attached-file-chip');
-    extlessChipBtn.textContent = 'gemini-plan';
+    extlessChipBtn.textContent = 'Claude 4 Sonnet';
     box.appendChild(extlessChipBtn);
 
     const removeChipBtn = host.doc.createElement('button');
+    removeChipBtn.setAttribute('aria-haspopup', 'listbox');
     removeChipBtn.setAttribute('aria-label', 'Remove attachment sonnet');
-    removeChipBtn.textContent = 'sonnet draft';
+    removeChipBtn.textContent = 'Claude 4 Opus';
     box.appendChild(removeChipBtn);
 
+    const dialogFolderChip = host.doc.createElement('button');
+    dialogFolderChip.setAttribute('aria-haspopup', 'dialog');
+    dialogFolderChip.textContent = 'claude-hooks';
+    box.appendChild(dialogFolderChip);
+
+    const attachListWrap = host.doc.createElement('div');
+    attachListWrap.setAttribute('data-testid', 'attachment-list');
+    const containerChip = host.doc.createElement('button');
+    containerChip.setAttribute('aria-haspopup', 'listbox');
+    containerChip.textContent = 'Claude 4.6 Opus';
+    attachListWrap.appendChild(containerChip);
+    box.appendChild(attachListWrap);
+
     const genericBtn = host.doc.createElement('button');
-    genericBtn.textContent = 'opus overview';
+    genericBtn.textContent = 'opus-plan';
     box.appendChild(genericBtn);
 
     // Real Orchestrator model selector button with nested spans + hidden SVG icon

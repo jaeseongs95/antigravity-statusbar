@@ -910,14 +910,14 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
     const preserved = await fs.readFile(path.join(dataDir, 'settings.json'), 'utf8');
     assert.equal(preserved, '{"locale":"ko"}');
     const manifest = JSON.parse(await fs.readFile(path.join(destDir, 'plugin.json'), 'utf8'));
-    assert.equal(manifest.version, '3.11.6');
+    assert.equal(manifest.version, '3.11.7');
     const addonManifest = JSON.parse(
       await fs.readFile(path.join(destDir, 'addon-manifest.v3.json'), 'utf8'),
     );
     assert.equal(addonManifest.schemaVersion, 3);
     assert.equal(addonManifest.apiVersion, 3);
     assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-    assert.equal(addonManifest.version, '3.11.6');
+    assert.equal(addonManifest.version, '3.11.7');
     assert.equal(addonManifest.trustLevel, 'trusted');
     assert.deepEqual(addonManifest.compatibility.surfaces, ['desktop', 'remote-web']);
     assert.deepEqual(addonManifest.compatibility.hostProfiles, [
@@ -1613,7 +1613,8 @@ test('TC-ADAPTER-MODEL-CHECKPOINT-ISOLATION (v3.7.1): checkpoint summarization a
   const checkpointOnlyFallback = extractLatestUsageMetadata([checkpointSummaryOtherModel], {
     skipCheckpointSteps: [48532],
   });
-  assert.equal(checkpointOnlyFallback?.modelName, 'Gemini 4 Hydrogen (High)');
+  assert.equal(checkpointOnlyFallback?.modelName, null);
+  assert.equal(checkpointOnlyFallback?.modelId, null);
   assert.equal(checkpointOnlyFallback?.contextWindowEstimatedTokens, 261_200);
   assert.equal(checkpointOnlyFallback?.inputTokens, 3382);
 });
@@ -2188,9 +2189,9 @@ test('TC-COMPACT-CFG-02: telemetryAdapter.getCascadeConfig resolves via lastUser
       }
       throw new Error('oversize');
     },
-    readFirstStreamFrame: async (cid) => ({
+    readFirstStreamFrame: async (_method, payload) => ({
       update: {
-        conversationId: cid,
+        conversationId: payload?.conversationId,
         status: 'CASCADE_RUN_STATUS_IDLE',
         compactionInfo: { compactedAtStepIndices: [11] },
       },
@@ -2209,7 +2210,7 @@ test('TC-COMPACT-CFG-02: telemetryAdapter.getCascadeConfig resolves via lastUser
     getQuotaSummaryRaw: async () => ({ data: null, stale: false, fetchedAt: 0 }),
   };
   const cpAdapter = createAntigravityTelemetryAdapter(cpTransport);
-  await cpAdapter.getSessionTelemetry('sess-cp-tel', { forceFresh: true });
+  await cpAdapter.getSessionTelemetry('sess-cp-tel', { includeTailSteps: true });
   assert.deepEqual(
     await cpAdapter.getCascadeConfig('sess-cp-tel'),
     { plannerConfig: { planModel: 'MODEL_CONVERSATION_MAIN' } },
@@ -2273,4 +2274,275 @@ test('TC-COMPACT-CFG-02: telemetryAdapter.getCascadeConfig resolves via lastUser
 
   await compactAdapter.dispose();
   await throwingAdapter.dispose();
+});
+
+test('TC-COMPACT-CFG-03: cold getCascadeConfig fails closed when tail steps fail without stream checkpoint evidence and falls back to verified stream compactionInfo', async () => {
+  const mixedMeta = [
+    {
+      stepIndices: [10],
+      chatModel: {
+        model: 'MODEL_CONVERSATION_MAIN',
+        modelDisplayName: 'Gemini 4 Neon (High)',
+        chatStartMetadata: { contextWindowMetadata: { estimatedTokensUsed: 95_000, maxContextTokens: 512_000 } },
+      },
+    },
+    {
+      stepIndices: [11],
+      chatModel: {
+        model: 'MODEL_CHECKPOINT_SUMMARIZER_FLASH',
+        modelDisplayName: 'Gemini Flash Summarizer',
+        chatStartMetadata: { contextWindowMetadata: { estimatedTokensUsed: 14_000, maxContextTokens: 512_000 } },
+      },
+    },
+  ];
+  const summaryOnlyMeta = [mixedMeta[1]];
+
+  // 1. Both tailSteps and stream fail -> fail-closed (null) AND zero cache pollution in knownRawModelIds
+  let tailShouldThrow = true;
+  let streamMode = 'throw-4mb';
+  const resilientAdapter = createAntigravityTelemetryAdapter({
+    callUnaryRpc: async (method) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            'sess-degraded': { stepCount: 12, status: 'CASCADE_RUN_STATUS_IDLE' },
+            'sess-degraded-only': { stepCount: 12, status: 'CASCADE_RUN_STATUS_IDLE' },
+            'sess-stream-ok': { stepCount: 12, status: 'CASCADE_RUN_STATUS_IDLE' },
+            'sess-stream-only': { stepCount: 12, status: 'CASCADE_RUN_STATUS_IDLE' },
+            'sess-stream-wrong': { stepCount: 12, status: 'CASCADE_RUN_STATUS_IDLE' },
+            'sess-tel-degraded': { stepCount: 12, status: 'CASCADE_RUN_STATUS_IDLE' },
+          },
+        };
+      }
+      throw new Error('oversize');
+    },
+    readFirstStreamFrame: async (_method, payload) => {
+      if (streamMode === 'throw-4mb') throw new Error('exceeds 4MB cap');
+      if (streamMode === 'mismatch') {
+        return { update: { conversationId: 'other-session', status: 'CASCADE_RUN_STATUS_IDLE' } };
+      }
+      return {
+        update: {
+          conversationId: payload?.conversationId,
+          status: 'CASCADE_RUN_STATUS_IDLE',
+          compactionInfo: { compactedAtStepIndices: [11] },
+        },
+      };
+    },
+    getTailTrajectorySteps: async () => {
+      if (tailShouldThrow) throw new Error('transient tail RPC error');
+      return {
+        stepOffset: 11,
+        steps: [
+          {
+            type: 'CORTEX_STEP_TYPE_CHECKPOINT',
+            status: 'CORTEX_STEP_STATUS_DONE',
+            checkpoint: { includedStepIndexEnd: 11, sessionSummary: 'summary' },
+          },
+        ],
+      };
+    },
+    getTailGeneratorMetadata: async (cid) =>
+      cid === 'sess-degraded-only' || cid === 'sess-stream-only' ? summaryOnlyMeta : mixedMeta,
+    getQuotaSummaryRaw: async () => ({ data: null, stale: false, fetchedAt: 0 }),
+  });
+
+  assert.equal(
+    await resilientAdapter.getCascadeConfig('sess-degraded'),
+    null,
+    'Cold getCascadeConfig must fail closed when both tail steps and stream checkpoint lookups fail',
+  );
+  assert.equal(
+    await resilientAdapter.getCascadeConfig('sess-degraded-only'),
+    null,
+    'Checkpoint-only cold getCascadeConfig must return null when checkpoint evidence is unavailable',
+  );
+
+  // Even getSessionTelemetry under degraded stream + failed tail must not poison knownRawModelIds
+  await resilientAdapter.getSessionTelemetry('sess-tel-degraded');
+  assert.equal(
+    await resilientAdapter.getCascadeConfig('sess-tel-degraded'),
+    null,
+    'Degraded getSessionTelemetry without checkpoint evidence must not cache summarizer modelId',
+  );
+
+  // 2. Cross-session stream frame mismatch must be rejected (D-0033)
+  streamMode = 'mismatch';
+  assert.equal(
+    await resilientAdapter.getCascadeConfig('sess-stream-wrong'),
+    null,
+    'Mismatched conversationId on stream fallback must fail closed',
+  );
+
+  // 3. When tail steps fail but stream frame succeeds with matching session compactionInfo,
+  //    summarizer step 11 is skipped and conversation main model is resolved
+  streamMode = 'ok';
+  assert.deepEqual(
+    await resilientAdapter.getCascadeConfig('sess-stream-ok'),
+    { plannerConfig: { planModel: 'MODEL_CONVERSATION_MAIN' } },
+    'Stream compactionInfo fallback must filter checkpoint summarizer when tail lookup throws',
+  );
+  assert.equal(
+    await resilientAdapter.getCascadeConfig('sess-stream-only'),
+    null,
+    'Stream compactionInfo fallback must return null when only summarizer metadata exists',
+  );
+
+  // 4. Once tail lookup recovers, previously failed session resolves clean main model (proves zero cache poisoning)
+  tailShouldThrow = false;
+  assert.deepEqual(
+    await resilientAdapter.getCascadeConfig('sess-degraded'),
+    { plannerConfig: { planModel: 'MODEL_CONVERSATION_MAIN' } },
+    'Recovered session must resolve main conversation model rather than a cached summarizer ID',
+  );
+  assert.deepEqual(
+    await resilientAdapter.getCascadeConfig('sess-tel-degraded'),
+    { plannerConfig: { planModel: 'MODEL_CONVERSATION_MAIN' } },
+    'Recovered telemetry session must resolve main conversation model without prior poisoning',
+  );
+
+  // 5. Boundary fail-closed cases: malformed tail response (non-array steps), missing stepCount,
+  //    unavailable stream transport, and getTailGeneratorMetadata throw
+  const malformedAdapter = createAntigravityTelemetryAdapter({
+    callUnaryRpc: async (method) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            'sess-bad-tail': { stepCount: 12, status: 'CASCADE_RUN_STATUS_IDLE' },
+            'sess-no-steps': { status: 'CASCADE_RUN_STATUS_IDLE' },
+            'sess-meta-err': { stepCount: 12, status: 'CASCADE_RUN_STATUS_IDLE' },
+          },
+        };
+      }
+      throw new Error('oversize');
+    },
+    getTailTrajectorySteps: async (cid) =>
+      cid === 'sess-meta-err' ? { stepOffset: 10, steps: [] } : { malformed: true },
+    getTailGeneratorMetadata: async (cid) => {
+      if (cid === 'sess-meta-err') throw new Error('metadata RPC failed');
+      return mixedMeta;
+    },
+    getQuotaSummaryRaw: async () => ({ data: null, stale: false, fetchedAt: 0 }),
+  });
+  assert.equal(await malformedAdapter.getCascadeConfig('sess-bad-tail'), null);
+  assert.equal(await malformedAdapter.getCascadeConfig('sess-no-steps'), null);
+  assert.equal(await malformedAdapter.getCascadeConfig('sess-meta-err'), null);
+});
+
+test('TC-COMPACT-CFG-04: checkpoint summarization display modelName never leaks into telemetry badge or per-model custom limit lookup', async () => {
+  const mainTurn = {
+    stepIndices: [10],
+    chatModel: {
+      model: 'MODEL_CONVERSATION_MAIN',
+      modelDisplayName: 'Gemini 4 Neon (High)',
+      chatStartMetadata: { contextWindowMetadata: { estimatedTokensUsed: 180_000, maxContextTokens: 512_000 } },
+    },
+  };
+  const summarizerTurn = {
+    stepIndices: [11],
+    chatModel: {
+      model: 'MODEL_CHECKPOINT_SUMMARIZER_FLASH',
+      modelDisplayName: 'Gemini Flash Summarizer',
+      chatStartMetadata: { contextWindowMetadata: { estimatedTokensUsed: 15_000, maxContextTokens: 512_000 } },
+    },
+  };
+  const summarizerModelOnly = {
+    stepIndices: [11],
+    chatModel: {
+      model: 'MODEL_CHECKPOINT_SUMMARIZER_FLASH',
+      modelDisplayName: 'Gemini Flash Summarizer',
+    },
+  };
+
+  // 1. Direct extractLatestUsageMetadata excludes checkpoint display name even in checkpoint-only windows
+  const cpOnlyWithTokens = extractLatestUsageMetadata([summarizerTurn], { skipCheckpointSteps: [11] });
+  assert.equal(cpOnlyWithTokens?.modelName, null);
+  assert.equal(cpOnlyWithTokens?.modelId, null);
+  assert.equal(cpOnlyWithTokens?.contextWindowEstimatedTokens, 15_000);
+  assert.equal(
+    extractLatestUsageMetadata([summarizerModelOnly], { skipCheckpointSteps: [11] }),
+    null,
+  );
+
+  // 2. Cold & warm adapter + statusbarService integration
+  let warmPhase = 'main';
+  const telemetryAdapter = createAntigravityTelemetryAdapter({
+    callUnaryRpc: async (method) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            'sess-cold-cp': { stepCount: 12, status: 'CASCADE_RUN_STATUS_IDLE' },
+            'sess-warm-cp': { stepCount: 12, status: 'CASCADE_RUN_STATUS_IDLE' },
+          },
+        };
+      }
+      throw new Error('oversize');
+    },
+    readFirstStreamFrame: async (_method, payload) => ({
+      update: {
+        conversationId: payload?.conversationId,
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        compactionInfo:
+          payload?.conversationId === 'sess-warm-cp' && warmPhase === 'main'
+            ? {}
+            : { compactedAtStepIndices: [11] },
+      },
+    }),
+    getTailTrajectorySteps: async () => ({ stepOffset: 0, steps: [] }),
+    getTailGeneratorMetadata: async (cid) => {
+      if (cid === 'sess-cold-cp') return [summarizerTurn];
+      return warmPhase === 'main' ? [mainTurn] : [summarizerTurn];
+    },
+    getQuotaSummaryRaw: async () => ({ data: null, stale: false, fetchedAt: 0 }),
+  });
+
+  const coldTel = await telemetryAdapter.getSessionTelemetry('sess-cold-cp');
+  assert.equal(coldTel.modelName, null, 'Cold checkpoint-only session must not expose summarizer modelName');
+  assert.equal(await telemetryAdapter.getCascadeConfig('sess-cold-cp'), null);
+
+  const settings = {
+    locale: 'ko',
+    defaultCustomLimit: 200_000,
+    autoCompact: false,
+    autoCompactWhileRunning: 'resume',
+    compactPrompt: '',
+    customButtons: [],
+    disabledRuntimeAddonIds: [],
+    sessions: new Map(),
+    modelLimits: new Map([
+      ['gemini flash summarizer', { limit: 128_000, updatedAt: 1 }],
+      ['gemini 4 neon (high)', { limit: 256_000, updatedAt: 1 }],
+    ]),
+  };
+  const service = createStatusbarService({
+    telemetryPort: telemetryAdapter,
+    settingsPort: { read: async () => settings, update: async () => settings },
+    compactionPort: {
+      compactSession: async () => ({ accepted: true, method: 'test' }),
+      sendCommand: async () => ({ accepted: true, method: 'test' }),
+    },
+    clock: () => 1_700_000_000_000,
+  });
+
+  // Cold checkpoint-only session (no selectedModelName) must NOT match summarizer model limit (128k)
+  const coldSnap = await service.getSessionSnapshot('sess-cold-cp');
+  assert.equal(coldSnap.modelName, null);
+  assert.equal(coldSnap.effectiveLimit, 200_000);
+  assert.equal(coldSnap.limitSource, 'default');
+
+  // Warm session preserves previous verified conversation model name & limit across checkpoint-only tail
+  const warmBefore = await service.getSessionSnapshot('sess-warm-cp');
+  assert.equal(warmBefore.modelName, 'Gemini 4 Neon (High)');
+  assert.equal(warmBefore.effectiveLimit, 256_000);
+  assert.equal(warmBefore.limitSource, 'model');
+
+  warmPhase = 'checkpoint-only';
+  const warmAfter = await service.getSessionSnapshot('sess-warm-cp');
+  assert.equal(
+    warmAfter.modelName,
+    'Gemini 4 Neon (High)',
+    'Warm session must preserve prior conversation model rather than leaking summarizer display name',
+  );
+  assert.equal(warmAfter.effectiveLimit, 256_000);
+  assert.equal(warmAfter.limitSource, 'model');
 });
