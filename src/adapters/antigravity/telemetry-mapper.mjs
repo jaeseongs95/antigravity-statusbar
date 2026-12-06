@@ -115,6 +115,36 @@ export function providerInputIncludesCache(apiProvider) {
   return false;
 }
 
+const STREAM_AGENT_STATE_EMPTY_SLICE = Object.freeze({
+  startIndex: 0,
+  endIndexExclusive: 0,
+});
+const STREAM_AGENT_STATE_VERBOSITY = 'CLIENT_TRAJECTORY_VERBOSITY_PROD_UI';
+
+export function buildStreamAgentStatePayload(conversationId) {
+  return {
+    conversationId,
+    initialStepsPageBounds: STREAM_AGENT_STATE_EMPTY_SLICE,
+    initialGeneratorMetadatasPageBounds: STREAM_AGENT_STATE_EMPTY_SLICE,
+    initialExecutorMetadatasPageBounds: STREAM_AGENT_STATE_EMPTY_SLICE,
+    trajectoryVerbosity: STREAM_AGENT_STATE_VERBOSITY,
+  };
+}
+
+function isStreamSchemaRejectionError(error) {
+  const msg = typeof error?.message === 'string' ? error.message.toLowerCase() : '';
+  if (!msg || msg.includes('exceeds 4mb cap') || msg.includes('timed out')) {
+    return false;
+  }
+  return (
+    msg.includes('invalid status/content-type (400') ||
+    msg.includes('http 400') ||
+    msg.includes('unknown field') ||
+    msg.includes('unmarshal') ||
+    msg.includes('invalid_argument')
+  );
+}
+
 function collectMetadataSources(info) {
   if (!info || typeof info !== 'object') return [];
   const candidates = [
@@ -122,6 +152,7 @@ function collectMetadataSources(info) {
     info.trajectoryMetadata,
     info.metadata,
     info.trajectorySlice?.metadata,
+    info.mainTrajectoryUpdate?.metadata,
     info.annotations,
   ];
   return candidates.filter((src) => src && typeof src === 'object');
@@ -339,6 +370,139 @@ function isCheckpointSummaryMetadata(item, stepIdx, skipSet) {
   return stepIdx !== null && skipSet.has(stepIdx);
 }
 
+function extractModelUsageSnapshot(chatModel) {
+  const u = chatModel?.usage;
+  if (!u || typeof u !== 'object') return null;
+  const inputTokens = toNonNegativeIntOrNull(u.inputTokens);
+  const cacheReadTokens = toNonNegativeIntOrNull(u.cacheReadTokens);
+  const cacheWriteTokens = toNonNegativeIntOrNull(u.cacheWriteTokens);
+  if (inputTokens === null && cacheReadTokens === null && cacheWriteTokens === null) {
+    return null;
+  }
+  return {
+    apiProvider: u.apiProvider ?? chatModel.apiProvider ?? null,
+    inputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    outputTokens: toNonNegativeIntOrNull(u.outputTokens),
+    thinkingOutputTokens: toNonNegativeIntOrNull(u.thinkingOutputTokens),
+    responseOutputTokens: toNonNegativeIntOrNull(u.responseOutputTokens),
+  };
+}
+
+/**
+ * Computes actual provider-reported prompt tokens for a completed LLM call.
+ * - OpenAI (`providerInputIncludesCache === true`): `inputTokens` already includes cached tokens.
+ * - Gemini / Anthropic (`providerInputIncludesCache === false`): uncached `inputTokens` + `cacheReadTokens` + `cacheWriteTokens`.
+ *
+ * @param {any} usage
+ * @returns {number | null}
+ */
+export function computeReportedPromptTokens(usage) {
+  if (!usage || typeof usage !== 'object') return null;
+  const input = toNonNegativeIntOrNull(usage.inputTokens);
+  const cacheRead = toNonNegativeIntOrNull(usage.cacheReadTokens);
+  const cacheWrite = toNonNegativeIntOrNull(usage.cacheWriteTokens);
+  if (input === null && cacheRead === null && cacheWrite === null) {
+    return null;
+  }
+  const total = providerInputIncludesCache(usage.apiProvider)
+    ? (input ?? cacheRead ?? 0)
+    : (input ?? 0) + (cacheRead ?? 0) + (cacheWrite ?? 0);
+  return total > 0 ? total : null;
+}
+
+function computeVisibleResponseTokens(usage) {
+  if (!usage || typeof usage !== 'object') return 0;
+  const explicit = toNonNegativeIntOrNull(usage.responseOutputTokens);
+  if (explicit !== null) return explicit;
+  const output = toNonNegativeIntOrNull(usage.outputTokens);
+  const thinking = toNonNegativeIntOrNull(usage.thinkingOutputTokens);
+  if (output !== null && thinking !== null) {
+    return Math.max(0, output - thinking);
+  }
+  return 0;
+}
+
+function pickTokenGroupField(group, keys) {
+  if (!group || typeof group !== 'object') return null;
+  for (const key of keys) {
+    const val = group[key];
+    if (typeof val !== 'string') continue;
+    const trimmed = val.trim();
+    if (!trimmed || trimmed.toUpperCase().endsWith('_UNSPECIFIED')) continue;
+    return trimmed;
+  }
+  return null;
+}
+
+/**
+ * Proportionally scales pre-call token breakdown groups to match provider-reported prompt tokens
+ * (exact largest-remainder integer rounding) and attributes visible assistant output to chat messages.
+ *
+ * @param {unknown[]} rawGroups
+ * @param {number} targetPromptTokens
+ * @param {number} [visibleResponseTokens=0]
+ * @returns {Array<Record<string, unknown>> | null}
+ */
+export function scaleTokenBreakdownGroups(rawGroups, targetPromptTokens, visibleResponseTokens = 0) {
+  if (!Array.isArray(rawGroups) || rawGroups.length === 0) return null;
+  const target = toNonNegativeIntOrNull(targetPromptTokens);
+  if (target === null || target <= 0) return null;
+  const extraResponse = toNonNegativeIntOrNull(visibleResponseTokens) ?? 0;
+
+  const entries = rawGroups.map((g) => ({
+    group: g,
+    raw: toNonNegativeIntOrNull(g?.numTokens ?? g?.estimatedTokens ?? g?.tokens ?? g?.tokenCount) ?? 0,
+  }));
+  const rawSum = entries.reduce((acc, e) => acc + e.raw, 0);
+  if (rawSum <= 0) return null;
+
+  let floorSum = 0;
+  const scaled = entries.map((e, idx) => {
+    if (e.raw <= 0) return { idx, group: e.group, tokens: 0, frac: -1 };
+    const exact = (e.raw * target) / rawSum;
+    const floored = Math.floor(exact);
+    floorSum += floored;
+    return { idx, group: e.group, tokens: floored, frac: exact - floored };
+  });
+
+  let remainder = target - floorSum;
+  if (remainder > 0) {
+    const byFrac = scaled
+      .filter((s) => s.frac >= 0)
+      .sort((a, b) => b.frac - a.frac || a.idx - b.idx);
+    for (let i = 0; i < remainder && i < byFrac.length; i += 1) {
+      byFrac[i].tokens += 1;
+    }
+  }
+
+  const out = scaled
+    .filter((s) => s.tokens > 0)
+    .map((s) => ({
+      displayName: s.group?.displayName,
+      source: s.group?.source,
+      groupType: s.group?.groupType,
+      type: s.group?.type,
+      name: s.group?.name,
+      category: s.group?.category,
+      numTokens: s.tokens,
+    }));
+
+  if (extraResponse > 0) {
+    const chatGroup = out.find((g) => {
+      const k = pickTokenGroupField(g, ['source', 'groupType', 'type', 'name', 'category']) ?? '';
+      return !isSystemOrToolGroupKey(k);
+    });
+    if (chatGroup) {
+      chatGroup.numTokens += extraResponse;
+    } else {
+      out.push({ type: 'TOKEN_TYPE_CHAT_MESSAGES', numTokens: extraResponse });
+    }
+  }
+  return out;
+}
+
 /**
  * Finds the most recent generatorMetadata item with chatModel info (usage, model, or tokenBreakdown).
  * Supports oneof `{ metadata: { case: 'chatModel', value } }`, `startStepIndex`, `modelDisplayName`,
@@ -433,6 +597,7 @@ export function extractLatestUsageMetadata(metadataList, opts = {}) {
 
     // Keep checkpoint-step summarization metadata strictly as a fallback when no non-checkpoint
     // conversation turn exists in the tail window, so it never overrides conversation model/tokens.
+    const parsedUsage = extractModelUsageSnapshot(chatModel);
     if (isCheckpointCall) {
       if (fallbackContextWindowEstimated === null && cwmEst !== null) {
         fallbackContextWindowEstimated = cwmEst;
@@ -444,17 +609,9 @@ export function extractLatestUsageMetadata(metadataList, opts = {}) {
       if (fallbackBreakdown === null && cwmGroups !== null) {
         fallbackBreakdown = cwmGroups;
       }
-      if (fallbackUsage === null && chatModel.usage && typeof chatModel.usage === 'object') {
-        const inputTokens = toNonNegativeIntOrNull(chatModel.usage.inputTokens);
-        const cacheReadTokens = toNonNegativeIntOrNull(chatModel.usage.cacheReadTokens);
-        if (inputTokens !== null || cacheReadTokens !== null) {
-          fallbackUsage = {
-            apiProvider: chatModel.usage.apiProvider ?? chatModel.apiProvider ?? null,
-            inputTokens,
-            cacheReadTokens,
-          };
-          fallbackUsageStepIndex = stepIdx;
-        }
+      if (fallbackUsage === null && parsedUsage !== null) {
+        fallbackUsage = parsedUsage;
+        fallbackUsageStepIndex = stepIdx;
       }
       continue;
     }
@@ -474,17 +631,9 @@ export function extractLatestUsageMetadata(metadataList, opts = {}) {
     }
 
     // NB4: Skip empty usage: {} objects so scan continues to an earlier item with actual token counts
-    if (bestUsage === null && chatModel.usage && typeof chatModel.usage === 'object') {
-      const inputTokens = toNonNegativeIntOrNull(chatModel.usage.inputTokens);
-      const cacheReadTokens = toNonNegativeIntOrNull(chatModel.usage.cacheReadTokens);
-      if (inputTokens !== null || cacheReadTokens !== null) {
-        bestUsage = {
-          apiProvider: chatModel.usage.apiProvider ?? chatModel.apiProvider ?? null,
-          inputTokens,
-          cacheReadTokens,
-        };
-        bestUsageStepIndex = stepIdx;
-      }
+    if (bestUsage === null && parsedUsage !== null) {
+      bestUsage = parsedUsage;
+      bestUsageStepIndex = stepIdx;
     }
 
     if (
@@ -528,6 +677,10 @@ export function extractLatestUsageMetadata(metadataList, opts = {}) {
     apiProvider: resolvedUsage?.apiProvider ?? null,
     inputTokens: resolvedUsage?.inputTokens ?? null,
     cacheReadTokens: resolvedUsage?.cacheReadTokens ?? null,
+    cacheWriteTokens: resolvedUsage?.cacheWriteTokens ?? null,
+    outputTokens: resolvedUsage?.outputTokens ?? null,
+    thinkingOutputTokens: resolvedUsage?.thinkingOutputTokens ?? null,
+    responseOutputTokens: resolvedUsage?.responseOutputTokens ?? null,
     stepIndex: bestStepIndex,
     tokenBreakdownGroups: resolvedBreakdown,
     contextWindowEstimatedTokens: resolvedCwmEst,
@@ -760,6 +913,126 @@ function isSystemOrToolGroupKey(rawKey) {
   return key.includes('SYSTEM') || key.includes('TOOL');
 }
 
+function buildPostCompactEstimate(latestUsage, effectiveSummaryChars, estimatedUsed) {
+  let systemTokens = 0;
+  const prevGroups = Array.isArray(latestUsage?.tokenBreakdownGroups)
+    ? latestUsage.tokenBreakdownGroups
+    : [];
+  for (const g of prevGroups) {
+    const key = pickTokenGroupField(g, ['source', 'groupType', 'type', 'name', 'category']) ?? '';
+    const toks = toNonNegativeIntOrNull(g?.numTokens ?? g?.estimatedTokens ?? g?.tokens ?? g?.tokenCount);
+    if (toks !== null && toks > 0 && isSystemOrToolGroupKey(key)) {
+      systemTokens += toks;
+    }
+  }
+  const summaryTokens = effectiveSummaryChars > 0 ? Math.ceil(effectiveSummaryChars / 3) : 0;
+  const postCompactTotal = systemTokens + summaryTokens;
+  let usedTokens = null;
+  if (postCompactTotal > 0) {
+    usedTokens = estimatedUsed !== null ? Math.min(postCompactTotal, estimatedUsed) : postCompactTotal;
+  }
+  const breakdown = [];
+  if (systemTokens > 0) {
+    breakdown.push({ source: 'TOKEN_SOURCE_SYSTEM', numTokens: systemTokens });
+  }
+  if (summaryTokens > 0) {
+    breakdown.push({ source: 'TOKEN_TYPE_CHAT_MESSAGES', numTokens: summaryTokens });
+  }
+  return {
+    usedTokens,
+    usedTokensSource: 'after_compaction',
+    compactionJustCompleted: true,
+    postCompactBreakdownOverride: breakdown,
+    usedCalibratedFallback: false,
+  };
+}
+
+function resolveContextTokenState({
+  streamEstimatedUsed,
+  afterCompactBool,
+  afterCompactTokens,
+  compactionIsCurrent,
+  checkpointNewerThanMeta,
+  latestUsage,
+  calibratedFallbackTokens,
+  effectiveSummaryChars,
+  estimatedUsed,
+}) {
+  if (checkpointNewerThanMeta) {
+    return buildPostCompactEstimate(latestUsage, effectiveSummaryChars, estimatedUsed);
+  }
+  if (afterCompactBool === true && estimatedUsed !== null) {
+    return {
+      usedTokens: estimatedUsed,
+      usedTokensSource: compactionIsCurrent ? 'after_compaction' : 'estimated',
+      compactionJustCompleted: compactionIsCurrent,
+      postCompactBreakdownOverride: null,
+      usedCalibratedFallback: streamEstimatedUsed === null && calibratedFallbackTokens !== null,
+    };
+  }
+  if (compactionIsCurrent && afterCompactTokens !== null && afterCompactTokens > 0) {
+    return {
+      usedTokens: afterCompactTokens,
+      usedTokensSource: 'after_compaction',
+      compactionJustCompleted: true,
+      postCompactBreakdownOverride: null,
+      usedCalibratedFallback: false,
+    };
+  }
+  if (streamEstimatedUsed !== null) {
+    return {
+      usedTokens: streamEstimatedUsed,
+      usedTokensSource: 'estimated',
+      compactionJustCompleted: false,
+      postCompactBreakdownOverride: null,
+      usedCalibratedFallback: false,
+    };
+  }
+  const hasCwmEstimate =
+    latestUsage?.contextWindowEstimatedTokens !== null &&
+    latestUsage?.contextWindowEstimatedTokens !== undefined;
+  if (calibratedFallbackTokens !== null) {
+    return {
+      usedTokens: calibratedFallbackTokens,
+      usedTokensSource: hasCwmEstimate ? 'estimated' : 'usage_fallback',
+      compactionJustCompleted: false,
+      postCompactBreakdownOverride: null,
+      usedCalibratedFallback: true,
+    };
+  }
+  if (hasCwmEstimate) {
+    return {
+      usedTokens: latestUsage.contextWindowEstimatedTokens,
+      usedTokensSource: 'estimated',
+      compactionJustCompleted: false,
+      postCompactBreakdownOverride: null,
+      usedCalibratedFallback: false,
+    };
+  }
+  return {
+    usedTokens: null,
+    usedTokensSource: 'unavailable',
+    compactionJustCompleted: false,
+    postCompactBreakdownOverride: null,
+    usedCalibratedFallback: false,
+  };
+}
+
+function isUsageAlignedWithCwm(latestUsage, reportedPromptTokens) {
+  if (reportedPromptTokens === null) return false;
+  if (
+    latestUsage?.contextWindowEstimatedTokens === null ||
+    latestUsage?.contextWindowEstimatedTokens === undefined
+  ) {
+    return true;
+  }
+  if (latestUsage.usageStepIndex === null) return false;
+  return (
+    latestUsage.contextWindowEstimatedStepIndex === null ||
+    latestUsage.usageStepIndex >= latestUsage.contextWindowEstimatedStepIndex
+  );
+}
+
 /**
  * Maps StreamAgentStateUpdates 1st frame + tail metadata + trajectory summary
  * into a vendor-neutral ContextTelemetry DTO.
@@ -795,10 +1068,7 @@ export function mapSessionTelemetry({
   const update = streamFrame?.update ?? streamFrame ?? {};
 
   // F1 / D-0033 Fail-Closed: Missing conversationId must NOT fall back to requestedSessionId.
-  const reportedId =
-    typeof update.conversationId === 'string' && update.conversationId.trim()
-      ? update.conversationId.trim()
-      : '';
+  const reportedId = readTrimmedString(update, 'conversationId') || '';
 
   const cwu = update.contextWindowUsage && typeof update.contextWindowUsage === 'object'
     ? update.contextWindowUsage
@@ -827,9 +1097,15 @@ export function mapSessionTelemetry({
         : tailCheckpoint.summaryChars;
 
   const streamEstimatedUsed = toNonNegativeIntOrNull(cwu.estimatedTokensUsed);
-  // F2: Fallback to chatModel.chatStartMetadata.contextWindowMetadata.{estimatedTokensUsed, maxContextTokens}
+  const reportedPromptTokens = computeReportedPromptTokens(latestUsage);
+  const visibleResponseTokens = computeVisibleResponseTokens(latestUsage);
+  const calibratedFallbackTokens = isUsageAlignedWithCwm(latestUsage, reportedPromptTokens)
+    ? reportedPromptTokens + visibleResponseTokens
+    : null;
+  // F2: Fallback to calibrated model usage (matching LS computeContextWindowUsage) or pre-call cwm estimate
   const estimatedUsed =
     streamEstimatedUsed ??
+    calibratedFallbackTokens ??
     latestUsage?.contextWindowEstimatedTokens ??
     null;
   const rawAfterCompact = cwu.estimatedAfterCompaction;
@@ -849,8 +1125,8 @@ export function mapSessionTelemetry({
       : streamCompactedStep ?? effectiveCheckpointStep;
 
   const latestActivityStep = Math.max(
-    lastMetaStepIndex !== null ? lastMetaStepIndex : -1,
-    lastStepIndex !== null ? lastStepIndex : -1,
+    lastMetaStepIndex ?? -1,
+    lastStepIndex ?? -1,
   );
 
   // F1: Require lastCompactedStep >= latestActivityStep in BOTH boolean and numeric branches
@@ -864,84 +1140,36 @@ export function mapSessionTelemetry({
   // and treat metadata at or before the checkpoint step (including the summarization call itself)
   // as pre-compaction so stale tokens never leak back in.
   const tokenSourceMetaStep =
-    latestUsage?.contextWindowEstimatedTokens != null
-      ? latestUsage.contextWindowEstimatedStepIndex
-      : latestUsage &&
-          (latestUsage.inputTokens !== null || latestUsage.cacheReadTokens !== null)
-        ? latestUsage.usageStepIndex
-        : lastMetaStepIndex;
+    calibratedFallbackTokens !== null && latestUsage?.usageStepIndex != null
+      ? latestUsage.usageStepIndex
+      : latestUsage?.contextWindowEstimatedTokens != null
+        ? latestUsage.contextWindowEstimatedStepIndex
+        : reportedPromptTokens !== null
+          ? latestUsage.usageStepIndex
+          : lastMetaStepIndex;
 
   const checkpointNewerThanMeta =
     streamEstimatedUsed === null &&
     effectiveCheckpointStep !== null &&
     (tokenSourceMetaStep === null || effectiveCheckpointStep >= tokenSourceMetaStep);
 
-  let usedTokens = null;
-  let usedTokensSource = 'unavailable';
-  let compactionJustCompleted = false;
-  let postCompactBreakdownOverride = null;
-
-  if (checkpointNewerThanMeta) {
-    let systemTokens = 0;
-    const prevGroups = Array.isArray(latestUsage?.tokenBreakdownGroups)
-      ? latestUsage.tokenBreakdownGroups
-      : [];
-    for (const g of prevGroups) {
-      const key = g?.source ?? g?.groupType ?? g?.type ?? g?.name ?? g?.category ?? '';
-      const toks = toNonNegativeIntOrNull(g?.numTokens ?? g?.estimatedTokens ?? g?.tokens ?? g?.tokenCount);
-      if (toks !== null && toks > 0 && isSystemOrToolGroupKey(key)) {
-        systemTokens += toks;
-      }
-    }
-    const summaryTokens =
-      effectiveSummaryChars > 0 ? Math.ceil(effectiveSummaryChars / 3) : 0;
-    const postCompactTotal = systemTokens + summaryTokens;
-    usedTokens =
-      postCompactTotal > 0
-        ? estimatedUsed !== null
-          ? Math.min(postCompactTotal, estimatedUsed)
-          : postCompactTotal
-        : null;
-    usedTokensSource = 'after_compaction';
-    compactionJustCompleted = true;
-    postCompactBreakdownOverride = [];
-    if (systemTokens > 0) {
-      postCompactBreakdownOverride.push({
-        source: 'TOKEN_SOURCE_SYSTEM',
-        numTokens: systemTokens,
-      });
-    }
-    if (summaryTokens > 0) {
-      postCompactBreakdownOverride.push({
-        source: 'TOKEN_TYPE_CHAT_MESSAGES',
-        numTokens: summaryTokens,
-      });
-    }
-  } else if (afterCompactBool === true && estimatedUsed !== null) {
-    usedTokens = estimatedUsed;
-    usedTokensSource = compactionIsCurrent ? 'after_compaction' : 'estimated';
-    compactionJustCompleted = compactionIsCurrent;
-  } else if (compactionIsCurrent && afterCompactTokens !== null && afterCompactTokens > 0) {
-    usedTokens = afterCompactTokens;
-    usedTokensSource = 'after_compaction';
-    compactionJustCompleted = true;
-  } else if (estimatedUsed !== null) {
-    usedTokens = estimatedUsed;
-    usedTokensSource = 'estimated';
-  } else if (
-    latestUsage &&
-    (latestUsage.inputTokens !== null || latestUsage.cacheReadTokens !== null)
-  ) {
-    const input = latestUsage.inputTokens ?? 0;
-    const cache = latestUsage.cacheReadTokens ?? 0;
-    const usageTotal = providerInputIncludesCache(latestUsage.apiProvider)
-      ? input
-      : input + cache;
-    if (usageTotal > 0) {
-      usedTokens = usageTotal;
-      usedTokensSource = 'usage_fallback';
-    }
-  }
+  const {
+    usedTokens,
+    usedTokensSource,
+    compactionJustCompleted,
+    postCompactBreakdownOverride,
+    usedCalibratedFallback,
+  } = resolveContextTokenState({
+    streamEstimatedUsed,
+    afterCompactBool,
+    afterCompactTokens,
+    compactionIsCurrent,
+    checkpointNewerThanMeta,
+    latestUsage,
+    calibratedFallbackTokens,
+    effectiveSummaryChars,
+    estimatedUsed,
+  });
 
   const cacheHitPercent =
     checkpointNewerThanMeta || !latestUsage
@@ -952,31 +1180,40 @@ export function mapSessionTelemetry({
           inputIncludesCache: providerInputIncludesCache(latestUsage.apiProvider),
         });
 
+  const streamGroups =
+    Array.isArray(cwu.tokenGroups) && cwu.tokenGroups.length > 0 ? cwu.tokenGroups : null;
+  const metaGroups =
+    Array.isArray(latestUsage?.tokenBreakdownGroups) && latestUsage.tokenBreakdownGroups.length > 0
+      ? latestUsage.tokenBreakdownGroups
+      : null;
+  const scaledMetaGroups =
+    usedCalibratedFallback && metaGroups && reportedPromptTokens !== null
+      ? scaleTokenBreakdownGroups(metaGroups, reportedPromptTokens, visibleResponseTokens)
+      : null;
+
+  // Prefer calibrated stream `cwu.tokenGroups` (matches `cwu.estimatedTokensUsed`) over raw pre-call `metaGroups`
   const rawGroups =
-    postCompactBreakdownOverride !== null
-      ? postCompactBreakdownOverride
-      : Array.isArray(latestUsage?.tokenBreakdownGroups) && latestUsage.tokenBreakdownGroups.length > 0
-        ? latestUsage.tokenBreakdownGroups
-        : Array.isArray(cwu.tokenGroups)
-          ? cwu.tokenGroups
-          : [];
+    postCompactBreakdownOverride ??
+    streamGroups ??
+    scaledMetaGroups ??
+    metaGroups ??
+    [];
 
   const tokenBreakdown = normalizeTokenGroups(
     rawGroups.map((g) => ({
-      key: g?.source ?? g?.groupType ?? g?.type ?? g?.name ?? g?.category ?? 'other',
+      key: pickTokenGroupField(g, ['source', 'groupType', 'type', 'name', 'category']) ?? 'other',
       label: formatTokenGroupLabel(
-        g?.displayName ?? g?.source ?? g?.groupType ?? g?.type ?? g?.name ?? g?.category,
+        pickTokenGroupField(g, ['displayName', 'source', 'groupType', 'type', 'name', 'category']),
       ),
       tokens: g?.numTokens ?? g?.estimatedTokens ?? g?.tokens ?? g?.tokenCount,
     })),
   );
 
   const status =
-    typeof update.status === 'string' && update.status.trim()
-      ? update.status.trim()
-      : typeof trajectorySummary?.status === 'string' && trajectorySummary.status.trim()
-        ? trajectorySummary.status.trim()
-        : 'unknown';
+    readTrimmedString(update, 'status') ||
+    readTrimmedString(update.mainTrajectoryUpdate ?? {}, 'status') ||
+    readTrimmedString(trajectorySummary ?? {}, 'status') ||
+    'unknown';
 
   const isSubagent = Boolean(
     isSubagentSummary(trajectorySummary, reportedId) || isSubagentSummary(update, reportedId),
@@ -1165,11 +1402,22 @@ export function createAntigravityTelemetryAdapter(
       return { ok: false, error: new Error('Skipped oversized stream') };
     }
     try {
-      const frame = await lsTransport.readFirstStreamFrame('StreamAgentStateUpdates', {
-        conversationId: sid,
-      });
+      const frame = await lsTransport.readFirstStreamFrame(
+        'StreamAgentStateUpdates',
+        buildStreamAgentStatePayload(sid),
+      );
       return { ok: true, frame };
     } catch (error) {
+      if (isStreamSchemaRejectionError(error)) {
+        try {
+          const fallbackFrame = await lsTransport.readFirstStreamFrame('StreamAgentStateUpdates', {
+            conversationId: sid,
+          });
+          return { ok: true, frame: fallbackFrame };
+        } catch (fallbackErr) {
+          error = fallbackErr;
+        }
+      }
       if (typeof error?.message === 'string' && error.message.includes('exceeds 4MB cap')) {
         oversizedStreamUntil.set(sid, now + OVERSIZED_STREAM_SKIP_MS);
         pruneBoundedMap(oversizedStreamUntil, MAX_TRACKED_SESSIONS);
@@ -1396,9 +1644,10 @@ export function createAntigravityTelemetryAdapter(
         throw streamOutcome.error;
       }
 
-      // F4: Read trajectorySlice.totalGeneratorMetadataLength first; fall back to bounded tail probe if absent
+      // F4: Read total generator metadata length from trajectorySlice or mainTrajectoryUpdate first
       const totalMetaLen = toNonNegativeIntOrNull(
         streamFrame?.update?.trajectorySlice?.totalGeneratorMetadataLength ??
+          streamFrame?.update?.mainTrajectoryUpdate?.generatorMetadatasUpdate?.totalLength ??
           streamFrame?.update?.contextWindowUsage?.generatorMetadataIndex ??
           trajectorySummary?.generatorMetadataLength,
       );
