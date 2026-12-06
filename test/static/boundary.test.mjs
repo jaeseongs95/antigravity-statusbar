@@ -166,7 +166,7 @@ test('plugin.json, sidecars/statusbar/sidecar.json, and addon-manifest.v3.json d
     fs.readFileSync(path.join(REPO_ROOT, 'addon-manifest.v3.json'), 'utf8'),
   );
   assert.equal(pluginManifest.name, 'antigravity-statusbar');
-  assert.equal(pluginManifest.version, '3.11.7');
+  assert.equal(pluginManifest.version, '3.11.8');
   assert.equal(sidecarManifest.has_web_ui, false);
   assert.equal(sidecarManifest.ui_config, undefined);
 
@@ -177,7 +177,7 @@ test('plugin.json, sidecars/statusbar/sidecar.json, and addon-manifest.v3.json d
   assert.equal(addonManifest.schemaVersion, 3);
   assert.equal(addonManifest.apiVersion, 3);
   assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-  assert.equal(addonManifest.version, '3.11.7');
+  assert.equal(addonManifest.version, '3.11.8');
   assert.equal(addonManifest.trustLevel, 'trusted');
   assert.deepEqual(addonManifest.compatibility?.surfaces, ['desktop', 'remote-web']);
   assert.equal(addonManifest.compatibility?.minHostVersion, '3.9.5');
@@ -281,4 +281,37 @@ test('STATUSBAR_STYLES and OVERLAY_SURFACE_STYLES comply with addon-host v3 stri
   }
   assert.equal(STATUSBAR_STYLES.includes('.agy-inline-popover'), false, 'Manual popover CSS must be removed in v3');
   assert.equal(STATUSBAR_STYLES.includes('.agy-inline-modal'), false, 'Manual modal CSS must be removed in v3');
+});
+
+test('TC-ZERO-DEP-01: runtime has zero external npm dependencies (compatible with Extenra zero-node_modules GitHub installer)', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+  assert.deepEqual(
+    Object.keys(pkg.dependencies || {}),
+    [],
+    'package.json dependencies must remain empty so Extenra GitHub Release updates never crash on missing node_modules',
+  );
+
+  const runtimeDirs = [
+    path.join(REPO_ROOT, 'src'),
+    path.join(REPO_ROOT, 'sidecars'),
+    path.join(REPO_ROOT, 'scripts'),
+  ];
+  const importSpecRe = /\b(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]|import\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
+  for (const dir of runtimeDirs) {
+    for (const file of walkFiles(dir)) {
+      if (!file.endsWith('.mjs') && !file.endsWith('.js')) continue;
+      const content = fs.readFileSync(file, 'utf8');
+      const rel = path.relative(REPO_ROOT, file);
+      for (const m of content.matchAll(importSpecRe)) {
+        const spec = m[1] || m[2];
+        if (!spec) continue;
+        const allowed = spec.startsWith('node:') || spec.startsWith('./') || spec.startsWith('../');
+        assert.equal(
+          allowed,
+          true,
+          `External bare import '${spec}' is forbidden in runtime file ${rel} (Extenra strips node_modules on update)`,
+        );
+      }
+    }
+  }
 });

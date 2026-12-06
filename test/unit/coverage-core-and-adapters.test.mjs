@@ -7,7 +7,7 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 
-import lockfile from 'proper-lockfile';
+import { acquireDirLock } from '../../src/adapters/storage/fs-atomic-lock.mjs';
 
 import {
   createAntigravityCompactionAdapter,
@@ -236,7 +236,7 @@ test('COV-STORAGE: json-settings-store invalid root, corrupt fields, full patch 
     assert.deepEqual(removed.customButtons.map((b) => b.id), ['b2']);
 
     // Pre-acquire lockfile to trigger ELOCKED -> STORAGE_LOCK_TIMEOUT
-    const release = await lockfile.lock(dir, { realpath: false });
+    const release = await acquireDirLock(dir);
     try {
       await assert.rejects(
         () => store.update({ locale: 'en' }),

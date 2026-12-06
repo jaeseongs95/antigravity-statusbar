@@ -1,8 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import lockfile from 'proper-lockfile';
-import writeFileAtomic from 'write-file-atomic';
+import { acquireDirLock, writeFileAtomic } from './fs-atomic-lock.mjs';
 
 import {
   assertNoSymlinkAncestors,
@@ -152,10 +151,10 @@ function serializeState(state) {
 }
 
 /**
- * Creates a file-backed SettingsPort implementation using battle-tested libraries
- * (`proper-lockfile` atomic mkdir locking + `write-file-atomic` cross-platform atomic writes):
+ * Creates a file-backed SettingsPort implementation using zero-dependency Node.js built-ins
+ * (`fs-atomic-lock.mjs` atomic mkdir locking + cross-platform atomic temp-file writes):
  * - Injected dataDir (F10: no direct environment variable reads)
- * - In-process async mutex + cross-process proper-lockfile lock (F2)
+ * - In-process async mutex + cross-process atomic directory lock (F2)
  * - Monotonic timestamps for same-ms updates (F10)
  * - Corrupt settings backup (.corrupt.<ts>) inside lock
  * - 0o600 permissions
@@ -253,16 +252,13 @@ export function createJsonSettingsStore({
       await ensureDir();
       let release;
       try {
-        // F2: Atomic mkdir-based cross-process lock via proper-lockfile (with heartbeat & safe stale recovery)
-        release = await lockfile.lock(resolvedDir, {
-          realpath: false,
-          stale: Math.max(5_000, staleLockMs),
-          retries: {
-            retries: lockRetries,
-            factor: 1.4,
-            minTimeout: 15,
-            maxTimeout: 150,
-          },
+        // F2: Zero-dependency atomic mkdir cross-process lock (with unref'd heartbeat & safe stale recovery)
+        release = await acquireDirLock(resolvedDir, {
+          staleMs: Math.max(5_000, staleLockMs),
+          retries: lockRetries,
+          factor: 1.4,
+          minTimeoutMs: 15,
+          maxTimeoutMs: 150,
         });
       } catch (err) {
         if (err?.code === 'ELOCKED') {

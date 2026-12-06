@@ -1,6 +1,6 @@
 {
   "name": "antigravity-statusbar",
-  "version": "3.11.7",
+  "version": "3.11.8",
   "description": "Official Antigravity Native Plugin (AddonManifest.v3 API-First Statusbar + Headless Native Sidecar) for real-time context usage, prompt cache hit rate, 5h/weekly quota, 4-tier context limits, guarded auto-compact & auto-resume, silent pure /compact, and host.statusbar delegation.",
   "type": "module",
   "engines": {
@@ -24,8 +24,5 @@
     "test:ui": "node --test --test-concurrency=1 test/ui/ui-app.test.mjs test/ui/addon-browser-e2e.test.mjs",
     "test": "node --test test/static/boundary.test.mjs test/unit/core.test.mjs test/unit/core-and-cli.test.mjs test/unit/context-limit-bva.test.mjs test/unit/global-limit-and-autocompact.test.mjs test/unit/autocompact-tdd.test.mjs test/unit/p0-hardening-tdd.test.mjs test/unit/addon-manifest.test.mjs test/unit/addon-ui-modules.test.mjs test/unit/performance-optimizations.test.mjs test/unit/coverage-core-and-adapters.test.mjs test/unit/coverage-addon-and-ui.test.mjs test/unit/coverage-scripts.test.mjs test/integration/storage-lock.test.mjs test/integration/antigravity-adapter.test.mjs test/integration/addon-runtime.test.mjs test/integration/addon-v3-parity.test.mjs test/security/sidecar-security.test.mjs test/security/audit-hardening.test.mjs test/ui/ui-app.test.mjs test/ui/addon-browser-e2e.test.mjs"
   },
-  "dependencies": {
-    "proper-lockfile": "^4.1.2",
-    "write-file-atomic": "^5.0.1"
-  }
+  "dependencies": {}
 }

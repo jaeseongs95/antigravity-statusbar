@@ -1,15 +1,26 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+import zlib from 'node:zlib';
 
+import { packRelease } from '../../scripts/pack-release.mjs';
+import {
+  acquireDirLock,
+  writeFileAtomic,
+  writeFileAtomicSync,
+} from '../../src/adapters/storage/fs-atomic-lock.mjs';
 import { createJsonSettingsStore } from '../../src/adapters/storage/json-settings-store.mjs';
 
+const execFileAsync = promisify(execFile);
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const STORE_MODULE_URL = pathToFileURL(
-  path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../src/adapters/storage/json-settings-store.mjs'),
+  path.resolve(REPO_ROOT, 'src/adapters/storage/json-settings-store.mjs'),
 ).href;
 
 async function withTempDir(fn) {
@@ -60,7 +71,7 @@ test('json-settings-store backs up corrupt settings.json inside lock and recover
   });
 });
 
-test('R2-F2: proper-lockfile + write-file-atomic prevents lost updates across concurrent child processes', async () => {
+test('R2-F2: zero-dependency acquireDirLock + writeFileAtomic prevents lost updates across concurrent child processes', async () => {
   await withTempDir(async (dir) => {
     const runWorker = (sessionId, limit, locale) =>
       new Promise((resolve, reject) => {
@@ -97,5 +108,386 @@ test('R2-F2: proper-lockfile + write-file-atomic prevents lost updates across co
     assert.equal(state.sessions.get('proc-sess-1')?.limit, 128_000);
     assert.equal(state.sessions.get('proc-sess-2')?.limit, 256_000);
     assert.equal(state.sessions.get('proc-sess-3')?.limit, 384_000);
+  });
+});
+
+test('TC-FS-ATOMIC-01: writeFileAtomic & writeFileAtomicSync enforce symlink refusal, retry transient EPERM/EBUSY, and clean up temp files on error', async () => {
+  await withTempDir(async (dir) => {
+    const fileA = path.join(dir, 'settings.json');
+    await writeFileAtomic(fileA, '{"step":1}\n', { encoding: 'utf8', mode: 0o600, fsync: true });
+    assert.equal(await fs.readFile(fileA, 'utf8'), '{"step":1}\n');
+
+    writeFileAtomicSync(fileA, Buffer.from('{"step":2}\n'), { mode: 0o600, fsync: true });
+    assert.equal(await fs.readFile(fileA, 'utf8'), '{"step":2}\n');
+
+    // Unsafe UNC path refused
+    await assert.rejects(() => writeFileAtomic('\\\\evil\\share\\a.json', '{}'), /ERR_UNSAFE_PATH/);
+    assert.throws(() => writeFileAtomicSync('\\\\evil\\share\\a.json', '{}'), /ERR_UNSAFE_PATH/);
+
+    // Symlink/junction ancestor refused without writing outside
+    const outsideDir = path.join(dir, 'outside');
+    await fs.mkdir(outsideDir, { recursive: true });
+    const linkDir = path.join(dir, 'linked-dir');
+    await fs.symlink(outsideDir, linkDir, process.platform === 'win32' ? 'junction' : 'dir');
+    await assert.rejects(() => writeFileAtomic(path.join(linkDir, 'x.json'), '{}'), /ERR_SYMLINK_FORBIDDEN/);
+    assert.throws(() => writeFileAtomicSync(path.join(linkDir, 'x.json'), '{}'), /ERR_SYMLINK_FORBIDDEN/);
+    assert.deepEqual(await fs.readdir(outsideDir), []);
+
+    // Transient EPERM on async rename succeeds on retry
+    let asyncRenameAttempts = 0;
+    const asyncFsOps = {
+      lstat: fs.lstat,
+      open: fs.open,
+      chmod: fs.chmod,
+      unlink: fs.unlink,
+      rename: async (src, dst) => {
+        asyncRenameAttempts += 1;
+        if (asyncRenameAttempts === 1) {
+          const e = new Error('transient lock');
+          e.code = 'EPERM';
+          throw e;
+        }
+        return fs.rename(src, dst);
+      },
+    };
+    await writeFileAtomic(fileA, '{"step":3}\n', { fsync: false, fsOps: asyncFsOps });
+    assert.equal(asyncRenameAttempts, 2);
+    assert.equal(await fs.readFile(fileA, 'utf8'), '{"step":3}\n');
+
+    // Exhausted rename error cleans up temp file cleanly
+    const failAsyncFsOps = {
+      lstat: fs.lstat,
+      open: fs.open,
+      chmod: fs.chmod,
+      unlink: fs.unlink,
+      rename: async () => {
+        const e = new Error('persistent ebusy');
+        e.code = 'EBUSY';
+        throw e;
+      },
+    };
+    await assert.rejects(
+      () => writeFileAtomic(fileA, '{"step":4}\n', { fsync: false, fsOps: failAsyncFsOps }),
+      /persistent ebusy/,
+    );
+    const filesAfterAsyncFail = await fs.readdir(dir);
+    assert.equal(filesAfterAsyncFail.some((f) => f.includes('.tmp.')), false);
+
+    // Transient EBUSY on sync rename succeeds on retry, and non-retryable error cleans up temp file
+    let syncRenameAttempts = 0;
+    const syncFsApi = {
+      lstatSync: fsSync.lstatSync,
+      openSync: fsSync.openSync,
+      writeSync: fsSync.writeSync,
+      fsyncSync: fsSync.fsyncSync,
+      closeSync: fsSync.closeSync,
+      chmodSync: fsSync.chmodSync,
+      unlinkSync: fsSync.unlinkSync,
+      renameSync: (src, dst) => {
+        syncRenameAttempts += 1;
+        if (syncRenameAttempts === 1) {
+          const e = new Error('busy');
+          e.code = 'EBUSY';
+          throw e;
+        }
+        return fsSync.renameSync(src, dst);
+      },
+    };
+    writeFileAtomicSync(fileA, '{"step":5}\n', { fsync: false, fsApi: syncFsApi });
+    assert.equal(syncRenameAttempts, 2);
+    assert.equal(await fs.readFile(fileA, 'utf8'), '{"step":5}\n');
+
+    const failSyncFsApi = {
+      ...syncFsApi,
+      writeSync: () => {
+        throw new Error('disk full');
+      },
+    };
+    assert.throws(
+      () => writeFileAtomicSync(fileA, '{"step":6}\n', { fsApi: failSyncFsApi }),
+      /disk full/,
+    );
+    const filesAfterSyncFail = await fs.readdir(dir);
+    assert.equal(filesAfterSyncFail.some((f) => f.includes('.tmp.')), false);
+
+    // Leaf symlink refusal via injected lstat/lstatSync
+    const fakeSymStat = { isSymbolicLink: () => true };
+    await assert.rejects(
+      () => writeFileAtomic(fileA, '{}', { fsOps: { ...fs, lstat: async () => fakeSymStat } }),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+    assert.throws(
+      () => writeFileAtomicSync(fileA, '{}', { fsApi: { ...fsSync, lstatSync: () => fakeSymStat } }),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+
+    // POSIX mode enforcement (chmod / chmodSync) verified on all OSes via platform='linux'
+    const chmodModes = [];
+    await writeFileAtomic(fileA, '{"posix":1}\n', {
+      platform: 'linux',
+      mode: 0o600,
+      fsync: false,
+      fsOps: {
+        ...fs,
+        chmod: async (_p, m) => {
+          chmodModes.push(m);
+        },
+      },
+    });
+    writeFileAtomicSync(fileA, '{"posix":2}\n', {
+      platform: 'linux',
+      mode: 0o600,
+      fsync: false,
+      fsApi: {
+        ...fsSync,
+        chmodSync: (_p, m) => {
+          chmodModes.push(m);
+        },
+      },
+    });
+    assert.deepEqual(chmodModes, [0o600, 0o600]);
+  });
+});
+
+test('TC-FS-LOCK-01: acquireDirLock handles ELOCKED, idempotent release, stale recovery with retries=0, ownership check, and symlink refusal', async () => {
+  await withTempDir(async (dir) => {
+    const targetDir = path.join(dir, 'store');
+    await fs.mkdir(targetDir, { recursive: true });
+    const lockPath = `${targetDir}.lock`;
+
+    // 1. Mutual exclusion -> ELOCKED when held, and double release() is idempotent
+    const rel1 = await acquireDirLock(targetDir, { staleMs: 5_000, retries: 0 });
+    await assert.rejects(
+      () => acquireDirLock(targetDir, { staleMs: 5_000, retries: 1, minTimeoutMs: 5, maxTimeoutMs: 10 }),
+      (err) => err?.code === 'ELOCKED',
+    );
+    await rel1();
+    await rel1();
+
+    // 2. Stale lock recovery works even when retries=0, and old owner release() does NOT delete stolen lock
+    const oldHolderRelease = await acquireDirLock(targetDir, { staleMs: 100, retries: 0 });
+    const pastSec = (Date.now() - 10_000) / 1000;
+    await fs.utimes(lockPath, pastSec, pastSec);
+
+    const newHolderRelease = await acquireDirLock(targetDir, { staleMs: 100, retries: 0 });
+    await oldHolderRelease();
+    const lockStillOwned = await fs.lstat(lockPath);
+    assert.equal(lockStillOwned.isDirectory(), true, 'Stale old holder release must NOT delete new holder lock');
+    await newHolderRelease();
+
+    // 3. Symlinked lock path is refused (ERR_SYMLINK_FORBIDDEN)
+    const outsideDir = path.join(dir, 'outside-lock-target');
+    await fs.mkdir(outsideDir, { recursive: true });
+    await fs.symlink(outsideDir, lockPath, process.platform === 'win32' ? 'junction' : 'dir');
+    await assert.rejects(
+      () => acquireDirLock(targetDir, { staleMs: 100, retries: 0 }),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+    await fs.rm(lockPath, { recursive: true, force: true });
+
+    // 4. Non-EEXIST mkdir error propagates cleanly
+    await assert.rejects(
+      () =>
+        acquireDirLock(targetDir, {
+          retries: 0,
+          fsOps: {
+            ...fs,
+            mkdir: async () => {
+              const e = new Error('permission denied');
+              e.code = 'EACCES';
+              throw e;
+            },
+          },
+        }),
+      /permission denied/,
+    );
+
+    // 5. Heartbeat keeps a long-held lock alive past staleMs
+    let utimesCount = 0;
+    const hbRelease = await acquireDirLock(targetDir, {
+      staleMs: 80,
+      retries: 0,
+      fsOps: {
+        ...fs,
+        utimes: async (p, a, m) => {
+          utimesCount += 1;
+          return fs.utimes(p, a, m);
+        },
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 110));
+    assert.ok(utimesCount >= 1, 'Expected lock heartbeat to refresh mtime via utimes');
+    await hbRelease();
+
+    // 6. Write failure on owner file cleans up orphan lock directory and rethrows
+    await assert.rejects(
+      () =>
+        acquireDirLock(targetDir, {
+          retries: 0,
+          fsOps: {
+            ...fs,
+            writeFile: async () => {
+              throw new Error('owner write failed');
+            },
+          },
+        }),
+      /owner write failed/,
+    );
+    assert.equal(fsSync.existsSync(lockPath), false, 'Orphan lock dir must be cleaned up on owner write failure');
+
+    // 7. Reap race conditions: TOCTOU symlink on lstat, concurrent reaper ENOENT, fresh-lock restore, and release fallbacks
+    await assert.rejects(
+      () =>
+        acquireDirLock(targetDir, {
+          retries: 0,
+          fsOps: {
+            ...fs,
+            mkdir: async () => {
+              const e = new Error('exists');
+              e.code = 'EEXIST';
+              throw e;
+            },
+            lstat: async () => ({ isSymbolicLink: () => true }),
+          },
+        }),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+
+    // Concurrent reaper already moved lock (rename -> ENOENT) -> returns false and hits ELOCKED with retries=0
+    await assert.rejects(
+      () =>
+        acquireDirLock(targetDir, {
+          staleMs: 50,
+          retries: 0,
+          fsOps: {
+            ...fs,
+            mkdir: async () => {
+              const e = new Error('exists');
+              e.code = 'EEXIST';
+              throw e;
+            },
+            lstat: async () => ({ isSymbolicLink: () => false, mtimeMs: 0 }),
+            rename: async () => {
+              const e = new Error('already reaped');
+              e.code = 'ENOENT';
+              throw e;
+            },
+          },
+        }),
+      (err) => err?.code === 'ELOCKED',
+    );
+
+    // Fresh lock swapped in between initial lstat and moved lstat -> restored via rename
+    let restoredFreshLock = false;
+    let lstatCall = 0;
+    await assert.rejects(
+      () =>
+        acquireDirLock(targetDir, {
+          staleMs: 50,
+          retries: 0,
+          nowFn: () => 10_000,
+          fsOps: {
+            ...fs,
+            mkdir: async () => {
+              const e = new Error('exists');
+              e.code = 'EEXIST';
+              throw e;
+            },
+            lstat: async () => {
+              lstatCall += 1;
+              return { isSymbolicLink: () => false, mtimeMs: lstatCall === 1 ? 0 : 9_995 };
+            },
+            rename: async (_src, dst) => {
+              if (dst === lockPath) restoredFreshLock = true;
+            },
+          },
+        }),
+      (err) => err?.code === 'ELOCKED',
+    );
+    assert.equal(restoredFreshLock, true, 'Fresh lock observed after rename must be restored');
+
+    // Release handles vanished lock/owner cleanly and falls back to unlink+rmdir when rename fails
+    const vanishedRel = await acquireDirLock(targetDir, { staleMs: 5_000, retries: 0 });
+    await fs.rm(lockPath, { recursive: true, force: true });
+    await vanishedRel();
+
+    const missingOwnerRel = await acquireDirLock(targetDir, { staleMs: 5_000, retries: 0 });
+    await fs.unlink(path.join(lockPath, 'owner'));
+    await missingOwnerRel();
+    await fs.rm(lockPath, { recursive: true, force: true });
+
+    const fallbackRel = await acquireDirLock(targetDir, {
+      staleMs: 5_000,
+      retries: 0,
+      fsOps: {
+        ...fs,
+        rename: async () => {
+          const e = new Error('rename blocked');
+          e.code = 'EPERM';
+          throw e;
+        },
+      },
+    });
+    await fallbackRel();
+    assert.equal(fsSync.existsSync(lockPath), false, 'Release fallback must remove owner + lock dir when rename fails');
+  });
+});
+
+function extractPosixTarGzToDir(tarGzBuf, destRoot) {
+  const tar = zlib.gunzipSync(tarGzBuf);
+  let offset = 0;
+  let pendingPaxPath = null;
+  while (offset + 512 <= tar.length) {
+    const header = tar.subarray(offset, offset + 512);
+    offset += 512;
+    if (header.every((b) => b === 0)) break;
+    const rawName = header.subarray(0, 100).toString('utf8').replace(/\0.*$/, '');
+    const sizeOct = header.subarray(124, 136).toString('ascii').replace(/\0.*$/, '').trim();
+    const size = Number.parseInt(sizeOct || '0', 8);
+    const typeFlag = String.fromCharCode(header[156]);
+    const data = tar.subarray(offset, offset + size);
+    offset += Math.ceil(size / 512) * 512;
+    if (typeFlag === 'x') {
+      const m = /\bpath=([^\n]+)\n/.exec(data.toString('utf8'));
+      if (m) pendingPaxPath = m[1];
+      continue;
+    }
+    const relPath = pendingPaxPath || rawName;
+    pendingPaxPath = null;
+    if (typeFlag !== '0' && typeFlag !== '\0') continue;
+    const outPath = path.resolve(destRoot, relPath);
+    fsSync.mkdirSync(path.dirname(outPath), { recursive: true });
+    fsSync.writeFileSync(outPath, data);
+  }
+}
+
+test('TC-ZERO-DEP-BOOT-01: extracted release archive boots storage, runtime-publisher, and sidecar modules with zero node_modules', async () => {
+  await withTempDir(async (dir) => {
+    const outDir = path.join(dir, 'release-out');
+    const packed = await packRelease({ repoRoot: REPO_ROOT, outDir, check: false });
+    const extractDir = path.join(dir, 'extracted');
+    extractPosixTarGzToDir(await fs.readFile(packed.archivePath), extractDir);
+
+    const pluginDir = path.join(extractDir, `antigravity-statusbar-v${packed.version}`);
+    assert.equal(fsSync.existsSync(path.join(pluginDir, 'node_modules')), false);
+
+    const dataDir = path.join(dir, 'plugin-data');
+    const hostDataDir = path.join(dir, 'host-data');
+    const probeScript = `
+      import { createJsonSettingsStore } from './src/adapters/storage/json-settings-store.mjs';
+      import { createSettingsBridgePublisher } from './src/adapters/antigravity/addon/runtime-publisher.mjs';
+      import { createSidecarServer } from './src/adapters/antigravity/sidecar-entry.mjs';
+      const store = createJsonSettingsStore({ dataDir: ${JSON.stringify(dataDir)} });
+      const updated = await store.update({ locale: 'ko', defaultCustomLimit: 256000 });
+      const pub = createSettingsBridgePublisher({ hostDataDir: ${JSON.stringify(hostDataDir)} });
+      await pub.publish({ baseUrl: 'http://127.0.0.1:18910', token: 'zero-dep-boot-smoke-token-123456' });
+      await pub.teardown();
+      console.log(JSON.stringify({ ok: true, locale: updated.locale, limit: updated.defaultCustomLimit, hasServerFn: typeof createSidecarServer === 'function' }));
+    `;
+    const { stdout } = await execFileAsync(process.execPath, ['--input-type=module', '-e', probeScript], {
+      cwd: pluginDir,
+    });
+    const parsed = JSON.parse(stdout.trim());
+    assert.deepEqual(parsed, { ok: true, locale: 'ko', limit: 256000, hasServerFn: true });
   });
 });

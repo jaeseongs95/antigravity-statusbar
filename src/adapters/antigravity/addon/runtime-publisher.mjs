@@ -7,7 +7,7 @@
  *   `HOST_DATA_DIR/<fileName>` (default `antigravity-statusbar-runtime.json`) so the signed
  *   `runtime/statusbar-renderer.js` stays 100% static and immutable (SHA-256 pinned).
  * - Rejects reserved host filenames, path traversal, separators, null bytes, and symlinks.
- * - Uses `write-file-atomic` (`0o600`) and scrubs credentials back to `mode: "standby"` on
+ * - Uses zero-dependency atomic writes (`0o600`) and scrubs credentials back to `mode: "standby"` on
  *   `teardown()` / `teardownSync()`.
  *
  * Legacy `createAddonRuntimePublisher` is retained for unit/backward compatibility.
@@ -15,7 +15,11 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import writeFileAtomic from 'write-file-atomic';
+
+import {
+  writeFileAtomic,
+  writeFileAtomicSync,
+} from '../../storage/fs-atomic-lock.mjs';
 
 import {
   assertNoSymlinkAncestors,
@@ -257,7 +261,7 @@ export function createSettingsBridgePublisher({
     if (isOwnedByAnotherLiveInstance(verifiedTarget)) {
       return verifiedTarget;
     }
-    writeFileAtomic.sync(verifiedTarget, buildStandbyPayload(), { encoding: 'utf8', mode: 0o600 });
+    writeFileAtomicSync(verifiedTarget, buildStandbyPayload(), { encoding: 'utf8', mode: 0o600 });
     lastPublishedToken = null;
     return verifiedTarget;
   }
@@ -397,7 +401,7 @@ export function createAddonRuntimePublisher({
     const targetPath = resolveConfinedRendererTarget(pluginRootDir, relativeEntryPath);
     fs.mkdirSync(path.dirname(targetPath), { recursive: true });
     const verifiedTarget = resolveConfinedRendererTarget(pluginRootDir, relativeEntryPath);
-    writeFileAtomic.sync(verifiedTarget, standbySource, { encoding: 'utf8', mode: 0o600 });
+    writeFileAtomicSync(verifiedTarget, standbySource, { encoding: 'utf8', mode: 0o600 });
     return verifiedTarget;
   }
 

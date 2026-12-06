@@ -1,3 +1,59 @@
+# v3.11.8 (2026-12-06)
+
+`antigravity-statusbar` `v3.11.8` eliminates all external runtime npm dependencies by replacing third-party lock and atomic-write packages with zero-dependency Node.js `>= 20` built-in primitives, fixing Sidecar startup failures (`Reconnecting…`) after Extenra GitHub Release automatic updates.
+
+## Highlights
+- **Zero External Runtime Dependencies**: Replaces all external runtime npm packages with native Node.js cross-process atomic directory locking and atomic file writes (with `0o600` permissions, `fsync`, Windows transient rename retries, and symlink refusal) so the Sidecar boots cleanly without `node_modules`.
+- **Extenra Auto-Updater & Archive Boot Parity**: Ensures plugins installed or updated through Extenra's zero-dependency GitHub Release updater start immediately without getting stuck in **Reconnecting…**, backed by static zero-dependency boundary checks and extracted-archive boot tests.
+
+## Upgrading & Compatibility
+- **Minimum Host Version**: Requires **Extenra `>= 3.9.5`** and **Node.js `>= 20.0.0`**.
+- **Seamless Update**: Because the static renderer bundle is unchanged from `v3.11.7`, updating via Extenra's built-in updater or `npm run install-plugin` and restarting Antigravity restores Sidecar connectivity immediately.
+
+## What's Changed
+
+### Fixed
+- Fixed Sidecar startup crashes causing the statusbar to stay stuck on **Statusbar: Reconnecting…** after installing or updating from GitHub Release archives via Extenra's built-in updater (which omits `node_modules` by design).
+- Removed obsolete `node_modules` prechecks from the local installer script (`scripts/install-plugin.mjs`) and enforced zero external runtime dependencies across all runtime modules via static boundary tests.
+
+### Documentation
+- Updated bilingual architecture, installation, and CLI reference guides (`docs/`) to reflect the zero-dependency storage and installer implementation.
+
+## Compatibility & Verification
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.5`
+- **Release Assets**: `antigravity-statusbar-v3.11.8.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.11.7...v3.11.8
+
+---
+
+# v3.11.8 (2026-12-06)
+
+`antigravity-statusbar` `v3.11.8`은 모든 외부 런타임 npm 의존성을 제거하고 Node.js `20` 이상 내장 API 기반의 크로스 프로세스 원자적 디렉터리 잠금·원자적 파일 쓰기로 전환하여, Extenra GitHub Release 자동 업데이트 직후 Sidecar가 부팅되지 않고 **재연결 중…** 상태에 멈추던 문제를 해결한 긴급 패치 릴리즈입니다.
+
+## 핵심 변경사항
+- **외부 런타임 의존성 0개(Zero-Dependency) 전환**: 서드파티 파일 잠금·원자적 쓰기 패키지를 Node.js 내장 모듈 기반 구현(`0o600` 권한, `fsync`, Windows 일시 잠금 재시도, 심볼릭링크 차단)으로 대체해 `node_modules` 없이도 Sidecar가 정상 기동합니다.
+- **Extenra 자동 업데이터 및 배포 아카이브 부팅 보장**: 보안 정책상 `node_modules`를 제외하는 Extenra 내장 GitHub Release 업데이터로 설치·업데이트한 직후에도 Sidecar가 즉시 연결되며, 정적 무의존 경계 검사와 아카이브 압축 해제 부팅 통합 테스트로 회귀를 차단합니다.
+
+## 업그레이드 안내 및 호환성
+- **최소 호스트 버전**: **Extenra `3.9.5` 이상** 및 **Node.js `20.0.0` 이상**이 필요합니다.
+- **업데이트 안내**: 정적 렌더러 번들은 `v3.11.7`과 동일하며, Extenra 내장 업데이터 또는 `npm run install-plugin`으로 업데이트한 뒤 Antigravity를 재시작하면 즉시 Sidecar에 재연결됩니다.
+
+## 상세 변경 내역
+
+### 수정 (Fixed)
+- `node_modules`를 제외하는 Extenra GitHub Release 자동 업데이트 후 외부 패키지 누락으로 Sidecar 부팅이 실패하고 상태바가 **상태바: 재연결 중…**에 고착되던 치명적 결함을 수정했습니다.
+- 로컬 설치 스크립트(`scripts/install-plugin.mjs`)의 불필요한 `node_modules` 검사·복사를 제거하고, 모든 런타임 모듈의 외부 의존성 0개를 정적 경계 테스트로 강제했습니다.
+
+### 문서 (Documentation)
+- 영·한 아키텍처·설치 가이드·CLI 레퍼런스 문서(`docs/`)를 무의존 저장소·설치기 구조에 맞게 동기화했습니다.
+
+## 호환성 및 검증
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.5`
+- **릴리즈 산출물**: `antigravity-statusbar-v3.11.8.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.11.7...v3.11.8
+
+---
+
 # v3.11.7 (2026-12-06)
 
 `antigravity-statusbar` `v3.11.7` strengthens checkpoint model isolation across degraded `/compact` fallback paths and improves structural composer model selector detection so attachment and folder chips never override the active model badge, quota group, or per-model context limit.
