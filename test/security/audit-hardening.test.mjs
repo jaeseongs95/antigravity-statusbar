@@ -1759,15 +1759,24 @@ test('TC-SEC-16 (v3.11.1): leaf settings.json symlink/junction confinement, arch
     const singlePassFile = path.join(singlePassDir, 'settings.json');
     await fs.writeFile(singlePassFile, JSON.stringify({ autoCompact: true }), 'utf8');
     let lstatCount = 0;
-    let symlinkOnLstatCall = -1;
+    let settingsLstatCount = 0;
+    let symlinkOnSettingsLstatCall = -1;
     const trackedStore = createJsonSettingsStore({
       dataDir: singlePassDir,
       fsOps: {
         ...fs,
         lstat: async (p) => {
           lstatCount += 1;
+          const isSettingsLeaf = p === singlePassFile;
+          if (isSettingsLeaf) {
+            settingsLstatCount += 1;
+          }
           const st = await fs.lstat(p);
-          if (symlinkOnLstatCall > 0 && lstatCount >= symlinkOnLstatCall) {
+          if (
+            isSettingsLeaf &&
+            symlinkOnSettingsLstatCall > 0 &&
+            settingsLstatCount >= symlinkOnSettingsLstatCall
+          ) {
             return { ...st, isSymbolicLink: () => true, isFile: () => false };
           }
           return st;
@@ -1775,19 +1784,24 @@ test('TC-SEC-16 (v3.11.1): leaf settings.json symlink/junction confinement, arch
       },
     });
     lstatCount = 0;
+    settingsLstatCount = 0;
     await trackedStore.read();
     assert.equal(lstatCount, 1, 'read() cache miss must run assertSafeSettingsLeaf() once (not twice)');
 
-    // update() must use injected fsOps.lstat (not global fs.stat) for post-write cache refresh
+    // update() forwards injected fsOps across store leaf checks (3), writeFileAtomic (2), and lock release (2) = 7
     lstatCount = 0;
+    settingsLstatCount = 0;
     await trackedStore.update({ autoCompact: false });
-    assert.equal(lstatCount, 3, 'update() must call fsOps.lstat on read, write, and post-write cache refresh');
+    assert.equal(settingsLstatCount, 5, 'update() must verify settings.json via fsOps.lstat on read, pre-write, atomic write (2x), and post-write refresh');
+    assert.equal(lstatCount, 7, 'update() must also route lock release lstat checks (lockDir + owner) through injected fsOps');
 
-    // If post-write lstat detects a symlink during update(), readCache must be cleared and subsequent read must fail closed
+    // If post-write lstat (5th settings.json lstat) detects a symlink during update(), readCache must be cleared and subsequent read must fail closed
     lstatCount = 0;
-    symlinkOnLstatCall = 3;
+    settingsLstatCount = 0;
+    symlinkOnSettingsLstatCall = 5;
     await trackedStore.update({ autoCompact: true });
-    assert.equal(lstatCount, 3);
+    assert.equal(settingsLstatCount, 5);
+    assert.equal(lstatCount, 7);
     await assert.rejects(() => trackedStore.read(), /ERR_SYMLINK_FORBIDDEN/);
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });

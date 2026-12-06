@@ -12,15 +12,14 @@
 
 ## 데스크톱 설치 또는 업그레이드
 
-1. 저장소를 내려받고 프로덕션 런타임 의존성을 설치합니다.
+1. 저장소를 클론합니다(외부 런타임 `npm` 의존성이 없으므로 별도 패키지 설치가 필요하지 않습니다).
 
    ```bash
    git clone https://github.com/jaeseongs95/antigravity-statusbar.git
    cd antigravity-statusbar
-   npm ci --omit=dev
    ```
 
-   기존 클론을 업그레이드하는 경우 대상 태그를 내려받은 뒤 `npm ci --omit=dev`를 실행합니다.
+   기존 클론을 업그레이드하는 경우 설치기를 실행하기 전에 대상 릴리즈 태그를 가져와 체크아웃합니다.
 
 2. *(선택)* 파일을 쓰지 않고 설치 대상을 미리 확인합니다.
 

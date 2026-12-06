@@ -119,7 +119,10 @@ export async function writeFileAtomic(
   { encoding = 'utf8', mode = 0o600, fsync = true, fsOps = fs, platform = process.platform } = {},
 ) {
   const resolvedTarget = resolveSafeLocalPath(targetPath, 'ERR_UNSAFE_PATH');
-  assertNoSymlinkAncestors(resolvedTarget);
+  assertNoSymlinkAncestors(
+    resolvedTarget,
+    typeof fsOps?.lstatSync === 'function' ? fsOps : undefined,
+  );
   await assertLeafNotSymlinkAsync(resolvedTarget, fsOps);
 
   const tmpPath = makeTempPath(resolvedTarget);
@@ -240,13 +243,13 @@ async function tryReapStaleLockDir(lockPath, staleMs, nowFn, fsOps) {
   }
 }
 
-function createLockReleaser(lockPath, ownerToken, staleMs, fsOps) {
+function createLockReleaser(lockPath, ownerToken, staleMs, nowFn, fsOps) {
   let released = false;
   const ownerFile = path.join(lockPath, 'owner');
   const heartbeatIntervalMs = Math.max(25, Math.min(5_000, Math.floor(staleMs / 2)));
   const timer = setInterval(() => {
     if (released) return;
-    const nowSec = Date.now() / 1000;
+    const nowSec = nowFn() / 1000;
     fsOps.utimes(lockPath, nowSec, nowSec).catch(() => {});
   }, heartbeatIntervalMs);
   if (typeof timer.unref === 'function') {
@@ -321,7 +324,10 @@ export async function acquireDirLock(
 ) {
   const resolvedTarget = resolveSafeLocalPath(targetPath, 'ERR_UNSAFE_PATH');
   const lockPath = `${resolvedTarget}.lock`;
-  assertNoSymlinkAncestors(lockPath);
+  assertNoSymlinkAncestors(
+    lockPath,
+    typeof fsOps?.lstatSync === 'function' ? fsOps : undefined,
+  );
 
   const effectiveStaleMs = Math.max(50, Number(staleMs) || 15_000);
   const maxRetries = Math.max(0, Math.floor(Number(retries) || 0));
@@ -339,7 +345,7 @@ export async function acquireDirLock(
         await fsOps.rm(lockPath, { recursive: true, force: true }).catch(() => {});
         throw writeErr;
       }
-      return createLockReleaser(lockPath, ownerToken, effectiveStaleMs, fsOps);
+      return createLockReleaser(lockPath, ownerToken, effectiveStaleMs, nowFn, fsOps);
     } catch (err) {
       if (err?.code !== 'EEXIST') {
         throw err;

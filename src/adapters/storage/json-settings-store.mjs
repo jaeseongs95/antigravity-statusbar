@@ -164,6 +164,7 @@ function serializeState(state) {
  *   clock?: () => number,
  *   staleLockMs?: number,
  *   lockRetries?: number,
+ *   fsOps?: typeof fs,
  * }} options
  */
 export function createJsonSettingsStore({
@@ -218,14 +219,16 @@ export function createJsonSettingsStore({
     return next;
   }
 
+  const syncFsApi = typeof fsOps?.lstatSync === 'function' ? fsOps : undefined;
+
   async function ensureDir() {
-    assertNoSymlinkAncestors(resolvedDir);
+    assertNoSymlinkAncestors(resolvedDir, syncFsApi);
     await fsOps.mkdir(resolvedDir, { recursive: true, mode: 0o700 });
-    assertNoSymlinkAncestors(resolvedDir);
+    assertNoSymlinkAncestors(resolvedDir, syncFsApi);
   }
 
   async function assertSafeSettingsLeaf() {
-    assertNoSymlinkAncestors(resolvedDir);
+    assertNoSymlinkAncestors(resolvedDir, syncFsApi);
     let lst;
     try {
       lst = await fsOps.lstat(settingsPath);
@@ -259,6 +262,8 @@ export function createJsonSettingsStore({
           factor: 1.4,
           minTimeoutMs: 15,
           maxTimeoutMs: 150,
+          nowFn: clock,
+          fsOps,
         });
       } catch (err) {
         if (err?.code === 'ELOCKED') {
@@ -313,7 +318,7 @@ export function createJsonSettingsStore({
       return parsePersistedState(JSON.parse(rawText));
     } catch {
       if (backupCorrupt) {
-        const corruptPath = `${settingsPath}.corrupt.${Date.now()}`;
+        const corruptPath = `${settingsPath}.corrupt.${Math.floor(clock())}`;
         await fsOps.rename(settingsPath, corruptPath).catch(() => {});
       }
       return createDefaultState();
@@ -328,6 +333,7 @@ export function createJsonSettingsStore({
         encoding: 'utf8',
         mode: 0o600,
         fsync: true,
+        fsOps,
       });
     } catch (err) {
       throw new DomainError(

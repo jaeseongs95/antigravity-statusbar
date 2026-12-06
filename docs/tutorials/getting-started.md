@@ -12,12 +12,11 @@ In this tutorial, you install `antigravity-statusbar`, register and approve it i
 
 ## Step 1: Install the plugin
 
-Clone the repository, install runtime dependencies, and run the plugin installer:
+Clone the repository and run the zero-dependency plugin installer:
 
 ```bash
 git clone https://github.com/jaeseongs95/antigravity-statusbar.git
 cd antigravity-statusbar
-npm ci --omit=dev
 npm run install-plugin
 ```
 

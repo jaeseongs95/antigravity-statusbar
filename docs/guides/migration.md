@@ -58,7 +58,7 @@ For the complete `host.statusbar` delegation schema and limits, see [API Referen
    node bin/addon-host.js --unregister antigravity-statusbar
    ```
 
-2. Install the current plugin using `npm ci --omit=dev` and `npm run install-plugin`. The installer preserves `~/.gemini/config/plugins/antigravity-statusbar/data/settings.json` and deletes obsolete `addon-manifest.v2.json` files during upgrade.
+2. Install the current zero-dependency plugin using `npm run install-plugin`. The installer preserves `~/.gemini/config/plugins/antigravity-statusbar/data/settings.json` and deletes obsolete `addon-manifest.v2.json` files during upgrade.
 3. Register `addon-manifest.v3.json` and approve the trust pin:
 
    ```bash
