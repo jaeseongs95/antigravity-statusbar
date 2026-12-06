@@ -355,19 +355,52 @@ function normalizeSkipStepSet(skipCheckpointSteps) {
   return null;
 }
 
-function isCheckpointSummaryMetadata(item, stepIdx, skipSet) {
-  if (!skipSet || skipSet.size === 0) return false;
+function extractProducedStepIndices(item) {
   if (Array.isArray(item?.stepIndices) && item.stepIndices.length > 0) {
     const valid = [];
     for (const raw of item.stepIndices) {
       const n = toNonNegativeIntOrNull(raw);
       if (n !== null) valid.push(n);
     }
-    if (valid.length > 0) {
-      return valid.every((n) => skipSet.has(n));
-    }
+    if (valid.length > 0) return valid;
+  }
+  const single = toNonNegativeIntOrNull(item?.stepIndex ?? item?.startStepIndex);
+  return single === null ? [] : [single];
+}
+
+function isCheckpointSummaryMetadata(item, stepIdx, skipSet) {
+  if (!skipSet || skipSet.size === 0) return false;
+  const produced = extractProducedStepIndices(item);
+  if (produced.length > 0) {
+    return produced.every((n) => skipSet.has(n));
   }
   return stepIdx !== null && skipSet.has(stepIdx);
+}
+
+function isItemWithinVerifiedSteps(item, verifiedStepBounds) {
+  if (!verifiedStepBounds) return true;
+  const { startStep, endStepExclusive } = verifiedStepBounds;
+  if (endStepExclusive <= startStep) return false;
+  const produced = extractProducedStepIndices(item);
+  return produced.length > 0 && produced.every((s) => s >= startStep && s < endStepExclusive);
+}
+
+function selectPreferredCandidate(currentConv, currentAny, candidate, hasContextWindow) {
+  if (!candidate) return [currentConv, currentAny];
+  const nextConv = hasContextWindow && currentConv === null ? candidate : currentConv;
+  const nextAny = currentAny ?? candidate;
+  return [nextConv, nextAny];
+}
+
+function toVerifiedStepBounds(tail) {
+  if (!tail || !Array.isArray(tail.steps) || tail.steps.length === 0) {
+    return { startStep: 0, endStepExclusive: 0 };
+  }
+  const startStep = toNonNegativeIntOrNull(tail.stepOffset) ?? 0;
+  return {
+    startStep,
+    endStepExclusive: startStep + tail.steps.length,
+  };
 }
 
 function extractModelUsageSnapshot(chatModel) {
@@ -513,7 +546,10 @@ export function scaleTokenBreakdownGroups(rawGroups, targetPromptTokens, visible
  * different host model never hijack the displayed session/subagent model name.
  *
  * @param {unknown[]} metadataList
- * @param {{ skipCheckpointSteps?: Set<number> | number[] | null }} [opts]
+ * @param {{
+ *   skipCheckpointSteps?: Set<number> | number[] | null,
+ *   verifiedStepBounds?: { startStep: number, endStepExclusive: number } | null,
+ * }} [opts]
  */
 export function extractLatestUsageMetadata(metadataList, opts = {}) {
   if (!Array.isArray(metadataList) || metadataList.length === 0) {
@@ -521,6 +557,7 @@ export function extractLatestUsageMetadata(metadataList, opts = {}) {
   }
 
   const skipSet = normalizeSkipStepSet(opts?.skipCheckpointSteps);
+  const verifiedStepBounds = opts?.verifiedStepBounds ?? null;
 
   let bestUsage = null;
   let bestUsageStepIndex = null;
@@ -578,21 +615,20 @@ export function extractLatestUsageMetadata(metadataList, opts = {}) {
       candidateModelId ||
       (typeof chatModel.modelName === 'string' && chatModel.modelName.trim()) ||
       null;
-    if (candidateModel && !isCheckpointCall) {
-      if (hasContextWindow && bestConversationModel === null) {
-        bestConversationModel = candidateModel;
-      }
-      if (bestNonCheckpointModel === null) {
-        bestNonCheckpointModel = candidateModel;
-      }
-    }
-    if (candidateModelId && !isCheckpointCall) {
-      if (hasContextWindow && bestConversationModelId === null) {
-        bestConversationModelId = candidateModelId;
-      }
-      if (bestNonCheckpointModelId === null) {
-        bestNonCheckpointModelId = candidateModelId;
-      }
+    const canTrustModel = !isCheckpointCall && isItemWithinVerifiedSteps(item, verifiedStepBounds);
+    if (canTrustModel) {
+      [bestConversationModel, bestNonCheckpointModel] = selectPreferredCandidate(
+        bestConversationModel,
+        bestNonCheckpointModel,
+        candidateModel,
+        hasContextWindow,
+      );
+      [bestConversationModelId, bestNonCheckpointModelId] = selectPreferredCandidate(
+        bestConversationModelId,
+        bestNonCheckpointModelId,
+        candidateModelId,
+        hasContextWindow,
+      );
     }
 
     // Keep checkpoint-step summarization metadata strictly as a fallback when no non-checkpoint
@@ -1064,6 +1100,7 @@ export function mapSessionTelemetry({
   tailStepsOffset = 0,
   knownCheckpoint = null,
   hasActiveSubagents = false,
+  verifiedStepBounds = null,
 }) {
   const update = streamFrame?.update ?? streamFrame ?? {};
 
@@ -1081,6 +1118,7 @@ export function mapSessionTelemetry({
 
   const latestUsage = extractLatestUsageMetadata(generatorMetadata, {
     skipCheckpointSteps: checkpointStepSet,
+    verifiedStepBounds,
   });
   const lastMetaStepIndex = latestUsage ? latestUsage.stepIndex : null;
   const effectiveCheckpointStep =
@@ -1441,25 +1479,46 @@ export function createAntigravityTelemetryAdapter(
     }
   }
 
-  async function resolveTailStepsForConfig(sid, summary) {
-    const stepCount = toNonNegativeIntOrNull(summary?.stepCount);
-    if (stepCount === null || typeof lsTransport.getTailTrajectorySteps !== 'function') {
-      return { ok: false, tail: null, config: null };
+  async function fetchTailStepsSafe(sid, stepCount) {
+    const count = toNonNegativeIntOrNull(stepCount);
+    if (count === null || count <= 0 || typeof lsTransport.getTailTrajectorySteps !== 'function') {
+      return { ok: false, stepOffset: 0, steps: [] };
     }
     try {
-      const tail = await lsTransport.getTailTrajectorySteps(sid, stepCount);
-      if (!tail || !Array.isArray(tail.steps)) {
-        return { ok: false, tail: null, config: null };
+      const res = await lsTransport.getTailTrajectorySteps(sid, count);
+      const steps = Array.isArray(res?.steps) ? res.steps : [];
+      if (steps.length === 0) {
+        return { ok: false, stepOffset: 0, steps: [] };
       }
-      const extracted = extractLatestCascadeConfig(tail.steps);
       return {
         ok: true,
-        tail,
-        config: extracted ? sanitizeCascadeConfig(rememberCascadeConfig(sid, extracted)) : null,
+        stepOffset: toNonNegativeIntOrNull(res?.stepOffset) ?? 0,
+        steps,
       };
     } catch {
+      return { ok: false, stepOffset: 0, steps: [] };
+    }
+  }
+
+  async function resolveTailStepsForConfig(sid, summary) {
+    const tail = await fetchTailStepsSafe(sid, summary?.stepCount);
+    if (!tail.ok) {
       return { ok: false, tail: null, config: null };
     }
+    const extracted = extractLatestCascadeConfig(tail.steps);
+    return {
+      ok: true,
+      tail,
+      config: extracted ? sanitizeCascadeConfig(rememberCascadeConfig(sid, extracted)) : null,
+    };
+  }
+
+  function extractVerifiedTailModelId(metadataList, summary, tail, tailCp, knownCp) {
+    const latest = extractLatestUsageMetadata(metadataList, {
+      skipCheckpointSteps: buildCheckpointStepSet(summary, tailCp, knownCp),
+      verifiedStepBounds: toVerifiedStepBounds(tail),
+    });
+    return latest?.modelId ?? null;
   }
 
   async function resolveFallbackRawModelId(sid, summary, tailResult) {
@@ -1467,26 +1526,42 @@ export function createAntigravityTelemetryAdapter(
     if (cachedId) return cachedId;
     if (typeof lsTransport.getTailGeneratorMetadata !== 'function') return null;
     try {
-      let streamUpdate = null;
-      if (!tailResult.ok || tailResult.tail.steps.length === 0) {
-        const streamOutcome = await fetchStreamFrameSafe(sid, clock());
-        if (streamOutcome.ok) {
-          streamUpdate = extractMatchingStreamUpdate(streamOutcome.frame, sid);
-        }
-      }
-      if (!tailResult.ok && streamUpdate === null) return null;
       const totalMetaLen = toNonNegativeIntOrNull(summary?.generatorMetadataLength);
-      const meta = await lsTransport.getTailGeneratorMetadata(sid, totalMetaLen);
+      const knownCp = knownCheckpoints.get(sid) ?? null;
       const tailCp = tailResult.tail
         ? extractTailCheckpoint(tailResult.tail.steps, tailResult.tail.stepOffset)
         : null;
-      const skipCheckpointSteps = buildCheckpointStepSet(
-        streamUpdate ?? summary,
-        tailCp,
-        knownCheckpoints.get(sid) ?? null,
-        streamUpdate ? summary : null,
-      );
-      const latest = extractLatestUsageMetadata(meta, { skipCheckpointSteps });
+      let loadedMeta = null;
+      const getMeta = async () => {
+        if (loadedMeta === null) {
+          loadedMeta = await lsTransport.getTailGeneratorMetadata(sid, totalMetaLen);
+        }
+        return loadedMeta;
+      };
+
+      if (tailResult.ok && tailResult.tail) {
+        const tailModelId = extractVerifiedTailModelId(
+          await getMeta(),
+          summary,
+          tailResult.tail,
+          tailCp,
+          knownCp,
+        );
+        if (tailModelId) {
+          rememberRawModelId(sid, tailModelId);
+          return tailModelId;
+        }
+      }
+
+      const streamOutcome = await fetchStreamFrameSafe(sid, clock());
+      const streamUpdate = streamOutcome.ok
+        ? extractMatchingStreamUpdate(streamOutcome.frame, sid)
+        : null;
+      if (streamUpdate === null) return null;
+
+      const latest = extractLatestUsageMetadata(await getMeta(), {
+        skipCheckpointSteps: buildCheckpointStepSet(streamUpdate, tailCp, knownCp, summary),
+      });
       if (!latest?.modelId) return null;
       rememberRawModelId(sid, latest.modelId);
       return latest.modelId;
@@ -1652,22 +1727,12 @@ export function createAntigravityTelemetryAdapter(
           trajectorySummary?.generatorMetadataLength,
       );
 
-      const needTailSteps =
-        (!streamOutcome.ok || forceFresh) &&
-        typeof lsTransport.getTailTrajectorySteps === 'function' &&
-        toNonNegativeIntOrNull(trajectorySummary?.stepCount) !== null;
+      const needTailSteps = !streamOutcome.ok || forceFresh;
 
       const [generatorMetadata, tailStepsResult] = await Promise.all([
         lsTransport.getTailGeneratorMetadata(sessionId, totalMetaLen).catch(() => []),
         needTailSteps
-          ? lsTransport
-              .getTailTrajectorySteps(sessionId, toNonNegativeIntOrNull(trajectorySummary?.stepCount))
-              .then((res) => ({
-                ok: Boolean(res && Array.isArray(res.steps)),
-                stepOffset: toNonNegativeIntOrNull(res?.stepOffset) ?? 0,
-                steps: Array.isArray(res?.steps) ? res.steps : [],
-              }))
-              .catch(() => ({ ok: false, stepOffset: 0, steps: [] }))
+          ? fetchTailStepsSafe(sessionId, trajectorySummary?.stepCount)
           : Promise.resolve({ ok: false, stepOffset: 0, steps: [] }),
       ]);
 
@@ -1685,19 +1750,20 @@ export function createAntigravityTelemetryAdapter(
         liveTailCheckpoint,
         knownCheckpoint,
       );
-      const liveMeta = extractLatestUsageMetadata(generatorMetadata, {
-        skipCheckpointSteps: liveCheckpointSteps,
-      });
       const streamMatchesSession =
         streamOutcome.ok && extractMatchingStreamUpdate(streamFrame, sessionId) !== null;
-      const hasCheckpointEvidence = streamMatchesSession || tailStepsResult.ok;
-      if (hasCheckpointEvidence) {
-        if (liveMeta?.modelId) {
-          rememberRawModelId(sessionId, liveMeta.modelId);
-        }
-        if (liveMeta?.modelName) {
-          rememberModelName(sessionId, liveMeta.modelName);
-        }
+      const verifiedStepBounds = streamMatchesSession
+        ? null
+        : toVerifiedStepBounds(tailStepsResult);
+      const liveMeta = extractLatestUsageMetadata(generatorMetadata, {
+        skipCheckpointSteps: liveCheckpointSteps,
+        verifiedStepBounds,
+      });
+      if (liveMeta?.modelId) {
+        rememberRawModelId(sessionId, liveMeta.modelId);
+      }
+      if (liveMeta?.modelName) {
+        rememberModelName(sessionId, liveMeta.modelName);
       }
       const hasActiveSubagents = Boolean(fetchedTrajectories?.activeParents?.has(sessionId));
 
@@ -1710,8 +1776,13 @@ export function createAntigravityTelemetryAdapter(
         tailStepsOffset: tailStepsResult.stepOffset,
         knownCheckpoint,
         hasActiveSubagents,
+        verifiedStepBounds,
       });
-      if (!mapped.modelName && liveCheckpointSteps.size > 0 && knownModelNames.has(sessionId)) {
+      if (
+        !mapped.modelName &&
+        (liveCheckpointSteps.size > 0 || !streamMatchesSession) &&
+        knownModelNames.has(sessionId)
+      ) {
         mapped.modelName = knownModelNames.get(sessionId);
       }
 

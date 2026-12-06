@@ -58,7 +58,7 @@
    node bin/addon-host.js --unregister antigravity-statusbar
    ```
 
-2. `npm ci --omit=dev`와 `npm run install-plugin`을 실행해 최신 플러그인을 설치합니다. 설치기는 `~/.gemini/config/plugins/antigravity-statusbar/data/settings.json`을 보존하고 업그레이드 시 구 `addon-manifest.v2.json`을 자동 정리합니다.
+2. `npm run install-plugin`을 실행해 외부 런타임 의존성이 없는 최신 플러그인을 설치합니다. 설치기는 `~/.gemini/config/plugins/antigravity-statusbar/data/settings.json`을 보존하고 업그레이드 시 구 `addon-manifest.v2.json`을 자동 정리합니다.
 3. 새 `addon-manifest.v3.json`을 등록하고 신뢰 핀을 승인합니다.
 
    ```bash

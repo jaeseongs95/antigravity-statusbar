@@ -166,7 +166,7 @@ test('plugin.json, sidecars/statusbar/sidecar.json, and addon-manifest.v3.json d
     fs.readFileSync(path.join(REPO_ROOT, 'addon-manifest.v3.json'), 'utf8'),
   );
   assert.equal(pluginManifest.name, 'antigravity-statusbar');
-  assert.equal(pluginManifest.version, '3.11.9');
+  assert.equal(pluginManifest.version, '3.11.10');
   assert.equal(sidecarManifest.has_web_ui, false);
   assert.equal(sidecarManifest.ui_config, undefined);
 
@@ -177,7 +177,7 @@ test('plugin.json, sidecars/statusbar/sidecar.json, and addon-manifest.v3.json d
   assert.equal(addonManifest.schemaVersion, 3);
   assert.equal(addonManifest.apiVersion, 3);
   assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-  assert.equal(addonManifest.version, '3.11.9');
+  assert.equal(addonManifest.version, '3.11.10');
   assert.equal(addonManifest.trustLevel, 'trusted');
   assert.deepEqual(addonManifest.compatibility?.surfaces, ['desktop', 'remote-web']);
   assert.equal(addonManifest.compatibility?.minHostVersion, '3.9.5');
@@ -312,6 +312,28 @@ test('TC-ZERO-DEP-01: runtime has zero external npm dependencies (compatible wit
           `External bare import '${spec}' is forbidden in runtime file ${rel} (Extenra strips node_modules on update)`,
         );
       }
+    }
+  }
+
+  const installDocPairs = [
+    ['README.md', 'README.ko.md'],
+    ['docs/guides/installation.md', 'docs/guides/installation.ko.md'],
+    ['docs/tutorials/getting-started.md', 'docs/tutorials/getting-started.ko.md'],
+    ['docs/guides/migration.md', 'docs/guides/migration.ko.md'],
+  ];
+  const staleInstallRe = /--omit=dev|install (?:production|runtime) dependencies|(?:프로덕션\s*)?런타임\s*의존성(?:을)?\s*설치/i;
+  for (const [enDoc, koDoc] of installDocPairs) {
+    for (const relDoc of [enDoc, koDoc]) {
+      const docText = fs.readFileSync(path.join(REPO_ROOT, relDoc), 'utf8');
+      assert.ok(
+        docText.includes('npm run install-plugin'),
+        `${relDoc} must document npm run install-plugin`,
+      );
+      assert.equal(
+        staleInstallRe.test(docText),
+        false,
+        `${relDoc} must not instruct installing external runtime dependencies (--omit=dev)`,
+      );
     }
   }
 });

@@ -12,15 +12,14 @@ This guide shows how to install or upgrade `antigravity-statusbar` on Antigravit
 
 ## Desktop installation or upgrade
 
-1. Fetch the release commit and install production dependencies:
+1. Clone the repository (no external runtime `npm` dependencies are required):
 
    ```bash
    git clone https://github.com/jaeseongs95/antigravity-statusbar.git
    cd antigravity-statusbar
-   npm ci --omit=dev
    ```
 
-   If upgrading an existing clone, pull the target tag before running `npm ci --omit=dev`.
+   If upgrading an existing clone, fetch and check out the target release tag before running the installer.
 
 2. *(Optional)* Preview the installation plan without modifying disk files:
 

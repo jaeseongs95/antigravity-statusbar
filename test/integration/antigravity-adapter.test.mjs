@@ -913,14 +913,14 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
     const preserved = await fs.readFile(path.join(dataDir, 'settings.json'), 'utf8');
     assert.equal(preserved, '{"locale":"ko"}');
     const manifest = JSON.parse(await fs.readFile(path.join(destDir, 'plugin.json'), 'utf8'));
-    assert.equal(manifest.version, '3.11.9');
+    assert.equal(manifest.version, '3.11.10');
     const addonManifest = JSON.parse(
       await fs.readFile(path.join(destDir, 'addon-manifest.v3.json'), 'utf8'),
     );
     assert.equal(addonManifest.schemaVersion, 3);
     assert.equal(addonManifest.apiVersion, 3);
     assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-    assert.equal(addonManifest.version, '3.11.9');
+    assert.equal(addonManifest.version, '3.11.10');
     assert.equal(addonManifest.trustLevel, 'trusted');
     assert.deepEqual(addonManifest.compatibility.surfaces, ['desktop', 'remote-web']);
     assert.deepEqual(addonManifest.compatibility.hostProfiles, [
@@ -2104,10 +2104,25 @@ test('TC-COMPACT-CFG-02: telemetryAdapter.getCascadeConfig resolves via lastUser
     readFirstStreamFrame: async () => {
       throw new Error('exceeds 4MB cap');
     },
-    getTailTrajectorySteps: async (cid) => ({
-      stepOffset: 160,
-      steps: cid === 'sess-tail' ? tailStepsForSession : [],
-    }),
+    getTailTrajectorySteps: async (cid) => {
+      if (cid === 'sess-tail') {
+        return { stepOffset: 160, steps: tailStepsForSession };
+      }
+      if (cid === 'sess-meta') {
+        return {
+          stepOffset: 498,
+          steps: [
+            { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE' },
+            {
+              type: 'CORTEX_STEP_TYPE_CHECKPOINT',
+              status: 'CORTEX_STEP_STATUS_DONE',
+              checkpoint: { includedStepIndexEnd: 499, sessionSummary: 'summary' },
+            },
+          ],
+        };
+      }
+      return { stepOffset: 0, steps: [] };
+    },
     getTailGeneratorMetadata: async (cid) => (cid === 'sess-meta' ? metaForSession : []),
     getQuotaSummaryRaw: async () => ({ data: null, stale: false, fetchedAt: 0 }),
   };
@@ -2335,8 +2350,9 @@ test('TC-COMPACT-CFG-03: cold getCascadeConfig fails closed when tail steps fail
     getTailTrajectorySteps: async () => {
       if (tailShouldThrow) throw new Error('transient tail RPC error');
       return {
-        stepOffset: 11,
+        stepOffset: 10,
         steps: [
+          { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE' },
           {
             type: 'CORTEX_STEP_TYPE_CHECKPOINT',
             status: 'CORTEX_STEP_STATUS_DONE',
@@ -2420,7 +2436,9 @@ test('TC-COMPACT-CFG-03: cold getCascadeConfig fails closed when tail steps fail
       throw new Error('oversize');
     },
     getTailTrajectorySteps: async (cid) =>
-      cid === 'sess-meta-err' ? { stepOffset: 10, steps: [] } : { malformed: true },
+      cid === 'sess-meta-err'
+        ? { stepOffset: 10, steps: [{ type: 'CORTEX_STEP_TYPE_TOOL_CALL' }] }
+        : { malformed: true },
     getTailGeneratorMetadata: async (cid) => {
       if (cid === 'sess-meta-err') throw new Error('metadata RPC failed');
       return mixedMeta;
@@ -2860,4 +2878,289 @@ test('TC-CTX-CAL-02 (v3.11.9): calibrated fallback matches LS reportedPromptToke
     10,
     'Largest-remainder rounding must conserve exact target total',
   );
+});
+
+test('TC-COMPACT-CFG-05: real createLsTransport >4MB full & partial narrow tail step overflow fails closed without checkpoint model poisoning', async () => {
+  const OVERSIZE_BODY = Buffer.alloc(4 * 1024 * 1024 + 128, 'x');
+  let streamMode = '502';
+  let stepsMode = 'all-4mb';
+
+  const metaBySession = {
+    'sess-all-4mb': [
+      {
+        stepIndices: [10],
+        chatModel: {
+          model: 'MODEL_CONVERSATION_MAIN',
+          modelDisplayName: 'Gemini 4 Neon (High)',
+          chatStartMetadata: { contextWindowMetadata: { estimatedTokensUsed: 90_000, maxContextTokens: 512_000 } },
+        },
+      },
+      {
+        stepIndices: [11],
+        chatModel: {
+          model: 'MODEL_CHECKPOINT_SUMMARIZER_FLASH',
+          modelDisplayName: 'Gemini Flash Summarizer',
+          chatStartMetadata: { contextWindowMetadata: { estimatedTokensUsed: 12_000, maxContextTokens: 512_000 } },
+        },
+      },
+    ],
+    'sess-partial-4mb': [
+      {
+        stepIndices: [9],
+        chatModel: {
+          model: 'MODEL_CONVERSATION_MAIN',
+          modelDisplayName: 'Gemini 4 Neon (High)',
+          chatStartMetadata: { contextWindowMetadata: { estimatedTokensUsed: 88_000, maxContextTokens: 512_000 } },
+        },
+      },
+      {
+        stepIndices: [10],
+        chatModel: {
+          model: 'MODEL_CHECKPOINT_SUMMARIZER_FLASH',
+          modelDisplayName: 'Gemini Flash Summarizer',
+          chatStartMetadata: { contextWindowMetadata: { estimatedTokensUsed: 11_000, maxContextTokens: 512_000 } },
+        },
+      },
+    ],
+    'sess-partial-new-turn': [
+      {
+        stepIndices: [10],
+        chatModel: {
+          model: 'MODEL_CHECKPOINT_SUMMARIZER_FLASH',
+          modelDisplayName: 'Gemini Flash Summarizer',
+          chatStartMetadata: { contextWindowMetadata: { estimatedTokensUsed: 11_000, maxContextTokens: 512_000 } },
+        },
+      },
+      {
+        stepIndices: [11],
+        chatModel: {
+          model: 'MODEL_CONVERSATION_MAIN',
+          modelDisplayName: 'Gemini 4 Neon (High)',
+          chatStartMetadata: { contextWindowMetadata: { estimatedTokensUsed: 24_000, maxContextTokens: 512_000 } },
+        },
+      },
+    ],
+  };
+
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const url = req.url || '';
+      if (url.endsWith('/StreamAgentStateUpdates')) {
+        if (streamMode === '502') {
+          res.writeHead(502, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: 'bad gateway' }));
+          return;
+        }
+        if (streamMode === '4mb') {
+          res.writeHead(200, { 'content-type': 'application/connect+json' });
+          res.end(encodeConnectFrame({ update: { blob: 'z'.repeat(4 * 1024 * 1024 + 256) } }));
+          return;
+        }
+        const rawReq = Buffer.concat(chunks);
+        const bodyJson = JSON.parse(rawReq.subarray(5).toString('utf8'));
+        res.writeHead(200, { 'content-type': 'application/connect+json' });
+        res.end(
+          encodeConnectFrame({
+            update: {
+              conversationId: bodyJson.conversationId,
+              status: 'CASCADE_RUN_STATUS_IDLE',
+              compactionInfo: { compactedAtStepIndices: [10] },
+            },
+          }),
+        );
+        return;
+      }
+
+      const body = chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+      if (url.endsWith('/GetAllCascadeTrajectories')) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            trajectorySummaries: {
+              'sess-all-4mb': { stepCount: 12, generatorMetadataLength: 2, status: 'CASCADE_RUN_STATUS_IDLE' },
+              'sess-tel-4mb': { stepCount: 12, generatorMetadataLength: 2, status: 'CASCADE_RUN_STATUS_IDLE' },
+              'sess-partial-4mb': { stepCount: 12, generatorMetadataLength: 2, status: 'CASCADE_RUN_STATUS_IDLE' },
+              'sess-partial-rescue': { stepCount: 12, generatorMetadataLength: 2, status: 'CASCADE_RUN_STATUS_IDLE' },
+              'sess-partial-new-turn': { stepCount: 12, generatorMetadataLength: 2, status: 'CASCADE_RUN_STATUS_IDLE' },
+              'sess-warm-4mb': { stepCount: 12, generatorMetadataLength: 2, status: 'CASCADE_RUN_STATUS_RUNNING' },
+            },
+          }),
+        );
+        return;
+      }
+
+      if (url.endsWith('/GetCascadeTrajectorySteps')) {
+        if (stepsMode === 'all-4mb') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(OVERSIZE_BODY);
+          return;
+        }
+        if (stepsMode === 'partial-4mb') {
+          if (body.stepOffset < 11) {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(OVERSIZE_BODY);
+            return;
+          }
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              steps: [{ type: 'CORTEX_STEP_TYPE_TOOL_CALL', status: 'CORTEX_STEP_STATUS_DONE' }],
+            }),
+          );
+          return;
+        }
+        // healthy mode: returns steps 0..11 with checkpoints at 10 (for partial sessions) or 11 (for all-4mb sessions)
+        const cpIdx = body.cascadeId?.startsWith('sess-partial') ? 10 : 11;
+        const allSteps = Array.from({ length: 12 }, (_, idx) =>
+          idx === cpIdx
+            ? {
+                type: 'CORTEX_STEP_TYPE_CHECKPOINT',
+                status: 'CORTEX_STEP_STATUS_DONE',
+                checkpoint: { includedStepIndexEnd: cpIdx, sessionSummary: 'summary' },
+              }
+            : { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE' },
+        );
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ steps: allSteps.slice(body.stepOffset ?? 0) }));
+        return;
+      }
+
+      if (url.endsWith('/GetCascadeTrajectoryGeneratorMetadata')) {
+        const list =
+          metaBySession[body.cascadeId] ??
+          (body.cascadeId?.startsWith('sess-partial')
+            ? metaBySession['sess-partial-4mb']
+            : metaBySession['sess-all-4mb']);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ generatorMetadata: list }));
+        return;
+      }
+
+      res.writeHead(404);
+      res.end();
+    });
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const realTransport = createLsTransport({
+    lsAddress: `http://127.0.0.1:${port}`,
+    csrfToken: 'loopback-csrf-token-test',
+    timeoutMs: 3_000,
+  });
+
+  try {
+    const adapter = createAntigravityTelemetryAdapter(realTransport);
+
+    // 0. Warm session first verifies main conversation model while healthy, then survives >4MB outage
+    stepsMode = 'healthy';
+    const warmHealthy = await adapter.getSessionTelemetry('sess-warm-4mb');
+    assert.equal(warmHealthy.modelName, 'Gemini 4 Neon (High)');
+
+    // 1. Full >4MB tail step overflow ({ stepOffset: 0, steps: [] }) + stream 502 -> fail-closed & zero cache poisoning
+    stepsMode = 'all-4mb';
+    streamMode = '502';
+    assert.equal(
+      await adapter.getCascadeConfig('sess-all-4mb'),
+      null,
+      'getCascadeConfig must fail closed when all GetCascadeTrajectorySteps offsets exceed 4MB',
+    );
+    const telAll4Mb = await adapter.getSessionTelemetry('sess-tel-4mb');
+    assert.equal(
+      telAll4Mb.modelName,
+      null,
+      'getSessionTelemetry must not expose summarizer modelName when tail steps return empty on >4MB',
+    );
+    assert.equal(
+      await adapter.getCascadeConfig('sess-tel-4mb'),
+      null,
+      'getSessionTelemetry under >4MB empty tail must not poison knownRawModelIds',
+    );
+    const warmDuringOutage = await adapter.getSessionTelemetry('sess-warm-4mb');
+    assert.equal(
+      warmDuringOutage.modelName,
+      'Gemini 4 Neon (High)',
+      'Warm session must preserve prior verified modelName instead of adopting summarizer modelName',
+    );
+
+    // 2. Partial narrow >4MB tail step overflow (stepOffset=11 only, summarizer at unobserved step 10) + stream >4MB
+    stepsMode = 'partial-4mb';
+    streamMode = '4mb';
+    assert.equal(
+      await adapter.getCascadeConfig('sess-partial-4mb'),
+      null,
+      'getCascadeConfig must fail closed when candidate metadata step (10) is below narrow tail.stepOffset (11)',
+    );
+    const telPartial4Mb = await adapter.getSessionTelemetry('sess-partial-4mb');
+    assert.equal(
+      telPartial4Mb.modelName,
+      null,
+      'getSessionTelemetry must not expose summarizer modelName from unobserved step < tail.stepOffset',
+    );
+    assert.equal(
+      await adapter.getCascadeConfig('sess-partial-4mb'),
+      null,
+      'Partial >4MB getSessionTelemetry must not cache unobserved summarizer modelId',
+    );
+
+    // 3. Partial narrow >4MB where a newer conversation turn AT step 11 IS covered by [11, 12) succeeds cleanly
+    assert.deepEqual(
+      await adapter.getCascadeConfig('sess-partial-new-turn'),
+      { plannerConfig: { planModel: 'MODEL_CONVERSATION_MAIN' } },
+      'Candidate metadata inside observed narrow tail slice [11, 12) must resolve cleanly',
+    );
+
+    // 4. Partial narrow >4MB rescued by StreamAgentStateUpdates compactionInfo
+    streamMode = 'ok-cp10';
+    assert.deepEqual(
+      await adapter.getCascadeConfig('sess-partial-rescue'),
+      { plannerConfig: { planModel: 'MODEL_CONVERSATION_MAIN' } },
+      'When narrow tail cannot cover candidate steps, verified StreamAgentStateUpdates compactionInfo rescues main model',
+    );
+
+    // 5. Recovery proof: once >4MB clears, previously failed sessions resolve MODEL_CONVERSATION_MAIN (zero prior poisoning)
+    stepsMode = 'healthy';
+    streamMode = '502';
+    assert.deepEqual(await adapter.getCascadeConfig('sess-all-4mb'), {
+      plannerConfig: { planModel: 'MODEL_CONVERSATION_MAIN' },
+    });
+    assert.deepEqual(await adapter.getCascadeConfig('sess-tel-4mb'), {
+      plannerConfig: { planModel: 'MODEL_CONVERSATION_MAIN' },
+    });
+    assert.deepEqual(await adapter.getCascadeConfig('sess-partial-4mb'), {
+      plannerConfig: { planModel: 'MODEL_CONVERSATION_MAIN' },
+    });
+
+    // 6. Direct verifiedStepBounds boundary checks: straddling stepIndices, >= endStepExclusive, and missing stepIndices
+    const boundaryMeta = [
+      {
+        stepIndices: [10, 11],
+        chatModel: { model: 'MODEL_STRADDLE', modelDisplayName: 'Straddle Model' },
+      },
+      {
+        stepIndices: [12],
+        chatModel: { model: 'MODEL_BEYOND_END', modelDisplayName: 'Beyond End Model' },
+      },
+      {
+        chatModel: {
+          model: 'MODEL_NO_PRODUCED_STEP',
+          modelDisplayName: 'No Step Model',
+          chatStartMetadata: { startStepIndex: 11 },
+        },
+      },
+    ];
+    assert.equal(
+      extractLatestUsageMetadata(boundaryMeta, {
+        verifiedStepBounds: { startStep: 11, endStepExclusive: 12 },
+      }),
+      null,
+      'Items straddling startStep, exceeding endStepExclusive, or lacking produced stepIndices must fail closed',
+    );
+  } finally {
+    realTransport.dispose();
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

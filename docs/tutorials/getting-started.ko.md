@@ -12,12 +12,11 @@
 
 ## 1단계: 플러그인 설치
 
-저장소를 클론하고 런타임 의존성을 설치한 뒤 설치 스크립트를 실행합니다.
+저장소를 클론하고 외부 런타임 의존성 없이 동작하는 플러그인 설치 스크립트를 실행합니다.
 
 ```bash
 git clone https://github.com/jaeseongs95/antigravity-statusbar.git
 cd antigravity-statusbar
-npm ci --omit=dev
 npm run install-plugin
 ```
 

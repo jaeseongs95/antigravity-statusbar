@@ -491,3 +491,165 @@ test('TC-ZERO-DEP-BOOT-01: extracted release archive boots storage, runtime-publ
     assert.deepEqual(parsed, { ok: true, locale: 'ko', limit: 256000, hasServerFn: true });
   });
 });
+
+test('TC-STORE-PORT-01: json-settings-store forwards injected clock and fsOps to acquireDirLock, heartbeat, corrupt backup, and writeFileAtomic', async () => {
+  await withTempDir(async (dir) => {
+    // 1. Injected clock controls stale lock reaping (nowFn: clock) and .corrupt.<ts> backup naming without wall-clock sleep
+    const dataDir = path.join(dir, 'clock-port-data');
+    await fs.mkdir(dataDir, { recursive: true });
+    const lockDir = `${dataDir}.lock`;
+    await fs.mkdir(lockDir);
+    await fs.writeFile(path.join(lockDir, 'owner'), 'stale-foreign-owner', 'utf8');
+    const lockCreatedSec = 1_700_000_000;
+    await fs.utimes(lockDir, lockCreatedSec, lockCreatedSec);
+
+    let fakeNow = 1_700_000_001_000; // +1s (< 5,000ms minimum stale threshold)
+    const clockStore = createJsonSettingsStore({
+      dataDir,
+      clock: () => fakeNow,
+      staleLockMs: 5_000,
+      lockRetries: 1,
+    });
+
+    await assert.rejects(
+      () => clockStore.update({ locale: 'ko' }),
+      (err) => err?.httpStatus === 503 && err?.code === 'STORAGE_LOCK_TIMEOUT',
+      'Frozen injected clock within staleMs must NOT reap active lock via global Date.now()',
+    );
+
+    // Advance injected clock past staleMs (+20s) without sleeping -> lock is reaped immediately
+    fakeNow = 1_700_000_020_000;
+    const afterReap = await clockStore.update({ locale: 'ko' });
+    assert.equal(afterReap.locale, 'ko');
+
+    // Corrupt settings backup filename uses injected clock timestamp
+    await fs.writeFile(clockStore.settingsPath, '{broken-json', 'utf8');
+    fakeNow = 1_700_000_099_777;
+    await clockStore.update({ locale: 'en' });
+    const entries = await fs.readdir(dataDir);
+    assert.ok(
+      entries.includes('settings.json.corrupt.1700000099777'),
+      `Expected corrupt backup timestamp from injected clock, got: ${entries.join(', ')}`,
+    );
+
+    // 2. Injected fsOps intercepts ALL lock, heartbeat, ancestor, and atomic-write I/O
+    const portDir = path.join(dir, 'fsops-port-data');
+    const opsLog = [];
+    let heartbeatNow = 1_700_500_000_000;
+    const utimesArgs = [];
+
+    const customFsOps = {
+      ...fs,
+      lstatSync: (p) => {
+        opsLog.push(['lstatSync', path.basename(p)]);
+        return fsSync.lstatSync(p);
+      },
+      mkdir: async (p, opts) => {
+        opsLog.push(['mkdir', path.basename(p)]);
+        return fs.mkdir(p, opts);
+      },
+      writeFile: async (p, data, opts) => {
+        opsLog.push(['writeFile', path.basename(p)]);
+        return fs.writeFile(p, data, opts);
+      },
+      lstat: async (p) => {
+        opsLog.push(['lstat', path.basename(p)]);
+        return fs.lstat(p);
+      },
+      realpath: async (p) => {
+        opsLog.push(['realpath', path.basename(p)]);
+        return fs.realpath(p);
+      },
+      readFile: async (p, enc) => {
+        opsLog.push(['readFile', path.basename(p)]);
+        return fs.readFile(p, enc);
+      },
+      open: async (p, flags, mode) => {
+        opsLog.push(['open', path.basename(p)]);
+        const realHandle = await fs.open(p, flags, mode);
+        return {
+          writeFile: async (buf) => {
+            opsLog.push(['handle.writeFile', path.basename(p)]);
+            return realHandle.writeFile(buf);
+          },
+          sync: async () => {
+            opsLog.push(['handle.sync', path.basename(p)]);
+            return realHandle.sync();
+          },
+          close: async () => {
+            opsLog.push(['handle.close', path.basename(p)]);
+            return realHandle.close();
+          },
+        };
+      },
+      rename: async (src, dest) => {
+        opsLog.push(['rename', path.basename(src), path.basename(dest)]);
+        return fs.rename(src, dest);
+      },
+      rm: async (p, opts) => {
+        opsLog.push(['rm', path.basename(p)]);
+        return fs.rm(p, opts);
+      },
+      utimes: async (p, atime, mtime) => {
+        utimesArgs.push({ base: path.basename(p), atime, mtime });
+        return fs.utimes(p, atime, mtime);
+      },
+    };
+
+    const portStore = createJsonSettingsStore({
+      dataDir: portDir,
+      clock: () => heartbeatNow,
+      fsOps: customFsOps,
+    });
+    await portStore.update({ defaultCustomLimit: 320_000, locale: 'ko' });
+
+    assert.ok(
+      opsLog.some(([op, base]) => op === 'mkdir' && base === 'fsops-port-data.lock'),
+      'acquireDirLock must create .lock directory through injected fsOps.mkdir',
+    );
+    assert.ok(
+      opsLog.some(([op, base]) => op === 'writeFile' && base === 'owner'),
+      'acquireDirLock must write owner token through injected fsOps.writeFile',
+    );
+    assert.ok(
+      opsLog.some(([op, base]) => op === 'readFile' && base === 'owner'),
+      'acquireDirLock release must verify owner token through injected fsOps.readFile',
+    );
+    assert.ok(
+      opsLog.some(([op, base]) => op === 'open' && base.startsWith('.settings.json.tmp.')),
+      'writeFileAtomic must open temp file through injected fsOps.open',
+    );
+    assert.ok(
+      opsLog.some(([op]) => op === 'handle.sync'),
+      'writeFileAtomic must flush temp file handle obtained from injected fsOps.open',
+    );
+    assert.ok(
+      opsLog.some(
+        ([op, src, dest]) =>
+          op === 'rename' && src.startsWith('.settings.json.tmp.') && dest === 'settings.json',
+      ),
+      'writeFileAtomic must atomically rename temp file through injected fsOps.rename',
+    );
+    assert.ok(
+      opsLog.some(([op]) => op === 'lstatSync'),
+      'Ancestor symlink checks must honor fsOps.lstatSync when provided',
+    );
+
+    // Also verify createLockReleaser heartbeat uses injected nowFn & fsOps.utimes
+    const hbTarget = path.join(dir, 'hb-target');
+    await fs.mkdir(hbTarget, { recursive: true });
+    const releaseHb = await acquireDirLock(hbTarget, {
+      staleMs: 60,
+      nowFn: () => heartbeatNow,
+      fsOps: customFsOps,
+    });
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 45));
+      assert.ok(utimesArgs.length >= 1, 'Lock heartbeat must invoke injected fsOps.utimes');
+      assert.equal(utimesArgs[0].atime, heartbeatNow / 1000);
+      assert.equal(utimesArgs[0].mtime, heartbeatNow / 1000);
+    } finally {
+      await releaseHb();
+    }
+  });
+});

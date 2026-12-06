@@ -1,3 +1,59 @@
+# v3.11.10 (2026-12-06)
+
+`antigravity-statusbar` `v3.11.10` hardens conversation model resolution when oversized trajectory step responses return empty or narrowed tail slices, completes end-to-end `clock` and `fsOps` port forwarding in the settings storage adapter, and aligns all user installation guides with the zero-dependency runtime architecture.
+
+## Highlights
+- **Verified Tail Step Bounds for Model Resolution**: Ensures fallback model identification in both telemetry snapshots and `/compact` session configuration accepts only metadata entries whose produced step indices fall within the observed tail step slice (or a session-verified state stream), preventing internal checkpoint summarizer models from replacing the active conversation model when responses exceed the 4 MiB cap.
+- **Consistent Storage Port Forwarding & Zero-Dependency Docs**: Forwards injected `clock` and `fsOps` ports across directory locking, lock heartbeats, corrupt-file backups, and atomic writes in `json-settings-store`, and removes obsolete `npm ci --omit=dev` steps from English and Korean user installation guides.
+
+## Upgrading & Compatibility
+- **Minimum Host Version**: Requires **Extenra `>= 3.9.5`** and **Node.js `>= 20.0.0`**.
+- **Seamless Update**: Because the static renderer bundle is unchanged from `v3.11.9`, updating via Extenra's built-in updater or `npm run install-plugin` and restarting Antigravity applies all fixes immediately without trust re-approval.
+
+## What's Changed
+
+### Fixed
+- Fixed fallback model resolution in `telemetry-mapper` where empty or narrowed `GetCascadeTrajectorySteps` slices under `> 4 MiB` payloads could be treated as verified checkpoint coverage, preventing checkpoint summarizer model IDs or display names from being returned or cached without step-level evidence.
+- Fixed `createJsonSettingsStore` to forward injected `clock` (`nowFn`) and `fsOps` ports consistently to `acquireDirLock`, lock heartbeats, corrupt-file backup naming, and `writeFileAtomic`.
+
+### Documentation
+- Updated `README.md`, `README.ko.md`, and bilingual installation, getting-started, and migration guides (`docs/`) to remove obsolete `npm ci --omit=dev` instructions and match the zero-dependency runtime setup.
+
+## Compatibility & Verification
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.5`
+- **Release Assets**: `antigravity-statusbar-v3.11.10.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.11.9...v3.11.10
+
+---
+
+# v3.11.10 (2026-12-06)
+
+`antigravity-statusbar` `v3.11.10`은 대형 스텝 응답이 4 MiB 상한을 넘어 빈 배열이나 협소 꼬리 슬라이스로 반환될 때의 대화 모델 판별 경계를 보강하고, 설정 저장소 어댑터의 `clock`·`fsOps` 포트 전달 일관성 및 영·한 무의존성 설치 문서를 정비한 패치 릴리즈입니다.
+
+## 핵심 변경사항
+- **실측 꼬리 스텝 범위 기반 모델 판별 검증**: 스트림 폴백 상황에서 실제로 관측된 꼬리 스텝 구간(또는 세션 검증된 상태 스트림) 안에 포함된 메타데이터 항목만 대화 모델 후보로 신뢰하도록 강화해, 4 MiB 초과 응답 시 내부 체크포인트 요약 모델이 대화 모델이나 `/compact` 설정을 대체하지 않도록 차단합니다.
+- **저장소 포트 일관 전달 및 무의존성 문서 동기화**: `json-settings-store`에 주입된 `clock`·`fsOps` 포트를 디렉터리 락, 하트비트, 손상 파일 백업, 원자적 파일 쓰기 전 구간에 일관되게 전달하고 영·한 사용자 설치 가이드의 불필요한 `npm ci --omit=dev` 단계를 제거했습니다.
+
+## 업그레이드 안내 및 호환성
+- **최소 호스트 버전**: **Extenra `3.9.5` 이상** 및 **Node.js `20.0.0` 이상**이 필요합니다.
+- **업데이트 안내**: 정적 렌더러 번들은 `v3.11.9`와 동일하므로 별도의 신뢰 재승인 없이 Extenra 내장 업데이터 또는 `npm run install-plugin` 업데이트 후 Antigravity를 재시작하면 즉시 적용됩니다.
+
+## 상세 변경 내역
+
+### 수정 (Fixed)
+- `GetCascadeTrajectorySteps` 응답이 4 MiB 상한을 초과해 빈 배열 또는 축소된 꼬리 오프셋 구간을 반환할 때 `telemetry-mapper`가 체크포인트 검증 범위를 벗어난 메타데이터의 요약 모델 ID·표시명을 채택하거나 캐시하지 않도록 fail-closed 경계를 보강했습니다.
+- `createJsonSettingsStore`가 주입된 `clock`(`nowFn`)과 `fsOps` 포트를 `acquireDirLock`, 락 하트비트, 손상 설정 백업 파일명 및 `writeFileAtomic` 호출까지 일관되게 전달하도록 수정했습니다.
+
+### 문서 (Documentation)
+- `README.md`, `README.ko.md` 및 영·한 설치·시작하기·마이그레이션 가이드(`docs/`)에서 불필요해진 프로덕션 런타임 의존성 설치(`npm ci --omit=dev`) 절차를 제거해 외부 의존성 0개 구조와 일치시켰습니다.
+
+## 호환성 및 검증
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.5`
+- **릴리즈 산출물**: `antigravity-statusbar-v3.11.10.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.11.9...v3.11.10
+
+---
+
 # v3.11.9 (2026-12-06)
 
 `antigravity-statusbar` `v3.11.9` aligns context window usage and token breakdown totals with Antigravity Desktop's native Context Window panel across long multi-hundred-step conversations by requesting bounded lightweight state streams and calibrating degraded fallback counts against model-reported usage.
