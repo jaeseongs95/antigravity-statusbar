@@ -166,6 +166,12 @@ function serializeState(state) {
  *   lockRetries?: number,
  *   fsOps?: typeof fs,
  * }} options
+ * @returns {{
+ *   settingsPath: string,
+ *   lockPath: string,
+ *   read: () => Promise<Record<string, unknown>>,
+ *   update: (patch: Record<string, unknown>) => Promise<Record<string, unknown>>,
+ * }}
  */
 export function createJsonSettingsStore({
   dataDir,

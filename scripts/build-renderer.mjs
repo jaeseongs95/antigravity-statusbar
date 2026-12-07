@@ -14,12 +14,22 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { renderAddonStaticBundle } from '../src/adapters/antigravity/addon/bundle-builder.mjs';
 import {
-  assertNoSymlinkAncestors,
-  resolveSafeLocalPath,
-} from '../src/adapters/antigravity/fs-safety.mjs';
-import { assertSupportedNodeVersion } from '../src/core/node-version-guard.mjs';
+  assertSupportedNodeVersion,
+  enforceEntrypointNodeVersion,
+} from '../src/core/node-version-guard.mjs';
+
+const isCli = Boolean(
+  process.argv[1] &&
+    path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url)),
+);
+enforceEntrypointNodeVersion({ label: 'build-renderer', isCli });
+
+const [{ renderAddonStaticBundle }, { assertNoSymlinkAncestors, resolveSafeLocalPath }] =
+  await Promise.all([
+    import('../src/adapters/antigravity/addon/bundle-builder.mjs'),
+    import('../src/adapters/antigravity/fs-safety.mjs'),
+  ]);
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_OUT_PATH = path.join(REPO_ROOT, 'runtime', 'statusbar-renderer.js');
@@ -100,13 +110,13 @@ export async function buildStaticRenderer({
   return result;
 }
 
-const isCli =
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
-
 if (isCli) {
-  assertSupportedNodeVersion();
-  const opts = parseBuildArgs(process.argv.slice(2));
-  const res = await buildStaticRenderer(opts);
-  process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
+  try {
+    const opts = parseBuildArgs(process.argv.slice(2));
+    const res = await buildStaticRenderer(opts);
+    process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
+  } catch (err) {
+    process.stderr.write(`[build-renderer] failed: ${err?.message || String(err)}\n`);
+    process.exit(1);
+  }
 }

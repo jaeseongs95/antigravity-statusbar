@@ -109,6 +109,13 @@ function attachBoundedDrain(stream, maxBytes = MAX_STDIO_BYTES) {
  *   spawnFn?: typeof spawn,
  *   resolveCascadeConfig?: ((sessionId: string) => Promise<Record<string, unknown> | null>) | null,
  * }} options
+ * @returns {{
+ *   compactSession: (sessionId: string) => Promise<Record<string, unknown>>,
+ *   sendCommand: (sessionId: string, commandText: string) => Promise<Record<string, unknown>>,
+ *   dispose: (opts?: { graceMs?: number }) => Promise<void>,
+ *   disposeSync: () => void,
+ *   readonly activeChildCount: number,
+ * }}
  */
 export function createAntigravityCompactionAdapter({
   lsTransport,

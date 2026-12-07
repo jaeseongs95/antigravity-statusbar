@@ -71,6 +71,12 @@ test('COV-SCRIPTS-01: scripts/build-renderer.mjs args, check/write modes, and CL
     assert.equal(parsed.ok, true);
     assert.equal(parsed.check, true);
     assert.equal(parsed.sha256, checkRes.sha256);
+
+    // Uniform CLI error output & exit code 1
+    await assert.rejects(
+      () => execFileAsync(process.execPath, [BUILD_SCRIPT, '--out', '--bad'], { cwd: REPO_ROOT }),
+      (err) => err.code === 1 && /\[build-renderer\] failed:/.test(err.stderr || ''),
+    );
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
@@ -390,6 +396,96 @@ test('COV-SCRIPTS-02: scripts/install-plugin.mjs parseArgs, resolveInstallWorkPa
       /ERR_SOURCE_TREE_TOO_DEEP/,
     );
 
+    // 4i. Existing destDir/data symlink/NTFS junction (top-level, nested, dangling),
+    //     non-directory, and non-ENOENT error parity across dryRun: true and dryRun: false
+    const okSourceRepo = path.join(tmpDir, 'ok-src-for-data-checks');
+    await createMinimalInstallRepo(okSourceRepo);
+    const externalDataTarget = path.join(tmpDir, 'external-data-target');
+    await fs.mkdir(externalDataTarget, { recursive: true });
+    await fs.writeFile(path.join(externalDataTarget, 'secret.json'), '{"secret":true}\n', 'utf8');
+    const juncType = process.platform === 'win32' ? 'junction' : 'dir';
+
+    // 4i-1. Top-level destDir/data is an NTFS junction / symlink
+    const destDataJunc = path.join(tmpDir, 'dest-data-junc');
+    await fs.mkdir(destDataJunc, { recursive: true });
+    await fs.symlink(externalDataTarget, path.join(destDataJunc, 'data'), juncType);
+    for (const dryRunMode of [true, false]) {
+      await assert.rejects(
+        () => installPlugin({ repoRoot: okSourceRepo, destDir: destDataJunc, dryRun: dryRunMode }),
+        /Refusing to follow symlinked plugin data directory/,
+        `dryRun=${dryRunMode} must reject top-level destDir/data symlink/junction`,
+      );
+    }
+
+    // 4i-2. Nested junction inside destDir/data/sub/escape-link (live and dangling)
+    const destDataNestedJunc = path.join(tmpDir, 'dest-data-nested-junc');
+    await fs.mkdir(path.join(destDataNestedJunc, 'data', 'sub'), { recursive: true });
+    await fs.symlink(externalDataTarget, path.join(destDataNestedJunc, 'data', 'sub', 'escape-link'), juncType);
+    for (const dryRunMode of [true, false]) {
+      await assert.rejects(
+        () => installPlugin({ repoRoot: okSourceRepo, destDir: destDataNestedJunc, dryRun: dryRunMode }),
+        /Refusing to copy symlink/,
+        `dryRun=${dryRunMode} must reject nested symlink/junction inside destDir/data`,
+      );
+    }
+    const danglingDataTarget = path.join(tmpDir, 'removed-data-target');
+    await fs.mkdir(danglingDataTarget, { recursive: true });
+    const destDataDangling = path.join(tmpDir, 'dest-data-dangling-junc');
+    await fs.mkdir(path.join(destDataDangling, 'data'), { recursive: true });
+    await fs.symlink(danglingDataTarget, path.join(destDataDangling, 'data', 'dangling-link'), juncType);
+    await fs.rm(danglingDataTarget, { recursive: true, force: true });
+    for (const dryRunMode of [true, false]) {
+      await assert.rejects(
+        () => installPlugin({ repoRoot: okSourceRepo, destDir: destDataDangling, dryRun: dryRunMode }),
+        /Refusing to copy symlink/,
+        `dryRun=${dryRunMode} must reject dangling symlink/junction inside destDir/data`,
+      );
+    }
+
+    // 4i-3. destDir/data is a regular file (non-directory)
+    const destDataFile = path.join(tmpDir, 'dest-data-file');
+    await fs.mkdir(destDataFile, { recursive: true });
+    await fs.writeFile(path.join(destDataFile, 'data'), 'not-a-dir', 'utf8');
+    for (const dryRunMode of [true, false]) {
+      await assert.rejects(
+        () => installPlugin({ repoRoot: okSourceRepo, destDir: destDataFile, dryRun: dryRunMode }),
+        /Existing plugin data path is not a directory/,
+        `dryRun=${dryRunMode} must reject non-directory destDir/data`,
+      );
+    }
+
+    // 4i-4. Non-ENOENT filesystem error on destDir/data propagates identically in dryRun & full install
+    const destDataEacces = path.join(tmpDir, 'dest-data-eacces');
+    await fs.mkdir(path.join(destDataEacces, 'data'), { recursive: true });
+    for (const dryRunMode of [true, false]) {
+      await assert.rejects(
+        () =>
+          installPlugin({
+            repoRoot: okSourceRepo,
+            destDir: destDataEacces,
+            dryRun: dryRunMode,
+            lstatFn: async (p) => {
+              if (path.resolve(p) === path.resolve(path.join(destDataEacces, 'data'))) {
+                const err = new Error('simulated data dir EACCES');
+                err.code = 'EACCES';
+                throw err;
+              }
+              return fs.lstat(p);
+            },
+          }),
+        /simulated data dir EACCES/,
+        `dryRun=${dryRunMode} must propagate non-ENOENT errors on destDir/data`,
+      );
+    }
+
+    // 4i-5. Safe existing destDir/data passes dryRun cleanly
+    const destDataSafe = path.join(tmpDir, 'dest-data-safe');
+    await fs.mkdir(path.join(destDataSafe, 'data'), { recursive: true });
+    await fs.writeFile(path.join(destDataSafe, 'data', 'settings.json'), '{"locale":"ko"}\n', 'utf8');
+    const safeDryRes = await installPlugin({ repoRoot: okSourceRepo, destDir: destDataSafe, dryRun: true });
+    assert.equal(safeDryRes.dryRun, true);
+    assert.equal(safeDryRes.installed, false);
+
     // 5. CLI entry success (`--dry-run`) and error exit (`--target --bad`)
     const { stdout: cliOut } = await execFileAsync(
       process.execPath,
@@ -571,6 +667,12 @@ test('COV-SCRIPTS-04: scripts/pack-release.mjs determinism, PAX long paths, CLI 
     const cliParsed = JSON.parse(stdout);
     assert.equal(cliParsed.ok, true);
     assert.equal(cliParsed.archiveSha256, checkRes.archiveSha256);
+
+    // Uniform CLI error output & exit code 1
+    await assert.rejects(
+      () => execFileAsync(process.execPath, [PACK_SCRIPT, '--out-dir', '--bad'], { cwd: REPO_ROOT }),
+      (err) => err.code === 1 && /\[pack-release\] failed:/.test(err.stderr || ''),
+    );
 
     // 4. Fail-closed metadata & directory symlink/junction guards
     const badRepo = path.join(tmpDir, 'bad-repo');

@@ -1,3 +1,73 @@
+# v4.0.1 (2026-12-07)
+
+Patch release hardening Node.js `>= 24.0.0` startup enforcement and ESM entry-point loading order, unifying installer `--dry-run` pre-validation for preserved plugin data directories, fixing post-compaction token breakdown scaling and template formatting edge cases, and aligning JSDoc type contracts with runtime behavior across all modules.
+
+## Highlights
+- **Strict SemVer Guard & Deferred Entry-Point Loading**: Enforces strict anchored SemVer `>= 24.0.0` validation (rejecting pre-releases of `24.0.0` and malformed version suffixes) and runs the runtime version check before dynamically importing implementation modules across the Sidecar and all CLI scripts, with uniform CLI error output.
+- **Consistent Installer Dry-Run Verification**: Aligns `--dry-run` pre-validation with full installation behavior for existing plugin `data/` directories so link-aware checks, directory-type validation, and filesystem error propagation behave identically in both modes.
+- **Post-Compaction Breakdown & Template Safety**: Scales clamped post-compaction token breakdowns proportionally to match reported `usedTokens`, and handles omitted or nullish template variables safely without runtime errors.
+- **Runtime-Verified JSDoc Contracts**: Aligns all `@typedef`, `@param`, and `@returns` contracts with actual runtime module exports and adds runtime contract verification tests to prevent future drift.
+
+## Upgrading
+- **Recommended Upgrade**: Users on `v4.0.0` are encouraged to upgrade to `v4.0.1` via Extenra's built-in updater (**Desktop Settings → Addon Manager**) or `npm run install-plugin`.
+- **Trusted Renderer Re-Approval**: Because `runtime/statusbar-renderer.js` includes template formatting hardening, approve the updated SHA-256 trust prompt once in Extenra (`node bin/addon-host.js trust approve antigravity-statusbar`) and restart Antigravity Desktop. Rebuild connected Remote Web bundles (`node bin/addon-host.js --build-remote --out-dir ~/.gemini/antigravity/remote-dist`) afterward. Existing `data/settings.json` settings and custom buttons are preserved automatically.
+
+## What's Changed
+
+### Security
+- Extended plugin installer `--dry-run` pre-validation to verify existing destination `data/` directories with link-aware recursive checks, directory-type enforcement, and fail-closed error propagation matching full installations.
+
+### Changed
+- Deferred implementation module imports in the Sidecar and all four CLI entry points behind dynamic `import()` executed strictly after passing the Node.js `>= 24.0.0` version guard, and standardized CLI failure formatting across build, pack, install, and add-on scripts.
+- Tightened Node.js runtime version validation to full anchored SemVer `>= 24.0.0` semantics, rejecting pre-releases preceding `24.0.0` and malformed version strings.
+- Aligned JSDoc type annotations and function documentation across core, adapter, UI, and publisher modules with actual runtime signatures and return shapes, backed by automated runtime contract tests.
+
+### Fixed
+- Fixed post-compaction context estimation when clamped downward to an external estimate so token breakdown entries scale proportionally and maintain `sum(tokenBreakdown) === usedTokens` (or `[]` when `0`).
+- Fixed inline template formatting to handle omitted, `null`, or non-object substitution maps gracefully instead of throwing a `TypeError`.
+
+## Compatibility & Verification
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 24.0.0`, Extenra `>= 4.0.0`
+- **Release Assets**: `antigravity-statusbar-v4.0.1.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v4.0.0...v4.0.1
+
+---
+
+# v4.0.1 (2026-12-07)
+
+Node.js `24.0.0` 이상 런타임 버전 가드와 ESM 진입점 로딩 순서를 강화하고, 설치기 `--dry-run`의 기존 `data/` 사전 검증을 실설치와 일치시키며, 컴팩션 직후 토큰 구성 비례 보정·템플릿 포매팅 안전성 및 전 모듈 JSDoc 타입 계약을 실제 런타임과 1:1 정렬한 패치 릴리즈입니다.
+
+## 핵심 변경사항
+- **엄격 SemVer 가드 및 진입점 동적 로딩**: 끝 앵커 기반 엄격 SemVer `>= 24.0.0` 검증(`24.0.0` 미만 프리릴리즈 및 비정상 접미사 거부)을 적용하고, Sidecar와 모든 CLI 진입점이 버전 가드를 통과한 뒤에만 하위 구현 모듈을 동적 `import()`하도록 전환했으며 CLI 오류 출력 형식을 통일했습니다.
+- **설치기 `--dry-run` 사전 검증 일관화**: 기존 대상 플러그인 `data/` 디렉터리에 대한 링크 인식 재귀 검사·디렉터리 유형 확인·오류 전파를 `--dry-run`과 실설치 양쪽에서 동일하게 적용합니다.
+- **컴팩션 직후 토큰 구성 보정 및 템플릿 안전성**: 컴팩션 추정치가 하향 조정될 때 토큰 구성 합계가 표시된 `usedTokens`와 항상 일치하도록 비례 보정하고, 템플릿 변수 인자가 생략되거나 비객체인 경우에도 런타임 예외 없이 안전하게 처리합니다.
+- **런타임 검증 JSDoc 타입 계약**: 코어·어댑터·UI·퍼블리셔 모듈의 `@typedef`, `@param`, `@returns` 계약을 실제 런타임 반환 구조와 1:1 일치시키고 계약 드리프트를 감지하는 자동 회귀 테스트를 추가했습니다.
+
+## 업그레이드 안내
+- **업그레이드 권장**: `v4.0.0` 사용자는 Extenra 내장 업데이터(**데스크톱 설정 → 애드온 관리**) 또는 `npm run install-plugin`으로 `v4.0.1`로 업그레이드하는 것을 권장합니다.
+- **신뢰 렌더러 재승인**: `runtime/statusbar-renderer.js`가 갱신되므로 업데이트 후 Extenra에서 1회 신뢰 승인(`node bin/addon-host.js trust approve antigravity-statusbar`)을 완료하고 Antigravity 데스크톱을 재시작하세요. 원격 웹을 함께 사용하는 경우 원격 번들(`node bin/addon-host.js --build-remote --out-dir ~/.gemini/antigravity/remote-dist`)을 다시 빌드합니다. 기존 `data/settings.json` 설정과 커스텀 버튼은 자동으로 보존됩니다.
+
+## 변경 상세
+
+### 보안 강화
+- 플러그인 설치기의 `--dry-run` 사전 검증 범위를 기존 대상 `data/` 디렉터리까지 확대해 링크 인식 재귀 검사, 디렉터리 유형 검증 및 오류 전파가 실설치와 동일하게 동작하도록 강화했습니다.
+
+### 개선 및 변경
+- Sidecar 및 4종 CLI 진입점이 Node.js `>= 24.0.0` 버전 가드를 통과한 후에만 구현 모듈을 동적 `import()`하도록 로딩 순서를 정비하고, 빌드·패키징·설치·애드온 CLI의 실패 출력 형식을 통일했습니다.
+- Node.js 런타임 버전 검증을 엄격 SemVer `>= 24.0.0` 기준으로 강화해 `24.0.0` 이전 프리릴리즈와 비정상 형식 문자열을 일관되게 거부합니다.
+- 코어·어댑터·UI·퍼블리셔 전 모듈의 JSDoc 타입 계약 및 부착 위치를 실제 런타임 시그니처·반환 객체와 1:1 정렬하고 런타임 계약 대조 테스트를 보강했습니다.
+
+### 버그 수정
+- 컴팩션 직후 컨텍스트 추정치가 외부 추정값으로 하향 조정될 때 토큰 구성 항목이 비례 보정되도록 수정해 `sum(tokenBreakdown) === usedTokens`(0일 때 `[]`) 불변식을 보장했습니다.
+- 인라인 템플릿 포매팅 호출 시 치환 변수 인자가 생략되거나 `null`·비객체여도 `TypeError`가 발생하지 않도록 수정했습니다.
+
+## 호환성 및 배포 정보
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 24.0.0`, Extenra `>= 4.0.0`
+- **배포 자산**: `antigravity-statusbar-v4.0.1.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 이력**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v4.0.0...v4.0.1
+
+---
+
 # v4.0.0 (2026-12-07)
 
 Major runtime baseline and Extenra `v4.0.0` alignment release raising the minimum supported runtime to **Node.js `>= 24.0.0`** and **Extenra `>= 4.0.0`**, adding fail-fast Node.js version guards across all CLI and Sidecar entry points, modernizing the codebase onto Node 24 native standard APIs, introducing structured JSDoc type contracts across all production modules, and tightening installer pre-validation and telemetry token breakdown parity.

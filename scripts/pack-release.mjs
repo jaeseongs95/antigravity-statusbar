@@ -22,13 +22,24 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
-import { renderAddonStaticBundle } from '../src/adapters/antigravity/addon/bundle-builder.mjs';
 import {
-  assertNoSymlinkAncestors,
-  resolveSafeLocalPath,
-  WINDOWS_DOS_DEVICE_RE,
-} from '../src/adapters/antigravity/fs-safety.mjs';
-import { assertSupportedNodeVersion } from '../src/core/node-version-guard.mjs';
+  assertSupportedNodeVersion,
+  enforceEntrypointNodeVersion,
+} from '../src/core/node-version-guard.mjs';
+
+const isCli = Boolean(
+  process.argv[1] &&
+    path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url)),
+);
+enforceEntrypointNodeVersion({ label: 'pack-release', isCli });
+
+const [
+  { renderAddonStaticBundle },
+  { assertNoSymlinkAncestors, resolveSafeLocalPath, WINDOWS_DOS_DEVICE_RE },
+] = await Promise.all([
+  import('../src/adapters/antigravity/addon/bundle-builder.mjs'),
+  import('../src/adapters/antigravity/fs-safety.mjs'),
+]);
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_OUT_DIR = path.join(REPO_ROOT, 'dist', 'release');
@@ -423,13 +434,13 @@ export async function packRelease({
   };
 }
 
-const isCli =
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
-
 if (isCli) {
-  assertSupportedNodeVersion();
-  const opts = parsePackArgs(process.argv.slice(2));
-  const res = await packRelease(opts);
-  process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
+  try {
+    const opts = parsePackArgs(process.argv.slice(2));
+    const res = await packRelease(opts);
+    process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
+  } catch (err) {
+    process.stderr.write(`[pack-release] failed: ${err?.message || String(err)}\n`);
+    process.exit(1);
+  }
 }

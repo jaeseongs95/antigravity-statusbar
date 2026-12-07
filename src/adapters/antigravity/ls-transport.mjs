@@ -95,6 +95,15 @@ export function encodeConnectFrame(payload) {
  *   csrfToken?: string,
  *   clock?: () => number,
  * }} config
+ * @returns {{
+ *   endpoint: { protocol: 'http:' | 'https:', hostname: string, port: number, origin: string },
+ *   callUnaryRpc: (method: string, payload?: Record<string, unknown>, opts?: { timeoutMs?: number }) => Promise<any>,
+ *   readFirstStreamFrame: (method: string, payload?: Record<string, unknown>, opts?: { timeoutMs?: number }) => Promise<any>,
+ *   getTailGeneratorMetadata: (cascadeId: string, approxIndex: number | null) => Promise<unknown[]>,
+ *   getTailTrajectorySteps: (cascadeId: string, stepCount: number | null) => Promise<{ stepOffset: number, steps: unknown[] }>,
+ *   getQuotaSummaryRaw: (opts?: { forceRefresh?: boolean }) => Promise<{ data: any, stale: boolean, fetchedAt: number }>,
+ *   dispose: () => void,
+ * }}
  */
 export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Date.now() }) {
   const endpoint = parseLoopbackLsAddress(lsAddress);

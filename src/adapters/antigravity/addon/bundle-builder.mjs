@@ -358,6 +358,7 @@ function consumeCodeChar(src, state) {
  * `${...}` expressions, and regex literals verbatim while stripping comments & blank lines.
  *
  * @param {string} source
+ * @param {{ stripBlockNewlines?: boolean }} [options]
  * @returns {string}
  */
 export function compactJsSource(source, { stripBlockNewlines = false } = {}) {
@@ -382,7 +383,21 @@ export function compactJsSource(source, { stripBlockNewlines = false } = {}) {
  * Direct ESM `AddonContextV3` setup function for SDK `createTestHost` parity testing and modular consumers.
  *
  * @param {object} ctx AddonContextV3 handle
- * @param {object} [opts]
+ * @param {{
+ *   doc?: Document | null,
+ *   win?: Window | null,
+ *   baseUrl?: string | null,
+ *   token?: string | null,
+ *   fetchImpl?: typeof fetch | null,
+ *   pollConfig?: Record<string, number>,
+ * }} [opts]
+ * @returns {Readonly<{
+ *   hostPort: Record<string, unknown>,
+ *   api: Record<string, unknown>,
+ *   i18n: Record<string, unknown>,
+ *   addons: Record<string, unknown>,
+ *   runtime: Record<string, unknown>,
+ * }>}
  */
 export function setupStatusbarV3(
   ctx,

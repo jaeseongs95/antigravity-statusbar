@@ -121,6 +121,18 @@ const STREAM_AGENT_STATE_EMPTY_SLICE = Object.freeze({
 });
 const STREAM_AGENT_STATE_VERBOSITY = 'CLIENT_TRAJECTORY_VERBOSITY_PROD_UI';
 
+/**
+ * Builds the minimal empty-slice StreamAgentStateUpdates request payload for a conversation.
+ *
+ * @param {string} conversationId
+ * @returns {{
+ *   conversationId: string,
+ *   initialStepsPageBounds: Readonly<{ startIndex: number, endIndexExclusive: number }>,
+ *   initialGeneratorMetadatasPageBounds: Readonly<{ startIndex: number, endIndexExclusive: number }>,
+ *   initialExecutorMetadatasPageBounds: Readonly<{ startIndex: number, endIndexExclusive: number }>,
+ *   trajectoryVerbosity: string,
+ * }}
+ */
 export function buildStreamAgentStatePayload(conversationId) {
   return {
     conversationId,
@@ -1012,12 +1024,17 @@ function buildPostCompactEstimate(latestUsage, effectiveSummaryChars, estimatedU
   if (postCompactTotal > 0) {
     usedTokens = estimatedUsed !== null ? Math.min(postCompactTotal, estimatedUsed) : postCompactTotal;
   }
-  const breakdown = [];
+  const rawBreakdown = [];
   if (systemTokens > 0) {
-    breakdown.push({ source: 'TOKEN_SOURCE_SYSTEM', numTokens: systemTokens });
+    rawBreakdown.push({ source: 'TOKEN_SOURCE_SYSTEM', numTokens: systemTokens });
   }
   if (summaryTokens > 0) {
-    breakdown.push({ source: 'TOKEN_TYPE_CHAT_MESSAGES', numTokens: summaryTokens });
+    rawBreakdown.push({ source: 'TOKEN_TYPE_CHAT_MESSAGES', numTokens: summaryTokens });
+  }
+  let breakdown = rawBreakdown;
+  if (usedTokens !== null && usedTokens < postCompactTotal) {
+    breakdown =
+      usedTokens <= 0 ? [] : (scaleTokenBreakdownGroups(rawBreakdown, usedTokens, 0) ?? []);
   }
   return {
     usedTokens,
@@ -1430,6 +1447,12 @@ function buildIdleSignature(trajectorySummary, hasActiveSubagents) {
  *   trajectoriesCacheTtlMs?: number,
  *   idleTelemetryCacheTtlMs?: number,
  * }} [adapterOpts]
+ * @returns {{
+ *   listSessions: () => Promise<unknown[]>,
+ *   getSessionTelemetry: (sessionId: string, opts?: { includeTailSteps?: boolean }) => Promise<Record<string, unknown>>,
+ *   getCascadeConfig: (sessionId: string) => Promise<Record<string, unknown> | null>,
+ *   getQuotaSummary: (opts?: { forceRefresh?: boolean }) => Promise<Record<string, unknown>>,
+ * }}
  */
 export function createAntigravityTelemetryAdapter(
   lsTransport,

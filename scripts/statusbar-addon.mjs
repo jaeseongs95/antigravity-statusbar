@@ -15,13 +15,26 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { resolveSafeLocalPath } from '../src/adapters/antigravity/fs-safety.mjs';
-import { createJsonSettingsStore } from '../src/adapters/storage/json-settings-store.mjs';
 import {
-  validateAddonDescriptor,
-  validateAddonId,
-} from '../src/core/model/context-policy.mjs';
-import { assertSupportedNodeVersion } from '../src/core/node-version-guard.mjs';
+  assertSupportedNodeVersion,
+  enforceEntrypointNodeVersion,
+} from '../src/core/node-version-guard.mjs';
+
+const isMain = Boolean(
+  process.argv[1] &&
+    path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url)),
+);
+enforceEntrypointNodeVersion({ label: 'statusbar-addon', isCli: isMain });
+
+const [
+  { resolveSafeLocalPath },
+  { createJsonSettingsStore },
+  { validateAddonDescriptor, validateAddonId },
+] = await Promise.all([
+  import('../src/adapters/antigravity/fs-safety.mjs'),
+  import('../src/adapters/storage/json-settings-store.mjs'),
+  import('../src/core/model/context-policy.mjs'),
+]);
 
 const BOOLEAN_FLAGS = new Set(['runtime']);
 const VALUE_FLAGS = new Set([
@@ -162,7 +175,6 @@ export async function runAddonCli(argv, { env = process.env, nodeVersion } = {})
   throw new Error(`Unknown action "${action}". Expected list, add, toggle, or remove.`);
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   runAddonCli(process.argv.slice(2))
     .then((res) => {

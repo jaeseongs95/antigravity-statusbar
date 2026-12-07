@@ -9,19 +9,19 @@
  *   use Extenra's capability-gated `ctx.ui.registerStatusItem(...)` broker.
  *
  * @typedef {object} AddonRegistryPort
- * @property {(descriptor: Record<string, unknown>) => { id: string, ownerToken: symbol, unregister: () => boolean } | null} register
+ * @property {(descriptor: Record<string, unknown>) => Readonly<{ id: string, ownerToken: symbol, unregister: () => boolean, dispose: () => boolean }> | false} register
  * @property {(id: string, ownerToken?: symbol) => boolean} unregister
+ * @property {(id: string) => boolean} removeRuntime
  * @property {() => Array<Record<string, unknown>>} list
  * @property {(id: string, enabled: boolean) => Promise<boolean>} setEnabled
+ * @property {(settings: Record<string, unknown>) => void} applyPersistedSettings
  * @property {() => Array<Record<string, unknown>>} getSortedPersisted
  * @property {() => Array<Record<string, unknown>>} getSortedRuntime
+ * @property {() => { left: Array<Record<string, unknown>>, right: Array<Record<string, unknown>> }} getSortedDelegatedItems
  * @property {(id: string) => boolean} isRuntimeDisabled
- * @property {(settings: Record<string, unknown>) => void} applyPersistedSettings
- * @property {(id: string) => boolean} removeRuntime
- * @property {() => Array<Record<string, unknown>>} getSortedDelegatedItems
- * @property {() => number} getVersion
- * @property {Record<string, (...args: unknown[]) => unknown>} statusbarService
+ * @property {Readonly<{ registerItem: (...args: unknown[]) => unknown, updateItem: (...args: unknown[]) => boolean, removeItem: (...args: unknown[]) => boolean }>} statusbarService
  * @property {() => void} clear
+ * @property {() => number} getVersion
  */
 
 /**

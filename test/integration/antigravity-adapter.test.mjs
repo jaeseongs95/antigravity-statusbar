@@ -916,14 +916,14 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
     const preserved = await fs.readFile(path.join(dataDir, 'settings.json'), 'utf8');
     assert.equal(preserved, '{"locale":"ko"}');
     const manifest = JSON.parse(await fs.readFile(path.join(destDir, 'plugin.json'), 'utf8'));
-    assert.equal(manifest.version, '4.0.0');
+    assert.equal(manifest.version, '4.0.1');
     const addonManifest = JSON.parse(
       await fs.readFile(path.join(destDir, 'addon-manifest.v3.json'), 'utf8'),
     );
     assert.equal(addonManifest.schemaVersion, 3);
     assert.equal(addonManifest.apiVersion, 3);
     assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-    assert.equal(addonManifest.version, '4.0.0');
+    assert.equal(addonManifest.version, '4.0.1');
     assert.equal(addonManifest.trustLevel, 'trusted');
     assert.deepEqual(addonManifest.compatibility.surfaces, ['desktop', 'remote-web']);
     assert.deepEqual(addonManifest.compatibility.hostProfiles, [
@@ -3681,4 +3681,83 @@ test('TC-TELEM-BREAKDOWN-01 (v3.11.11): scaleTokenBreakdownGroups targets chat b
   );
   assert.equal(standaloneCwm.tokenBreakdown.find((g) => g.key === 'TOKEN_SOURCE_SYSTEM')?.tokens, 15_000);
   assert.equal(standaloneCwm.tokenBreakdown.find((g) => g.key === 'TOKEN_TYPE_CHAT_MESSAGES')?.tokens, 30_000);
+
+  // 3. Post-compaction estimate downward clamp (checkpointNewerThanMeta === true && estimatedUsed < postCompactTotal)
+  //    must proportionally scale postCompactBreakdownOverride so sum(tokenBreakdown) === usedTokens (and [] when 0).
+  const makePostCompactClamped = (estimatedUsed) =>
+    mapSessionTelemetry({
+      requestedSessionId: 'sess-post-compact-clamp',
+      streamFrame: {
+        update: {
+          conversationId: 'sess-post-compact-clamp',
+          status: 'CASCADE_RUN_STATUS_IDLE',
+          contextWindowUsage: {
+            lastStepIndex: 20,
+            maxContextTokens: 200_000,
+          },
+        },
+      },
+      generatorMetadata: [
+        {
+          stepIndices: [10],
+          chatModel: {
+            usage: {},
+            chatStartMetadata: {
+              startStepIndex: 10,
+              contextWindowMetadata: {
+                estimatedTokensUsed: estimatedUsed,
+                maxContextTokens: 200_000,
+                tokenBreakdown: {
+                  groups: [
+                    { source: 'TOKEN_SOURCE_SYSTEM', numTokens: '20000' },
+                    { type: 'TOKEN_TYPE_CHAT_MESSAGES', numTokens: '60000' },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      ],
+      tailSteps: [
+        {
+          stepIndex: 20,
+          type: 'CORTEX_STEP_TYPE_CHECKPOINT',
+          status: 'CORTEX_STEP_STATUS_DONE',
+          checkpoint: {
+            includedStepIndexEnd: 20,
+            sessionSummary: 'x'.repeat(15_000), // summaryTokens = ceil(15000 / 3) = 5000 -> postCompactTotal = 25000
+          },
+        },
+      ],
+      tailStepsOffset: 20,
+    });
+
+  // 3a. Clamped downward: 25,000 -> 12,000 (4:1 ratio -> 9,600 + 2,400 = 12,000)
+  const clampedDown = makePostCompactClamped(12_000);
+  assert.equal(clampedDown.usedTokens, 12_000);
+  assert.equal(clampedDown.usedTokensSource, 'after_compaction');
+  assert.equal(
+    clampedDown.tokenBreakdown.reduce((acc, g) => acc + g.tokens, 0),
+    12_000,
+    'Downward-clamped buildPostCompactEstimate must keep sum(tokenBreakdown) === usedTokens',
+  );
+  assert.equal(clampedDown.tokenBreakdown.find((g) => g.key === 'TOKEN_SOURCE_SYSTEM')?.tokens, 9_600);
+  assert.equal(clampedDown.tokenBreakdown.find((g) => g.key === 'TOKEN_TYPE_CHAT_MESSAGES')?.tokens, 2_400);
+
+  // 3b. Clamped to 0 -> empty breakdown []
+  const clampedZero = makePostCompactClamped(0);
+  assert.equal(clampedZero.usedTokens, 0);
+  assert.deepEqual(clampedZero.tokenBreakdown, []);
+
+  // 3c. Clamped to 1 -> largest-remainder preserves exact sum === 1
+  const clampedOne = makePostCompactClamped(1);
+  assert.equal(clampedOne.usedTokens, 1);
+  assert.equal(clampedOne.tokenBreakdown.reduce((acc, g) => acc + g.tokens, 0), 1);
+
+  // 3d. Higher estimatedUsed (40,000 > 25,000) -> keeps unscaled postCompactTotal (20,000 + 5,000 = 25,000)
+  const unclamped = makePostCompactClamped(40_000);
+  assert.equal(unclamped.usedTokens, 25_000);
+  assert.equal(unclamped.tokenBreakdown.reduce((acc, g) => acc + g.tokens, 0), 25_000);
+  assert.equal(unclamped.tokenBreakdown.find((g) => g.key === 'TOKEN_SOURCE_SYSTEM')?.tokens, 20_000);
+  assert.equal(unclamped.tokenBreakdown.find((g) => g.key === 'TOKEN_TYPE_CHAT_MESSAGES')?.tokens, 5_000);
 });
