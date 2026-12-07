@@ -63,6 +63,26 @@ test('COV-SCRIPTS-01: scripts/build-renderer.mjs args, check/write modes, and CL
     const written = await fs.readFile(outFile, 'utf8');
     assert.equal(Buffer.byteLength(written, 'utf8'), writeRes.bytes);
 
+    // Existing directory or symlink/junction at outPath must be rejected in BOTH check & write modes
+    const dirAsOut = path.join(tmpDir, 'dir-as-out');
+    await fs.mkdir(dirAsOut, { recursive: true });
+    for (const checkMode of [true, false]) {
+      await assert.rejects(
+        () => buildStaticRenderer({ outPath: dirAsOut, check: checkMode }),
+        /ERR_OUT_PATH_NOT_FILE/,
+      );
+    }
+    const symOutTarget = path.join(tmpDir, 'sym-out-target');
+    await fs.mkdir(symOutTarget, { recursive: true });
+    const symOutPath = path.join(tmpDir, 'sym-out-link');
+    await fs.symlink(symOutTarget, symOutPath, process.platform === 'win32' ? 'junction' : 'dir');
+    for (const checkMode of [true, false]) {
+      await assert.rejects(
+        () => buildStaticRenderer({ outPath: symOutPath, check: checkMode }),
+        /ERR_SYMLINK_FORBIDDEN/,
+      );
+    }
+
     // Exercise CLI entry branch (`if (isCli)`)
     const { stdout } = await execFileAsync(process.execPath, [BUILD_SCRIPT, '--check'], {
       cwd: REPO_ROOT,
@@ -486,6 +506,122 @@ test('COV-SCRIPTS-02: scripts/install-plugin.mjs parseArgs, resolveInstallWorkPa
     assert.equal(safeDryRes.dryRun, true);
     assert.equal(safeDryRes.installed, false);
 
+    // 4j. Existing regular file at destDir (or parent/ancestor) must fail closed across
+    //     dryRun, atomic-rename, in-place-fallback, and TOCTOU swaps with zero byte loss
+    const regularDestFile = path.join(tmpDir, 'existing-regular-dest-file');
+    const sentinelBytes = 'PRESERVED_USER_FILE_BYTES_V402_DO_NOT_DELETE\n';
+    await fs.writeFile(regularDestFile, sentinelBytes, 'utf8');
+
+    // 4j-1. dryRun: true refuses regular-file destDir and preserves bytes
+    await assert.rejects(
+      () => installPlugin({ repoRoot: okSourceRepo, destDir: regularDestFile, dryRun: true }),
+      /Refusing to install over non-directory destination/,
+    );
+    assert.equal(await fs.readFile(regularDestFile, 'utf8'), sentinelBytes);
+
+    // 4j-2. atomic-rename path refuses regular-file destDir and preserves bytes
+    await assert.rejects(
+      () => installPlugin({ repoRoot: okSourceRepo, destDir: regularDestFile, dryRun: false }),
+      /Refusing to install over non-directory destination/,
+    );
+    assert.equal(await fs.readFile(regularDestFile, 'utf8'), sentinelBytes);
+
+    // 4j-3. in-place-fallback (EXDEV) path refuses regular-file destDir and preserves bytes
+    await assert.rejects(
+      () =>
+        installPlugin({
+          repoRoot: okSourceRepo,
+          destDir: regularDestFile,
+          dryRun: false,
+          renameFn: async () => {
+            const err = new Error('cross-device link');
+            err.code = 'EXDEV';
+            throw err;
+          },
+        }),
+      /Refusing to install over non-directory destination/,
+    );
+    assert.equal(await fs.readFile(regularDestFile, 'utf8'), sentinelBytes);
+
+    // 4j-4. TOCTOU before atomic-rename swap: destDir replaced by regular file after initial pre-check
+    const toctouAtomicDest = path.join(tmpDir, 'toctou-atomic-regular-file');
+    let plantedToctouFile = false;
+    await assert.rejects(
+      () =>
+        installPlugin({
+          repoRoot: okSourceRepo,
+          destDir: toctouAtomicDest,
+          dryRun: false,
+          accessFn: async (p, mode) => {
+            await fs.access(p, mode);
+            if (!plantedToctouFile) {
+              plantedToctouFile = true;
+              await fs.writeFile(toctouAtomicDest, sentinelBytes, 'utf8');
+            }
+          },
+        }),
+      /Refusing to install over non-directory destination/,
+    );
+    assert.equal(plantedToctouFile, true);
+    assert.equal(
+      await fs.readFile(toctouAtomicDest, 'utf8'),
+      sentinelBytes,
+      'TOCTOU pre-swap guard must keep regular file intact instead of moving to backup and deleting',
+    );
+
+    // 4j-5. TOCTOU before in-place-fallback: destDir swapped to regular file right as rename fails with EXDEV
+    const toctouFallbackDest = path.join(tmpDir, 'toctou-fallback-regular-file');
+    await fs.mkdir(toctouFallbackDest, { recursive: true });
+    await assert.rejects(
+      () =>
+        installPlugin({
+          repoRoot: okSourceRepo,
+          destDir: toctouFallbackDest,
+          dryRun: false,
+          renameFn: async () => {
+            await fs.rm(toctouFallbackDest, { recursive: true, force: true });
+            await fs.writeFile(toctouFallbackDest, sentinelBytes, 'utf8');
+            const err = new Error('cross-device link');
+            err.code = 'EXDEV';
+            throw err;
+          },
+        }),
+      /Refusing to install over non-directory destination/,
+    );
+    assert.equal(await fs.readFile(toctouFallbackDest, 'utf8'), sentinelBytes);
+
+    // 4j-6. Regular file as parentDir or intermediate ancestor -> rejected in both dryRun and full install
+    for (const badNestedDest of [
+      path.join(regularDestFile, 'plugin'),
+      path.join(regularDestFile, 'deep', 'plugin'),
+    ]) {
+      for (const dryRunMode of [true, false]) {
+        await assert.rejects(
+          () => installPlugin({ repoRoot: okSourceRepo, destDir: badNestedDest, dryRun: dryRunMode }),
+          /Refusing to install into non-directory parent|ERR_NOT_A_DIRECTORY|ENOTDIR/,
+        );
+      }
+    }
+    assert.equal(await fs.readFile(regularDestFile, 'utf8'), sentinelBytes);
+
+    // 4j-7. in-place-fallback rejects non-file renderer target (directory at runtime/statusbar-renderer.js)
+    const dirRendererDest = path.join(tmpDir, 'dest-dir-renderer-fallback');
+    await fs.mkdir(path.join(dirRendererDest, 'runtime', 'statusbar-renderer.js'), { recursive: true });
+    await assert.rejects(
+      () =>
+        installPlugin({
+          repoRoot: okSourceRepo,
+          destDir: dirRendererDest,
+          dryRun: false,
+          renameFn: async () => {
+            const err = new Error('cross-device link');
+            err.code = 'EXDEV';
+            throw err;
+          },
+        }),
+      /Refusing to overwrite non-file renderer/,
+    );
+
     // 5. CLI entry success (`--dry-run`) and error exit (`--target --bad`)
     const { stdout: cliOut } = await execFileAsync(
       process.execPath,
@@ -685,6 +821,40 @@ test('COV-SCRIPTS-04: scripts/pack-release.mjs determinism, PAX long paths, CLI 
       'utf8',
     );
     await assert.rejects(() => packRelease({ repoRoot: badRepo, outDir, check: true }), /ERR_INVALID_RELEASE_VERSION/);
+
+    await fs.writeFile(path.join(badRepo, 'package.json'), '{"version":"4.0.2-01"}\n', 'utf8');
+    await fs.writeFile(path.join(badRepo, 'plugin.json'), '{"version":"4.0.2-01"}\n', 'utf8');
+    await fs.writeFile(
+      path.join(badRepo, 'addon-manifest.v3.json'),
+      '{"pluginId":"antigravity-statusbar","version":"4.0.2-01"}\n',
+      'utf8',
+    );
+    await assert.rejects(() => packRelease({ repoRoot: badRepo, outDir, check: true }), /ERR_INVALID_RELEASE_VERSION/);
+
+    // Existing regular file as outDir must be rejected in BOTH check: true and check: false
+    const fileAsOutDir = path.join(tmpDir, 'out-dir-is-file');
+    await fs.writeFile(fileAsOutDir, 'keep-me', 'utf8');
+    for (const checkMode of [true, false]) {
+      await assert.rejects(
+        () => packRelease({ repoRoot: REPO_ROOT, outDir: fileAsOutDir, check: checkMode }),
+        /ERR_OUT_DIR_NOT_DIRECTORY/,
+      );
+    }
+    assert.equal(await fs.readFile(fileAsOutDir, 'utf8'), 'keep-me');
+
+    // Existing directory at archivePath or checksumPath must be rejected before writeFile
+    const dirArchiveOut = path.join(tmpDir, 'dir-archive-out');
+    await fs.mkdir(path.join(dirArchiveOut, checkRes.archiveName), { recursive: true });
+    await assert.rejects(
+      () => packRelease({ repoRoot: REPO_ROOT, outDir: dirArchiveOut, check: false }),
+      /ERR_OUT_PATH_NOT_FILE/,
+    );
+    const dirChecksumOut = path.join(tmpDir, 'dir-checksum-out');
+    await fs.mkdir(path.join(dirChecksumOut, checkRes.checksumName), { recursive: true });
+    await assert.rejects(
+      () => packRelease({ repoRoot: REPO_ROOT, outDir: dirChecksumOut, check: false }),
+      /ERR_OUT_PATH_NOT_FILE/,
+    );
 
     await fs.writeFile(path.join(badRepo, 'package.json'), '{"version":"1.0.0"}\n', 'utf8');
     await fs.writeFile(path.join(badRepo, 'plugin.json'), '{"version":"2.0.0"}\n', 'utf8');

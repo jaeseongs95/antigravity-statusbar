@@ -213,7 +213,7 @@ export function readHostPortLease({
  * Reads a lightweight file fingerprint (`mtimeMs:size`) for change detection without
  * re-parsing JSON on every poll tick. Returns `null` when missing or unsafe.
  *
- * @param {{ hostDataDir: string, pluginId?: string, fsApi?: typeof fs }} opts
+ * @param {{ hostDataDir: string, pluginId?: string, fsApi?: typeof fs }} [opts={}]
  * @returns {string | null}
  */
 export function statHostPortLeaseFingerprint({

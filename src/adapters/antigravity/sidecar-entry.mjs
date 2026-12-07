@@ -650,7 +650,7 @@ async function closeServerCleanly(sidecarInstance) {
  * Resolves an explicit `STATUSBAR_SIDECAR_PORT` override if present and valid; returns `null`
  * when no explicit override is set (allowing Extenra v3.9.0+ host-owned port lease resolution).
  *
- * @param {Record<string, string | undefined>} env
+ * @param {Record<string, string | undefined>} [env=process.env]
  * @returns {number | null}
  */
 export function resolveExplicitSidecarPort(env = process.env) {
@@ -668,7 +668,7 @@ export function resolveExplicitSidecarPort(env = process.env) {
  * Resolves the preferred Sidecar loopback port from `STATUSBAR_SIDECAR_PORT`, falling back
  * to `DEFAULT_SIDECAR_PORT` (`18910`).
  *
- * @param {Record<string, string | undefined>} env
+ * @param {Record<string, string | undefined>} [env=process.env]
  * @returns {number}
  */
 export function resolvePreferredSidecarPort(env = process.env) {

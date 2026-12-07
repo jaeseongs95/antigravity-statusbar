@@ -17,6 +17,7 @@
  */
 
 import crypto from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,12 +26,14 @@ import zlib from 'node:zlib';
 import {
   assertSupportedNodeVersion,
   enforceEntrypointNodeVersion,
+  isCliEntrypoint,
+  isStrictSemver,
 } from '../src/core/node-version-guard.mjs';
 
-const isCli = Boolean(
-  process.argv[1] &&
-    path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url)),
-);
+const isCli = isCliEntrypoint(fileURLToPath(import.meta.url), process.argv[1], {
+  realpathSync,
+  resolvePath: path.resolve,
+});
 enforceEntrypointNodeVersion({ label: 'pack-release', isCli });
 
 const [
@@ -44,7 +47,6 @@ const [
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_OUT_DIR = path.join(REPO_ROOT, 'dist', 'release');
 const PLUGIN_ID = 'antigravity-statusbar';
-const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const SAFE_ASSET_FILENAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const SAFE_ARCHIVE_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
 const WINDOWS_RESERVED_RE = WINDOWS_DOS_DEVICE_RE;
@@ -339,13 +341,17 @@ export async function packRelease({
   const safeOutDir = resolveSafeLocalPath(outDir, 'ERR_UNSAFE_OUT_DIR');
   assertNoSymlinkAncestors(safeRepoRoot);
   assertNoSymlinkAncestors(safeOutDir);
+  const existingOutDir = await lstatSafe(safeOutDir);
+  if (existingOutDir && !existingOutDir.isDirectory()) {
+    throw new Error(`ERR_OUT_DIR_NOT_DIRECTORY: ${safeOutDir}`);
+  }
 
   const pkg = await readSafeRepoJsonFile(safeRepoRoot, 'package.json');
   const pluginMeta = await readSafeRepoJsonFile(safeRepoRoot, 'plugin.json');
   const manifest = await readSafeRepoJsonFile(safeRepoRoot, 'addon-manifest.v3.json');
 
   const version = String(manifest.version || '').trim();
-  if (!SEMVER_RE.test(version)) {
+  if (!isStrictSemver(version)) {
     throw new Error(`ERR_INVALID_RELEASE_VERSION: ${version}`);
   }
   if (pkg.version !== version || pluginMeta.version !== version) {
@@ -408,12 +414,22 @@ export async function packRelease({
     await fs.mkdir(safeOutDir, { recursive: true });
     assertNoSymlinkAncestors(safeOutDir);
     const existingArchive = await lstatSafe(archivePath);
-    if (existingArchive && existingArchive.isSymbolicLink()) {
-      throw new Error(`ERR_SYMLINK_NOT_ALLOWED: ${archivePath}`);
+    if (existingArchive) {
+      if (existingArchive.isSymbolicLink()) {
+        throw new Error(`ERR_SYMLINK_NOT_ALLOWED: ${archivePath}`);
+      }
+      if (!existingArchive.isFile()) {
+        throw new Error(`ERR_OUT_PATH_NOT_FILE: ${archivePath}`);
+      }
     }
     const existingChecksum = await lstatSafe(checksumPath);
-    if (existingChecksum && existingChecksum.isSymbolicLink()) {
-      throw new Error(`ERR_SYMLINK_NOT_ALLOWED: ${checksumPath}`);
+    if (existingChecksum) {
+      if (existingChecksum.isSymbolicLink()) {
+        throw new Error(`ERR_SYMLINK_NOT_ALLOWED: ${checksumPath}`);
+      }
+      if (!existingChecksum.isFile()) {
+        throw new Error(`ERR_OUT_PATH_NOT_FILE: ${checksumPath}`);
+      }
     }
     await fs.writeFile(archivePath, archiveBuffer);
     await fs.writeFile(checksumPath, checksumContent, 'utf8');

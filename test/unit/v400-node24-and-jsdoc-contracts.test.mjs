@@ -15,7 +15,7 @@ import { createDeterministicTarGz, packRelease } from '../../scripts/pack-releas
 import { runAddonCli } from '../../scripts/statusbar-addon.mjs';
 import { createAddonRegistry } from '../../src/adapters/antigravity/addon/addon-bridge.mjs';
 import { createSidecarApiClient } from '../../src/adapters/antigravity/addon/api-client.mjs';
-import { compactJsSource } from '../../src/adapters/antigravity/addon/bundle-builder.mjs';
+import { compactJsSource, renderAddonRendererBundle } from '../../src/adapters/antigravity/addon/bundle-builder.mjs';
 import { createInlineI18n } from '../../src/adapters/antigravity/addon/i18n.mjs';
 import { readHostPortLease } from '../../src/adapters/antigravity/addon/port-lease-reader.mjs';
 import {
@@ -25,14 +25,27 @@ import {
 import { createAntigravityCompactionAdapter } from '../../src/adapters/antigravity/compaction-adapter.mjs';
 import { createLsTransport, parseLoopbackLsAddress } from '../../src/adapters/antigravity/ls-transport.mjs';
 import { createSidecarServer, startSidecar } from '../../src/adapters/antigravity/sidecar-entry.mjs';
-import { createAntigravityTelemetryAdapter } from '../../src/adapters/antigravity/telemetry-mapper.mjs';
+import {
+  createAntigravityTelemetryAdapter,
+  extractLatestUsageMetadata,
+  mapQuotaSummary,
+  mapSessionTelemetry,
+  mapTrajectorySummaries,
+} from '../../src/adapters/antigravity/telemetry-mapper.mjs';
 import { createJsonSettingsStore } from '../../src/adapters/storage/json-settings-store.mjs';
 import { createStatusbarService } from '../../src/core/app/statusbar-service.mjs';
+import {
+  evaluateContextThreshold,
+  resolveEffectiveLimit,
+  validateCustomButtons,
+} from '../../src/core/model/context-policy.mjs';
 import { normalizeTokenGroups } from '../../src/core/model/telemetry.mjs';
 import {
   assertSupportedNodeVersion,
   checkNodeVersion,
   enforceEntrypointNodeVersion,
+  isCliEntrypoint,
+  isStrictSemver,
   MIN_NODE_MAJOR,
   MIN_NODE_RANGE,
   parseNodeMajor,
@@ -203,6 +216,256 @@ function extractReturnsObjectProperties(jsdoc, contextLabel) {
   return props;
 }
 
+function splitTopLevelTokens(str, sep = ',') {
+  const parts = [];
+  let cur = '';
+  let dp = 0;
+  let db = 0;
+  let dk = 0;
+  let da = 0;
+  let quote = null;
+  for (let i = 0; i < str.length; i += 1) {
+    const ch = str[i];
+    if (quote) {
+      cur += ch;
+      if (ch === '\\' && i + 1 < str.length) {
+        cur += str[i + 1];
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === '(') dp += 1;
+    else if (ch === ')') dp -= 1;
+    else if (ch === '{') db += 1;
+    else if (ch === '}') db -= 1;
+    else if (ch === '[') dk += 1;
+    else if (ch === ']') dk -= 1;
+    else if (ch === '<') da += 1;
+    else if (ch === '>' && str[i - 1] !== '=') da = Math.max(0, da - 1);
+    else if (ch === sep && dp === 0 && db === 0 && dk === 0 && da === 0) {
+      parts.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) parts.push(cur.trim());
+  return parts;
+}
+
+function parseSignatureParams(sig) {
+  const clean = sig.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '').trim();
+  if (!clean) return [];
+  return splitTopLevelTokens(clean, ',').map((p) => {
+    let eqIdx = -1;
+    let dp = 0;
+    let db = 0;
+    let dk = 0;
+    let quote = null;
+    for (let i = 0; i < p.length; i += 1) {
+      const ch = p[i];
+      if (quote) {
+        if (ch === '\\') {
+          i += 1;
+          continue;
+        }
+        if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === "'" || ch === '"' || ch === '`') {
+        quote = ch;
+        continue;
+      }
+      if (ch === '(') dp += 1;
+      else if (ch === ')') dp -= 1;
+      else if (ch === '{') db += 1;
+      else if (ch === '}') db -= 1;
+      else if (ch === '[') dk += 1;
+      else if (ch === ']') dk -= 1;
+      else if (
+        ch === '=' &&
+        dp === 0 &&
+        db === 0 &&
+        dk === 0 &&
+        p[i + 1] !== '>' &&
+        p[i - 1] !== '!' &&
+        p[i - 1] !== '='
+      ) {
+        eqIdx = i;
+        break;
+      }
+    }
+    const lhs = (eqIdx === -1 ? p : p.slice(0, eqIdx)).trim();
+    const hasDefault = eqIdx !== -1;
+    let destructuredKeys = null;
+    let name = lhs;
+    if (lhs.startsWith('{') && lhs.endsWith('}')) {
+      destructuredKeys = splitTopLevelTokens(lhs.slice(1, -1), ',').map((item) => {
+        if (item.startsWith('...')) return item;
+        const km = /^([A-Za-z0-9_$]+)/.exec(item);
+        return km ? km[1] : item;
+      });
+      name = '{...}';
+    } else if (lhs.startsWith('...')) {
+      name = lhs.slice(3).trim();
+    }
+    return { name, hasDefault, destructuredKeys };
+  });
+}
+
+function parseJsDocBlockContract(block) {
+  const text = block
+    .replace(/^\/\*\*/, '')
+    .replace(/\*\/$/, '')
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^\s*\*\s?/, ''))
+    .join('\n');
+  const hasReturns = /@returns?\b/.test(text);
+  const params = [];
+  const re = /@param\s*/g;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    let idx = m.index + m[0].length;
+    let typeExpr = '';
+    if (text[idx] === '{') {
+      let depth = 0;
+      const start = idx;
+      for (; idx < text.length; idx += 1) {
+        if (text[idx] === '{') depth += 1;
+        else if (text[idx] === '}') {
+          depth -= 1;
+          if (depth === 0) {
+            typeExpr = text.slice(start + 1, idx).trim();
+            idx += 1;
+            break;
+          }
+        }
+      }
+    }
+    while (idx < text.length && /[ \t]/.test(text[idx])) idx += 1;
+    let optional = typeExpr.endsWith('=');
+    let paramName = '';
+    if (text[idx] === '[') {
+      optional = true;
+      const close = text.indexOf(']', idx);
+      const inside = close !== -1 ? text.slice(idx + 1, close) : text.slice(idx + 1);
+      paramName = inside.split('=')[0].trim();
+    } else {
+      const nm = /^([A-Za-z0-9_$.]+)/.exec(text.slice(idx));
+      if (nm) paramName = nm[1];
+    }
+    let inlineObjKeys = null;
+    const stripped = typeExpr.replace(/^(?:Readonly|Partial)<([\s\S]+)>$/, '$1').trim();
+    if (stripped.startsWith('{')) {
+      let depth = 0;
+      let objEnd = -1;
+      for (let i = 0; i < stripped.length; i += 1) {
+        if (stripped[i] === '{') depth += 1;
+        else if (stripped[i] === '}') {
+          depth -= 1;
+          if (depth === 0) {
+            objEnd = i;
+            break;
+          }
+        }
+      }
+      if (objEnd !== -1) {
+        inlineObjKeys = splitTopLevelTokens(stripped.slice(1, objEnd), ',')
+          .map((entry) => {
+            const km = /^(?:readonly\s+)?([A-Za-z0-9_$]+)\??\s*:/.exec(entry.trim());
+            return km ? km[1] : null;
+          })
+          .filter(Boolean);
+      }
+    }
+    params.push({ paramName, optional, inlineObjKeys });
+  }
+  return { hasReturns, params };
+}
+
+function assertAllExportedFunctionJsDocContracts(source, relPath) {
+  const fnRe = /^export\s+(?:async\s+)?function\s+([A-Za-z0-9_$]+)\s*\(/gm;
+  let m;
+  let count = 0;
+  while ((m = fnRe.exec(source)) !== null) {
+    count += 1;
+    const fnName = m[1];
+    let i = m.index + m[0].length;
+    let depth = 1;
+    let quote = null;
+    for (; i < source.length && depth > 0; i += 1) {
+      const ch = source[i];
+      if (quote) {
+        if (ch === '\\') {
+          i += 1;
+          continue;
+        }
+        if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === "'" || ch === '"' || ch === '`') {
+        quote = ch;
+        continue;
+      }
+      if (ch === '(') depth += 1;
+      else if (ch === ')') depth -= 1;
+    }
+    const sigParams = parseSignatureParams(source.slice(m.index + m[0].length, i - 1));
+    const docBlock = extractExportFunctionJsDoc(source, fnName);
+    const parsed = parseJsDocBlockContract(docBlock);
+    assert.equal(
+      parsed.hasReturns,
+      true,
+      `${relPath}:${fnName} JSDoc must declare @returns`,
+    );
+    const topDocParams = parsed.params.filter((p) => !p.paramName.includes('.'));
+    const subDocParams = parsed.params.filter((p) => p.paramName.includes('.'));
+    assert.equal(
+      topDocParams.length,
+      sigParams.length,
+      `${relPath}:${fnName} @param count (${topDocParams.length}) must match signature (${sigParams.length})`,
+    );
+    for (let idx = 0; idx < sigParams.length; idx += 1) {
+      const sp = sigParams[idx];
+      const dp = topDocParams[idx];
+      if (sp.hasDefault) {
+        assert.equal(
+          dp.optional,
+          true,
+          `${relPath}:${fnName} param #${idx + 1} (${dp.paramName}) has default value and must be marked optional ([...]) in JSDoc`,
+        );
+      }
+      if (sp.name !== '{...}') {
+        assert.equal(
+          dp.paramName,
+          sp.name,
+          `${relPath}:${fnName} param #${idx + 1} name mismatch (sig=${sp.name}, doc=${dp.paramName})`,
+        );
+      }
+      if (sp.destructuredKeys) {
+        const subKeys = subDocParams
+          .filter((p) => p.paramName.startsWith(`${dp.paramName}.`))
+          .map((p) => p.paramName.slice(dp.paramName.length + 1).split('.')[0]);
+        const declared = new Set([...(dp.inlineObjKeys || []), ...subKeys]);
+        const sigKeys = sp.destructuredKeys.filter((k) => !k.startsWith('...'));
+        assert.deepEqual(
+          Array.from(declared).toSorted(),
+          sigKeys.toSorted(),
+          `${relPath}:${fnName} destructured option keys must match JSDoc @param keys 1:1`,
+        );
+      }
+    }
+  }
+  return count;
+}
+
 function createMinimalUiMocks() {
   const makeEl = () => ({
     textContent: '',
@@ -262,8 +525,12 @@ test('TC-V400-01: node-version-guard enforces strict SemVer >= 24.0.0 (rejecting
   assert.equal(parseNodeMajor('24.0.0'), 24);
   assert.equal(parseNodeMajor('v24.19.0'), 24);
   assert.equal(parseNodeMajor('24.0.0+build.1'), 24);
+  assert.equal(parseNodeMajor('24.0.0+01'), 24);
   assert.equal(parseNodeMajor('24.0.0-pre'), 24);
   assert.equal(parseNodeMajor('24.0.1-rc.1'), 24);
+  assert.equal(parseNodeMajor('24.0.1-0'), 24);
+  assert.equal(parseNodeMajor('24.0.1-01a'), 24);
+  assert.equal(parseNodeMajor('24.0.1-0-1'), 24);
   assert.equal(parseNodeMajor('25.1.0-nightly'), 25);
   assert.equal(parseNodeMajor('22.18.0'), 22);
   for (const malformed of [
@@ -277,6 +544,11 @@ test('TC-V400-01: node-version-guard enforces strict SemVer >= 24.0.0 (rejecting
     '24.0.0+',
     '24.0.0..1',
     '24.0.0 extra',
+    '24.0.1-01',
+    '24.0.0-01',
+    '24.0.1-00',
+    '24.0.1-alpha.01',
+    'v24.0.1-rc.007+build.1',
     `24.0.0-${'a'.repeat(300)}`,
     '999999999999999999999.0.0',
     null,
@@ -289,11 +561,24 @@ test('TC-V400-01: node-version-guard enforces strict SemVer >= 24.0.0 (rejecting
     );
   }
 
+  // isStrictSemver enforces SemVer 2.0.0 §9 without leading `v`
+  for (const okSemver of ['4.0.2', '24.0.1-0', '24.0.1-01a', '24.0.1-0-1', '24.0.0+01']) {
+    assert.equal(isStrictSemver(okSemver), true, `Expected isStrictSemver(${okSemver}) === true`);
+  }
+  for (const badSemver of ['v4.0.2', '4.0.2-01', '4.0.2-00', '4.0.2-alpha.01', '4.0.2-', '', null]) {
+    assert.equal(isStrictSemver(badSemver), false, `Expected isStrictSemver(${String(badSemver)}) === false`);
+  }
+
   // checkNodeVersion & assertSupportedNodeVersion valid >= 24.0.0 boundaries
   for (const okVer of [
     '24.0.0',
     'v24.19.0',
     '24.0.0+build.1',
+    '24.0.0+01',
+    '24.0.1-0',
+    '24.0.1-01a',
+    '24.0.1-0-1',
+    '24.0.1-rc.0+001',
     '24.0.1-rc.1',
     '24.1.0-pre',
     '24.22.3',
@@ -323,6 +608,10 @@ test('TC-V400-01: node-version-guard enforces strict SemVer >= 24.0.0 (rejecting
     { ver: '24.0.0.1', expectedMajor: null },
     { ver: '024.0.0', expectedMajor: null },
     { ver: '24.0.0-', expectedMajor: null },
+    { ver: '24.0.1-01', expectedMajor: null },
+    { ver: '24.0.0-01', expectedMajor: null },
+    { ver: '24.0.1-00', expectedMajor: null },
+    { ver: '24.0.1-alpha.01', expectedMajor: null },
     { ver: '', expectedMajor: null },
     { ver: 'not-a-semver', expectedMajor: null },
     { ver: null, expectedMajor: null },
@@ -547,6 +836,33 @@ test('TC-V400-02: Node 24 modernized APIs preserve security, abort, hashing, own
   assert.match(buildCheck.sha256, /^[0-9a-f]{64}$/);
   assert.equal(compactJsSource('function f(x){ return /abc/.test(x); }'), 'function f(x){return /abc/.test(x);}');
 
+  // 3b) renderAddonRendererBundle enforces loopback port integer range 1..65535 at build time
+  for (const invalidBaseUrl of [
+    'http://127.0.0.1:0',
+    'http://127.0.0.1:080',
+    'http://127.0.0.1:65536',
+    'http://127.0.0.1:99999',
+    'http://127.0.0.1:100000',
+    'http://localhost:0',
+    'http://[::1]:65536',
+  ]) {
+    assert.throws(
+      () => renderAddonRendererBundle({ baseUrl: invalidBaseUrl, token: '0123456789abcdef' }),
+      /Invalid loopback baseUrl/,
+      `renderAddonRendererBundle must reject out-of-range loopback port ${invalidBaseUrl}`,
+    );
+  }
+  for (const validBaseUrl of [
+    'http://127.0.0.1:1',
+    'http://127.0.0.1:43210',
+    'http://127.0.0.1:65535',
+    'http://localhost:8080',
+    'http://[::1]:18910',
+  ]) {
+    const bundle = renderAddonRendererBundle({ baseUrl: validBaseUrl, token: '0123456789abcdef' });
+    assert.ok(bundle.includes(validBaseUrl), `Expected bundle to include valid baseUrl ${validBaseUrl}`);
+  }
+
   const reg = createAddonRegistry({ api: { post: async () => ({}) } });
   const rawButtons = [
     { id: 'z-btn', label: 'Z', command: '/z', order: 20, enabled: true },
@@ -595,7 +911,7 @@ test('TC-V400-03: metadata, CI pins, docs, security policy, and runtime JSDoc co
   const plugin = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'plugin.json'), 'utf8'));
   const manifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'addon-manifest.v3.json'), 'utf8'));
 
-  assert.equal(pkg.version, '4.0.1');
+  assert.equal(pkg.version, '4.0.2');
   assert.equal(pkg.engines.node, '>=24.0.0');
   assert.equal(lock.version, pkg.version);
   assert.equal(lock.packages[''].version, pkg.version);
@@ -641,23 +957,25 @@ test('TC-V400-03: metadata, CI pins, docs, security policy, and runtime JSDoc co
     assert.match(sec, /`< 4\.0\.0`/, `${rel} must list < 4.0.0 as unsupported`);
   }
 
-  // 1) Every exported function across all 36+ production modules must have an immediately preceding JSDoc block
+  // 1) Every exported function across all 36+ production modules must satisfy full JSDoc contract parity:
+  //    contiguous JSDoc, @returns present, @param count/names match, default params marked [...],
+  //    and destructured option keys match 1:1.
   const prodFiles = [
     ...walkProdFiles('src'),
     ...walkProdFiles('sidecars'),
     ...walkProdFiles('scripts'),
   ];
   assert.ok(prodFiles.length >= 36, `Expected at least 36 production modules, got ${prodFiles.length}`);
+  let totalExportedFunctions = 0;
   for (const rel of prodFiles) {
     const content = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
     assert.match(content, /@(?:param|returns|typedef|type)\b/, `${rel} must include structured JSDoc`);
-    for (const line of content.split(/\r?\n/)) {
-      const fnMatch = /^export\s+(?:async\s+)?function\s+([A-Za-z0-9_$]+)/.exec(line);
-      if (fnMatch) {
-        extractExportFunctionJsDoc(content, fnMatch[1]);
-      }
-    }
+    totalExportedFunctions += assertAllExportedFunctionJsDocContracts(content, rel);
   }
+  assert.ok(
+    totalExportedFunctions >= 100,
+    `Expected >= 100 audited exported functions across production modules, got ${totalExportedFunctions}`,
+  );
 
   // 2) 1:1 Runtime <-> JSDoc Contract Verification for all core ports and factories
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v400-jsdoc-'));
@@ -878,6 +1196,49 @@ test('TC-V400-03: metadata, CI pins, docs, security policy, and runtime JSDoc co
       ]).map((g) => g.key),
       ['a', 'b'],
     );
+
+    // 2j. Runtime <-> @returns JSDoc 1:1 key alignment for telemetry-mapper & context-policy
+    const tmSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/adapters/antigravity/telemetry-mapper.mjs'), 'utf8');
+    const trajProps = extractReturnsObjectProperties(extractExportFunctionJsDoc(tmSrc, 'mapTrajectorySummaries'), 'mapTrajectorySummaries');
+    const trajItem = mapTrajectorySummaries({ trajectorySummaries: { s1: { summary: 'Hello', stepCount: 1, status: 'IDLE' } } })[0];
+    assert.deepEqual(Array.from(trajProps.keys()).toSorted(), Object.keys(trajItem).toSorted());
+
+    const usageProps = extractReturnsObjectProperties(extractExportFunctionJsDoc(tmSrc, 'extractLatestUsageMetadata'), 'extractLatestUsageMetadata');
+    const usageObj = extractLatestUsageMetadata([
+      { chatModel: { model: 'Gemini', usage: { inputTokens: 100, outputTokens: 20 } } },
+    ]);
+    assert.deepEqual(Array.from(usageProps.keys()).toSorted(), Object.keys(usageObj).toSorted());
+
+    const sessionProps = extractReturnsObjectProperties(extractExportFunctionJsDoc(tmSrc, 'mapSessionTelemetry'), 'mapSessionTelemetry');
+    const sessionObj = mapSessionTelemetry({
+      requestedSessionId: 's1',
+      streamFrame: { update: { conversationId: 's1', status: 'IDLE' } },
+      hasActiveSubagents: true,
+      verifiedStepBounds: null,
+    });
+    assert.deepEqual(Array.from(sessionProps.keys()).toSorted(), Object.keys(sessionObj).toSorted());
+
+    const quotaProps = extractReturnsObjectProperties(extractExportFunctionJsDoc(tmSrc, 'mapQuotaSummary'), 'mapQuotaSummary');
+    const quotaObj = mapQuotaSummary({ data: { groups: [] }, stale: false, fetchedAt: 1 });
+    assert.deepEqual(Array.from(quotaProps.keys()).toSorted(), Object.keys(quotaObj).toSorted());
+
+    const cpSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/core/model/context-policy.mjs'), 'utf8');
+    const customBtnProps = extractReturnsObjectProperties(extractExportFunctionJsDoc(cpSrc, 'validateCustomButtons'), 'validateCustomButtons');
+    const customBtnItem = validateCustomButtons([{ id: 'b1', label: 'B1', command: '/b1' }])[0];
+    assert.deepEqual(Array.from(customBtnProps.keys()).toSorted(), Object.keys(customBtnItem).toSorted());
+
+    const effLimitProps = extractReturnsObjectProperties(extractExportFunctionJsDoc(cpSrc, 'resolveEffectiveLimit'), 'resolveEffectiveLimit');
+    const effLimitObj = resolveEffectiveLimit({
+      hostMaxTokens: 200_000,
+      sessionCustomLimit: null,
+      modelCustomLimit: null,
+      defaultCustomLimit: null,
+    });
+    assert.deepEqual(Array.from(effLimitProps.keys()).toSorted(), Object.keys(effLimitObj).toSorted());
+
+    const threshProps = extractReturnsObjectProperties(extractExportFunctionJsDoc(cpSrc, 'evaluateContextThreshold'), 'evaluateContextThreshold');
+    const threshObj = evaluateContextThreshold({ usedTokens: 50_000, effectiveLimit: 200_000 });
+    assert.deepEqual(Array.from(threshProps.keys()).toSorted(), Object.keys(threshObj).toSorted());
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -986,7 +1347,97 @@ test('TC-V400-04: all 5 ESM CLI/Sidecar entrypoints defer implementation imports
       { cwd: tmpDir },
     );
     assert.equal(progOut.trim(), 'ERR_UNSUPPORTED_NODE_VERSION');
-    // 4) Live repository sidecars/statusbar/main.mjs entrypoint also exits cleanly with code 1 under simulated Node 20
+
+    // 4) isCliEntrypoint unit branches + live symlink/NTFS-junction CLI invocation for all 4 scripts
+    assert.equal(isCliEntrypoint('', '/a.mjs'), false);
+    assert.equal(isCliEntrypoint('/a.mjs', null), false);
+    assert.equal(
+      isCliEntrypoint('/real/cli.mjs', '/link/cli.mjs', {
+        realpathSync: (p) => (p === '/link/cli.mjs' ? '/real/cli.mjs' : p),
+        platform: 'linux',
+      }),
+      true,
+    );
+    assert.equal(
+      isCliEntrypoint('D:\\Repo\\cli.mjs', 'd:\\repo\\cli.mjs', {
+        realpathSync: () => {
+          throw new Error('ENOENT');
+        },
+        resolvePath: (p) => p,
+        platform: 'win32',
+      }),
+      true,
+    );
+    assert.equal(
+      isCliEntrypoint('/Real/cli.mjs', '/real/cli.mjs', {
+        platform: 'linux',
+      }),
+      false,
+    );
+
+    const repoJunction = path.join(tmpDir, 'repo-alias');
+    fs.symlinkSync(REPO_ROOT, repoJunction, process.platform === 'win32' ? 'junction' : 'dir');
+
+    const juncBuild = await execFileAsync(
+      process.execPath,
+      [path.join(repoJunction, 'scripts/build-renderer.mjs'), '--check'],
+      { cwd: REPO_ROOT },
+    );
+    assert.equal(JSON.parse(juncBuild.stdout).ok, true, 'build-renderer must execute via symlink/junction');
+
+    const juncPack = await execFileAsync(
+      process.execPath,
+      [path.join(repoJunction, 'scripts/pack-release.mjs'), '--check'],
+      { cwd: REPO_ROOT },
+    );
+    assert.equal(JSON.parse(juncPack.stdout).ok, true, 'pack-release must execute via symlink/junction');
+
+    const juncInstall = await execFileAsync(
+      process.execPath,
+      [
+        path.join(repoJunction, 'scripts/install-plugin.mjs'),
+        '--dry-run',
+        '--target',
+        path.join(tmpDir, 'junc-install-dry'),
+      ],
+      { cwd: REPO_ROOT },
+    );
+    assert.equal(JSON.parse(juncInstall.stdout).dryRun, true, 'install-plugin must execute via symlink/junction');
+
+    const juncAddon = await execFileAsync(
+      process.execPath,
+      [
+        path.join(repoJunction, 'scripts/statusbar-addon.mjs'),
+        'list',
+        '--data-dir',
+        path.join(tmpDir, 'junc-addon-data'),
+      ],
+      { cwd: REPO_ROOT },
+    );
+    assert.equal(JSON.parse(juncAddon.stdout).ok, true, 'statusbar-addon must execute via symlink/junction');
+
+    // Symlink/junction invocation under simulated Node 20 must emit uniform CLI error format (never silent exit or raw stack)
+    for (const ep of entrypoints) {
+      await assert.rejects(
+        () =>
+          execFileAsync(
+            process.execPath,
+            ['--import', preloadUrl, path.join(repoJunction, ep.rel)],
+            { cwd: REPO_ROOT },
+          ),
+        (err) => {
+          const stderr = String(err.stderr || '');
+          return (
+            err.code === 1 &&
+            stderr.includes(ep.prefix) &&
+            /Node\.js >= 24\.0\.0 \(detected: 20\.19\.0\)/.test(stderr) &&
+            !stderr.includes('Error: Statusbar runtime requires')
+          );
+        },
+      );
+    }
+
+    // 5) Live repository sidecars/statusbar/main.mjs entrypoint also exits cleanly with code 1 under simulated Node 20
     await assert.rejects(
       () =>
         execFileAsync(

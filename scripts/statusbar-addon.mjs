@@ -11,6 +11,7 @@
  *   node scripts/statusbar-addon.mjs remove --id plan
  */
 
+import { realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,12 +19,13 @@ import { fileURLToPath } from 'node:url';
 import {
   assertSupportedNodeVersion,
   enforceEntrypointNodeVersion,
+  isCliEntrypoint,
 } from '../src/core/node-version-guard.mjs';
 
-const isMain = Boolean(
-  process.argv[1] &&
-    path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url)),
-);
+const isMain = isCliEntrypoint(fileURLToPath(import.meta.url), process.argv[1], {
+  realpathSync,
+  resolvePath: path.resolve,
+});
 enforceEntrypointNodeVersion({ label: 'statusbar-addon', isCli: isMain });
 
 const [

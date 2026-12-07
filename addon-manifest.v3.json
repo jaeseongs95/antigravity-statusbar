@@ -4,7 +4,7 @@
   "apiVersion": 3,
   "pluginId": "antigravity-statusbar",
   "displayName": "Antigravity Statusbar",
-  "version": "4.0.1",
+  "version": "4.0.2",
   "trustLevel": "trusted",
   "compatibility": {
     "surfaces": [

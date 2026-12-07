@@ -38,8 +38,16 @@ import { STATUSBAR_STYLE_ID, STATUSBAR_STYLES } from './styles.mjs';
 import { OVERLAY_SURFACE_STYLES } from './surface-styles.mjs';
 import { createSurfaceViews } from './surface-views.mjs';
 
-const LOOPBACK_URL_RE = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d+$/;
+const LOOPBACK_URL_RE = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):([1-9]\d{0,4})$/;
 const MIN_TOKEN_LENGTH = 16;
+
+function isValidLoopbackBaseUrl(baseUrl) {
+  if (typeof baseUrl !== 'string') return false;
+  const match = LOOPBACK_URL_RE.exec(baseUrl);
+  if (!match) return false;
+  const port = Number(match[1]);
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
+}
 
 export const ADDON_SLOT_ID = 'antigravity-statusbar.root';
 export const ADDON_SLOT_IDS = Object.freeze({
@@ -475,7 +483,7 @@ export function renderAddonRendererBundle(opts = {}) {
   let initialConnection = null;
   if (hasExplicitCreds) {
     const { baseUrl, token } = opts;
-    if (typeof baseUrl !== 'string' || !LOOPBACK_URL_RE.test(baseUrl)) {
+    if (!isValidLoopbackBaseUrl(baseUrl)) {
       throw new Error('Invalid loopback baseUrl for AddonManifest.v3 renderer bundle.');
     }
     if (typeof token !== 'string' || token.length < MIN_TOKEN_LENGTH) {

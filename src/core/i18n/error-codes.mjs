@@ -17,6 +17,10 @@ export const ERROR_CODES = Object.freeze({
   INVALID_PORT: 'INVALID_PORT',
 });
 
+/**
+ * Vendor-neutral structured domain error carrying a stable machine-readable `code`,
+ * HTTP status mapping, and optional diagnostic `details`.
+ */
 export class DomainError extends Error {
   /**
    * @param {string} code
