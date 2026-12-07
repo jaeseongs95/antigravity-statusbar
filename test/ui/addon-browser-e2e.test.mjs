@@ -608,6 +608,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
       const hostNativeFetch = window.fetch.bind(window);
       window.__e2eWindowFetchCalls = 0;
       window.__e2eNetUrls = [];
+      window.__e2eQuotaCompleted = 0;
       window.fetch = function forbiddenWindowFetch() {
         window.__e2eWindowFetchCalls += 1;
         return Promise.reject(new Error('FORBIDDEN_WINDOW_FETCH'));
@@ -661,6 +662,9 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
               body: init && init.body !== undefined ? init.body : undefined,
             });
             const bodyText = await resp.text();
+            if (String(url).includes('/api/quota')) {
+              window.__e2eQuotaCompleted += 1;
+            }
             return { ok: resp.ok, status: resp.status, bodyText };
           },
         },
@@ -905,22 +909,13 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
 
     const trustedKey = async (key, code, windowsVirtualKeyCode, text = '') => {
       await cdp.call('Input.dispatchKeyEvent', {
-        type: 'rawKeyDown',
+        type: text ? 'keyDown' : 'rawKeyDown',
         key,
         code,
+        ...(text ? { text, unmodifiedText: text } : {}),
         windowsVirtualKeyCode,
         nativeVirtualKeyCode: windowsVirtualKeyCode,
       });
-      if (text) {
-        await cdp.call('Input.dispatchKeyEvent', {
-          type: 'char',
-          text,
-          unmodifiedText: text,
-          key,
-          code,
-          windowsVirtualKeyCode,
-        });
-      }
       await cdp.call('Input.dispatchKeyEvent', {
         type: 'keyUp',
         key,
@@ -1013,11 +1008,13 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
       quotaReqsBeforeUntrusted,
       'SEC-01: untrusted .click() on quota metric must NOT trigger Sidecar forceRefresh',
     );
+    const quotaDoneBeforeClick = await evalExpr('window.__e2eQuotaCompleted');
     await trustedClick("Array.from(window.__e2eShadows.root.querySelectorAll('.agy-inline-metric')).slice(-2)[0]");
     await waitForCondition(
       () => quotaRequests.some((req) => req && req.forceRefresh === true),
       'trusted quota click forceRefresh request',
     );
+    await waitFor(`window.__e2eQuotaCompleted > ${quotaDoneBeforeClick}`);
     assert.ok(quotaRequests.some((req) => req && req.forceRefresh === true));
 
     // 2a. Keyboard accessibility: quota5hEl & quotaEl are native <button type="button"> reachable via Tab with :focus-visible & Enter/Space activation
@@ -1060,11 +1057,13 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
       'Untrusted synthetic Enter KeyboardEvent must NOT trigger forceRefresh',
     );
 
+    const quotaDoneBeforeEnter = await evalExpr('window.__e2eQuotaCompleted');
     await trustedKey('Enter', 'Enter', 13, '\r');
     await waitForCondition(
       () => quotaRequests.filter((req) => req && req.forceRefresh === true).length > forceBeforeEnter,
       'trusted Enter key forceRefresh on quota5hEl',
     );
+    await waitFor(`window.__e2eQuotaCompleted > ${quotaDoneBeforeEnter}`);
     const forceAfterEnter = quotaRequests.filter((req) => req && req.forceRefresh === true).length;
 
     await trustedKey('Tab', 'Tab', 9);
@@ -1084,11 +1083,13 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
     assert.equal(focusWeekly.outlineStyle, 'solid', 'quotaEl must apply explicit solid :focus-visible outline');
     assert.equal(focusWeekly.outlineWidth, '2px', 'quotaEl must apply 2px :focus-visible outline');
 
+    const quotaDoneBeforeSpace = await evalExpr('window.__e2eQuotaCompleted');
     await trustedKey(' ', 'Space', 32, ' ');
     await waitForCondition(
       () => quotaRequests.filter((req) => req && req.forceRefresh === true).length > forceAfterEnter,
       'trusted Space key forceRefresh on quotaEl',
     );
+    await waitFor(`window.__e2eQuotaCompleted > ${quotaDoneBeforeSpace}`);
 
     // 2b. World 998 global window.statusbarAddons is NOT exposed (W6-01/W6-02) & window.fetch is never called (W6-04)
     const addonsGlobalCheck = await evalExpr(`(() => ({
