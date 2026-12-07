@@ -63,6 +63,28 @@ function isCancelledOrErrorStatus(status) {
  * per-session soft limits, and compaction mutexes.
  *
  * Strictly vendor-neutral: communicates only through injected ports.
+ *
+ * @typedef {object} StatusbarService
+ * @property {() => Promise<Record<string, unknown>>} listSessions
+ * @property {(sessionId: string, opts?: { selectedModelName?: string | null }) => Promise<Record<string, unknown>>} getSessionSnapshot
+ * @property {(opts?: { forceRefresh?: boolean }) => Promise<Record<string, unknown>>} getQuotaSummary
+ * @property {() => Promise<Record<string, unknown>>} getSettings
+ * @property {(patch: Record<string, unknown>) => Promise<Record<string, unknown>>} updateSettings
+ * @property {(sessionId: string, opts?: Record<string, unknown>) => Promise<Record<string, unknown>>} requestCompaction
+ * @property {(sessionId: string, command: string) => Promise<Record<string, unknown>>} sendCustomCommand
+ */
+
+/**
+ * Creates the vendor-neutral core Statusbar application service.
+ *
+ * @param {{
+ *   telemetryPort: { listSessions: Function, getSessionTelemetry: Function, getQuotaSummary: Function },
+ *   compactionPort: { compactSession: Function, sendCommand?: Function },
+ *   settingsPort: { read: Function, update: Function },
+ *   clock?: () => number,
+ *   compactCooldownMs?: number,
+ * }} deps
+ * @returns {StatusbarService}
  */
 export function createStatusbarService({
   telemetryPort,
@@ -855,45 +877,45 @@ export function createStatusbarService({
       const normalizedPatch = {};
       let hasChange = false;
 
-      if (Object.prototype.hasOwnProperty.call(patch, 'locale')) {
+      if (Object.hasOwn(patch, 'locale')) {
         normalizedPatch.locale = normalizeLocale(patch.locale);
         hasChange = true;
       }
 
-      if (Object.prototype.hasOwnProperty.call(patch, 'defaultCustomLimit')) {
+      if (Object.hasOwn(patch, 'defaultCustomLimit')) {
         normalizedPatch.defaultCustomLimit = validateCustomLimit(patch.defaultCustomLimit);
         hasChange = true;
       }
 
-      if (Object.prototype.hasOwnProperty.call(patch, 'autoCompact')) {
+      if (Object.hasOwn(patch, 'autoCompact')) {
         normalizedPatch.autoCompact = Boolean(patch.autoCompact);
         hasChange = true;
       }
 
-      if (Object.prototype.hasOwnProperty.call(patch, 'autoCompactWhileRunning')) {
+      if (Object.hasOwn(patch, 'autoCompactWhileRunning')) {
         normalizedPatch.autoCompactWhileRunning = normalizeAutoCompactWhileRunning(
           patch.autoCompactWhileRunning,
         );
         hasChange = true;
       }
 
-      if (Object.prototype.hasOwnProperty.call(patch, 'compactPrompt')) {
+      if (Object.hasOwn(patch, 'compactPrompt')) {
         validateCompactPrompt(patch.compactPrompt);
         normalizedPatch.compactPrompt = '';
         hasChange = true;
       }
 
-      if (Object.prototype.hasOwnProperty.call(patch, 'customButtons')) {
+      if (Object.hasOwn(patch, 'customButtons')) {
         normalizedPatch.customButtons = validateCustomButtons(patch.customButtons);
         hasChange = true;
       }
 
-      if (Object.prototype.hasOwnProperty.call(patch, 'addonUpsert')) {
+      if (Object.hasOwn(patch, 'addonUpsert')) {
         normalizedPatch.addonUpsert = validateAddonDescriptor(patch.addonUpsert);
         hasChange = true;
       }
 
-      if (Object.prototype.hasOwnProperty.call(patch, 'addonToggle')) {
+      if (Object.hasOwn(patch, 'addonToggle')) {
         const tg = patch.addonToggle;
         if (!tg || typeof tg !== 'object' || Array.isArray(tg)) {
           throw new DomainError(
@@ -910,21 +932,21 @@ export function createStatusbarService({
         hasChange = true;
       }
 
-      if (Object.prototype.hasOwnProperty.call(patch, 'addonRemove')) {
+      if (Object.hasOwn(patch, 'addonRemove')) {
         const rawId =
           typeof patch.addonRemove === 'string' ? patch.addonRemove : patch.addonRemove?.id;
         normalizedPatch.addonRemove = { id: validateAddonId(rawId) };
         hasChange = true;
       }
 
-      if (Object.prototype.hasOwnProperty.call(patch, 'disabledRuntimeAddonIds')) {
+      if (Object.hasOwn(patch, 'disabledRuntimeAddonIds')) {
         normalizedPatch.disabledRuntimeAddonIds = validateDisabledAddonIds(
           patch.disabledRuntimeAddonIds,
         );
         hasChange = true;
       }
 
-      if (Object.prototype.hasOwnProperty.call(patch, 'modelLimit')) {
+      if (Object.hasOwn(patch, 'modelLimit')) {
         const ml = patch.modelLimit;
         if (!ml || typeof ml !== 'object' || Array.isArray(ml)) {
           throw new DomainError(
@@ -940,7 +962,7 @@ export function createStatusbarService({
         hasChange = true;
       }
 
-      if (Object.prototype.hasOwnProperty.call(patch, 'sessionLimit')) {
+      if (Object.hasOwn(patch, 'sessionLimit')) {
         const sl = patch.sessionLimit;
         if (!sl || typeof sl !== 'object' || Array.isArray(sl)) {
           throw new DomainError(
@@ -972,11 +994,11 @@ export function createStatusbarService({
       pruneCompactingSessions(clock());
 
       const defaultLimitChanged =
-        Object.prototype.hasOwnProperty.call(normalizedPatch, 'defaultCustomLimit') &&
+        Object.hasOwn(normalizedPatch, 'defaultCustomLimit') &&
         (prevSettings?.defaultCustomLimit ?? null) !== (normalizedPatch.defaultCustomLimit ?? null);
 
       let modelLimitChanged = false;
-      if (Object.prototype.hasOwnProperty.call(normalizedPatch, 'modelLimit')) {
+      if (Object.hasOwn(normalizedPatch, 'modelLimit')) {
         const prevModelLimit = resolveModelCustomLimit(
           prevSettings?.modelLimits,
           normalizedPatch.modelLimit.model,

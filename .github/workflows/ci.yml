@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        node: ['20']
+        node: ['24']
 
     defaults:
       run:
@@ -25,22 +25,22 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           path: antigravity-statusbar
           persist-credentials: false
 
-      - name: Checkout @extenra/sdk sibling repository (v3.9.5)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Checkout @extenra/sdk sibling repository (v4.0.0)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: jaeseongs95/extenra
-          ref: 204b96e7e4c0a24e23ba43d69f58b175949a2040 # v3.9.5
+          ref: 9d20f95bde39e03356ac9de1e0a9296a0f4aa191 # v4.0.0
           path: extenra
           fetch-depth: 1
           persist-credentials: false
 
       - name: Setup Node.js ${{ matrix.node }}
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: ${{ matrix.node }}
 

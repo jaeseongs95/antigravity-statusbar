@@ -8,8 +8,24 @@
  * - Standalone Global Context Limits modal -> Tier-3 Shadow Canvas inside `hp.openModal`
  * - Transient notifications -> Tier-1 `hp.showToast(...)` (plus inline bar status note fallback)
  * - In-place DOM patching preserves focused inputs and row action focus across 1-second live polls.
+ *
+ * @param {{
+ *   api: Record<string, unknown>,
+ *   i18n: Record<string, unknown>,
+ *   addons: Record<string, unknown>,
+ *   barView: Record<string, unknown>,
+ *   surfaceViews: Record<string, unknown>,
+ *   hostPort: Record<string, unknown>,
+ *   sharedState: Record<string, unknown>,
+ *   isRemoteWeb?: boolean,
+ *   getRemoteBridgeState?: (() => Record<string, unknown>) | null,
+ *   onSettingsChanged?: (settings: Record<string, unknown>) => void,
+ *   onBurstRequested?: () => void,
+ *   onRemoteHostDisconnected?: () => void,
+ *   presets?: number[],
+ * }} deps
+ * @returns {Record<string, unknown>}
  */
-
 export function createBarController({
   api,
   i18n,

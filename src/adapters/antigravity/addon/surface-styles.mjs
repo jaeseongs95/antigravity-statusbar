@@ -8,6 +8,11 @@
  * into host-owned overlay ShadowRoots (zero raw `<style>` creation, zero unsafe CSS).
  */
 
+/**
+ * Shared Shadow-DOM overlay stylesheet for Quick Popover, Settings Canvas, and Global Limits Modal.
+ *
+ * @type {string}
+ */
 export const OVERLAY_SURFACE_STYLES = `
 :host {
   color-scheme: dark;

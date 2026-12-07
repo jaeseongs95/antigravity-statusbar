@@ -14,6 +14,20 @@
  * - Keyboard-accessible tablist (`ArrowLeft`/`ArrowRight`/`Home`/`End`), `role="switch"`, `role="status"`.
  */
 
+/**
+ * Creates the Tier-3 Shadow-DOM Canvas surface builders (`mountQuickPopover`, `mountSettingsCanvas`).
+ *
+ * @param {{
+ *   doc: Document,
+ *   i18n: Record<string, unknown>,
+ *   presets?: number[],
+ *   injectOverlayStyle?: ((shadowRoot: ShadowRoot) => void) | null,
+ * }} deps
+ * @returns {{
+ *   mountQuickPopover: (root: Element, opts?: Record<string, unknown>) => Record<string, unknown>,
+ *   mountSettingsCanvas: (root: Element, opts?: Record<string, unknown>) => Record<string, unknown>,
+ * }}
+ */
 export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = null }) {
   const isFn = (v) => typeof v === 'function';
   const call = (fn, ...a) => (isFn(fn) ? fn(...a) : undefined);

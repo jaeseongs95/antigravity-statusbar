@@ -2,6 +2,22 @@
  * Vendor-neutral host bridge client for the UI layer.
  * Uses the runtime-injected bridge (`__STATUSBAR_HOST_BRIDGE__`) so `src/ui/`
  * has zero host-specific transport or auth coupling.
+ *
+ * @typedef {object} HostBridgeClient
+ * @property {() => boolean} hasToken
+ * @property {(signal?: AbortSignal) => Promise<Record<string, unknown>>} listSessions
+ * @property {(sessionId: string, signal?: AbortSignal) => Promise<Record<string, unknown>>} getSessionSnapshot
+ * @property {(signal?: AbortSignal) => Promise<Record<string, unknown>>} getQuotaSummary
+ * @property {(signal?: AbortSignal) => Promise<Record<string, unknown>>} getSettings
+ * @property {(patch: Record<string, unknown>, signal?: AbortSignal) => Promise<Record<string, unknown>>} updateSettings
+ * @property {(sessionId: string, signal?: AbortSignal) => Promise<Record<string, unknown>>} requestCompaction
+ */
+
+/**
+ * Creates a vendor-neutral UI bridge client bound to `globalObj.__STATUSBAR_HOST_BRIDGE__`.
+ *
+ * @param {Record<string, unknown>} [globalObj=globalThis]
+ * @returns {HostBridgeClient}
  */
 export function createHostBridgeClient(globalObj = globalThis) {
   function getBridge() {

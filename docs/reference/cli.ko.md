@@ -2,7 +2,7 @@
 
 [English](cli.md) · [문서 목차](../guide.ko.md)
 
-이 레퍼런스는 `antigravity-statusbar`에 포함된 모든 CLI 스크립트의 명령어, 플래그, 기본값 및 종료 코드를 정의합니다.
+이 레퍼런스는 `antigravity-statusbar`에 포함된 모든 CLI 스크립트의 명령어, 플래그, 기본값 및 종료 코드를 정의합니다. 모든 CLI 스크립트와 로컬 Sidecar는 **Node.js `24.0.0` 이상**을 요구하며 미지원 런타임에서는 `ERR_UNSUPPORTED_NODE_VERSION`으로 즉시 종료합니다.
 
 ## `scripts/install-plugin.mjs`
 
@@ -46,7 +46,7 @@ node scripts/build-renderer.mjs [--out <path>] [--check]
 
 ## `scripts/pack-release.mjs`
 
-Extenra `v3.9.5+` 무결성 검증 업데이트용 크로스 OS 결정론적 릴리즈 아카이브(`antigravity-statusbar-v<version>.tar.gz`)와 체크섬 파일(`SHA256SUMS.txt`)을 생성하거나 검증합니다.
+Extenra `v4.0.0+` 무결성 검증 업데이트용 크로스 OS 결정론적 릴리즈 아카이브(`antigravity-statusbar-v<version>.tar.gz`)와 체크섬 파일(`SHA256SUMS.txt`)을 생성하거나 검증합니다.
 
 ```bash
 node scripts/pack-release.mjs [--out-dir <dir>] [--check]

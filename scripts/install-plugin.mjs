@@ -16,6 +16,7 @@ import {
   assertNoSymlinkAncestors,
   resolveSafeLocalPath,
 } from '../src/adapters/antigravity/fs-safety.mjs';
+import { assertSupportedNodeVersion } from '../src/core/node-version-guard.mjs';
 
 const PLUGIN_NAME = 'antigravity-statusbar';
 const INCLUDE_ENTRIES = [
@@ -34,6 +35,7 @@ const INCLUDE_ENTRIES = [
 const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
 const FALLBACK_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'EXDEV']);
 const RENAME_MAX_TOTAL_MS = 2_500;
+const MAX_SOURCE_TREE_DEPTH = 64;
 const RM_CLEANUP_OPTIONS = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 };
 
 function sleep(ms) {
@@ -66,6 +68,10 @@ function isSameFilesystem(statA, pathA, statB, pathB, platform = process.platfor
  * Prefers `os.tmpdir()` when on the same filesystem for atomic `fs.rename`; falls back to
  * `path.dirname(parentDir)` on cross-filesystem `/tmp` (e.g. Linux tmpfs) if writable on
  * the same filesystem; otherwise returns `os.tmpdir()` and relies on `EXDEV` in-place fallback.
+ *
+ * @param {string} parentDir
+ * @param {{ tmpDir?: string, statFn?: typeof fs.stat, accessFn?: typeof fs.access, platform?: string }} [options]
+ * @returns {Promise<string>}
  */
 export async function resolveInstallWorkParent(
   parentDir,
@@ -137,6 +143,12 @@ async function renameWithRetry(
   }
 }
 
+/**
+ * Parses CLI flags (`--dry-run`, `--target <dir>`) for `scripts/install-plugin.mjs`.
+ *
+ * @param {string[]} argv
+ * @returns {{ destDir: string, dryRun: boolean }}
+ */
 export function parseArgs(argv) {
   let targetDir = null;
   let dryRun = false;
@@ -187,8 +199,43 @@ async function assertNotSymlinkIfExists(
 }
 
 /**
- * Copies files/directories using Node 20 built-in `fs.cp` with explicit symlink refusal
+ * Recursively inspects a source directory tree via `lstatFn` and `readdirFn` (never `existsSync`),
+ * refusing any nested symlink or Windows NTFS junction (including dangling links) and propagating
+ * filesystem errors consistently across `--dry-run` and full installs.
+ *
+ * @param {string} targetPath
+ * @param {{ lstatFn?: typeof fs.lstat, readdirFn?: typeof fs.readdir, depth?: number }} [options]
+ * @returns {Promise<void>}
+ */
+async function assertNoSymlinksInSourceTree(
+  targetPath,
+  { lstatFn = fs.lstat, readdirFn = fs.readdir, depth = 0 } = {},
+) {
+  if (depth > MAX_SOURCE_TREE_DEPTH) {
+    throw new Error(`ERR_SOURCE_TREE_TOO_DEEP: ${targetPath}`);
+  }
+  const st = await lstatFn(targetPath);
+  if (st.isSymbolicLink()) {
+    throw new Error(`Refusing to copy symlink: ${targetPath}`);
+  }
+  if (typeof st.isDirectory !== 'function' || !st.isDirectory()) return;
+  const names = await readdirFn(targetPath);
+  for (const name of names) {
+    await assertNoSymlinksInSourceTree(path.join(targetPath, name), {
+      lstatFn,
+      readdirFn,
+      depth: depth + 1,
+    });
+  }
+}
+
+/**
+ * Copies files/directories using Node 24 built-in `fs.cp` with explicit symlink refusal
  * on both source and destination sides (ISS-06).
+ *
+ * @param {string} src
+ * @param {string} dest
+ * @returns {Promise<void>}
  */
 async function copySafe(src, dest) {
   const rootStat = await fs.lstat(src);
@@ -214,9 +261,24 @@ async function copySafe(src, dest) {
 }
 
 /**
- * Installs antigravity-statusbar as an official Antigravity Native Plugin.
- * Preserves existing plugin `data/` directory (settings.json) and never touches
+ * Installs `antigravity-statusbar` as an official Antigravity Native Plugin.
+ * Preserves existing plugin `data/` directory (`settings.json`) and never touches
  * host installation binaries or global host configuration files.
+ *
+ * @param {{
+ *   repoRoot: string,
+ *   destDir: string,
+ *   dryRun?: boolean,
+ *   renameFn?: typeof fs.rename,
+ *   renameMaxTotalMs?: number,
+ *   tmpDir?: string,
+ *   statFn?: typeof fs.stat,
+ *   accessFn?: typeof fs.access,
+ *   lstatFn?: typeof fs.lstat,
+ *   readdirFn?: typeof fs.readdir,
+ *   nodeVersion?: string,
+ * }} options
+ * @returns {Promise<{ installed: boolean, dryRun: boolean, mode?: 'atomic-rename' | 'in-place-fallback', destDir: string, entries: string[] }>}
  */
 export async function installPlugin({
   repoRoot,
@@ -228,7 +290,10 @@ export async function installPlugin({
   statFn = fs.stat,
   accessFn = fs.access,
   lstatFn = fs.lstat,
+  readdirFn = fs.readdir,
+  nodeVersion,
 }) {
+  assertSupportedNodeVersion(nodeVersion);
   const safeRepoRoot = resolveSafeLocalPath(
     repoRoot,
     'installPlugin requires valid safe local directory paths.',
@@ -258,6 +323,16 @@ export async function installPlugin({
     }
     if (entryStat.isSymbolicLink()) {
       throw new Error(`Refusing to copy symlink: ${full}`);
+    }
+    if (typeof entryStat.isDirectory === 'function' && entryStat.isDirectory()) {
+      const children = await readdirFn(full);
+      for (const childName of children) {
+        await assertNoSymlinksInSourceTree(path.join(full, childName), {
+          lstatFn,
+          readdirFn,
+          depth: 1,
+        });
+      }
     }
     plannedFiles.push(rel);
   }
@@ -396,9 +471,13 @@ export async function installPlugin({
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-  const { destDir, dryRun } = parseArgs(process.argv.slice(2));
-  installPlugin({ repoRoot, destDir, dryRun })
+  Promise.resolve()
+    .then(() => {
+      assertSupportedNodeVersion();
+      const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+      const { destDir, dryRun } = parseArgs(process.argv.slice(2));
+      return installPlugin({ repoRoot, destDir, dryRun });
+    })
     .then((res) => {
       process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
     })

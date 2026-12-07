@@ -1,3 +1,85 @@
+# v4.0.0 (2026-12-07)
+
+Major runtime baseline and Extenra `v4.0.0` alignment release raising the minimum supported runtime to **Node.js `>= 24.0.0`** and **Extenra `>= 4.0.0`**, adding fail-fast Node.js version guards across all CLI and Sidecar entry points, modernizing the codebase onto Node 24 native standard APIs, introducing structured JSDoc type contracts across all production modules, and tightening installer pre-validation and telemetry token breakdown parity.
+
+## Highlights
+- **Node.js `>= 24.0.0` & Extenra `>= 4.0.0` Runtime Baseline**: Aligns `engines.node`, `compatibility.minHostVersion`, 2-OS CI, and `@extenra/sdk` parity verification with Extenra `v4.0.0` and Electron 45's bundled Node 24 runtime, with fail-fast `ERR_UNSUPPORTED_NODE_VERSION` diagnostics on unsupported Node.js versions.
+- **Node 24 Native Standard API Modernization**: Adopts one-shot `crypto.hash('sha256', ...)`, non-throwing `URL.parse(...)`, native `AbortSignal.any(...)` request cancellation composition, `Object.hasOwn(...)`, and non-mutating `Array.prototype.toSorted()` / `toReversed()` across core, adapter, renderer, and build scripts while preserving zero external dependencies.
+- **Full JSDoc Type Contracts**: Adds structured `@typedef`, `@param`, `@returns`, and `@type` annotations across all 36 production modules in `src/`, `sidecars/`, and `scripts/` with zero bundle-size overhead or extra build dependencies.
+- **Hardened Installer Dry-Run & Token Breakdown Parity**: Aligns plugin installer dry-run validation with full-install recursive link-aware tree verification and ensures proportional token breakdown scaling maintains `sum(tokenBreakdown) === usedTokens` across numeric post-compaction and standalone context-window fallbacks.
+
+## Upgrading & Breaking Changes
+- **Minimum Node.js Version Raised to `>= 24.0.0`**: Running the headless Sidecar or any repository CLI script on Node.js `< 24` now fails fast with `ERR_UNSUPPORTED_NODE_VERSION`. Verify `node -v` reports `v24.0.0` or newer before upgrading.
+- **Minimum Extenra Host Version Raised to `>= 4.0.0`**: Upgrade your desktop Extenra host to `v4.0.0` or later (`node bin/addon-host.js --upgrade`) prior to installing `antigravity-statusbar` `v4.0.0`.
+- **Trusted Renderer Re-Approval**: Because the deterministic static renderer bundle (`runtime/statusbar-renderer.js`) was modernized for `v4.0.0`, Extenra's `trustLevel: "trusted"` SHA-256 pinning will prompt for a one-time trust approval after updating via Extenra's built-in updater or `npm run install-plugin` and restarting Antigravity Desktop. Rebuild connected Remote Web bundles (`node bin/addon-host.js --build-remote --out-dir ~/.gemini/antigravity/remote-dist`) afterward. Existing `data/settings.json` preferences and custom buttons are preserved automatically.
+
+## What's Changed
+
+### Security
+- Strengthened plugin installer `--dry-run` pre-validation to recursively inspect included source directory trees with link-aware checks and strict error propagation, matching full installation behavior identically.
+
+### Added
+- Added a vendor-neutral fail-fast Node.js `>= 24.0.0` version guard (`ERR_UNSUPPORTED_NODE_VERSION`) enforced across the Sidecar and all CLI entry points.
+- Added structured JSDoc type contracts across all 36 production modules in `src/`, `sidecars/`, and `scripts/`.
+- Added regression tests covering Node 24 minimum-version enforcement, native API equivalence, Extenra `v4.0.0` manifest/SDK policy alignment, and full JSDoc coverage.
+
+### Changed
+- Raised `engines.node` to `>=24.0.0`, `compatibility.minHostVersion` to `4.0.0`, and CI runtime and `@extenra/sdk` parity verification to Node.js `24` and Extenra `v4.0.0`.
+- Modernized hashing, URL parsing, request cancellation composition, own-property lookups, and immutable sorting/reversal onto Node 24 standard APIs (`crypto.hash`, `URL.parse`, `AbortSignal.any`, `Object.hasOwn`, `toSorted`, `toReversed`).
+- Synchronized English and Korean documentation (`README`, `docs/`, `skills/statusbar-addon/SKILL.md`) and `SECURITY.md` / `SECURITY.ko.md` for the `4.0.x` supported release line and Node.js `>= 24.0.0` / Extenra `>= 4.0.0` baseline.
+
+### Fixed
+- Fixed token breakdown proportional scaling when context usage falls back to numeric post-compaction or standalone context-window estimates without stream token groups so breakdown totals always match reported `usedTokens`.
+- Fixed a telemetry isolation integration test mock so tail trajectory step fallback paths execute and verify step-bound isolation directly.
+
+## Compatibility & Verification
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 24.0.0`, Extenra `>= 4.0.0`
+- **Release Assets**: `antigravity-statusbar-v4.0.0.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.11.12...v4.0.0
+
+---
+
+# v4.0.0 (2026-12-07)
+
+최소 지원 런타임을 **Node.js `24.0.0` 이상** 및 **Extenra `4.0.0` 이상**으로 상향하여 Extenra `v4.0.0` 기준과 전면 정렬하고, 모든 CLI·Sidecar 진입점에 fail-fast Node 버전 가드와 Node 24 네이티브 표준 API 현대화·전 모듈 JSDoc 타입 계약을 도입하며, 설치기 사전 검증과 토큰 구성 합계 정합성을 강화한 메이저 릴리즈입니다.
+
+## 핵심 변경사항
+- **Node.js `>= 24.0.0` 및 Extenra `>= 4.0.0` 런타임 기준 상향**: `engines.node`, `compatibility.minHostVersion`, 2-OS CI, `@extenra/sdk` 패리티 검증을 Extenra `v4.0.0` 및 Electron 45 내장 Node 24 런타임에 맞춰 통일하고, 미지원 Node.js 버전에서 `ERR_UNSUPPORTED_NODE_VERSION`으로 즉시 중단합니다.
+- **Node 24 네이티브 표준 API 현대화**: 외부 의존성 0개 구조를 유지하면서 코어·어댑터·렌더러·빌드 스크립트 전반에 단발성 `crypto.hash('sha256', ...)`, 비예외 `URL.parse(...)`, 표준 `AbortSignal.any(...)` 요청 취소 결합, `Object.hasOwn(...)`, 비파괴 `toSorted()` / `toReversed()`를 적용했습니다.
+- **전 모듈 JSDoc 타입 계약 문서화**: 추가 빌드 의존성이나 정적 번들 크기 증가 없이 `src/`, `sidecars/`, `scripts/` 전체 36개 프로덕션 모듈에 구조화된 `@typedef`, `@param`, `@returns`, `@type` JSDoc 계약을 도입했습니다.
+- **설치기 드라이런 검증 및 토큰 구성 정합성 보강**: 플러그인 설치기 `--dry-run`에서도 포함 디렉터리 트리를 재귀적으로 링크 인식 검증해 실제 설치와 동일하게 차단하며, 숫자형 압축 후 추정치 및 단독 컨텍스트 윈도우 폴백에서도 토큰 구성 합계가 항상 `usedTokens`와 일치하도록 수정했습니다.
+
+## 업그레이드 안내 및 호환성 변경 (Breaking Changes)
+- **최소 지원 Node.js 버전 `>= 24.0.0` 상향**: Node.js `24` 미만 환경에서 Sidecar 또는 CLI 스크립트를 실행하면 `ERR_UNSUPPORTED_NODE_VERSION` 오류와 함께 즉시 종료됩니다. 업그레이드 전 `node -v`가 `v24.0.0` 이상인지 확인하세요.
+- **최소 지원 Extenra 호스트 버전 `>= 4.0.0` 상향**: `antigravity-statusbar` `v4.0.0` 설치 전 데스크톱 Extenra 호스트를 `v4.0.0` 이상으로 업그레이드하세요(`node bin/addon-host.js --upgrade`).
+- **신뢰 렌더러 번들 재승인 안내**: `v4.0.0` 현대화로 정적 렌더러 번들(`runtime/statusbar-renderer.js`)이 갱신되었으므로, Extenra 내장 업데이터 또는 `npm run install-plugin` 업데이트 후 Antigravity 데스크톱을 재시작하면 Extenra의 `trustLevel: "trusted"` SHA-256 신뢰 핀 1회 승인이 요청됩니다. 원격 웹 사용 시 업그레이드 후 원격 웹 번들을 다시 빌드하세요(`node bin/addon-host.js --build-remote --out-dir ~/.gemini/antigravity/remote-dist`). 기존 `data/settings.json` 설정과 커스텀 버튼은 그대로 보존됩니다.
+
+## 상세 변경 내역
+
+### 보안 강화 (Security)
+- 플러그인 설치기의 `--dry-run` 사전 검증을 강화해 포함 소스 디렉터리 트리 내부까지 재귀적 링크 인식 검사와 엄격한 오류 전파를 수행하도록 실제 설치 경로와 일관화했습니다.
+
+### 신규 기능 (Added)
+- Sidecar 및 모든 CLI 진입점에서 실행 시점에 Node.js `>= 24.0.0`을 강제하는 벤더 중립 fail-fast 버전 가드(`ERR_UNSUPPORTED_NODE_VERSION`)를 추가했습니다.
+- `src/`, `sidecars/`, `scripts/` 전체 36개 프로덕션 모듈에 구조화된 JSDoc 타입 계약을 도입했습니다.
+- Node 24 버전 가드, 네이티브 표준 API 동등성, Extenra `v4.0.0` 매니페스트·SDK 정책 정렬 및 전 모듈 JSDoc 커버리지를 검증하는 회귀 테스트를 추가했습니다.
+
+### 개선 및 변경 (Changed)
+- `engines.node`를 `>=24.0.0`, `compatibility.minHostVersion`을 `4.0.0`으로 상향하고 2-OS CI와 `@extenra/sdk` 패리티 검증을 Node.js `24` 및 Extenra `v4.0.0` 기준으로 전환했습니다.
+- 해시 계산, URL 파싱, 요청 취소 시그널 결합, 고유 속성 검사, 불변 정렬·역순 처리를 Node 24 표준 API(`crypto.hash`, `URL.parse`, `AbortSignal.any`, `Object.hasOwn`, `toSorted`, `toReversed`)로 현대화했습니다.
+- 영문·한글 문서(`README`, `docs/`, `skills/statusbar-addon/SKILL.md`)와 `SECURITY.md` / `SECURITY.ko.md`를 `4.0.x` 지원 라인 및 Node.js `>= 24.0.0` · Extenra `>= 4.0.0` 기준으로 동기화했습니다.
+
+### 버그 수정 (Fixed)
+- 스트림 토큰 그룹이 생략된 숫자형 압축 후 추정치 및 단독 컨텍스트 윈도우 폴백 경로에서도 메타데이터 토큰 구성을 비례 보정해 토큰 구성 합계가 항상 `usedTokens`와 일치하도록 수정했습니다.
+- 텔레메트리 격리 통합 테스트의 꼬리 스텝 폴백 경로 모의를 교정해 실제 호출 횟수와 단계 경계 격리를 직접 검증하도록 보강했습니다.
+
+## 호환성 및 검증
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 24.0.0`, Extenra `>= 4.0.0`
+- **릴리즈 산출물**: `antigravity-statusbar-v4.0.0.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.11.12...v4.0.0
+
+---
+
 # v3.11.12 (2026-12-07)
 
 `antigravity-statusbar` `v3.11.12` strengthens path confinement for static assets and plugin installation, adds full keyboard accessibility to interactive quota refresh controls in the inline statusbar, and expands `@extenra/sdk` boot-locale parity coverage.

@@ -3,7 +3,7 @@
  * Deterministic static renderer bundle builder for AddonManifest.v3.
  *
  * Emits the credential-free `runtime/statusbar-renderer.js` expected by
- * Extenra (`>= 3.9.5`) (`--build-addon-userscript` and Desktop trusted SHA-256 pinning).
+ * Extenra (`>= 4.0.0`) (`--build-addon-userscript` and Desktop trusted SHA-256 pinning).
  *
  * Usage:
  *   node scripts/build-renderer.mjs [--out <path>] [--check]
@@ -19,6 +19,7 @@ import {
   assertNoSymlinkAncestors,
   resolveSafeLocalPath,
 } from '../src/adapters/antigravity/fs-safety.mjs';
+import { assertSupportedNodeVersion } from '../src/core/node-version-guard.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_OUT_PATH = path.join(REPO_ROOT, 'runtime', 'statusbar-renderer.js');
@@ -27,10 +28,22 @@ function toLf(text) {
   return String(text || '').replace(/\r\n/g, '\n');
 }
 
+/**
+ * Computes the lowercase hex SHA-256 digest of a UTF-8 string using Node 24 `crypto.hash`.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
 function sha256Hex(text) {
-  return crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+  return crypto.hash('sha256', text, 'hex');
 }
 
+/**
+ * Parses CLI flags for `scripts/build-renderer.mjs`.
+ *
+ * @param {string[]} argv
+ * @returns {{ outPath: string, check: boolean }}
+ */
 export function parseBuildArgs(argv) {
   let outPath = DEFAULT_OUT_PATH;
   let check = false;
@@ -50,7 +63,18 @@ export function parseBuildArgs(argv) {
   return { outPath, check };
 }
 
-export async function buildStaticRenderer({ outPath = DEFAULT_OUT_PATH, check = false } = {}) {
+/**
+ * Builds or verifies the deterministic static `AddonManifest.v3` renderer bundle.
+ *
+ * @param {{ outPath?: string, check?: boolean, nodeVersion?: string }} [options]
+ * @returns {Promise<{ ok: boolean, check: boolean, outPath: string, bytes: number, sha256: string }>}
+ */
+export async function buildStaticRenderer({
+  outPath = DEFAULT_OUT_PATH,
+  check = false,
+  nodeVersion,
+} = {}) {
+  assertSupportedNodeVersion(nodeVersion);
   const safeOutPath = resolveSafeLocalPath(outPath, '--out requires a valid output file path.');
   assertNoSymlinkAncestors(safeOutPath);
   const first = toLf(renderAddonStaticBundle());
@@ -81,6 +105,7 @@ const isCli =
   path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
 if (isCli) {
+  assertSupportedNodeVersion();
   const opts = parseBuildArgs(process.argv.slice(2));
   const res = await buildStaticRenderer(opts);
   process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);

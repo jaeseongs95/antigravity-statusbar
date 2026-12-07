@@ -6,8 +6,23 @@
 
 ## 사전 요구사항
 
-- [Extenra](https://github.com/jaeseongs95/extenra) `3.9.5` 이상
-- `antigravity-statusbar` `3.8.0` 이상 (피어 `window.statusbarAddons` 전역은 `v3.5.2`에서 제거됨)
+- Node.js `24.0.0` 이상
+- [Extenra](https://github.com/jaeseongs95/extenra) `4.0.0` 이상
+- `antigravity-statusbar` `4.0.0` 이상 (피어 `window.statusbarAddons` 전역은 `v3.5.2`에서 제거됨)
+
+## `v3.x`에서 `v4.0.0`으로 업그레이드하기
+
+`v4.0.0`은 최소 지원 Node.js 런타임을 **`24.0.0` 이상**으로 상향하고 `compatibility.minHostVersion`을 **Extenra `4.0.0` 이상**으로 정렬했습니다.
+
+1. 실행 환경의 Node.js 버전이 `24.0.0` 이상인지 확인합니다(`node -v`). `24` 미만 버전에서는 `ERR_UNSUPPORTED_NODE_VERSION` 오류와 함께 즉시 중단(fail-fast)됩니다.
+2. 데스크톱 Extenra 호스트를 `v4.0.0` 이상으로 업그레이드합니다(`node bin/addon-host.js --upgrade`).
+3. `npm run install-plugin`(또는 **설정 → 애드온 관리** 업데이트)으로 `antigravity-statusbar` `v4.0.0`을 설치한 뒤 변경된 정적 렌더러 SHA-256 신뢰 핀을 1회 재승인합니다.
+
+   ```bash
+   node bin/addon-host.js trust approve antigravity-statusbar
+   ```
+
+4. Antigravity 데스크톱을 재시작하고 원격 웹 사용 시 원격 웹 번들을 다시 빌드합니다(`node bin/addon-host.js --build-remote --out-dir ~/.gemini/antigravity/remote-dist`). 기존 `data/settings.json` 설정과 커스텀 버튼은 별도 마이그레이션 없이 그대로 유지됩니다.
 
 ## 피어 플러그인을 `window.statusbarAddons`에서 이전하기
 

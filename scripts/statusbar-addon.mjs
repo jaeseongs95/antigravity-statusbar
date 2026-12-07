@@ -21,6 +21,7 @@ import {
   validateAddonDescriptor,
   validateAddonId,
 } from '../src/core/model/context-policy.mjs';
+import { assertSupportedNodeVersion } from '../src/core/node-version-guard.mjs';
 
 const BOOLEAN_FLAGS = new Set(['runtime']);
 const VALUE_FLAGS = new Set([
@@ -92,7 +93,16 @@ function resolveDefaultDataDir(explicitDir, env = process.env) {
   return path.join(os.homedir(), '.gemini', 'config', 'plugins', 'antigravity-statusbar', 'data');
 }
 
-export async function runAddonCli(argv, { env = process.env } = {}) {
+/**
+ * Executes a `StatusbarAddon.v1` CLI action (`list`, `add`/`upsert`, `toggle`, or `remove`/`delete`)
+ * against the atomic lock-protected settings store.
+ *
+ * @param {string[]} argv
+ * @param {{ env?: Record<string, string | undefined>, nodeVersion?: string }} [options]
+ * @returns {Promise<Record<string, unknown>>}
+ */
+export async function runAddonCli(argv, { env = process.env, nodeVersion } = {}) {
+  assertSupportedNodeVersion(nodeVersion);
   const { action, flags } = parseCliArgs(argv);
   const dataDir = resolveDefaultDataDir(flags['data-dir'], env);
   const store = createJsonSettingsStore({ dataDir });

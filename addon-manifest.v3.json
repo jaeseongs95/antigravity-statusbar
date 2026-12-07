@@ -4,7 +4,7 @@
   "apiVersion": 3,
   "pluginId": "antigravity-statusbar",
   "displayName": "Antigravity Statusbar",
-  "version": "3.11.12",
+  "version": "4.0.0",
   "trustLevel": "trusted",
   "compatibility": {
     "surfaces": [
@@ -16,7 +16,7 @@
       "antigravity-desktop",
       "antigravity-remote-web"
     ],
-    "minHostVersion": "3.9.5"
+    "minHostVersion": "4.0.0"
   },
   "capabilities": [
     "renderer"

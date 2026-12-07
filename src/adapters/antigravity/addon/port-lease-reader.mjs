@@ -1,5 +1,5 @@
 /**
- * Confined, fail-closed reader for Extenra v3.9.5+ host-owned loopback port leases
+ * Confined, fail-closed reader for Extenra v4.0.0+ host-owned loopback port leases
  * (`<hostDataDir>/port-leases/<pluginId>.json`).
  *
  * Security invariants:
@@ -140,7 +140,7 @@ function parseValidatedLeaseDocument(rawText, pluginId, target) {
 
   const targets = parsed.targets;
   if (!targets || typeof targets !== 'object' || Array.isArray(targets)) return null;
-  if (!Object.prototype.hasOwnProperty.call(targets, target)) return null;
+  if (!Object.hasOwn(targets, target)) return null;
 
   const entry = targets[target];
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Deterministic release archive (.tar.gz) & SHA256SUMS.txt packager for Extenra v3.9.5+.
+ * Deterministic release archive (.tar.gz) & SHA256SUMS.txt packager for Extenra v4.0.0+.
  *
  * Produces:
  *   - `<outDir>/antigravity-statusbar-v<version>.tar.gz`
@@ -28,6 +28,7 @@ import {
   resolveSafeLocalPath,
   WINDOWS_DOS_DEVICE_RE,
 } from '../src/adapters/antigravity/fs-safety.mjs';
+import { assertSupportedNodeVersion } from '../src/core/node-version-guard.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_OUT_DIR = path.join(REPO_ROOT, 'dist', 'release');
@@ -51,8 +52,14 @@ const RELEASE_ENTRIES = Object.freeze([
   'README.ko.md',
 ]);
 
+/**
+ * Computes the lowercase hex SHA-256 digest of a Buffer using Node 24 `crypto.hash`.
+ *
+ * @param {Buffer} buf
+ * @returns {string}
+ */
 function sha256Buffer(buf) {
-  return crypto.createHash('sha256').update(buf).digest('hex');
+  return crypto.hash('sha256', buf, 'hex');
 }
 
 function assertSafeCliPath(rawPath, flagName) {
@@ -66,6 +73,12 @@ function assertSafeCliPath(rawPath, flagName) {
   return resolveSafeLocalPath(s, `${flagName} rejected unsafe path.`);
 }
 
+/**
+ * Parses CLI arguments for `scripts/pack-release.mjs`.
+ *
+ * @param {string[]} argv
+ * @returns {{ outDir: string, check: boolean }}
+ */
 export function parsePackArgs(argv) {
   let outDir = DEFAULT_OUT_DIR;
   let check = false;
@@ -113,7 +126,7 @@ async function collectFilesFromEntry(repoRoot, entryRel, outFiles) {
   }
   if (!st.isDirectory()) return;
 
-  const names = (await fs.readdir(fullPath)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const names = (await fs.readdir(fullPath)).toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   for (const name of names) {
     if (WINDOWS_RESERVED_RE.test(name)) {
       throw new Error(`ERR_RESERVED_FILENAME: ${name}`);
@@ -242,13 +255,19 @@ function assertNoArchivePathCollisions(relPaths) {
   }
 }
 
+/**
+ * Creates a deterministic cross-OS gzip-compressed POSIX USTAR + PAX archive from in-memory entries.
+ *
+ * @param {Array<{ relPath: string, data: Buffer | string }>} entries
+ * @returns {Buffer}
+ */
 export function createDeterministicTarGz(entries) {
   const normalized = entries.map((ent) => ({
     entryName: assertSafeArchiveRelPath(ent.relPath, 'ERR_INVALID_TAR_ENTRY'),
     data: Buffer.isBuffer(ent.data) ? ent.data : Buffer.from(ent.data || ''),
   }));
   assertNoArchivePathCollisions(normalized.map((item) => item.entryName));
-  const sorted = [...normalized].sort((a, b) =>
+  const sorted = normalized.toSorted((a, b) =>
     a.entryName < b.entryName ? -1 : a.entryName > b.entryName ? 1 : 0,
   );
   const chunks = [];
@@ -291,7 +310,20 @@ async function readSafeRepoJsonFile(repoRoot, relFile) {
   return JSON.parse(raw);
 }
 
-export async function packRelease({ repoRoot = REPO_ROOT, outDir = DEFAULT_OUT_DIR, check = false } = {}) {
+/**
+ * Validates repository version consistency, builds the deterministic static renderer, and emits
+ * (or checks) the release `.tar.gz` archive and `SHA256SUMS.txt` checksum manifest.
+ *
+ * @param {{ repoRoot?: string, outDir?: string, check?: boolean, nodeVersion?: string }} [options]
+ * @returns {Promise<{ ok: boolean, check: boolean, version: string, fileCount: number, archiveName: string, archivePath: string, archiveBytes: number, archiveSha256: string, checksumName: string, checksumPath: string, checksumContent: string }>}
+ */
+export async function packRelease({
+  repoRoot = REPO_ROOT,
+  outDir = DEFAULT_OUT_DIR,
+  check = false,
+  nodeVersion,
+} = {}) {
+  assertSupportedNodeVersion(nodeVersion);
   const safeRepoRoot = resolveSafeLocalPath(repoRoot, 'ERR_UNSAFE_REPO_ROOT');
   const safeOutDir = resolveSafeLocalPath(outDir, 'ERR_UNSAFE_OUT_DIR');
   assertNoSymlinkAncestors(safeRepoRoot);
@@ -396,6 +428,7 @@ const isCli =
   path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
 if (isCli) {
+  assertSupportedNodeVersion();
   const opts = parsePackArgs(process.argv.slice(2));
   const res = await packRelease(opts);
   process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);

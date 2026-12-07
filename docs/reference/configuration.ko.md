@@ -9,10 +9,10 @@
 | 변수명 | 기본값 | 제약 조건 | 설명 |
 | --- | --- | --- | --- |
 | `ANTIGRAVITY_PLUGIN_DATA_DIR` | `~/.gemini/config/plugins/antigravity-statusbar/data` | 널 바이트가 없는 경로 | `settings.json`과 잠금 파일이 저장되는 디렉터리. |
-| `ANTIGRAVITY_ADDON_HOST_DATA_DIR` | `~/.gemini/antigravity` | 심볼릭링크가 아닌 디렉터리 | `settingsBridge`가 `antigravity-statusbar-runtime.json`을 기록하고 Extenra `v3.9.5+`가 호스트 소유 포트 리스(`port-leases/antigravity-statusbar.json`)를 기록하는 호스트 데이터 디렉터리. |
+| `ANTIGRAVITY_ADDON_HOST_DATA_DIR` | `~/.gemini/antigravity` | 심볼릭링크가 아닌 디렉터리 | `settingsBridge`가 `antigravity-statusbar-runtime.json`을 기록하고 Extenra `v4.0.0+`가 호스트 소유 포트 리스(`port-leases/antigravity-statusbar.json`)를 기록하는 호스트 데이터 디렉터리. |
 | `ANTIGRAVITY_PLUGINS_DIR` | `~/.gemini/config/plugins` | 심볼릭링크가 아닌 디렉터리 | `--target` 생략 시 `scripts/install-plugin.mjs`가 사용하는 기본 플러그인 루트. |
 | `ANTIGRAVITY_SIDECAR_UI_TOKEN` | 64자 랜덤 16진수 (프로세스별 생성) | 지정 시 최소 `16`자 | Sidecar API 인증 토큰; 미지정 시 256비트 임시 토큰을 자동 생성합니다. |
-| `STATUSBAR_SIDECAR_PORT` | 호스트 할당 리스 (폴백 `18910`) | 정수 `1024`–`65535` 또는 `'0'` | `127.0.0.1` 명시 포트 재정의. 미지정 시 Sidecar는 Extenra `v3.9.5+`가 `antigravity-sidecar`에 할당한 호스트 포트 리스에 바인딩하며(호스트 회전 시 자동 재바인딩, 리스 부재 시 `18910` / `'0'` 폴백). |
+| `STATUSBAR_SIDECAR_PORT` | 호스트 할당 리스 (폴백 `18910`) | 정수 `1024`–`65535` 또는 `'0'` | `127.0.0.1` 명시 포트 재정의. 미지정 시 Sidecar는 Extenra `v4.0.0+`가 `antigravity-sidecar`에 할당한 호스트 포트 리스에 바인딩하며(호스트 회전 시 자동 재바인딩, 리스 부재 시 `18910` / `'0'` 폴백). |
 | `STATUSBAR_LEASE_SYNC_INTERVAL_MS` | `1000` | 정수 `>= 200` | `STATUSBAR_SIDECAR_PORT` 미지정 시 호스트 포트 리스 변경을 감시하는 주기(ms). |
 | `ANTIGRAVITY_LS_ADDRESS` | 자동 탐색 | 루프백 주소 전용 | Antigravity Language Server 명시 주소. |
 | `ANTIGRAVITY_CSRF_TOKEN` | 자동 탐색 | 비어 있지 않은 문자열 | Language Server Connect RPC 호출용 CSRF 토큰(별칭: `ANTIGRAVITY_LS_CSRF_TOKEN`). |
@@ -55,9 +55,9 @@
 | `schemaVersion` / `apiVersion` | `3` / `3` | Extenra `AddonManifest.v3` API-First 규격. |
 | `trustLevel` | `"trusted"` | `runtime/statusbar-renderer.js`에 대한 사용자 SHA-256 신뢰 승인 필요. |
 | `compatibility.surfaces` | `["desktop", "remote-web"]` | Antigravity 데스크톱과 원격 웹 모두 지원. |
-| `compatibility.minHostVersion` | `"3.9.5"` | 최소 요구 Extenra 버전. |
+| `compatibility.minHostVersion` | `"4.0.0"` | 최소 요구 Extenra 버전. |
 | `permissions.services.provide` | `[{ "name": "host.statusbar", "allowedCallers": [] }]` | Extenra 내부 상태 항목 레지스트리 전용으로 `host.statusbar` 서비스 제공. |
 | `permissions.net.localLoopback` | `["antigravity-sidecar"]` | 호스트 중계 `ctx.net.fetch` 루프백 통신 권한 및 호스트 소유 `ctx.net.resolvePort` 리스 조회 권한 부여. |
 | `settingsBridge` | `{ "fileName": "antigravity-statusbar-runtime.json", "maxBytes": 16384 }` | 데스크톱 활성 루프백 URL·토큰을 전달하는 호스트 관리 파일 브리지. |
-| `update` | `{ "github": "jaeseongs95/antigravity-statusbar", "checksumAsset": "SHA256SUMS.txt", "channel": "stable" }` | `SHA256SUMS.txt` 무결성 검증을 사용하는 Extenra `v3.9.5+` GitHub 릴리즈 업데이트 메타데이터. |
+| `update` | `{ "github": "jaeseongs95/antigravity-statusbar", "checksumAsset": "SHA256SUMS.txt", "channel": "stable" }` | `SHA256SUMS.txt` 무결성 검증을 사용하는 Extenra `v4.0.0+` GitHub 릴리즈 업데이트 메타데이터. |
 | `uiSlots[0]` | `slot: "status-bar", exclusive: true, shadow: true` | 격리된 Shadow DOM 인라인 상태바 슬롯. |

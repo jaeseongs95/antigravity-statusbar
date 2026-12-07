@@ -1275,7 +1275,7 @@ test('TC-SEC-10: pack-release confinement (outDir/repoRoot ancestors, checksumAs
     // 5. Documentation, security policy, JSDoc, and RELEASE_NOTES hygiene regression checks
     const manifestJson = JSON.parse(await fs.readFile(path.join(REPO_ROOT, 'addon-manifest.v3.json'), 'utf8'));
     const minHost = manifestJson.compatibility.minHostVersion;
-    assert.equal(minHost, '3.9.5');
+    assert.equal(minHost, '4.0.0');
 
     const docsRequiringMinHost = [
       'README.md',
@@ -1298,8 +1298,8 @@ test('TC-SEC-10: pack-release confinement (outDir/repoRoot ancestors, checksumAs
 
     for (const relSec of ['SECURITY.md', 'SECURITY.ko.md']) {
       const content = await fs.readFile(path.join(REPO_ROOT, relSec), 'utf8');
-      assert.ok(content.includes('3.11.x'), `${relSec} must list 3.11.x as supported`);
-      assert.ok(!content.includes('3.5.x'), `${relSec} must not retain stale 3.5.x supported line`);
+      assert.ok(content.includes('4.0.x'), `${relSec} must list 4.0.x as supported`);
+      assert.ok(!content.includes('3.11.x'), `${relSec} must not retain stale 3.11.x supported line`);
     }
 
     for (const relCli of ['docs/reference/cli.md', 'docs/reference/cli.ko.md']) {
@@ -1484,7 +1484,7 @@ test('TC-SEC-11: install-plugin & build-renderer ancestor/leaf symlink confineme
 
     // 4. scripts/build-renderer.mjs header comment Extenra version parity
     const buildRendererSrc = await fs.readFile(path.join(REPO_ROOT, 'scripts/build-renderer.mjs'), 'utf8');
-    assert.ok(buildRendererSrc.includes('>= 3.9.5'), 'scripts/build-renderer.mjs must document Extenra >= 3.9.5');
+    assert.ok(buildRendererSrc.includes('>= 4.0.0'), 'scripts/build-renderer.mjs must document Extenra >= 4.0.0');
     assert.ok(!buildRendererSrc.includes('3.3.2'), 'scripts/build-renderer.mjs must not retain stale Extenra 3.3.2');
 
     // 5. docs/reference/configuration*.md autoCompact default matches runtime store default (true)
@@ -1615,7 +1615,7 @@ test('TC-SEC-12 (v3.9.0): NTFS ADS colon rejection, trailing-space DOS device by
       path.join(REPO_ROOT, 'src/adapters/antigravity/addon/bundle-builder.mjs'),
       'utf8',
     );
-    assert.ok(bundleBuilderSrc.includes('>= 3.9.5'), 'bundle-builder.mjs must document Extenra >= 3.9.5');
+    assert.ok(bundleBuilderSrc.includes('>= 4.0.0'), 'bundle-builder.mjs must document Extenra >= 4.0.0');
     assert.ok(!bundleBuilderSrc.includes('3.3.2'), 'bundle-builder.mjs must not retain stale Extenra 3.3.2');
 
     // Extenra v3.9.5 fs-safety parity: trailing-dot/space & colon-stream DOS devices, normalized UNC, and hop cap

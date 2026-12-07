@@ -6,8 +6,8 @@ This guide shows how to install or upgrade `antigravity-statusbar` on Antigravit
 
 ## Prerequisites
 
-- Node.js `>= 20.0.0`
-- [Extenra](https://github.com/jaeseongs95/extenra) `>= 3.9.5` installed on Antigravity Desktop
+- Node.js `>= 24.0.0`
+- [Extenra](https://github.com/jaeseongs95/extenra) `>= 4.0.0` installed on Antigravity Desktop
 - Write access to your Antigravity plugins directory (default `~/.gemini/config/plugins`)
 
 ## Desktop installation or upgrade
@@ -44,9 +44,9 @@ This guide shows how to install or upgrade `antigravity-statusbar` on Antigravit
 
 5. Restart Antigravity Desktop and ensure **Antigravity Statusbar** is enabled in **Plugins Manager**.
 
-## Built-in updates on Desktop (Extenra `v3.9.5+`)
+## Built-in updates on Desktop (Extenra `v4.0.0+`)
 
-Once installed on Extenra `v3.9.5+`, you can check for official checksum-verified GitHub Releases (`antigravity-statusbar-v<version>.tar.gz` + `SHA256SUMS.txt`) from **Settings → Statusbar → Updates** or via the `check-updates` command. Because `antigravity-statusbar` is a `trusted` addon, Extenra requires explicit host approval to apply updates: approve and install updates from **Desktop Settings → Addon Manager**, then approve trust when the renderer bundle hash changes and reload Antigravity Desktop.
+Once installed on Extenra `v4.0.0+`, you can check for official checksum-verified GitHub Releases (`antigravity-statusbar-v<version>.tar.gz` + `SHA256SUMS.txt`) from **Settings → Statusbar → Updates** or via the `check-updates` command. Because `antigravity-statusbar` is a `trusted` addon, Extenra requires explicit host approval to apply updates: approve and install updates from **Desktop Settings → Addon Manager**, then approve trust when the renderer bundle hash changes and reload Antigravity Desktop.
 
 ## Remote Web pairing (optional)
 
@@ -84,7 +84,7 @@ Once installed on Extenra `v3.9.5+`, you can check for official checksum-verifie
 
 | Symptom / Error | Cause | Resolution |
 | --- | --- | --- |
-| Sidecar fails to boot after manual clone | Node.js version is below the minimum requirement (`>= 20.0.0`). | Upgrade Node.js to `20.0.0` or later and re-run `npm run install-plugin`. |
+| Sidecar or CLI exits with `ERR_UNSUPPORTED_NODE_VERSION` | Node.js version is below the minimum requirement (`>= 24.0.0`). | Upgrade Node.js to `24.0.0` LTS or later and re-run `npm run install-plugin`. |
 | Plugin does not load after an upgrade | The static renderer SHA-256 hash changed and awaits trust approval. | Run `node bin/addon-host.js trust approve antigravity-statusbar` and reload Antigravity. |
 | `Refusing to install over symlink destination` | Target plugin or `data/` directory is a symbolic link. | Replace the symbolic link with a real directory before installing. |
 | Remote Web shows `Host Bridge Disconnected` | Remote Host Bridge is offline or unpaired. | Enable **Remote Host Bridge** in Desktop Settings and pair under **Addons → Host Bridge**. |

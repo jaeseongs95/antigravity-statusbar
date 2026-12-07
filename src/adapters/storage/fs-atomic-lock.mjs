@@ -1,5 +1,5 @@
 /**
- * Zero-dependency cross-platform atomic file write and directory lock primitives (Node.js >= 20).
+ * Zero-dependency cross-platform atomic file write and directory lock primitives (Node.js >= 24).
  *
  * Replaces external npm packages (`proper-lockfile`, `write-file-atomic`) so Extenra's
  * zero-dependency GitHub Release installer/updater (`DEV_SKIP_TOP_DIRS: ['node_modules']`)

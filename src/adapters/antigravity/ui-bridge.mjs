@@ -7,6 +7,8 @@
  * - Immediately strips `?token=` from the URL via `history.replaceState`.
  * - Sends all API calls as `POST /api/*` with `X-Statusbar-Token` header.
  * - Keeps `src/ui/` 100% vendor-neutral without needing `/preload.js` (F2).
+ *
+ * @returns {string}
  */
 export function renderUiBridgeScript() {
   return `(() => {
@@ -16,8 +18,8 @@ export function renderUiBridgeScript() {
   function captureToken() {
     let token = '';
     try {
-      const url = new URL(window.location.href);
-      const fromQuery = url.searchParams.get('token');
+      const url = typeof URL.parse === 'function' ? URL.parse(window.location.href) : new URL(window.location.href);
+      const fromQuery = url ? url.searchParams.get('token') : null;
       if (fromQuery && fromQuery.length >= 16) {
         token = fromQuery;
         try {

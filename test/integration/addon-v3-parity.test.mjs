@@ -982,13 +982,13 @@ test('TC-V3-PARITY-05 (Extenra v3.7.0 ctx.updates): Desktop & Remote Web update 
     const manifestValidation = validateAddonManifest(extractedManifest, {
       pluginsRootDir: pluginsRoot,
       checkFilesExist: true,
-      hostVersion: '3.9.5',
+      hostVersion: '4.0.0',
       strictTrustPolicy: true,
       fsPort: createNodeFileSystemPort(),
     });
     assert.equal(manifestValidation.ok, true, `Manifest validation failed: ${JSON.stringify(manifestValidation.errors)}`);
 
-    // 4. Extenra v3.9.5 @extenra/sdk static AST + fallback sink analyzer must report zero violations
+    // 4. Extenra v4.0.0 @extenra/sdk static AST + fallback sink analyzer must report zero violations
     const sdkCli = req(path.join(extenraRoot, 'packages', 'sdk', 'bin', 'ag-addon.js'));
     const extractedBundleSrc = fs.readFileSync(
       path.join(pluginDir, 'runtime', 'statusbar-renderer.js'),
@@ -1303,7 +1303,7 @@ test('TC-V3-PARITY-07 (Extenra v3.9.0): Host-Owned Loopback Port Allocation rout
   }
 });
 
-test('TC-V3-PARITY-08 (Extenra v3.9.5): enforces minHostVersion 3.9.5, frozen port descriptors, and ERR_REMOTE_HOST_DISPOSED offline fail-closed across bootstrap and controller', async (t) => {
+test('TC-V3-PARITY-08 (Extenra v4.0.0): enforces minHostVersion 4.0.0, frozen port descriptors, and ERR_REMOTE_HOST_DISPOSED offline fail-closed across bootstrap and controller', async (t) => {
   const sdk = loadAddonsSdk();
   if (!sdk || typeof sdk.createTestHost !== 'function') {
     if (process.env.REQUIRE_ADDONS_SDK === '1') {
@@ -1318,31 +1318,31 @@ test('TC-V3-PARITY-08 (Extenra v3.9.5): enforces minHostVersion 3.9.5, frozen po
   const extenraRoot = path.resolve(REPO_ROOT, '..', 'extenra');
   const { validateAddonManifest } = req(path.join(extenraRoot, 'src', 'core', 'manifest-validator.js'));
 
-  // 1. minHostVersion 3.9.5 gate rejects 3.9.2 / 3.9.3 / 3.9.4 and accepts 3.9.5
-  const reject392 = validateAddonManifest(manifest, {
-    checkFilesExist: false,
-    hostVersion: '3.9.2',
-    strictTrustPolicy: false,
-  });
-  const reject393 = validateAddonManifest(manifest, {
-    checkFilesExist: false,
-    hostVersion: '3.9.3',
-    strictTrustPolicy: false,
-  });
-  const reject394 = validateAddonManifest(manifest, {
-    checkFilesExist: false,
-    hostVersion: '3.9.4',
-    strictTrustPolicy: false,
-  });
-  const accept395 = validateAddonManifest(manifest, {
+  // 1. minHostVersion 4.0.0 gate rejects 3.9.5 / 3.10.2 / 3.10.3 and accepts 4.0.0
+  const reject395 = validateAddonManifest(manifest, {
     checkFilesExist: false,
     hostVersion: '3.9.5',
     strictTrustPolicy: false,
   });
-  assert.equal(reject392.ok, false, 'Manifest must reject Extenra 3.9.2');
-  assert.equal(reject393.ok, false, 'Manifest must reject Extenra 3.9.3');
-  assert.equal(reject394.ok, false, 'Manifest must reject Extenra 3.9.4');
-  assert.equal(accept395.ok, true, `Manifest must accept Extenra 3.9.5: ${JSON.stringify(accept395.errors)}`);
+  const reject3102 = validateAddonManifest(manifest, {
+    checkFilesExist: false,
+    hostVersion: '3.10.2',
+    strictTrustPolicy: false,
+  });
+  const reject3103 = validateAddonManifest(manifest, {
+    checkFilesExist: false,
+    hostVersion: '3.10.3',
+    strictTrustPolicy: false,
+  });
+  const accept400 = validateAddonManifest(manifest, {
+    checkFilesExist: false,
+    hostVersion: '4.0.0',
+    strictTrustPolicy: false,
+  });
+  assert.equal(reject395.ok, false, 'Manifest must reject Extenra 3.9.5');
+  assert.equal(reject3102.ok, false, 'Manifest must reject Extenra 3.10.2');
+  assert.equal(reject3103.ok, false, 'Manifest must reject Extenra 3.10.3');
+  assert.equal(accept400.ok, true, `Manifest must accept Extenra 4.0.0: ${JSON.stringify(accept400.errors)}`);
 
   // 2. Extenra v3.9.2 frozen port descriptors + ERR_REMOTE_HOST_DISPOSED during snapshot polling
   let simulateDisposed = false;

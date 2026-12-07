@@ -499,7 +499,8 @@ test('F1: mapSessionTelemetry is Fail-Closed on missing conversationId and parse
   assert.equal(oneofSchema.maxContextTokens, 256_000);
   assert.equal(oneofSchema.cacheHitPercent, 90);
   assert.equal(oneofSchema.tokenBreakdown[0].key, 'TOKEN_GROUP_FILES');
-  assert.equal(oneofSchema.tokenBreakdown[0].tokens, 6500);
+  // Standalone CWM estimate scales metaGroups proportionally so sum(tokenBreakdown) === usedTokens
+  assert.equal(oneofSchema.tokenBreakdown[0].tokens, 44_000);
 
   // 5. Real oversized >4MB session post-compaction sync:
   //    `stepIndices[last]` (18861) takes precedence over `chatStartMetadata.startStepIndex` (18527),
@@ -915,14 +916,14 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
     const preserved = await fs.readFile(path.join(dataDir, 'settings.json'), 'utf8');
     assert.equal(preserved, '{"locale":"ko"}');
     const manifest = JSON.parse(await fs.readFile(path.join(destDir, 'plugin.json'), 'utf8'));
-    assert.equal(manifest.version, '3.11.12');
+    assert.equal(manifest.version, '4.0.0');
     const addonManifest = JSON.parse(
       await fs.readFile(path.join(destDir, 'addon-manifest.v3.json'), 'utf8'),
     );
     assert.equal(addonManifest.schemaVersion, 3);
     assert.equal(addonManifest.apiVersion, 3);
     assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-    assert.equal(addonManifest.version, '3.11.12');
+    assert.equal(addonManifest.version, '4.0.0');
     assert.equal(addonManifest.trustLevel, 'trusted');
     assert.deepEqual(addonManifest.compatibility.surfaces, ['desktop', 'remote-web']);
     assert.deepEqual(addonManifest.compatibility.hostProfiles, [
@@ -930,7 +931,7 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
       'antigravity-remote-web',
     ]);
     assert.equal(addonManifest.compatibility.excludeHostProfiles, undefined);
-    assert.equal(addonManifest.compatibility.minHostVersion, '3.9.5');
+    assert.equal(addonManifest.compatibility.minHostVersion, '4.0.0');
     assert.deepEqual(addonManifest.permissions.net, {
       localLoopback: ['antigravity-sidecar'],
     });
@@ -3222,6 +3223,7 @@ test('TC-TELEM-ISOLATION-01 (v3.11.11): mismatched stream frame never contaminat
   let now = 100_000;
   let streamPhase = 'mismatch'; // 'mismatch' | 'healthy' | 'oversized' | 'missing-id'
   let streamCalls = 0;
+  let tailCalls = 0;
   const seenMetaLengths = [];
 
   const mockTransport = {
@@ -3321,7 +3323,8 @@ test('TC-TELEM-ISOLATION-01 (v3.11.11): mismatched stream frame never contaminat
         },
       ];
     },
-    async getTailSteps() {
+    async getTailTrajectorySteps() {
+      tailCalls += 1;
       return {
         steps: Array.from({ length: 15 }, (_, idx) => ({
           type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
@@ -3385,7 +3388,9 @@ test('TC-TELEM-ISOLATION-01 (v3.11.11): mismatched stream frame never contaminat
   now += 10_000;
   streamPhase = 'oversized';
   const r3 = await adapter.getSessionTelemetry('sess-A');
+  assert.equal(tailCalls, 1, '>4MB fallback must invoke getTailTrajectorySteps()');
   assert.equal(r3.sessionId, 'sess-A');
+  assert.equal(r3.modelName, 'Gemini 4 Neon', 'Fallback modelName must remain uncontaminated after verifiedStepBounds');
   assert.equal(r3.lastCompactedStep, null, 'knownCheckpoints must remain uncontaminated on >4MB fallback');
   assert.equal(r3.usedTokens, 25_000, 'Fallback usedTokens must not collapse to post-compaction estimate');
   assert.notEqual(r3.usedTokensSource, 'after_compaction');
@@ -3395,6 +3400,7 @@ test('TC-TELEM-ISOLATION-01 (v3.11.11): mismatched stream frame never contaminat
   now += 35_000;
   streamPhase = 'missing-id';
   const r4 = await adapter.getSessionTelemetry('sess-A', { includeTailSteps: true });
+  assert.ok(tailCalls >= 2, `includeTailSteps: true must invoke getTailTrajectorySteps() (got ${tailCalls})`);
   assert.equal(r4.sessionId, '');
 
   now += 1_000;
@@ -3593,4 +3599,86 @@ test('TC-TELEM-BREAKDOWN-01 (v3.11.11): scaleTokenBreakdownGroups targets chat b
     }),
     null,
   );
+
+  // 4. Numeric estimatedAfterCompaction fallback (streamEstimatedUsed=null) scales metaGroups so sum(tokenBreakdown) === usedTokens
+  const numericAfterCompact = mapSessionTelemetry({
+    requestedSessionId: 'sess-num-after',
+    streamFrame: {
+      update: {
+        conversationId: 'sess-num-after',
+        compactionInfo: { compactedAtStepIndices: [10] },
+        contextWindowUsage: {
+          estimatedAfterCompaction: 12_000,
+          maxContextTokens: 200_000,
+          lastStepIndex: 10,
+        },
+      },
+    },
+    generatorMetadata: [
+      {
+        stepIndices: [9],
+        chatModel: {
+          chatStartMetadata: {
+            startStepIndex: 9,
+            contextWindowMetadata: {
+              estimatedTokensUsed: 150_000,
+              tokenBreakdown: {
+                groups: [
+                  { source: 'TOKEN_SOURCE_SYSTEM', numTokens: '50000' },
+                  { type: 'TOKEN_TYPE_CHAT_MESSAGES', numTokens: '100000' },
+                ],
+              },
+            },
+          },
+        },
+      },
+    ],
+  });
+  assert.equal(numericAfterCompact.usedTokens, 12_000);
+  assert.equal(numericAfterCompact.usedTokensSource, 'after_compaction');
+  const numericAfterSum = numericAfterCompact.tokenBreakdown.reduce((acc, g) => acc + g.tokens, 0);
+  assert.equal(numericAfterSum, 12_000, 'Numeric estimatedAfterCompaction must scale metaGroups to sum === usedTokens');
+  assert.equal(numericAfterCompact.tokenBreakdown.find((g) => g.key === 'TOKEN_SOURCE_SYSTEM')?.tokens, 4_000);
+  assert.equal(numericAfterCompact.tokenBreakdown.find((g) => g.key === 'TOKEN_TYPE_CHAT_MESSAGES')?.tokens, 8_000);
+
+  // 5. Standalone contextWindowMetadata estimate fallback (streamEstimatedUsed=null, no calibrated usage) scales metaGroups cleanly
+  const standaloneCwm = mapSessionTelemetry({
+    requestedSessionId: 'sess-cwm-only',
+    streamFrame: {
+      update: {
+        conversationId: 'sess-cwm-only',
+        contextWindowUsage: { lastStepIndex: 12 },
+      },
+    },
+    generatorMetadata: [
+      {
+        stepIndices: [12],
+        chatModel: {
+          usage: {},
+          chatStartMetadata: {
+            startStepIndex: 12,
+            contextWindowMetadata: {
+              estimatedTokensUsed: 45_000,
+              maxContextTokens: 200_000,
+              tokenBreakdown: {
+                groups: [
+                  { source: 'TOKEN_SOURCE_SYSTEM', numTokens: '50000' },
+                  { type: 'TOKEN_TYPE_CHAT_MESSAGES', numTokens: '100000' },
+                ],
+              },
+            },
+          },
+        },
+      },
+    ],
+  });
+  assert.equal(standaloneCwm.usedTokens, 45_000);
+  assert.equal(standaloneCwm.usedTokensSource, 'estimated');
+  assert.equal(
+    standaloneCwm.tokenBreakdown.reduce((acc, g) => acc + g.tokens, 0),
+    45_000,
+    'Standalone CWM fallback must scale metaGroups so sum(tokenBreakdown) === usedTokens',
+  );
+  assert.equal(standaloneCwm.tokenBreakdown.find((g) => g.key === 'TOKEN_SOURCE_SYSTEM')?.tokens, 15_000);
+  assert.equal(standaloneCwm.tokenBreakdown.find((g) => g.key === 'TOKEN_TYPE_CHAT_MESSAGES')?.tokens, 30_000);
 });

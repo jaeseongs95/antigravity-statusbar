@@ -316,6 +316,80 @@ test('COV-SCRIPTS-02: scripts/install-plugin.mjs parseArgs, resolveInstallWorkPa
       );
     }
 
+    // 4h. Nested symlinks / Windows NTFS junctions (valid & dangling) and nested non-ENOENT errors inside INCLUDE_ENTRIES
+    //     directories must be rejected identically in BOTH dryRun: true and dryRun: false
+    const nestedJuncRepo = path.join(tmpDir, 'nested-junc-repo');
+    await createMinimalInstallRepo(nestedJuncRepo);
+    await fs.mkdir(path.join(nestedJuncRepo, 'src', 'deep'), { recursive: true });
+    await fs.symlink(realTarget, path.join(nestedJuncRepo, 'src', 'deep', 'nested-junc'), linkType);
+    await assert.rejects(
+      () => installPlugin({ repoRoot: nestedJuncRepo, destDir: path.join(tmpDir, 'dest-nested-dry'), dryRun: true }),
+      /Refusing to copy symlink/,
+      'dryRun: true must reject nested symlink/junction inside src/',
+    );
+    await assert.rejects(
+      () => installPlugin({ repoRoot: nestedJuncRepo, destDir: path.join(tmpDir, 'dest-nested-real'), dryRun: false }),
+      /Refusing to copy symlink/,
+      'dryRun: false must reject nested symlink/junction inside src/',
+    );
+
+    const nestedDanglingRepo = path.join(tmpDir, 'nested-dangling-repo');
+    await createMinimalInstallRepo(nestedDanglingRepo);
+    await fs.mkdir(path.join(nestedDanglingRepo, 'scripts'), { recursive: true });
+    const nestedDanglingTarget = path.join(tmpDir, 'nested-dangling-target');
+    if (process.platform === 'win32') {
+      await fs.mkdir(nestedDanglingTarget, { recursive: true });
+      await fs.symlink(nestedDanglingTarget, path.join(nestedDanglingRepo, 'scripts', 'broken-junc'), 'junction');
+      await fs.rm(nestedDanglingTarget, { recursive: true, force: true });
+    } else {
+      await fs.symlink(nestedDanglingTarget, path.join(nestedDanglingRepo, 'scripts', 'broken-junc'), 'dir');
+    }
+    assert.equal((await fs.lstat(path.join(nestedDanglingRepo, 'scripts', 'broken-junc'))).isSymbolicLink(), true);
+    await assert.rejects(
+      () => installPlugin({ repoRoot: nestedDanglingRepo, destDir: path.join(tmpDir, 'dest-ndang-dry'), dryRun: true }),
+      /Refusing to copy symlink/,
+      'dryRun: true must reject dangling nested symlink/junction inside scripts/',
+    );
+
+    await assert.rejects(
+      () =>
+        installPlugin({
+          repoRoot: nestedJuncRepo,
+          destDir: path.join(tmpDir, 'dest-nested-eacces'),
+          dryRun: true,
+          lstatFn: async (p) => {
+            if (path.basename(p) === 'deep') {
+              const err = new Error('simulated nested EACCES');
+              err.code = 'EACCES';
+              throw err;
+            }
+            return fs.lstat(p);
+          },
+        }),
+      /simulated nested EACCES/,
+    );
+
+    // Depth cap guard against cyclic or excessively deep virtual trees
+    const deepMockRepo = path.join(tmpDir, 'deep-mock-repo');
+    await createMinimalInstallRepo(deepMockRepo);
+    await fs.mkdir(path.join(deepMockRepo, 'src'), { recursive: true });
+    await assert.rejects(
+      () =>
+        installPlugin({
+          repoRoot: deepMockRepo,
+          destDir: path.join(tmpDir, 'dest-deep-cap'),
+          dryRun: true,
+          lstatFn: async (p) => {
+            if (p.includes(`${path.sep}src${path.sep}`)) {
+              return { isSymbolicLink: () => false, isDirectory: () => true };
+            }
+            return fs.lstat(p);
+          },
+          readdirFn: async (p) => (p.includes(`${path.sep}src`) ? ['loop'] : fs.readdir(p)),
+        }),
+      /ERR_SOURCE_TREE_TOO_DEEP/,
+    );
+
     // 5. CLI entry success (`--dry-run`) and error exit (`--target --bad`)
     const { stdout: cliOut } = await execFileAsync(
       process.execPath,

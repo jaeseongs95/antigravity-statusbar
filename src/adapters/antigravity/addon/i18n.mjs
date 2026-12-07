@@ -1,7 +1,17 @@
 /**
  * Self-contained localization & formatting module for the AddonManifest.v3 inline statusbar (SRP).
+ *
+ * @param {'ko' | 'en'} [initialLocale='ko']
+ * @returns {{
+ *   getLocale: () => 'ko' | 'en',
+ *   setLocale: (next: string) => 'ko' | 'en',
+ *   t: () => Record<string, string>,
+ *   formatTokens: (n: number | null | undefined) => string,
+ *   formatReset: (iso: string | null | undefined, isFiveHour?: boolean) => string,
+ *   formatTemplate: (tpl: string, vars?: Record<string, unknown>) => string,
+ *   getPresetLabel: (limit: number) => string,
+ * }}
  */
-
 export function createInlineI18n(initialLocale = 'ko') {
   const RAW = `
 connecting|Statusbar: Connecting…|상태바: 연결 중…

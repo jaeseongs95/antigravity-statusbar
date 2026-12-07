@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { createStatusbarService } from '../../core/app/statusbar-service.mjs';
 import { DomainError } from '../../core/i18n/error-codes.mjs';
+import { assertSupportedNodeVersion } from '../../core/node-version-guard.mjs';
 import { createJsonSettingsStore } from '../storage/json-settings-store.mjs';
 import { assertRendererPublisherPort } from './addon/ports.mjs';
 import {
@@ -34,7 +35,7 @@ const MIME_TYPES = Object.freeze({
 });
 
 function sha256Buffer(value) {
-  return crypto.createHash('sha256').update(String(value), 'utf8').digest();
+  return crypto.hash('sha256', String(value), 'buffer');
 }
 
 function timingSafeTokenMatch(expectedDigest, candidate, minLen = MIN_TOKEN_LENGTH) {
@@ -251,7 +252,7 @@ export function resolveStaticAssetPath(rawPathname, uiRootReal) {
   }
 
   const ext = path.extname(realTarget).toLowerCase();
-  if (!Object.prototype.hasOwnProperty.call(MIME_TYPES, ext)) {
+  if (!Object.hasOwn(MIME_TYPES, ext)) {
     return { ok: false, status: 403 };
   }
 
@@ -579,16 +580,14 @@ export function createSidecarServer({
       return;
     }
 
-    let pathname;
-    try {
-      const parsedUrl = new URL(rawUrl, `http://127.0.0.1:${boundPort}`);
-      pathname = parsedUrl.pathname;
-    } catch {
+    const parsedUrl = URL.parse(rawUrl, `http://127.0.0.1:${boundPort}`);
+    if (!parsedUrl) {
       sendJson(res, 400, {
         error: { code: 'BAD_REQUEST', message: 'Malformed request URL.' },
       });
       return;
     }
+    const { pathname } = parsedUrl;
 
     if (pathname === '/api' || pathname.startsWith('/api/')) {
       handleApiRequest(req, res, pathname).catch(() => {
@@ -774,9 +773,15 @@ function createHostLeaseReconciler({
 }
 
 /**
- * Production sidecar entrypoint invoked by sidecars/statusbar/main.mjs.
+ * Production sidecar entrypoint invoked by `sidecars/statusbar/main.mjs`.
+ * Enforces the Node.js `>= 24.0.0` minimum runtime guard before opening sockets or files.
+ *
+ * @param {Record<string, string | undefined>} [env=process.env]
+ * @param {Record<string, unknown> & { nodeVersion?: string }} [deps={}]
+ * @returns {Promise<{ port: number, url: string, hostDataDir: string, hostLease: Record<string, unknown> | null, reconcileHostLease: (opts?: { force?: boolean }) => Promise<boolean>, shutdown: () => Promise<void> }>}
  */
 export async function startSidecar(env = process.env, deps = {}) {
+  assertSupportedNodeVersion(deps.nodeVersion);
   const rawToken = env.ANTIGRAVITY_SIDECAR_UI_TOKEN;
   let token;
   if (typeof rawToken === 'string' && rawToken.length > 0) {
