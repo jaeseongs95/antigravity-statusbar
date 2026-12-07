@@ -2940,3 +2940,167 @@ test('TC-V3-PARITY-14 (v3.11.4): Orchestrator composer model syncs primary badge
     host.disposePlugin('antigravity-statusbar');
   }
 });
+
+test('TC-V3-PARITY-15: mismatched boot locale (host="en" vs Sidecar="ko") preserves host locale authority ("Statusbar") and reverse-syncs { locale: "en" } to Sidecar', async (t) => {
+  const sdk = loadAddonsSdk();
+  if (!sdk || typeof sdk.createTestHost !== 'function') {
+    if (process.env.REQUIRE_ADDONS_SDK === '1') {
+      assert.fail('REQUIRE_ADDONS_SDK=1 set, but @extenra/sdk could not be loaded');
+    }
+    t.skip('@extenra/sdk sibling repo is not present on this CI runner');
+    return;
+  }
+
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+  const netCalls = [];
+  let storedSettings = {
+    locale: 'ko',
+    autoCompact: true,
+    compactPrompt: '',
+    defaultCustomLimit: 200000,
+    modelLimits: [],
+    sessions: [],
+    customButtons: [],
+    disabledRuntimeAddonIds: [],
+  };
+
+  const host = sdk.createTestHost({
+    surface: 'desktop',
+    viewport: { width: 1280, height: 800 },
+    locale: 'en',
+    themeMode: 'dark',
+    initialPortAllocations: {
+      'antigravity-statusbar': {
+        'antigravity-sidecar': 43219,
+      },
+    },
+    initialSettings: {
+      'antigravity-statusbar': {
+        status: 'ok',
+        data: {
+          mode: 'active',
+          baseUrl: 'http://127.0.0.1:43219',
+          token: TEST_TOKEN,
+        },
+      },
+    },
+    netHandler: (_pluginId, url, init) => {
+      const pathname = new URL(url).pathname;
+      const body = JSON.parse(init?.body || '{}');
+      netCalls.push({ pathname, body });
+      if (pathname === '/api/settings/get') {
+        return { ok: true, status: 200, bodyText: JSON.stringify(storedSettings) };
+      }
+      if (pathname === '/api/settings/update') {
+        if (body.locale === 'ko' || body.locale === 'en') {
+          storedSettings = { ...storedSettings, locale: body.locale };
+        }
+        return { ok: true, status: 200, bodyText: JSON.stringify(storedSettings) };
+      }
+      if (pathname === '/api/quota') {
+        return {
+          ok: true,
+          status: 200,
+          bodyText: JSON.stringify({
+            available: true,
+            stale: false,
+            groups: [
+              {
+                label: 'Gemini Models',
+                buckets: [
+                  { window: '5h', remainingPercent: 84, resetTime: '2099-11-26T15:00:00Z' },
+                  { window: 'weekly', remainingPercent: 71, resetTime: '2099-11-30T00:00:00Z' },
+                ],
+              },
+            ],
+          }),
+        };
+      }
+      if (pathname === '/api/sessions') {
+        return { ok: true, status: 200, bodyText: JSON.stringify({ sessions: [{ sessionId: 'sess-locale-boot' }] }) };
+      }
+      if (pathname === '/api/snapshot') {
+        return {
+          ok: true,
+          status: 200,
+          bodyText: JSON.stringify({
+            sessionId: body.sessionId,
+            usedTokens: 64000,
+            effectiveLimit: 200000,
+            maxContextTokens: 512000,
+            usagePercent: 32,
+            cacheHitPercent: 90,
+            modelName: 'Gemini 4 Neon (High)',
+            stepCount: 8,
+            limitSource: 'default',
+            compaction: { inProgress: false, lastError: null },
+          }),
+        };
+      }
+      return { ok: true, status: 200, bodyText: JSON.stringify({ ok: true }) };
+    },
+  });
+
+  appendConversationInputBox(host.doc, 'sess-locale-boot');
+
+  let mountedApp = null;
+  await host.mountPlugin(manifest, (pluginCtx) => {
+    mountedApp = setupStatusbarV3(pluginCtx, {
+      doc: host.doc,
+      win: host.win,
+      pollConfig: { normalPollMs: 60_000, quotaPollMs: 60_000 },
+    });
+  });
+
+  try {
+    await flush(60);
+
+    // 1. Sidecar settings were fetched with stale locale='ko', but host locale='en' keeps authority
+    assert.ok(netCalls.some((c) => c.pathname === '/api/settings/get'));
+    assert.equal(mountedApp.i18n.getLocale(), 'en', 'Host locale "en" must win over Sidecar stale locale "ko" at boot');
+
+    // 2. Settings metadata and opened Settings header render "Statusbar" with EN active
+    const pageMeta = host
+      .getSettingsPages()
+      .find((p) => p.pluginId === 'antigravity-statusbar' && p.id === 'settings');
+    assert.equal(pageMeta?.title, 'Statusbar');
+
+    const settingsHandle = mountedApp.runtime.openSettings();
+    const headerTitleEl = findDeepByClass(settingsHandle.element, 'ag-ui-title');
+    assert.equal(headerTitleEl?.textContent, 'Statusbar');
+    const headerEnBtn = queryDeep(settingsHandle.element, '[data-addon-host-lang="en"]');
+    const headerKoBtn = queryDeep(settingsHandle.element, '[data-addon-host-lang="ko"]');
+    assert.equal(headerEnBtn?.getAttribute('aria-pressed'), 'true');
+    assert.equal(headerKoBtn?.getAttribute('aria-pressed'), 'false');
+
+    // 3. Inline bar reflects English labels (not overwritten by Sidecar "ko")
+    const barEl = findDeepByClass(host.doc.body, 'agy-inline-statusbar');
+    assert.ok(
+      barEl &&
+        barEl.textContent.includes('Ctx') &&
+        barEl.textContent.includes('Cache') &&
+        barEl.textContent.includes('5h Limit') &&
+        barEl.textContent.includes('Weekly'),
+      `Expected English bar text, got: ${barEl?.textContent}`,
+    );
+    assert.equal(barEl.textContent.includes('컨텍스트'), false);
+    assert.equal(barEl.textContent.includes('5시간 한도'), false);
+
+    // 4. Boot reverse-sync persisted { locale: 'en' } back to Sidecar
+    assert.ok(
+      netCalls.some((c) => c.pathname === '/api/settings/update' && c.body?.locale === 'en'),
+      `Expected boot reverse-sync /api/settings/update { locale: "en" }, got: ${JSON.stringify(netCalls)}`,
+    );
+    assert.equal(storedSettings.locale, 'en');
+
+    // 5. Runtime host locale switch to 'ko' updates title and persists { locale: 'ko' }
+    host.setLocale('ko');
+    await flush(30);
+    assert.equal(mountedApp.i18n.getLocale(), 'ko');
+    assert.equal(headerTitleEl?.textContent, '상태바');
+    assert.equal(storedSettings.locale, 'ko');
+    settingsHandle.close();
+  } finally {
+    host.disposePlugin('antigravity-statusbar');
+  }
+});

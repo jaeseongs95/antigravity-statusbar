@@ -260,14 +260,61 @@ test('COV-SCRIPTS-02: scripts/install-plugin.mjs parseArgs, resolveInstallWorkPa
     const restored = await fs.readFile(path.join(existingDest, 'data', 'settings.json'), 'utf8');
     assert.equal(restored, '{"keep":true}');
 
-    // 4e. Symlink inside source repo -> copySafe refuses
+    // 4e. Symlink/junction inside source repo -> rejected in BOTH dryRun and actual install
     const symSrcRepo = path.join(tmpDir, 'sym-src-repo');
     await createMinimalInstallRepo(symSrcRepo);
     await fs.symlink(realTarget, path.join(symSrcRepo, 'src'), linkType);
     await assert.rejects(
+      () => installPlugin({ repoRoot: symSrcRepo, destDir: path.join(tmpDir, 'dest-sym-src-dry'), dryRun: true }),
+      /Refusing to copy symlink/,
+    );
+    await assert.rejects(
       () => installPlugin({ repoRoot: symSrcRepo, destDir: path.join(tmpDir, 'dest-sym-src') }),
       /Refusing to copy symlink/,
     );
+
+    // 4f. Dangling symlink / Windows NTFS junction inside INCLUDE_ENTRIES -> lstat rejects in BOTH dryRun and real install
+    const danglingRepo = path.join(tmpDir, 'dangling-src-repo');
+    await createMinimalInstallRepo(danglingRepo);
+    const danglingTarget = path.join(tmpDir, 'dangling-target-dir');
+    if (process.platform === 'win32') {
+      await fs.mkdir(danglingTarget, { recursive: true });
+      await fs.symlink(danglingTarget, path.join(danglingRepo, 'src'), 'junction');
+      await fs.rm(danglingTarget, { recursive: true, force: true });
+    } else {
+      await fs.symlink(danglingTarget, path.join(danglingRepo, 'src'), 'dir');
+    }
+    const danglingStat = await fs.lstat(path.join(danglingRepo, 'src'));
+    assert.equal(danglingStat.isSymbolicLink(), true, 'Fixture src must be a real dangling symlink/junction');
+    await assert.rejects(
+      () => installPlugin({ repoRoot: danglingRepo, destDir: path.join(tmpDir, 'dest-dangling-dry'), dryRun: true }),
+      /Refusing to copy symlink/,
+    );
+    await assert.rejects(
+      () => installPlugin({ repoRoot: danglingRepo, destDir: path.join(tmpDir, 'dest-dangling-real'), dryRun: false }),
+      /Refusing to copy symlink/,
+    );
+
+    // 4g. Non-ENOENT lstat errors (EACCES / ELOOP) during INCLUDE_ENTRIES discovery must NOT be swallowed
+    for (const errCode of ['EACCES', 'ELOOP']) {
+      await assert.rejects(
+        () =>
+          installPlugin({
+            repoRoot: miniRepo,
+            destDir: path.join(tmpDir, `dest-lstat-${errCode}`),
+            dryRun: true,
+            lstatFn: async (p) => {
+              if (path.basename(p) === 'src') {
+                const err = new Error(`simulated ${errCode}`);
+                err.code = errCode;
+                throw err;
+              }
+              return fs.lstat(p);
+            },
+          }),
+        new RegExp(`simulated ${errCode}`),
+      );
+    }
 
     // 5. CLI entry success (`--dry-run`) and error exit (`--target --bad`)
     const { stdout: cliOut } = await execFileAsync(

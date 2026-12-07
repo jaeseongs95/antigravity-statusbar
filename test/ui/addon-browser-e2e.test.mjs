@@ -315,6 +315,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
     (function() {
       const disposeHandlers = [];
       const services = new Map();
+      const injectedStyles = new Map();
       let rootShadowHost = null;
       let rootShadow = null;
       let rootSlotContainer = null;
@@ -717,6 +718,12 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
               rootShadow = rootShadowHost.attachShadow({ mode: 'open' });
               rootSlotContainer = document.createElement('div');
               rootShadow.appendChild(rootSlotContainer);
+              injectedStyles.forEach((cssText, styleId) => {
+                const st = document.createElement('style');
+                st.setAttribute('data-style-id', styleId);
+                st.textContent = cssText;
+                rootShadow.appendChild(st);
+              });
             }
             if (anchorEl && anchorEl.parentNode && rootShadowHost.parentNode !== anchorEl.parentNode) {
               anchorEl.parentNode.insertBefore(rootShadowHost, anchorEl.nextSibling);
@@ -724,6 +731,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
             return rootSlotContainer;
           },
           injectStyle(styleId, cssText) {
+            injectedStyles.set(styleId, cssText);
             if (!rootShadow) return;
             let st = rootShadow.querySelector('style[data-style-id="' + styleId + '"]');
             if (!st) {
@@ -733,7 +741,12 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
             }
             st.textContent = cssText;
           },
-          removeStyle() {},
+          removeStyle(styleId) {
+            injectedStyles.delete(styleId);
+            if (!rootShadow) return;
+            const st = rootShadow.querySelector('style[data-style-id="' + styleId + '"]');
+            if (st) st.remove();
+          },
         },
         dom: {
           unmountSlot() { if (rootShadowHost) rootShadowHost.remove(); },
@@ -890,6 +903,33 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
       });
     };
 
+    const trustedKey = async (key, code, windowsVirtualKeyCode, text = '') => {
+      await cdp.call('Input.dispatchKeyEvent', {
+        type: 'rawKeyDown',
+        key,
+        code,
+        windowsVirtualKeyCode,
+        nativeVirtualKeyCode: windowsVirtualKeyCode,
+      });
+      if (text) {
+        await cdp.call('Input.dispatchKeyEvent', {
+          type: 'char',
+          text,
+          unmodifiedText: text,
+          key,
+          code,
+          windowsVirtualKeyCode,
+        });
+      }
+      await cdp.call('Input.dispatchKeyEvent', {
+        type: 'keyUp',
+        key,
+        code,
+        windowsVirtualKeyCode,
+        nativeVirtualKeyCode: windowsVirtualKeyCode,
+      });
+    };
+
     await cdp.call('Page.navigate', { url: `http://127.0.0.1:${harnessPort}/` });
 
     // 0. Credential-free static bundle boots in standby with zero Sidecar calls, then activates via settingsBridge + resolvePort
@@ -979,6 +1019,76 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
       'trusted quota click forceRefresh request',
     );
     assert.ok(quotaRequests.some((req) => req && req.forceRefresh === true));
+
+    // 2a. Keyboard accessibility: quota5hEl & quotaEl are native <button type="button"> reachable via Tab with :focus-visible & Enter/Space activation
+    const quotaBtnMeta = await evalExpr(`(() => {
+      const btns = Array.from(window.__e2eShadows.root.querySelectorAll('.agy-inline-quota-refreshable'));
+      return btns.map((b) => ({ tagName: b.tagName, type: b.type, tabIndex: b.tabIndex }));
+    })()`);
+    assert.deepEqual(quotaBtnMeta, [
+      { tagName: 'BUTTON', type: 'button', tabIndex: 0 },
+      { tagName: 'BUTTON', type: 'button', tabIndex: 0 },
+    ]);
+
+    await evalExpr("window.__e2eShadows.root.querySelector('.agy-inline-metric-btn').focus()");
+    await trustedKey('Tab', 'Tab', 9);
+    const focus5h = await evalExpr(`(() => {
+      const btns = Array.from(window.__e2eShadows.root.querySelectorAll('.agy-inline-quota-refreshable'));
+      const b = btns[0];
+      const cs = getComputedStyle(b);
+      return {
+        isActive: window.__e2eShadows.root.activeElement === b,
+        focusVisible: b.matches(':focus-visible'),
+        outlineStyle: cs.outlineStyle,
+        outlineWidth: cs.outlineWidth,
+      };
+    })()`);
+    assert.equal(focus5h.isActive, true, 'Tab from ctxBtn must focus quota5hEl');
+    assert.equal(focus5h.focusVisible, true, 'quota5hEl must match :focus-visible after Tab');
+    assert.equal(focus5h.outlineStyle, 'solid', 'quota5hEl must apply explicit solid :focus-visible outline');
+    assert.equal(focus5h.outlineWidth, '2px', 'quota5hEl must apply 2px :focus-visible outline');
+
+    const forceBeforeEnter = quotaRequests.filter((req) => req && req.forceRefresh === true).length;
+    await evalExpr(`(() => {
+      const b = window.__e2eShadows.root.querySelectorAll('.agy-inline-quota-refreshable')[0];
+      b.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    })()`);
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(
+      quotaRequests.filter((req) => req && req.forceRefresh === true).length,
+      forceBeforeEnter,
+      'Untrusted synthetic Enter KeyboardEvent must NOT trigger forceRefresh',
+    );
+
+    await trustedKey('Enter', 'Enter', 13, '\r');
+    await waitForCondition(
+      () => quotaRequests.filter((req) => req && req.forceRefresh === true).length > forceBeforeEnter,
+      'trusted Enter key forceRefresh on quota5hEl',
+    );
+    const forceAfterEnter = quotaRequests.filter((req) => req && req.forceRefresh === true).length;
+
+    await trustedKey('Tab', 'Tab', 9);
+    const focusWeekly = await evalExpr(`(() => {
+      const btns = Array.from(window.__e2eShadows.root.querySelectorAll('.agy-inline-quota-refreshable'));
+      const b = btns[1];
+      const cs = getComputedStyle(b);
+      return {
+        isActive: window.__e2eShadows.root.activeElement === b,
+        focusVisible: b.matches(':focus-visible'),
+        outlineStyle: cs.outlineStyle,
+        outlineWidth: cs.outlineWidth,
+      };
+    })()`);
+    assert.equal(focusWeekly.isActive, true, 'Tab from quota5hEl must focus quotaEl');
+    assert.equal(focusWeekly.focusVisible, true, 'quotaEl must match :focus-visible after Tab');
+    assert.equal(focusWeekly.outlineStyle, 'solid', 'quotaEl must apply explicit solid :focus-visible outline');
+    assert.equal(focusWeekly.outlineWidth, '2px', 'quotaEl must apply 2px :focus-visible outline');
+
+    await trustedKey(' ', 'Space', 32, ' ');
+    await waitForCondition(
+      () => quotaRequests.filter((req) => req && req.forceRefresh === true).length > forceAfterEnter,
+      'trusted Space key forceRefresh on quotaEl',
+    );
 
     // 2b. World 998 global window.statusbarAddons is NOT exposed (W6-01/W6-02) & window.fetch is never called (W6-04)
     const addonsGlobalCheck = await evalExpr(`(() => ({
