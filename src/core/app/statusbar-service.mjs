@@ -65,13 +65,17 @@ function isCancelledOrErrorStatus(status) {
  * Strictly vendor-neutral: communicates only through injected ports.
  *
  * @typedef {object} StatusbarService
- * @property {() => Promise<Record<string, unknown>>} listSessions
- * @property {(sessionId: string, opts?: { selectedModelName?: string | null }) => Promise<Record<string, unknown>>} getSessionSnapshot
- * @property {(opts?: { forceRefresh?: boolean }) => Promise<Record<string, unknown>>} getQuotaSummary
+ * @property {() => Promise<{ sessions: unknown[], fetchedAt: number }>} listSessions
+ * @property {(rawSessionId: string, opts?: { selectedModelName?: string | null }) => Promise<Record<string, unknown>>} getSessionSnapshot
+ * @property {(opts?: { forceRefresh?: boolean }) => Promise<{ available: boolean, groups: unknown[], stale: boolean, fetchedAt: number }>} getQuotaSummary
  * @property {() => Promise<Record<string, unknown>>} getSettings
  * @property {(patch: Record<string, unknown>) => Promise<Record<string, unknown>>} updateSettings
- * @property {(sessionId: string, opts?: Record<string, unknown>) => Promise<Record<string, unknown>>} requestCompaction
- * @property {(sessionId: string, command: string) => Promise<Record<string, unknown>>} sendCustomCommand
+ * @property {(rawAddon: Record<string, unknown>) => Promise<Record<string, unknown>>} upsertAddon
+ * @property {(rawId: string, enabled: boolean, isRuntime?: boolean) => Promise<Record<string, unknown>>} setAddonEnabled
+ * @property {(rawId: string) => Promise<Record<string, unknown>>} removeAddon
+ * @property {(rawSessionId: string, rawCommand: string) => Promise<Record<string, unknown>>} runCustomCommand
+ * @property {(rawSessionId: string, options?: { trigger?: 'manual' | 'auto', resumeAttemptToken?: string | null }) => Promise<Record<string, unknown>>} requestCompaction
+ * @property {(opts?: { maxSessions?: number, recentWindowMs?: number }) => Promise<{ checked: number, triggered: number, resumed: number }>} sweepActiveSessions
  */
 
 /**

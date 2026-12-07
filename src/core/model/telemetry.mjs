@@ -44,7 +44,7 @@ export function computeCacheHitPercent({ cacheReadTokens, inputTokens, inputIncl
 
 /**
  * Normalizes a token breakdown group array, aggregating duplicate labels
- * and sorting descending by token count for clean visual hierarchy.
+ * while preserving first-seen insertion order.
  *
  * @param {unknown} groups
  * @returns {Array<{ key: string, label: string, tokens: number }>}

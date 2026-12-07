@@ -188,7 +188,8 @@ function parseValidatedLeaseDocument(rawText, pluginId, target) {
  *   pluginId?: string,
  *   target?: string,
  *   fsApi?: typeof fs,
- * }} opts
+ * }} [opts={}]
+ * @returns {Readonly<Record<string, unknown>> | null}
  */
 export function readHostPortLease({
   hostDataDir,

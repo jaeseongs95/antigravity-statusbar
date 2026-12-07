@@ -16,19 +16,21 @@ const PRESETS = [32_000, 64_000, 128_000, 200_000, 256_000, 384_000, 512_000, 98
  *   doc?: Document,
  *   win?: Window,
  *   bridge?: ReturnType<typeof createHostBridgeClient>,
- * }} [deps]
+ * }} [deps={}]
  * @returns {{
+ *   state: Record<string, unknown>,
  *   start: () => Promise<void>,
- *   destroy: () => void,
- *   getState: () => Record<string, unknown>,
- *   refreshAll: () => Promise<void>,
+ *   dispose: () => void,
+ *   refreshSessions: () => Promise<void>,
+ *   refreshSnapshot: (sessionId: string) => Promise<void>,
+ *   refreshQuota: () => Promise<void>,
  * }}
  */
 export function createStatusbarApp({
   doc = globalThis.document,
   win = globalThis.window,
   bridge = createHostBridgeClient(globalThis),
-}) {
+} = {}) {
   const el = {
     panelTitle: doc.getElementById('panel-title'),
     connBadge: doc.getElementById('conn-badge'),

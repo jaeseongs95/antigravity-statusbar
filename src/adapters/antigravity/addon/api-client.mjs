@@ -15,8 +15,8 @@
  * @property {() => boolean} isConnected
  * @property {() => boolean} isConfigured
  * @property {() => string} getBaseUrl
- * @property {(cfg: { baseUrl: string, token: string }) => void} configure
- * @property {() => void} clearConnection
+ * @property {(cfg: { baseUrl: string, token: string }) => boolean} configure
+ * @property {() => boolean} clearConnection
  * @property {() => void} abortAll
  */
 

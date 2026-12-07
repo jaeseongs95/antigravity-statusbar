@@ -2,15 +2,16 @@
  * Self-contained localization & formatting module for the AddonManifest.v3 inline statusbar (SRP).
  *
  * @param {'ko' | 'en'} [initialLocale='ko']
- * @returns {{
+ * @returns {Readonly<{
  *   getLocale: () => 'ko' | 'en',
  *   setLocale: (next: string) => 'ko' | 'en',
  *   t: () => Record<string, string>,
  *   formatTokens: (n: number | null | undefined) => string,
- *   formatReset: (iso: string | null | undefined, isFiveHour?: boolean) => string,
- *   formatTemplate: (tpl: string, vars?: Record<string, unknown>) => string,
- *   getPresetLabel: (limit: number) => string,
- * }}
+ *   formatTemplate: (tpl: string, vars?: Record<string, unknown> | null) => string,
+ *   localizeBreakdownLabel: (rawLabel: string) => string,
+ *   formatLocalTimeHHMM: (raw: string | null | undefined) => string,
+ *   formatLocalDateTime: (raw: string | null | undefined) => string,
+ * }>}
  */
 export function createInlineI18n(initialLocale = 'ko') {
   const RAW = `
@@ -205,8 +206,9 @@ summaryCopyFailed|Failed to copy summary.|요약 복사에 실패했습니다.
   }
 
   function formatTemplate(tpl, vars) {
+    const map = vars && typeof vars === 'object' ? vars : null;
     return String(tpl || '').replace(/\{(\w+)\}/g, (_, k) =>
-      Object.hasOwn(vars, k) ? String(vars[k]) : '',
+      map && Object.hasOwn(map, k) ? String(map[k]) : '',
     );
   }
 

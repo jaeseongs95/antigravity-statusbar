@@ -268,7 +268,16 @@ export function resolveStaticAssetPath(rawPathname, uiRootReal) {
  *   uiRootDir?: string,
  *   frameAncestors?: string,
  *   port?: number,
+ *   enableStaticUi?: boolean,
+ *   hostLease?: Record<string, unknown> | null,
+ *   onLeaseMismatch?: (() => Record<string, unknown> | null) | null,
  * }} options
+ * @returns {{
+ *   server: import('node:http').Server,
+ *   setHostLease: (nextLease: Record<string, unknown> | null) => void,
+ *   listen: () => Promise<{ port: number, url: string }>,
+ *   close: () => Promise<void>,
+ * }}
  */
 export function createSidecarServer({
   token,
@@ -778,7 +787,15 @@ function createHostLeaseReconciler({
  *
  * @param {Record<string, string | undefined>} [env=process.env]
  * @param {Record<string, unknown> & { nodeVersion?: string }} [deps={}]
- * @returns {Promise<{ port: number, url: string, hostDataDir: string, hostLease: Record<string, unknown> | null, reconcileHostLease: (opts?: { force?: boolean }) => Promise<boolean>, shutdown: () => Promise<void> }>}
+ * @returns {Promise<{
+ *   sidecar: ReturnType<typeof createSidecarServer>,
+ *   port: number,
+ *   url: string,
+ *   getActiveLease: () => Record<string, unknown> | null,
+ *   reconcileHostLease: (opts?: { force?: boolean }) => Promise<boolean>,
+ *   shutdown: (exitCode?: number) => Promise<void>,
+ *   stop: () => Promise<void>,
+ * }>}
  */
 export async function startSidecar(env = process.env, deps = {}) {
   assertSupportedNodeVersion(deps.nodeVersion);

@@ -5,18 +5,28 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { writeFileAtomic } from '../src/adapters/storage/fs-atomic-lock.mjs';
+import {
+  assertSupportedNodeVersion,
+  enforceEntrypointNodeVersion,
+} from '../src/core/node-version-guard.mjs';
 
-import { renderAddonRendererBundle } from '../src/adapters/antigravity/addon/bundle-builder.mjs';
-import {
-  DEFAULT_RENDERER_ENTRY,
-  resolveConfinedRendererTarget,
-} from '../src/adapters/antigravity/addon/runtime-publisher.mjs';
-import {
-  assertNoSymlinkAncestors,
-  resolveSafeLocalPath,
-} from '../src/adapters/antigravity/fs-safety.mjs';
-import { assertSupportedNodeVersion } from '../src/core/node-version-guard.mjs';
+const isMain = Boolean(
+  process.argv[1] &&
+    path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url)),
+);
+enforceEntrypointNodeVersion({ label: 'install-plugin', isCli: isMain });
+
+const [
+  { writeFileAtomic },
+  { renderAddonRendererBundle },
+  { DEFAULT_RENDERER_ENTRY, resolveConfinedRendererTarget },
+  { assertNoSymlinkAncestors, resolveSafeLocalPath },
+] = await Promise.all([
+  import('../src/adapters/storage/fs-atomic-lock.mjs'),
+  import('../src/adapters/antigravity/addon/bundle-builder.mjs'),
+  import('../src/adapters/antigravity/addon/runtime-publisher.mjs'),
+  import('../src/adapters/antigravity/fs-safety.mjs'),
+]);
 
 const PLUGIN_NAME = 'antigravity-statusbar';
 const INCLUDE_ENTRIES = [
@@ -181,13 +191,19 @@ export function parseArgs(argv) {
 /**
  * Verifies that an existing destination path (if any) is not a symlink.
  * Returns `true` if the path exists and is not a symlink, or `false` if ENOENT.
+ *
+ * @param {string} targetPath
+ * @param {string} [messagePrefix]
+ * @param {typeof fs.lstat} [lstatFn]
+ * @returns {Promise<boolean>}
  */
 async function assertNotSymlinkIfExists(
   targetPath,
   messagePrefix = 'Refusing to write through symlink destination',
+  lstatFn = fs.lstat,
 ) {
   try {
-    const stat = await fs.lstat(targetPath);
+    const stat = await lstatFn(targetPath);
     if (stat.isSymbolicLink()) {
       throw new Error(`${messagePrefix}: ${targetPath}`);
     }
@@ -199,7 +215,7 @@ async function assertNotSymlinkIfExists(
 }
 
 /**
- * Recursively inspects a source directory tree via `lstatFn` and `readdirFn` (never `existsSync`),
+ * Recursively inspects a directory tree via `lstatFn` and `readdirFn` (never `existsSync`),
  * refusing any nested symlink or Windows NTFS junction (including dangling links) and propagating
  * filesystem errors consistently across `--dry-run` and full installs.
  *
@@ -227,6 +243,45 @@ async function assertNoSymlinksInSourceTree(
       depth: depth + 1,
     });
   }
+}
+
+/**
+ * Validates an existing destination `data/` directory (if present) across both `--dry-run`
+ * and full installs: refuses symlinks/NTFS junctions (top-level or nested), non-directories,
+ * and non-`ENOENT` filesystem errors.
+ *
+ * @param {string} preservedDataDir
+ * @param {{ lstatFn?: typeof fs.lstat, readdirFn?: typeof fs.readdir }} [options]
+ * @returns {Promise<boolean>} `true` when `preservedDataDir` exists and is a safe directory tree.
+ */
+async function assertSafePreservedDataDir(
+  preservedDataDir,
+  { lstatFn = fs.lstat, readdirFn = fs.readdir } = {},
+) {
+  let dataStat = null;
+  try {
+    dataStat = await lstatFn(preservedDataDir);
+  } catch (statErr) {
+    if (statErr?.code === 'ENOENT') {
+      return false;
+    }
+    throw statErr;
+  }
+  if (dataStat.isSymbolicLink()) {
+    throw new Error(`Refusing to follow symlinked plugin data directory: ${preservedDataDir}`);
+  }
+  if (typeof dataStat.isDirectory !== 'function' || !dataStat.isDirectory()) {
+    throw new Error(`Existing plugin data path is not a directory: ${preservedDataDir}`);
+  }
+  const children = await readdirFn(preservedDataDir);
+  for (const childName of children) {
+    await assertNoSymlinksInSourceTree(path.join(preservedDataDir, childName), {
+      lstatFn,
+      readdirFn,
+      depth: 1,
+    });
+  }
+  return true;
 }
 
 /**
@@ -306,7 +361,7 @@ export async function installPlugin({
   const parentDir = path.dirname(safeDestDir);
   assertNoSymlinkAncestors(safeRepoRoot);
   assertNoSymlinkAncestors(parentDir);
-  await assertNotSymlinkIfExists(safeDestDir, 'Refusing to install over symlink destination');
+  await assertNotSymlinkIfExists(safeDestDir, 'Refusing to install over symlink destination', lstatFn);
 
   const plannedFiles = [];
   for (const rel of INCLUDE_ENTRIES) {
@@ -337,6 +392,9 @@ export async function installPlugin({
     plannedFiles.push(rel);
   }
 
+  const preservedDataDir = path.join(safeDestDir, 'data');
+  await assertSafePreservedDataDir(preservedDataDir, { lstatFn, readdirFn });
+
   if (dryRun) {
     return { installed: false, dryRun: true, destDir: safeDestDir, entries: plannedFiles };
   }
@@ -351,7 +409,6 @@ export async function installPlugin({
   const workRoot = await fs.mkdtemp(path.join(workParent, `.${PLUGIN_NAME}-install-`));
   const stagingDir = path.join(workRoot, 'staging');
   const backupDir = path.join(workRoot, 'backup');
-  const preservedDataDir = path.join(safeDestDir, 'data');
   const stagedDataDir = path.join(stagingDir, 'data');
   let preserveWorkRoot = false;
 
@@ -371,22 +428,8 @@ export async function installPlugin({
       mode: 0o600,
     });
 
-    // Preserve user data/ (settings.json) if it already exists — fail-fast on symlink or copy error (ISS-06)
-    let dataStat = null;
-    try {
-      dataStat = await fs.lstat(preservedDataDir);
-    } catch (statErr) {
-      if (statErr?.code !== 'ENOENT') {
-        throw statErr;
-      }
-    }
-    if (dataStat) {
-      if (dataStat.isSymbolicLink()) {
-        throw new Error(`Refusing to follow symlinked plugin data directory: ${preservedDataDir}`);
-      }
-      if (!dataStat.isDirectory()) {
-        throw new Error(`Existing plugin data path is not a directory: ${preservedDataDir}`);
-      }
+    // Preserve user data/ (settings.json) if it already exists — re-verify immediately before copy (TOCTOU)
+    if (await assertSafePreservedDataDir(preservedDataDir)) {
       await copySafe(preservedDataDir, stagedDataDir);
     }
 
@@ -469,11 +512,9 @@ export async function installPlugin({
   }
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   Promise.resolve()
     .then(() => {
-      assertSupportedNodeVersion();
       const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
       const { destDir, dryRun } = parseArgs(process.argv.slice(2));
       return installPlugin({ repoRoot, destDir, dryRun });

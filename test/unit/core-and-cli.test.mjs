@@ -112,7 +112,7 @@ test('TC-UNIT-02: telemetry.mjs handles null/negative/overflow/boundary inputs h
     33.3,
   );
 
-  // normalizeTokenGroups
+  // normalizeTokenGroups: aggregates duplicate labels while preserving first-seen insertion order
   assert.deepEqual(normalizeTokenGroups(null), []);
   const groups = normalizeTokenGroups([
     null,
@@ -126,6 +126,21 @@ test('TC-UNIT-02: telemetry.mjs handles null/negative/overflow/boundary inputs h
     { key: 'chat', label: 'Chat Messages', tokens: 1500 },
     { key: 'sys', label: 'sys', tokens: 500 },
   ]);
+  const ascendingInput = normalizeTokenGroups([
+    { key: 'sys', label: 'System', tokens: 100 },
+    { key: 'chat', label: 'Chat Messages', tokens: 2000 },
+    { key: 'sys2', label: 'System', tokens: 400 },
+    { key: 'files', label: 'Files', tokens: 900 },
+  ]);
+  assert.deepEqual(
+    ascendingInput,
+    [
+      { key: 'sys', label: 'System', tokens: 500 },
+      { key: 'chat', label: 'Chat Messages', tokens: 2000 },
+      { key: 'files', label: 'Files', tokens: 900 },
+    ],
+    'normalizeTokenGroups must preserve first-seen insertion order rather than re-sorting by token count',
+  );
 
   // normalizeRemainingPercent
   assert.equal(normalizeRemainingPercent(null), null);

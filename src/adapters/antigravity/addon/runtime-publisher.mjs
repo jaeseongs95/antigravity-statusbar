@@ -44,12 +44,11 @@ const RESERVED_SETTINGS_FILES = new Set([
 ]);
 
 /**
- * Resolves and verifies that `fileName` is a flat, non-reserved JSON file strictly inside
- * `hostDataDir` with zero symlink escapes.
+ * Runs `fsApi.lstatSync` directly without `existsSync`, returning `null` only on `ENOENT`.
  *
- * @param {string} hostDataDir
- * @param {string} fileName
- * @returns {string}
+ * @param {string} targetPath
+ * @param {Pick<typeof fs, 'lstatSync'>} [fsApi=fs]
+ * @returns {fs.Stats | null}
  */
 function lstatSyncOrNull(targetPath, fsApi = fs) {
   try {
@@ -62,6 +61,15 @@ function lstatSyncOrNull(targetPath, fsApi = fs) {
   }
 }
 
+/**
+ * Resolves and verifies that `fileName` is a flat, non-reserved JSON file strictly inside
+ * `hostDataDir` with zero symlink escapes.
+ *
+ * @param {string} hostDataDir
+ * @param {string} [fileName=DEFAULT_SETTINGS_BRIDGE_FILE]
+ * @param {typeof fs} [fsApi=fs]
+ * @returns {string}
+ */
 export function resolveConfinedSettingsBridgeTarget(
   hostDataDir,
   fileName = DEFAULT_SETTINGS_BRIDGE_FILE,
@@ -142,6 +150,11 @@ export function resolveConfinedSettingsBridgeTarget(
  *   hostDataDir: string,
  *   fileName?: string,
  * }} opts
+ * @returns {Readonly<{
+ *   publish: (conn: { baseUrl: string, token: string }) => Promise<string>,
+ *   teardown: () => Promise<string>,
+ *   teardownSync: () => string,
+ * }>}
  */
 export function createSettingsBridgePublisher({
   hostDataDir,
@@ -278,7 +291,8 @@ export function createSettingsBridgePublisher({
  * with zero symlink escapes.
  *
  * @param {string} pluginRootDir
- * @param {string} relativeEntryPath
+ * @param {string} [relativeEntryPath=DEFAULT_RENDERER_ENTRY]
+ * @param {typeof fs} [fsApi=fs]
  * @returns {string}
  */
 export function resolveConfinedRendererTarget(
@@ -364,6 +378,11 @@ export function resolveConfinedRendererTarget(
  *   buildBundle?: typeof renderAddonRendererBundle,
  *   buildStandby?: typeof renderAddonStandbyStub,
  * }} opts
+ * @returns {Readonly<{
+ *   publish: (conn: { baseUrl: string, token: string }) => Promise<string>,
+ *   teardown: () => Promise<string>,
+ *   teardownSync: () => string,
+ * }>}
  */
 export function createAddonRuntimePublisher({
   pluginRootDir,
