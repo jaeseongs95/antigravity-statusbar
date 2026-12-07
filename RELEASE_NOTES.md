@@ -1,3 +1,69 @@
+# v3.11.12 (2026-12-07)
+
+`antigravity-statusbar` `v3.11.12` strengthens path confinement for static assets and plugin installation, adds full keyboard accessibility to interactive quota refresh controls in the inline statusbar, and expands `@extenra/sdk` boot-locale parity coverage.
+
+## Highlights
+- **Stricter Filesystem & Path Confinement**: Hardens static asset path validation against platform-specific special syntax and reserved device names before filesystem lookup, and verifies source entries with direct link-aware checks in both dry-run and full installation modes.
+- **Keyboard-Accessible Quota Controls**: Converts the 5-hour and weekly quota refresh triggers in the inline statusbar into native focusable buttons with `:focus-visible` outlines, reduced-motion support, and trusted Enter/Space keyboard activation.
+- **Expanded Cross-Platform Verification**: Adds `@extenra/sdk` parity verification for mismatched host/Sidecar boot locales and runs real Headless Chromium keyboard accessibility E2E checks on both Linux and Windows.
+
+## Upgrading & Compatibility
+- **Minimum Host Version**: Requires **Extenra `>= 3.9.5`** and **Node.js `>= 20.0.0`**.
+- **Trusted Renderer Update**: Because this release updates the static renderer bundle for keyboard-accessible quota controls, Extenra's `trustLevel: "trusted"` SHA-256 verification will prompt for one-time trust approval after updating via Extenra's built-in updater or `npm run install-plugin` and restarting Antigravity. Users on `v3.11.x` are recommended to upgrade to `v3.11.12`.
+
+## What's Changed
+
+### Security
+- Hardened static asset path validation to reject platform-specific special path syntax and reserved device names prior to filesystem resolution.
+- Strengthened plugin installer entry discovery to use direct link-aware metadata inspection so links and unexpected filesystem errors fail closed in both `--dry-run` and full installations.
+
+### Changed
+- Converted the 5-hour and weekly quota force-refresh items in the inline statusbar into native `<button type="button">` controls with shared `:focus-visible` outlines, reduced-motion styling, and keyboard `Tab`/`Enter`/`Space` activation while preserving trusted-event enforcement.
+
+### Fixed
+- Added `@extenra/sdk` parity coverage verifying that host locale authority and Sidecar reverse-sync hold when booting with mismatched host and Sidecar locales.
+- Improved the Headless Chromium E2E harness to buffer pre-mount injected styles and synchronize consecutive keyboard quota refresh assertions reliably across Linux and Windows.
+
+## Compatibility & Verification
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.5`
+- **Release Assets**: `antigravity-statusbar-v3.11.12.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.11.11...v3.11.12
+
+---
+
+# v3.11.12 (2026-12-07)
+
+`antigravity-statusbar` `v3.11.12`는 정적 자산 및 플러그인 설치 경로 격리를 한층 강화하고, 인라인 상태바의 할당량 강제 갱신 컨트롤에 완전한 키보드 접근성을 제공하며, `@extenra/sdk` 부팅 로케일 패리티 검증을 보강한 패치 릴리즈입니다.
+
+## 핵심 변경사항
+- **파일시스템 및 경로 격리 강화**: 정적 자산 경로 검증에서 파일시스템 조회 전에 플랫폼 특수 경로 표기와 예약 장치명을 선차단하고, 플러그인 설치 시 `--dry-run`과 실제 설치 모두에서 링크 인식 직접 검사로 비정상 항목을 즉시 거부합니다.
+- **할당량 컨트롤 키보드 접근성 개선**: 인라인 상태바의 5시간·주간 할당량 강제 갱신 항목을 네이티브 포커스 가능 버튼으로 전환해 `:focus-visible` 외곽선, 동작 줄이기 설정 대응, 신뢰된 `Enter`/`Space` 키보드 조작을 지원합니다.
+- **크로스플랫폼 검증 확장**: 호스트·Sidecar 로케일 불일치 부팅 조건에 대한 `@extenra/sdk` 패리티 테스트와 Linux·Windows 양 OS 실브라우저 키보드 접근성 E2E 검증을 추가했습니다.
+
+## 업그레이드 안내 및 호환성
+- **최소 호스트 버전**: **Extenra `3.9.5` 이상** 및 **Node.js `20.0.0` 이상**이 필요합니다.
+- **신뢰 렌더러 번들 업데이트 안내**: 키보드 접근성 개선으로 정적 렌더러 번들이 갱신되었으므로, Extenra 내장 업데이터 또는 `npm run install-plugin` 업데이트 후 Antigravity를 재시작하면 Extenra의 `trustLevel: "trusted"` SHA-256 검증에 따라 1회 신뢰 승인이 요청됩니다. `v3.11.x` 사용자에게 `v3.11.12` 업그레이드를 권장합니다.
+
+## 상세 변경 내역
+
+### 보안 강화 (Security)
+- 정적 자산 경로 검증을 강화해 파일시스템 조회 단계 이전에 플랫폼 특수 경로 표기와 예약 장치명을 즉시 거부하도록 보강했습니다.
+- 플러그인 설치기의 포함 항목 탐색을 링크 인식 직접 메타데이터 검사로 전환해 `--dry-run`과 실제 설치 모두에서 심볼릭 링크·정션 및 예기치 않은 파일시스템 오류가 안전하게 차단되도록 강화했습니다.
+
+### 개선 및 변경 (Changed)
+- 인라인 상태바의 5시간·주간 할당량 강제 갱신 항목을 네이티브 `<button type="button">` 컨트롤로 전환하고 `:focus-visible` 외곽선, 동작 줄이기 스타일 및 `Tab`/`Enter`/`Space` 키보드 조작을 적용했습니다(기존 신뢰 이벤트 검증 유지).
+
+### 버그 수정 (Fixed)
+- 호스트와 Sidecar의 초기 로케일이 불일치한 상태로 부팅할 때 호스트 로케일 우선권과 Sidecar 역동기화가 유지되는지 확인하는 `@extenra/sdk` 패리티 테스트를 추가했습니다.
+- Headless Chromium E2E 하네스가 마운트 전 주입 스타일을 보존하고 연속 키보드 할당량 갱신 검증을 Linux·Windows 양 OS에서 안정적으로 동기화하도록 개선했습니다.
+
+## 호환성 및 검증
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 20.0.0`, Extenra `>= 3.9.5`
+- **릴리즈 산출물**: `antigravity-statusbar-v3.11.12.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 비교**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v3.11.11...v3.11.12
+
+---
+
 # v3.11.11 (2026-12-06)
 
 `antigravity-statusbar` `v3.11.11` strengthens cross-session telemetry isolation against mismatched host stream updates, aligns token breakdown totals and message-bucket attribution across partial streams and multi-bucket responses, and expands static bundle and cross-platform CI verification.
