@@ -16,7 +16,10 @@ import {
   resolveConfinedPortLeaseFile,
   statHostPortLeaseFingerprint,
 } from '../../src/adapters/antigravity/addon/port-lease-reader.mjs';
-import { createSidecarServer } from '../../src/adapters/antigravity/sidecar-entry.mjs';
+import {
+  createSidecarServer,
+  resolveStaticAssetPath,
+} from '../../src/adapters/antigravity/sidecar-entry.mjs';
 import { createJsonSettingsStore } from '../../src/adapters/storage/json-settings-store.mjs';
 import { createStatusbarService } from '../../src/core/app/statusbar-service.mjs';
 
@@ -952,5 +955,109 @@ test('TC-LEASE-SEC-01 (v3.10.0): port-lease-reader enforces path/symlink/schema 
     }
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('TC-SIDECAR-ADS-01: static asset path jail blocks Windows NTFS ADS colons, ::$DATA, encoded colons, and reserved DOS device segments with 400 before filesystem lookup', async () => {
+  const uiRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'statusbar-static-ads-'));
+  const uiRootReal = await fs.realpath(uiRoot);
+  try {
+    await fs.writeFile(path.join(uiRoot, 'index.html'), '<!doctype html><title>ok</title>', 'utf8');
+    await fs.writeFile(path.join(uiRoot, 'styles.css'), 'body { color: #fff; }', 'utf8');
+    await fs.writeFile(path.join(uiRoot, 'note.txt'), 'plain-note', 'utf8');
+
+    if (process.platform === 'win32') {
+      const adsPath = path.join(uiRoot, 'note.txt:evil.js');
+      await fs.writeFile(adsPath, 'console.log("ads-served");', 'utf8');
+      const writtenAds = await fs.readFile(adsPath, 'utf8');
+      assert.equal(writtenAds, 'console.log("ads-served");', 'Expected real NTFS ADS stream to exist on Windows');
+    }
+
+    const sidecar = createSidecarServer({
+      token: TEST_TOKEN,
+      service: createFakeService(),
+      uiRootDir: uiRoot,
+      enableStaticUi: true,
+    });
+    const { port } = await sidecar.listen();
+    const validHost = `127.0.0.1:${port}`;
+
+    try {
+      // Baseline: allowed MIME returns 200, disallowed .txt returns 403
+      const okHtml = await rawHttpRequest({
+        port,
+        method: 'GET',
+        path: '/index.html',
+        headers: { host: validHost },
+      });
+      assert.equal(okHtml.status, 200);
+      assert.equal(okHtml.headers['content-type'], 'text/html; charset=utf-8');
+
+      const blockedTxt = await rawHttpRequest({
+        port,
+        method: 'GET',
+        path: '/note.txt',
+        headers: { host: validHost },
+      });
+      assert.equal(blockedTxt.status, 403);
+
+      // NTFS ADS colons (real stream, ::$DATA, encoded %3a/%3A, and nonexistent ADS) MUST return 400 (never 200 or 404)
+      const colonPaths = [
+        '/note.txt:evil.js',
+        '/note.txt%3aevil.js',
+        '/note.txt%3Aevil.js',
+        '/index.html::$DATA',
+        '/note.txt::$DATA',
+        '/index.html:stream.js',
+        '/styles.css:ads.css',
+        '/:hidden.js',
+      ];
+      for (const reqPath of colonPaths) {
+        const res = await rawHttpRequest({
+          port,
+          method: 'GET',
+          path: reqPath,
+          headers: { host: validHost },
+        });
+        assert.equal(res.status, 400, `Expected 400 (not 200/404) for colon/ADS path ${reqPath}, got ${res.status}`);
+        assert.equal(res.body.includes('ads-served'), false, `ADS payload must never be served for ${reqPath}`);
+      }
+
+      // Windows reserved DOS device names MUST return 400 before path.resolve/realpathSync
+      const reservedDevicePaths = [
+        '/CON',
+        '/CON.js',
+        '/con.html',
+        '/PRN.css',
+        '/aux.js',
+        '/sub/NUL.html',
+        '/COM1.js',
+        '/LPT9.svg',
+        '/COM1%20.js',
+        '/NUL..',
+      ];
+      for (const reqPath of reservedDevicePaths) {
+        const res = await rawHttpRequest({
+          port,
+          method: 'GET',
+          path: reqPath,
+          headers: { host: validHost },
+        });
+        assert.equal(res.status, 400, `Expected 400 for reserved DOS device path ${reqPath}, got ${res.status}`);
+      }
+
+      // Direct unit assertions on exported resolveStaticAssetPath
+      assert.deepEqual(resolveStaticAssetPath('/note.txt:evil.js', uiRootReal), { ok: false, status: 400 });
+      assert.deepEqual(resolveStaticAssetPath('/index.html::$DATA', uiRootReal), { ok: false, status: 400 });
+      assert.deepEqual(resolveStaticAssetPath('/CON.js', uiRootReal), { ok: false, status: 400 });
+      assert.deepEqual(resolveStaticAssetPath('/sub/nul.css', uiRootReal), { ok: false, status: 400 });
+      const validAsset = resolveStaticAssetPath('/index.html', uiRootReal);
+      assert.equal(validAsset.ok, true);
+      assert.equal(validAsset.ext, '.html');
+    } finally {
+      await sidecar.close();
+    }
+  } finally {
+    await fs.rm(uiRoot, { recursive: true, force: true });
   }
 });

@@ -15,6 +15,7 @@ import {
 } from './addon/port-lease-reader.mjs';
 import { createSettingsBridgePublisher } from './addon/runtime-publisher.mjs';
 import { createAntigravityCompactionAdapter } from './compaction-adapter.mjs';
+import { isWindowsReservedDeviceSegment } from './fs-safety.mjs';
 import { createLsTransport } from './ls-transport.mjs';
 import { createAntigravityTelemetryAdapter } from './telemetry-mapper.mjs';
 import { renderUiBridgeScript } from './ui-bridge.mjs';
@@ -204,11 +205,17 @@ export function resolveStaticAssetPath(rawPathname, uiRootReal) {
     return { ok: false, status: 400 };
   }
 
-  if (decoded.includes('\0') || decoded.includes('\\')) {
+  if (decoded.includes('\0') || decoded.includes('\\') || decoded.includes(':')) {
     return { ok: false, status: 400 };
   }
 
   const relativeReq = decoded === '/' ? 'index.html' : decoded.replace(/^\/+/, '');
+  const segments = relativeReq.split('/').filter(Boolean);
+  for (const seg of segments) {
+    if (isWindowsReservedDeviceSegment(seg)) {
+      return { ok: false, status: 400 };
+    }
+  }
   const candidate = path.resolve(uiRootReal, relativeReq);
 
   const relPre = path.relative(uiRootReal, candidate);

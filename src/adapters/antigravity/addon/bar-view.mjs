@@ -76,13 +76,15 @@ export function createBarView({ doc, i18n }) {
   const sep2 = el('span', 'agy-inline-sep');
   sep2.textContent = '·';
 
-  const quota5hEl = el('span', 'agy-inline-metric agy-inline-quota-refreshable');
+  const quota5hEl = el('button', 'agy-inline-metric agy-inline-quota-refreshable');
+  quota5hEl.type = 'button';
   quota5hEl.textContent = `${i18n.t().quota5h} --`;
 
   const sep3 = el('span', 'agy-inline-sep');
   sep3.textContent = '·';
 
-  const quotaEl = el('span', 'agy-inline-metric agy-inline-quota-refreshable');
+  const quotaEl = el('button', 'agy-inline-metric agy-inline-quota-refreshable');
+  quotaEl.type = 'button';
   quotaEl.textContent = `${i18n.t().quotaWeekly} --`;
 
   appendAll(leftEl, leftDelegatedContainer, modelEl, ctxBtn, softBadgeEl, sep1, cacheEl, sep2, quota5hEl, sep3, quotaEl);

@@ -58,12 +58,6 @@ export const STATUSBAR_STYLES = `
   gap: 5px;
   white-space: nowrap;
 }
-.agy-inline-quota-refreshable {
-  cursor: pointer;
-}
-.agy-inline-quota-refreshable:hover {
-  color: var(--ag-text, rgba(255, 255, 255, 0.92));
-}
 .agy-inline-model-pill {
   display: inline-flex;
   align-items: center;
@@ -80,7 +74,8 @@ export const STATUSBAR_STYLES = `
   white-space: nowrap;
   flex-shrink: 1;
 }
-.agy-inline-metric-btn {
+.agy-inline-metric-btn,
+.agy-inline-quota-refreshable {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -93,11 +88,13 @@ export const STATUSBAR_STYLES = `
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
-.agy-inline-metric-btn:hover {
+.agy-inline-metric-btn:hover,
+.agy-inline-quota-refreshable:hover {
   background: var(--ag-hover-bg, var(--ag-surface-elevated, rgba(255, 255, 255, 0.08)));
   color: var(--ag-text, rgba(255, 255, 255, 0.94));
 }
-.agy-inline-metric-btn:focus-visible {
+.agy-inline-metric-btn:focus-visible,
+.agy-inline-quota-refreshable:focus-visible {
   background: var(--ag-hover-bg, var(--ag-surface-elevated, rgba(255, 255, 255, 0.1)));
   outline: 2px solid var(--ag-primary, #3b82f6);
   outline-offset: 1px;
@@ -198,6 +195,7 @@ export const STATUSBAR_STYLES = `
 @media (prefers-reduced-motion: reduce) {
   .agy-inline-bar-fill,
   .agy-inline-metric-btn,
+  .agy-inline-quota-refreshable,
   .agy-inline-btn {
     transition: none;
   }

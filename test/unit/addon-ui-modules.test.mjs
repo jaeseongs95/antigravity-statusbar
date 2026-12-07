@@ -3447,3 +3447,161 @@ test('TC-UI-MODEL-FILTER-01: readComposerModelName structurally excludes file, m
     'Gemini 4 Neon High',
   );
 });
+
+test('TC-BAR-A11Y-01: quota5hEl and quotaEl are native <button type="button"> controls with :focus-visible styling and ev.isTrusted forceRefresh guard', async () => {
+  const { doc, El } = createUnitMockDom();
+  const i18n = createInlineI18n('ko');
+  const view = createBarView({ doc, i18n });
+
+  assert.equal(view.quota5hEl.tagName, 'BUTTON', 'quota5hEl must be a native <button> for keyboard focus & Enter/Space activation');
+  assert.equal(view.quota5hEl.type, 'button', 'quota5hEl must specify type="button"');
+  assert.equal(view.quota5hEl.classList.contains('agy-inline-metric'), true);
+  assert.equal(view.quota5hEl.classList.contains('agy-inline-quota-refreshable'), true);
+
+  assert.equal(view.quotaEl.tagName, 'BUTTON', 'quotaEl must be a native <button> for keyboard focus & Enter/Space activation');
+  assert.equal(view.quotaEl.type, 'button', 'quotaEl must specify type="button"');
+  assert.equal(view.quotaEl.classList.contains('agy-inline-metric'), true);
+  assert.equal(view.quotaEl.classList.contains('agy-inline-quota-refreshable'), true);
+
+  assert.match(
+    STATUSBAR_STYLES,
+    /\.agy-inline-quota-refreshable:focus-visible[\s\S]*?outline:\s*2px solid/,
+    'STATUSBAR_STYLES must provide visible :focus-visible outline for quota refresh buttons',
+  );
+  assert.match(
+    STATUSBAR_STYLES,
+    /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.agy-inline-quota-refreshable/,
+    'STATUSBAR_STYLES must honor prefers-reduced-motion on quota refresh buttons',
+  );
+
+  // Verify bootstrap wires both quota buttons with ev.isTrusted === true guard
+  const conv = new El('div', doc);
+  conv.setAttribute('data-testid', 'conversation-view');
+  conv.setAttribute('data-cascade-id', 'sess-a11y-1');
+  const box = new El('div', doc);
+  box.setAttribute('data-testid', 'agent-input-box');
+  box.offsetParent = doc.body;
+  conv.appendChild(box);
+  doc.body.appendChild(conv);
+
+  const slotEl = new El('div', doc);
+  const quotaCalls = [];
+  let connected = false;
+  const api = {
+    isConnected: () => connected,
+    isConfigured: () => true,
+    abortAll() {},
+    async post(pathname, body) {
+      connected = true;
+      if (pathname === '/api/sessions') {
+        return { sessions: [{ sessionId: 'sess-a11y-1' }] };
+      }
+      if (pathname === '/api/snapshot') {
+        return {
+          sessionId: body?.sessionId || 'sess-a11y-1',
+          usedTokens: 10000,
+          effectiveLimit: 100000,
+          usagePercent: 10,
+          compaction: { inProgress: false, lastError: null },
+        };
+      }
+      if (pathname === '/api/quota') {
+        quotaCalls.push(body || null);
+        return {
+          available: true,
+          stale: false,
+          groups: [
+            {
+              label: 'Gemini Models',
+              buckets: [
+                { window: '5h', remainingPercent: 85, resetTime: '2099-11-23T14:00:00Z' },
+                { window: 'weekly', remainingPercent: 60, resetTime: '2099-11-30T00:00:00Z' },
+              ],
+            },
+          ],
+        };
+      }
+      if (pathname === '/api/settings/get') {
+        return { locale: 'ko', autoCompact: true, customButtons: [], disabledRuntimeAddonIds: [] };
+      }
+      if (pathname === '/api/settings/update') {
+        return { locale: body?.locale || 'ko', autoCompact: true, customButtons: [], disabledRuntimeAddonIds: [] };
+      }
+      return { accepted: true };
+    },
+  };
+
+  const hostPort = {
+    getSurface: () => 'desktop',
+    getLayoutMode: () => 'desktop',
+    hasLocalLoopback: () => true,
+    hasRemoteHostBridge: () => false,
+    hasSettingsBridge: () => false,
+    getLocale: () => 'ko',
+    onLocaleChange: () => () => {},
+    getThemeMode: () => 'dark',
+    onThemeChange: () => () => {},
+    mountSlot: () => slotEl,
+    unmountSlot: () => {},
+    injectStyle: () => {},
+    removeStyle: () => {},
+    registerSettingsPage: () => ({ open() {}, update() {}, dispose() {} }),
+    registerCommand: () => ({ dispose() {} }),
+    openPopup: () => null,
+    openModal: () => null,
+    showToast: () => {},
+    provideService: () => ({ dispose() {} }),
+    onDispose: () => {},
+  };
+
+  const runtime = startAddonStatusbar({
+    hostPort,
+    api,
+    i18n,
+    addons: createAddonRegistry({ api, onChange() {} }),
+    createBarViewFn: createBarView,
+    createSurfaceViewsFn: createSurfaceViews,
+    createBarControllerFn: createBarController,
+    doc,
+    win: { location: { reload() {} } },
+    cssText: STATUSBAR_STYLES,
+    styleId: STATUSBAR_STYLE_ID,
+    pollConfig: { normalPollMs: 60000, quotaPollMs: 60000 },
+  });
+
+  try {
+    await new Promise((r) => setTimeout(r, 30));
+    const buttons = slotEl.querySelectorAll('.agy-inline-quota-refreshable');
+    assert.equal(buttons.length, 2);
+    assert.equal(buttons[0].tagName, 'BUTTON');
+    assert.equal(buttons[1].tagName, 'BUTTON');
+
+    const beforeUntrusted = quotaCalls.filter((c) => c && c.forceRefresh === true).length;
+    buttons[0].click({ isTrusted: false });
+    buttons[1].click({ isTrusted: false });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(
+      quotaCalls.filter((c) => c && c.forceRefresh === true).length,
+      beforeUntrusted,
+      'Untrusted clicks on quota buttons must be ignored',
+    );
+
+    buttons[0].click({ isTrusted: true });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(
+      quotaCalls.filter((c) => c && c.forceRefresh === true).length,
+      beforeUntrusted + 1,
+      'Trusted activation on quota5hEl must trigger forceRefresh',
+    );
+
+    buttons[1].click({ isTrusted: true });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(
+      quotaCalls.filter((c) => c && c.forceRefresh === true).length,
+      beforeUntrusted + 2,
+      'Trusted activation on quotaEl must trigger forceRefresh',
+    );
+  } finally {
+    runtime.dispose();
+  }
+});

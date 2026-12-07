@@ -227,6 +227,7 @@ export async function installPlugin({
   tmpDir = os.tmpdir(),
   statFn = fs.stat,
   accessFn = fs.access,
+  lstatFn = fs.lstat,
 }) {
   const safeRepoRoot = resolveSafeLocalPath(
     repoRoot,
@@ -245,12 +246,20 @@ export async function installPlugin({
   const plannedFiles = [];
   for (const rel of INCLUDE_ENTRIES) {
     const full = path.join(safeRepoRoot, rel);
+    let entryStat;
     try {
-      await fs.access(full);
-      plannedFiles.push(rel);
-    } catch {
-      // Optional entry (e.g. LICENSE or node_modules in dry-run before install)
+      entryStat = await lstatFn(full);
+    } catch (err) {
+      if (err?.code === 'ENOENT') {
+        // Optional entry not present in source repo (e.g. LICENSE in minimal fixture)
+        continue;
+      }
+      throw err;
     }
+    if (entryStat.isSymbolicLink()) {
+      throw new Error(`Refusing to copy symlink: ${full}`);
+    }
+    plannedFiles.push(rel);
   }
 
   if (dryRun) {
