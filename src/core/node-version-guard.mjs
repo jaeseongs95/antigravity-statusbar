@@ -9,6 +9,25 @@ export const MIN_NODE_RANGE = '>=24.0.0';
 const MAX_VERSION_LENGTH = 256;
 const STRICT_NODE_SEMVER_RE =
   /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+const NUMERIC_LEADING_ZERO_RE = /^0\d+$/;
+
+/**
+ * Checks whether a SemVer 2.0.0 pre-release string contains any numeric-only identifier
+ * with a forbidden leading zero (SemVer 2.0.0 §9, e.g. `01`, `00`, `alpha.01`).
+ * Alphanumeric identifiers like `01a` or `0-1` and single `0` are valid.
+ *
+ * @param {string | null} prerelease
+ * @returns {boolean}
+ */
+function hasInvalidNumericPrerelease(prerelease) {
+  if (!prerelease) return false;
+  for (const identifier of prerelease.split('.')) {
+    if (NUMERIC_LEADING_ZERO_RE.test(identifier)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /**
  * @typedef {object} NodeVersionCheckResult
@@ -33,6 +52,10 @@ function parseNodeSemver(versionStr) {
   if (!trimmed || trimmed.length > MAX_VERSION_LENGTH) return null;
   const match = STRICT_NODE_SEMVER_RE.exec(trimmed);
   if (!match) return null;
+  const prerelease = match[4] ?? null;
+  if (hasInvalidNumericPrerelease(prerelease)) {
+    return null;
+  }
   const major = Number.parseInt(match[1], 10);
   const minor = Number.parseInt(match[2], 10);
   const patch = Number.parseInt(match[3], 10);
@@ -47,7 +70,7 @@ function parseNodeSemver(versionStr) {
     major,
     minor,
     patch,
-    prerelease: match[4] ?? null,
+    prerelease,
     build: match[5] ?? null,
   };
 }
@@ -62,6 +85,58 @@ function parseNodeSemver(versionStr) {
 export function parseNodeMajor(versionStr) {
   const parsed = parseNodeSemver(versionStr);
   return parsed ? parsed.major : null;
+}
+
+/**
+ * Validates whether a version string (without leading `v`) strictly conforms to SemVer 2.0.0,
+ * including §9 rejection of numeric-only pre-release identifiers with leading zeros.
+ *
+ * @param {unknown} versionStr
+ * @returns {boolean}
+ */
+export function isStrictSemver(versionStr) {
+  if (typeof versionStr !== 'string') return false;
+  const trimmed = versionStr.trim();
+  if (!trimmed || trimmed.startsWith('v')) return false;
+  return parseNodeSemver(trimmed) !== null;
+}
+
+/**
+ * Determines whether the current module was invoked directly as a CLI entrypoint,
+ * canonicalizing symlinks and Windows NTFS junctions via `realpathSync` (with `resolvePath`
+ * fallback) so symlink/junction-invoked CLI commands never exit silently.
+ *
+ * @param {string} entryPath
+ * @param {unknown} argv1
+ * @param {{
+ *   realpathSync?: (p: string) => string,
+ *   resolvePath?: (p: string) => string,
+ *   platform?: string,
+ * }} [options={}]
+ * @returns {boolean}
+ */
+export function isCliEntrypoint(
+  entryPath,
+  argv1,
+  { realpathSync, resolvePath = (p) => p, platform = process.platform } = {},
+) {
+  if (typeof entryPath !== 'string' || !entryPath || typeof argv1 !== 'string' || !argv1) {
+    return false;
+  }
+  const canonicalize = (target) => {
+    const resolved = resolvePath(target);
+    if (typeof realpathSync === 'function') {
+      try {
+        return realpathSync(resolved);
+      } catch {
+        return resolved;
+      }
+    }
+    return resolved;
+  };
+  const left = canonicalize(argv1);
+  const right = canonicalize(entryPath);
+  return platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
 /**

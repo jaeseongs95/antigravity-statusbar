@@ -635,7 +635,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
 
       window.addonHost = {
         apiVersion: 3,
-        meta: { pluginId: 'antigravity-statusbar', displayName: 'Antigravity Statusbar', version: '4.0.1', trustLevel: 'trusted' },
+        meta: { pluginId: 'antigravity-statusbar', displayName: 'Antigravity Statusbar', version: '4.0.2', trustLevel: 'trusted' },
         env: { surface: 'desktop', hostVersion: '4.0.0', layoutMode: 'desktop', capabilities: { hasLocalLoopback: true, hasNetHttps: false, hasSettingsBridge: true } },
         settingsBridge: {
           getSnapshot: () => currentBridgeSnap,

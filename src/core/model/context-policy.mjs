@@ -217,6 +217,7 @@ export function validateAddonDescriptor(raw) {
  * Validates and normalizes persisted StatusbarAddon.v1 items (`customButtons`).
  *
  * @param {unknown} rawButtons
+ * @returns {Array<{ id: string, label: string, command: string, description: string, slot: 'left' | 'right', order: number, enabled: boolean, source: string }>}
  */
 export function validateCustomButtons(rawButtons) {
   if (!Array.isArray(rawButtons)) {
@@ -364,6 +365,14 @@ export function resolveModelCustomLimit(modelLimits, modelName) {
  *   modelCustomLimit?: number | null | undefined,
  *   defaultCustomLimit: number | null | undefined,
  * }} input
+ * @returns {{
+ *   effectiveLimit: number,
+ *   hostMaxTokens: number | null,
+ *   customLimit: number | null,
+ *   source: 'session' | 'model' | 'default' | 'host',
+ *   isCustomActive: boolean,
+ *   isClampedByHost: boolean,
+ * }}
  */
 export function resolveEffectiveLimit({
   hostMaxTokens,
@@ -417,7 +426,14 @@ export function resolveEffectiveLimit({
 }
 
 /**
+ * Evaluates context usage percentage and threshold level against `effectiveLimit`.
+ *
  * @param {{ usedTokens: number | null | undefined, effectiveLimit: number }} input
+ * @returns {{
+ *   usagePercent: number | null,
+ *   thresholdLevel: 'unknown' | 'normal' | 'warning' | 'critical' | 'exceeded',
+ *   exceededSoftLimit: boolean,
+ * }}
  */
 export function evaluateContextThreshold({ usedTokens, effectiveLimit }) {
   if (

@@ -96,12 +96,14 @@ export function resolveSafeLocalPath(rawPath, errorMessage = 'ERR_UNSAFE_PATH', 
 
 /**
  * Walks every existing path segment from filesystem root to `targetPath` using `lstatSync`
- * directly (never `existsSync`) and throws `ERR_SYMLINK_FORBIDDEN` if any ancestor or leaf
- * segment is a symlink or NTFS junction.
+ * directly (never `existsSync`), throwing `ERR_SYMLINK_FORBIDDEN` if any ancestor or leaf
+ * segment is a symlink/NTFS junction and `ERR_NOT_A_DIRECTORY` if any intermediate ancestor
+ * segment is a non-directory (eliminating Windows `ENOENT` vs POSIX `ENOTDIR` divergence).
  *
  * @param {string} targetPath
- * @param {{ lstatSync?: Function }} [fsApi]
- * @param {string} [platform]
+ * @param {{ lstatSync?: Function }} [fsApi=fs]
+ * @param {string} [platform=process.platform]
+ * @returns {void}
  */
 export function assertNoSymlinkAncestors(targetPath, fsApi = fs, platform = process.platform) {
   const pathApi = platform === 'win32' ? path.win32 : path.posix;
@@ -130,6 +132,11 @@ export function assertNoSymlinkAncestors(targetPath, fsApi = fs, platform = proc
         continue;
       }
       throw new Error('ERR_SYMLINK_FORBIDDEN');
+    }
+    if (i < segments.length - 1 && st && typeof st.isDirectory === 'function' && !st.isDirectory()) {
+      const err = new Error(`ERR_NOT_A_DIRECTORY: ${cursor}`);
+      err.code = 'ENOTDIR';
+      throw err;
     }
   }
 }

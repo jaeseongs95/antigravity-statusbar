@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { constants as fsConstants } from 'node:fs';
+import { constants as fsConstants, realpathSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,12 +8,13 @@ import { fileURLToPath } from 'node:url';
 import {
   assertSupportedNodeVersion,
   enforceEntrypointNodeVersion,
+  isCliEntrypoint,
 } from '../src/core/node-version-guard.mjs';
 
-const isMain = Boolean(
-  process.argv[1] &&
-    path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url)),
-);
+const isMain = isCliEntrypoint(fileURLToPath(import.meta.url), process.argv[1], {
+  realpathSync,
+  resolvePath: path.resolve,
+});
 enforceEntrypointNodeVersion({ label: 'install-plugin', isCli: isMain });
 
 const [
@@ -215,6 +216,36 @@ async function assertNotSymlinkIfExists(
 }
 
 /**
+ * Verifies that an existing directory target (if present) is neither a symlink/NTFS junction
+ * nor a non-directory (e.g. regular file). Returns `true` when the path exists and is a real
+ * directory, or `false` when `ENOENT`.
+ *
+ * @param {string} targetPath
+ * @param {string} [nonDirMessagePrefix]
+ * @param {typeof fs.lstat} [lstatFn]
+ * @returns {Promise<boolean>}
+ */
+async function assertSafeDirectoryTarget(
+  targetPath,
+  nonDirMessagePrefix = 'Refusing to install over non-directory destination',
+  lstatFn = fs.lstat,
+) {
+  try {
+    const stat = await lstatFn(targetPath);
+    if (stat.isSymbolicLink()) {
+      throw new Error(`Refusing to install over symlink destination: ${targetPath}`);
+    }
+    if (typeof stat.isDirectory !== 'function' || !stat.isDirectory()) {
+      throw new Error(`${nonDirMessagePrefix}: ${targetPath}`);
+    }
+    return true;
+  } catch (err) {
+    if (err?.code === 'ENOENT') return false;
+    throw err;
+  }
+}
+
+/**
  * Recursively inspects a directory tree via `lstatFn` and `readdirFn` (never `existsSync`),
  * refusing any nested symlink or Windows NTFS junction (including dangling links) and propagating
  * filesystem errors consistently across `--dry-run` and full installs.
@@ -361,7 +392,16 @@ export async function installPlugin({
   const parentDir = path.dirname(safeDestDir);
   assertNoSymlinkAncestors(safeRepoRoot);
   assertNoSymlinkAncestors(parentDir);
-  await assertNotSymlinkIfExists(safeDestDir, 'Refusing to install over symlink destination', lstatFn);
+  await assertSafeDirectoryTarget(
+    parentDir,
+    'Refusing to install into non-directory parent',
+    lstatFn,
+  );
+  await assertSafeDirectoryTarget(
+    safeDestDir,
+    'Refusing to install over non-directory destination',
+    lstatFn,
+  );
 
   const plannedFiles = [];
   for (const rel of INCLUDE_ENTRIES) {
@@ -434,9 +474,10 @@ export async function installPlugin({
     }
 
     assertNoSymlinkAncestors(parentDir);
-    const hadExisting = await assertNotSymlinkIfExists(
+    await assertSafeDirectoryTarget(parentDir, 'Refusing to install into non-directory parent');
+    const hadExisting = await assertSafeDirectoryTarget(
       safeDestDir,
-      'Refusing to install over symlink destination',
+      'Refusing to install over non-directory destination',
     );
 
     let movedExistingToBackup = false;
@@ -474,7 +515,11 @@ export async function installPlugin({
       }
       assertNoSymlinkAncestors(safeRepoRoot);
       assertNoSymlinkAncestors(parentDir);
-      await assertNotSymlinkIfExists(safeDestDir, 'Refusing to install over symlink destination');
+      await assertSafeDirectoryTarget(parentDir, 'Refusing to install into non-directory parent');
+      await assertSafeDirectoryTarget(
+        safeDestDir,
+        'Refusing to install over non-directory destination',
+      );
       await fs.mkdir(safeDestDir, { recursive: true });
       for (const rel of plannedFiles) {
         await copySafe(path.join(safeRepoRoot, rel), path.join(safeDestDir, rel));
@@ -482,12 +527,15 @@ export async function installPlugin({
       // Remove obsolete legacy v2 manifest when upgrading in-place on Windows
       await fs.rm(path.join(safeDestDir, 'addon-manifest.v2.json'), { force: true }).catch(() => {});
       // v3.2.0 (trusted): Always atomically write the deterministic static credential-free
-      // renderer bundle on install/upgrade after verifying target is not a symlink.
+      // renderer bundle on install/upgrade after verifying target is not a symlink or non-file.
       const fallbackRendererPath = resolveConfinedRendererTarget(safeDestDir, DEFAULT_RENDERER_ENTRY);
       try {
         const rStat = await fs.lstat(fallbackRendererPath);
         if (rStat.isSymbolicLink()) {
           throw new Error(`Refusing to overwrite symlink renderer: ${fallbackRendererPath}`);
+        }
+        if (typeof rStat.isFile === 'function' && !rStat.isFile()) {
+          throw new Error(`Refusing to overwrite non-file renderer: ${fallbackRendererPath}`);
         }
       } catch (rErr) {
         if (rErr?.code !== 'ENOENT') throw rErr;

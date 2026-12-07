@@ -32,7 +32,7 @@ export const DEFAULT_RENDERER_ENTRY = 'runtime/statusbar-renderer.js';
 export const DEFAULT_SETTINGS_BRIDGE_FILE = 'antigravity-statusbar-runtime.json';
 
 const SETTINGS_FILE_RE = /^[a-z0-9][a-z0-9._-]{1,63}\.json$/;
-const LOOPBACK_URL_RE = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(\d{1,5})$/;
+const LOOPBACK_URL_RE = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):([1-9]\d{0,4})$/;
 const MIN_TOKEN_LENGTH = 16;
 const RESERVED_SETTINGS_FILES = new Set([
   'trust-policy.json',

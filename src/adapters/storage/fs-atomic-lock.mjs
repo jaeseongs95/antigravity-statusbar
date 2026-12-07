@@ -111,7 +111,8 @@ function renameWithWindowsRetrySync(srcPath, destPath, fsApi = fsSync, maxAttemp
  *
  * @param {string} targetPath
  * @param {string | Uint8Array} data
- * @param {{ encoding?: BufferEncoding, mode?: number, fsync?: boolean, fsOps?: typeof fs }} [opts]
+ * @param {{ encoding?: BufferEncoding, mode?: number, fsync?: boolean, fsOps?: typeof fs, platform?: string }} [opts={}]
+ * @returns {Promise<void>}
  */
 export async function writeFileAtomic(
   targetPath,
@@ -156,7 +157,8 @@ export async function writeFileAtomic(
  *
  * @param {string} targetPath
  * @param {string | Uint8Array} data
- * @param {{ encoding?: BufferEncoding, mode?: number, fsync?: boolean, fsApi?: typeof fsSync }} [opts]
+ * @param {{ encoding?: BufferEncoding, mode?: number, fsync?: boolean, fsApi?: typeof fsSync, platform?: string }} [opts={}]
+ * @returns {void}
  */
 export function writeFileAtomicSync(
   targetPath,

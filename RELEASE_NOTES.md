@@ -1,3 +1,69 @@
+# v4.0.2 (2026-12-07)
+
+Patch release hardening plugin installer destination validation and filesystem target parity across `--dry-run` and full installations, completing SemVer 2.0.0 pre-release validation, supporting symlink/junction-invoked CLI scripts, enforcing build-time loopback port bounds, and locking full JSDoc contract parity across all production modules.
+
+## Highlights
+- **Hardened Destination Validation & Data Protection**: Rejects non-directory installation targets and parent paths consistently across `--dry-run`, atomic-rename, and in-place fallback paths, as well as release packaging and renderer build output targets, ensuring existing user files are never overwritten or deleted.
+- **Full SemVer 2.0.0 Pre-Release Compliance**: Enforces SemVer 2.0.0 numeric pre-release identifier validation across both runtime Node.js version checks and release archive packaging.
+- **Symlink & Junction-Aware CLI Entrypoints**: Canonicalizes CLI entrypoint paths so repository build, packaging, installer, and add-on scripts run reliably with consistent diagnostics even when invoked through symlinks or Windows NTFS junctions.
+- **Build-Time Loopback Port Bounds & Full JSDoc Contract Enforcement**: Rejects out-of-range loopback ports (`< 1` or `> 65535`) during renderer bundle generation and verifies 1:1 parameter, optional-argument, and return-shape JSDoc parity across all production modules automatically.
+
+## Upgrading
+- **Recommended Upgrade**: Users on `v4.0.0` or `v4.0.1` are encouraged to upgrade to `v4.0.2` via Extenra's built-in updater (**Desktop Settings → Addon Manager**) or `npm run install-plugin`.
+- **Trusted Renderer Integrity**: The static renderer bundle (`runtime/statusbar-renderer.js`) is unchanged from `v4.0.1`; users upgrading from `v4.0.0` should approve the updated SHA-256 trust prompt once in Extenra (`node bin/addon-host.js trust approve antigravity-statusbar`) and restart Antigravity Desktop. Existing `data/settings.json` preferences and custom buttons are preserved automatically.
+
+## What's Changed
+
+### Security
+- Hardened plugin installation target and ancestor checks so existing non-directory destinations and parent paths are rejected identically in `--dry-run`, atomic-rename, and in-place fallback modes without touching user files.
+- Aligned renderer build and release archive output path checks so non-file targets and non-directory output roots are rejected consistently in both `--check` and write modes.
+
+### Changed
+- Enforced full SemVer 2.0.0 numeric pre-release validation across the Node.js `>= 24.0.0` runtime guard and release archive version checks.
+- Canonicalized CLI entrypoint matching across build, packaging, installer, and add-on scripts so invocations through symlinks or Windows NTFS junctions execute normally and emit uniform error diagnostics on unsupported runtimes.
+- Enforced strict `1..65535` integer port bounds when building loopback renderer bundles with explicit connection parameters.
+- Completed JSDoc `@param`, optional parameter, and `@returns` contracts across all production modules and expanded automated contract tests to enforce 1:1 signature and return-shape parity across the entire codebase.
+
+## Compatibility & Verification
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 24.0.0`, Extenra `>= 4.0.0`
+- **Release Assets**: `antigravity-statusbar-v4.0.2.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v4.0.1...v4.0.2
+
+---
+
+# v4.0.2 (2026-12-07)
+
+플러그인 설치기의 대상 경로 검증과 `--dry-run`/실설치 간 파일시스템 대상 패리티를 강화하고, SemVer 2.0.0 프리릴리즈 검증 완성, 심볼릭 링크·NTFS 정션 경유 CLI 실행 지원, 빌드 시점 루프백 포트 범위 검증 및 전 프로덕션 모듈의 1:1 JSDoc 계약 자동 검증을 반영한 패치 릴리즈입니다.
+
+## 핵심 변경사항
+- **설치 대상 경로 검증 및 데이터 보호 강화**: 비-디렉터리 설치 대상 및 상위 경로를 `--dry-run`, 원자적 교체, 제자리 폴백 경로 전반에서 일관되게 사전 거부하고, 렌더러 빌드 및 릴리즈 패키저 출력 경로 검증도 `--check`와 쓰기 모드에서 동일하게 정렬해 기존 사용자 파일의 의도치 않은 덮어쓰기나 손실을 방지합니다.
+- **SemVer 2.0.0 프리릴리즈 규격 완전 준수**: Node.js `>= 24.0.0` 런타임 버전 가드와 릴리즈 아카이브 버전 검증 모두에 SemVer 2.0.0 숫자형 프리릴리즈 식별자 검증을 일관 적용했습니다.
+- **심볼릭 링크·NTFS 정션 경유 CLI 진입점 정규화**: 빌드·패키징·설치·애드온 CLI 스크립트의 진입점 경로 비교를 정규화해 심볼릭 링크나 Windows NTFS 정션 별칭으로 실행할 때도 정상 동작하며, 미지원 런타임에서 균일한 오류 진단을 출력합니다.
+- **빌드 시점 루프백 포트 범위 검증 및 전 모듈 JSDoc 계약 자동 검증**: 명시적 루프백 연결로 렌더러 번들을 생성할 때 `1..65535` 범위 밖 포트를 빌드 시점에 즉시 거부하고, 전체 프로덕션 모듈의 매개변수·선택 인자·반환 계약 JSDoc 1:1 일치를 자동 테스트로 보장합니다.
+
+## 업그레이드 안내
+- **업그레이드 권장**: `v4.0.0` 또는 `v4.0.1` 사용자는 Extenra 내장 업데이터(**데스크톱 설정 → 애드온 관리**) 또는 `npm run install-plugin`으로 `v4.0.2`로 업그레이드하는 것을 권장합니다.
+- **신뢰 렌더러 무결성**: 정적 렌더러 번들(`runtime/statusbar-renderer.js`)은 `v4.0.1`과 동일하며, `v4.0.0`에서 업그레이드하는 경우 Extenra에서 1회 신뢰 승인(`node bin/addon-host.js trust approve antigravity-statusbar`) 후 Antigravity 데스크톱을 재시작하세요. 기존 `data/settings.json` 설정과 커스텀 버튼은 자동으로 보존됩니다.
+
+## 변경 상세
+
+### 보안 강화
+- 플러그인 설치기의 대상 경로 및 상위 경로 검증을 강화해 기존 비-디렉터리 대상이 `--dry-run`, 원자적 교체, 제자리 폴백 모든 경로에서 동일하게 거부되고 기존 파일이 보존되도록 개선했습니다.
+- 렌더러 빌드와 릴리즈 패키저의 출력 경로 검증을 정렬해 비-파일 출력 대상 및 비-디렉터리 출력 루트를 `--check`와 실제 쓰기 모드 모두에서 일관되게 거부합니다.
+
+### 개선 및 변경
+- Node.js `>= 24.0.0` 런타임 가드와 릴리즈 버전 검증에 SemVer 2.0.0 숫자형 프리릴리즈 식별자 규칙을 완전 적용했습니다.
+- 4종 CLI 스크립트의 진입점 판정에 실경로 정규화를 적용해 심볼릭 링크 및 Windows NTFS 정션 경유 실행에서도 정상 동작하고 균일한 오류 형식을 유지하도록 개선했습니다.
+- 명시적 루프백 URL로 렌더러 번들을 생성할 때 `1..65535` 정수 포트 범위를 빌드 시점에 즉시 검증하도록 강화했습니다.
+- 전체 프로덕션 모듈의 JSDoc `@param`, 선택 인자 표기, `@returns` 계약을 완비하고 전 모듈 시그니처·반환 구조 1:1 대조 자동 회귀 검증을 도입했습니다.
+
+## 호환성 및 배포 정보
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 24.0.0`, Extenra `>= 4.0.0`
+- **배포 자산**: `antigravity-statusbar-v4.0.2.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 이력**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v4.0.1...v4.0.2
+
+---
+
 # v4.0.1 (2026-12-07)
 
 Patch release hardening Node.js `>= 24.0.0` startup enforcement and ESM entry-point loading order, unifying installer `--dry-run` pre-validation for preserved plugin data directories, fixing post-compaction token breakdown scaling and template formatting edge cases, and aligning JSDoc type contracts with runtime behavior across all modules.

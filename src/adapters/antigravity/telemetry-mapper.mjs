@@ -274,6 +274,16 @@ export function hasActiveSubagentsForSession(summariesObj, sessionId) {
  * Maps GetAllCascadeTrajectories response to sorted SessionSummary[] in O(N log N).
  *
  * @param {unknown} resp
+ * @returns {Array<{
+ *   sessionId: string,
+ *   title: string,
+ *   stepCount: number | null,
+ *   status: string,
+ *   isSubagent: boolean,
+ *   hasActiveSubagents: boolean,
+ *   lastModifiedTime: string,
+ *   lastModifiedMs: number,
+ * }>}
  */
 export function mapTrajectorySummaries(resp) {
   const summariesObj =
@@ -558,7 +568,24 @@ export function scaleTokenBreakdownGroups(rawGroups, targetPromptTokens, visible
  * @param {{
  *   skipCheckpointSteps?: Set<number> | number[] | null,
  *   verifiedStepBounds?: { startStep: number, endStepExclusive: number } | null,
- * }} [opts]
+ * }} [opts={}]
+ * @returns {{
+ *   modelName: string | null,
+ *   modelId: string | null,
+ *   apiProvider: string | null,
+ *   inputTokens: number | null,
+ *   cacheReadTokens: number | null,
+ *   cacheWriteTokens: number | null,
+ *   outputTokens: number | null,
+ *   thinkingOutputTokens: number | null,
+ *   responseOutputTokens: number | null,
+ *   stepIndex: number | null,
+ *   tokenBreakdownGroups: unknown[] | null,
+ *   contextWindowEstimatedTokens: number | null,
+ *   contextWindowEstimatedStepIndex: number | null,
+ *   contextWindowMaxTokens: number | null,
+ *   usageStepIndex: number | null,
+ * } | null}
  */
 export function extractLatestUsageMetadata(metadataList, opts = {}) {
   if (!Array.isArray(metadataList) || metadataList.length === 0) {
@@ -1151,7 +1178,31 @@ function isUsageAlignedWithCwm(latestUsage, reportedPromptTokens) {
  *   tailSteps?: unknown[],
  *   tailStepsOffset?: number,
  *   knownCheckpoint?: { lastCompletedStep: number, summaryChars: number } | null,
+ *   hasActiveSubagents?: boolean,
+ *   verifiedStepBounds?: { startStep: number, endStepExclusive: number } | null,
  * }} input
+ * @returns {{
+ *   sessionId: string,
+ *   title: string,
+ *   status: string,
+ *   isSubagent: boolean,
+ *   hasActiveSubagents: boolean,
+ *   modelName: string | null,
+ *   stepCount: number | null,
+ *   usedTokens: number | null,
+ *   usedTokensSource: string,
+ *   maxContextTokens: number | null,
+ *   cacheHitPercent: number | null,
+ *   cacheReadTokens: number | null,
+ *   inputTokens: number | null,
+ *   lastCompactedStep: number | null,
+ *   estimatedAfterCompaction: boolean | number | null,
+ *   compactionJustCompleted: boolean,
+ *   hostCompactionInProgress: boolean,
+ *   lastErrorStep: number | null,
+ *   lastErrorMessage: string | null,
+ *   tokenBreakdown: Array<{ key: string, label: string, tokens: number }>,
+ * }}
  */
 export function mapSessionTelemetry({
   requestedSessionId: _requestedSessionId,
@@ -1370,6 +1421,19 @@ export function mapSessionTelemetry({
  * and protobuf Timestamp `{ seconds, nanos }` resetTime.
  *
  * @param {{ data: any, stale: boolean, fetchedAt: number }} rawResult
+ * @returns {{
+ *   available: boolean,
+ *   groups: Array<{
+ *     label: string,
+ *     buckets: Array<{
+ *       window: string,
+ *       remainingPercent: number | null,
+ *       resetTime: string | null,
+ *     }>,
+ *   }>,
+ *   stale: boolean,
+ *   fetchedAt: number,
+ * }}
  */
 export function mapQuotaSummary(rawResult) {
   const container = rawResult?.data?.response ?? rawResult?.data ?? null;

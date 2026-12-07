@@ -10,6 +10,7 @@
  */
 
 import crypto from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,12 +18,13 @@ import { fileURLToPath } from 'node:url';
 import {
   assertSupportedNodeVersion,
   enforceEntrypointNodeVersion,
+  isCliEntrypoint,
 } from '../src/core/node-version-guard.mjs';
 
-const isCli = Boolean(
-  process.argv[1] &&
-    path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url)),
-);
+const isCli = isCliEntrypoint(fileURLToPath(import.meta.url), process.argv[1], {
+  realpathSync,
+  resolvePath: path.resolve,
+});
 enforceEntrypointNodeVersion({ label: 'build-renderer', isCli });
 
 const [{ renderAddonStaticBundle }, { assertNoSymlinkAncestors, resolveSafeLocalPath }] =
@@ -87,6 +89,14 @@ export async function buildStaticRenderer({
   assertSupportedNodeVersion(nodeVersion);
   const safeOutPath = resolveSafeLocalPath(outPath, '--out requires a valid output file path.');
   assertNoSymlinkAncestors(safeOutPath);
+  try {
+    const existingOut = await fs.lstat(safeOutPath);
+    if (!existingOut.isFile()) {
+      throw new Error(`ERR_OUT_PATH_NOT_FILE: ${safeOutPath}`);
+    }
+  } catch (err) {
+    if (err?.code !== 'ENOENT') throw err;
+  }
   const first = toLf(renderAddonStaticBundle());
   const second = toLf(renderAddonStaticBundle());
   const shaFirst = sha256Hex(first);
