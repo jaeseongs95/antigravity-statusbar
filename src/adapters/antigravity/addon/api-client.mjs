@@ -3,14 +3,29 @@
  *
  * AddonManifest.v3 Networking & Security Invariants:
  * - Routes requests through `ctx.net.fetch` (`netFetchImpl`) whenever granted by the host
- *   (Desktop `permissions.net.localLoopback` and Remote Web via Native Host v3.1.1 Host Bridge).
+ *   (Desktop `permissions.net.localLoopback` and Remote Web via Extenra Host Bridge).
  * - Eliminates non-standard userscript XHR probing and plugin-owned remote HTTPS endpoints;
  *   all host network privileges remain behind the host `ctx.net.fetch` broker.
  * - Restricts requests strictly to loopback `http://127.0.0.1|localhost|[::1]:<port>`
- *   (on Remote Web, Native Host v3.1.1 transparently proxies `localLoopback` over the paired Host Bridge).
+ *   (on Remote Web, Extenra transparently proxies `localLoopback` over the paired Host Bridge).
  * - Seals `token` strictly inside closure scope; never writes or returns it on `window`, DOM, or API getters.
+ *
+ * @typedef {object} StatusbarApiPort
+ * @property {(pathname: string, bodyObj?: Record<string, unknown>, externalSignal?: AbortSignal | null) => Promise<Record<string, unknown>>} post
+ * @property {() => boolean} isConnected
+ * @property {() => boolean} isConfigured
+ * @property {() => string} getBaseUrl
+ * @property {(cfg: { baseUrl: string, token: string }) => void} configure
+ * @property {() => void} clearConnection
+ * @property {() => void} abortAll
  */
 
+/**
+ * Creates a loopback-only, closure-sealed Sidecar API client with `AbortSignal.any()` cancellation.
+ *
+ * @param {{ baseUrl?: string | null, token?: string | null, netFetchImpl?: ((url: string, init?: Record<string, unknown>) => Promise<Record<string, unknown>>) | null, fetchImpl?: typeof fetch | null }} [options]
+ * @returns {StatusbarApiPort}
+ */
 export function createSidecarApiClient({
   baseUrl = null,
   token = null,
@@ -163,7 +178,8 @@ export function createSidecarApiClient({
     }
     const ctrl = new AbortController();
     activeControllers.add(ctrl);
-    const onAbort = () => ctrl.abort();
+    let activeSignal = ctrl.signal;
+    let onAbort = null;
     if (externalSignal) {
       if (externalSignal.aborted) {
         activeControllers.delete(ctrl);
@@ -171,7 +187,12 @@ export function createSidecarApiClient({
         abortErr.name = 'AbortError';
         throw abortErr;
       }
-      externalSignal.addEventListener('abort', onAbort, { once: true });
+      if (typeof AbortSignal !== 'undefined' && externalSignal instanceof AbortSignal && AbortSignal.any) {
+        activeSignal = AbortSignal.any([ctrl.signal, externalSignal]);
+      } else if (typeof externalSignal.addEventListener === 'function') {
+        onAbort = () => ctrl.abort();
+        externalSignal.addEventListener('abort', onAbort, { once: true });
+      }
     }
     const targetBase = normalizedBaseUrl;
     const targetToken = sealedToken;
@@ -179,7 +200,7 @@ export function createSidecarApiClient({
     const payloadText = JSON.stringify(bodyObj || {});
     try {
       if (doNetFetch) {
-        return await postViaNetBroker(targetUrl, targetToken, payloadText, ctrl.signal);
+        return await postViaNetBroker(targetUrl, targetToken, payloadText, activeSignal);
       }
       if (!doFetch) {
         const err = new Error('No permitted network transport available.');
@@ -193,7 +214,7 @@ export function createSidecarApiClient({
           'x-statusbar-token': targetToken,
         },
         body: payloadText,
-        signal: ctrl.signal,
+        signal: activeSignal,
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -208,14 +229,14 @@ export function createSidecarApiClient({
       connected = true;
       return json;
     } catch (err) {
-      const isAborted = err?.name === 'AbortError' || err?.message === 'aborted' || ctrl.signal.aborted;
+      const isAborted = err?.name === 'AbortError' || err?.message === 'aborted' || activeSignal.aborted;
       if (!isAborted && (err?.status === undefined || err.status >= 500 || err.status === 401 || err.status === 403)) {
         connected = false;
       }
       throw err;
     } finally {
       activeControllers.delete(ctrl);
-      if (externalSignal) {
+      if (onAbort && externalSignal && typeof externalSignal.removeEventListener === 'function') {
         externalSignal.removeEventListener('abort', onAbort);
       }
     }

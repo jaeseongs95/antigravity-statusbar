@@ -972,7 +972,6 @@ function resolveScaledMetaGroups({
   streamGroups,
   metaGroups,
   usedCalibratedFallback,
-  streamEstimatedUsed,
   usedTokens,
   compactionJustCompleted,
   latestUsage,
@@ -983,7 +982,7 @@ function resolveScaledMetaGroups({
   if (usedCalibratedFallback && reportedPromptTokens !== null) {
     return scaleTokenBreakdownGroups(metaGroups, reportedPromptTokens, visibleResponseTokens);
   }
-  if (streamEstimatedUsed === null || usedTokens === null) return null;
+  if (usedTokens === null) return null;
   if (usedTokens === 0) return [];
   const useVisibleSplit =
     !compactionJustCompleted &&
@@ -1274,7 +1273,6 @@ export function mapSessionTelemetry({
     streamGroups,
     metaGroups,
     usedCalibratedFallback,
-    streamEstimatedUsed,
     usedTokens,
     compactionJustCompleted,
     latestUsage,

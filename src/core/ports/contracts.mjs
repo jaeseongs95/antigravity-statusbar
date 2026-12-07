@@ -22,14 +22,32 @@ function assertPort(port, portName, requiredMethods) {
   }
 }
 
+/**
+ * Validates that an object implements the required `TelemetryPort` methods.
+ *
+ * @param {unknown} port
+ * @returns {void}
+ */
 export function assertTelemetryPort(port) {
   assertPort(port, 'telemetryPort', ['listSessions', 'getSessionTelemetry', 'getQuotaSummary']);
 }
 
+/**
+ * Validates that an object implements the required `CompactionPort` methods.
+ *
+ * @param {unknown} port
+ * @returns {void}
+ */
 export function assertCompactionPort(port) {
   assertPort(port, 'compactionPort', ['compactSession']);
 }
 
+/**
+ * Validates that an object implements the required `SettingsPort` methods.
+ *
+ * @param {unknown} port
+ * @returns {void}
+ */
 export function assertSettingsPort(port) {
   assertPort(port, 'settingsPort', ['read', 'update']);
 }

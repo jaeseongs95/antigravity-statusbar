@@ -7,8 +7,29 @@
  *   and per-registration unforgeable Symbol ownership handles/tokens on register, update, and remove (SEC-02).
  * - Never exposes an unauthenticated World 998 `window.statusbarAddons` global; peer plugins must
  *   use Extenra's capability-gated `ctx.ui.registerStatusItem(...)` broker.
+ *
+ * @typedef {object} AddonRegistryPort
+ * @property {(descriptor: Record<string, unknown>) => { id: string, ownerToken: symbol, unregister: () => boolean } | null} register
+ * @property {(id: string, ownerToken?: symbol) => boolean} unregister
+ * @property {() => Array<Record<string, unknown>>} list
+ * @property {(id: string, enabled: boolean) => Promise<boolean>} setEnabled
+ * @property {() => Array<Record<string, unknown>>} getSortedPersisted
+ * @property {() => Array<Record<string, unknown>>} getSortedRuntime
+ * @property {(id: string) => boolean} isRuntimeDisabled
+ * @property {(settings: Record<string, unknown>) => void} applyPersistedSettings
+ * @property {(id: string) => boolean} removeRuntime
+ * @property {() => Array<Record<string, unknown>>} getSortedDelegatedItems
+ * @property {() => number} getVersion
+ * @property {Record<string, (...args: unknown[]) => unknown>} statusbarService
+ * @property {() => void} clear
  */
 
+/**
+ * Creates the add-on and delegated `host.statusbar` item registry.
+ *
+ * @param {{ api: Record<string, unknown>, onChange?: () => void }} deps
+ * @returns {AddonRegistryPort}
+ */
 export function createAddonRegistry({ api, onChange }) {
   const MAX_RUNTIME_BUTTONS = 24;
   const MAX_DELEGATED_ITEMS_PER_PLUGIN = 8;
@@ -276,7 +297,7 @@ export function createAddonRegistry({ api, onChange }) {
   }
 
   function getSortedPersisted() {
-    return [...customButtons].sort(
+    return customButtons.toSorted(
       (a, b) => (a.order ?? 100) - (b.order ?? 100) || a.id.localeCompare(b.id),
     );
   }

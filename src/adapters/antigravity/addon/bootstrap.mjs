@@ -17,6 +17,19 @@
  * - Uses `ctx.lifecycle.signal` (`AbortSignal`), `addManagedListener`, and `onDispose` for cleanup.
  */
 
+/**
+ * Observes `document.body` mutations through Extenra's `ctx.dom.observeMutations` when available,
+ * falling back to native `MutationObserver` and deferring via `whenDomReady()` if `document.body` is not yet attached.
+ *
+ * @param {Window | null} win
+ * @param {Document | null} doc
+ * @param {Record<string, unknown>} hostPort
+ * @param {(records: unknown[]) => void} handler
+ * @param {MutationObserverInit} baseOpts
+ * @param {Record<string, unknown>} [hostExtraOpts={}]
+ * @param {(() => void) | null} [onReady=null]
+ * @returns {{ disconnect: () => void } | null}
+ */
 export function createBodyMutationObserver(
   win,
   doc,
@@ -66,6 +79,28 @@ export function createBodyMutationObserver(
   };
 }
 
+/**
+ * Starts the active `AddonManifest.v3` statusbar lifecycle, wiring host services, commands,
+ * settings pages, theme sync, polling, and deterministic disposal.
+ *
+ * @param {{
+ *   hostPort: Record<string, unknown>,
+ *   api: Record<string, unknown>,
+ *   i18n: Record<string, unknown>,
+ *   addons: Record<string, unknown>,
+ *   createBarViewFn: Function,
+ *   createSurfaceViewsFn: Function,
+ *   createBarControllerFn: Function,
+ *   doc: Document | null,
+ *   win: Window | null,
+ *   cssText: string,
+ *   overlayCssText?: string,
+ *   styleId?: string,
+ *   pollConfig?: Record<string, number>,
+ *   hasStaticInitialConnection?: boolean,
+ * }} deps
+ * @returns {Record<string, unknown>}
+ */
 export function startAddonStatusbar({
   hostPort: hp,
   api,
@@ -1357,6 +1392,16 @@ export function startAddonStatusbar({
 /**
  * Credential-free standby renderer shown on Desktop when the Sidecar has not yet published
  * its runtime credentials before `dom-ready`/`did-finish-load` or after shutdown.
+ *
+ * @param {{
+ *   hostPort: Record<string, unknown>,
+ *   i18n: Record<string, unknown>,
+ *   doc: Document | null,
+ *   win: Window | null,
+ *   cssText: string,
+ *   styleId?: string,
+ * }} deps
+ * @returns {{ mountIfFound: () => boolean, dispose: () => void }}
  */
 export function startStandbyStatusbar({
   hostPort: hp,

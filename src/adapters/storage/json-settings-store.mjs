@@ -384,41 +384,41 @@ export function createJsonSettingsStore({
       return withLock(async () => {
         const current = await readStateUnlocked({ backupCorrupt: true });
 
-        if (Object.prototype.hasOwnProperty.call(patch, 'locale')) {
+        if (Object.hasOwn(patch, 'locale')) {
           const ts = nextTimestamp(current.localeUpdatedAt);
           current.locale = normalizeLocale(patch.locale);
           current.localeUpdatedAt = ts;
         }
 
-        if (Object.prototype.hasOwnProperty.call(patch, 'defaultCustomLimit')) {
+        if (Object.hasOwn(patch, 'defaultCustomLimit')) {
           const ts = nextTimestamp(current.defaultCustomLimitUpdatedAt);
           current.defaultCustomLimit = validateCustomLimit(patch.defaultCustomLimit);
           current.defaultCustomLimitUpdatedAt = ts;
         }
 
-        if (Object.prototype.hasOwnProperty.call(patch, 'autoCompact')) {
+        if (Object.hasOwn(patch, 'autoCompact')) {
           current.autoCompact = Boolean(patch.autoCompact);
         }
 
-        if (Object.prototype.hasOwnProperty.call(patch, 'autoCompactWhileRunning')) {
+        if (Object.hasOwn(patch, 'autoCompactWhileRunning')) {
           current.autoCompactWhileRunning = normalizeAutoCompactWhileRunning(
             patch.autoCompactWhileRunning,
           );
         }
 
-        if (Object.prototype.hasOwnProperty.call(patch, 'compactPrompt')) {
+        if (Object.hasOwn(patch, 'compactPrompt')) {
           validateCompactPrompt(patch.compactPrompt);
           current.compactPrompt = '';
         }
 
-        if (Object.prototype.hasOwnProperty.call(patch, 'customButtons')) {
+        if (Object.hasOwn(patch, 'customButtons')) {
           const ts = nextTimestamp(current.customButtonsUpdatedAt);
           current.customButtons = validateCustomButtons(patch.customButtons);
           current.customButtonsUpdatedAt = ts;
         }
 
         // ISS-07: Atomic in-lock delta patches for StatusbarAddon.v1 mutations (no lost updates)
-        if (Object.prototype.hasOwnProperty.call(patch, 'addonUpsert') && patch.addonUpsert) {
+        if (Object.hasOwn(patch, 'addonUpsert') && patch.addonUpsert) {
           const descriptor = validateAddonDescriptor(patch.addonUpsert);
           const list = current.customButtons.map((b) => ({ ...b }));
           const idx = list.findIndex((b) => b.id === descriptor.id);
@@ -439,7 +439,7 @@ export function createJsonSettingsStore({
           current.customButtonsUpdatedAt = ts;
         }
 
-        if (Object.prototype.hasOwnProperty.call(patch, 'addonToggle') && patch.addonToggle) {
+        if (Object.hasOwn(patch, 'addonToggle') && patch.addonToggle) {
           const id = validateAddonId(patch.addonToggle.id);
           const enabled = Boolean(patch.addonToggle.enabled);
           const isRuntime = Boolean(patch.addonToggle.runtime);
@@ -458,7 +458,7 @@ export function createJsonSettingsStore({
           }
         }
 
-        if (Object.prototype.hasOwnProperty.call(patch, 'addonRemove') && patch.addonRemove) {
+        if (Object.hasOwn(patch, 'addonRemove') && patch.addonRemove) {
           const rawId =
             typeof patch.addonRemove === 'string' ? patch.addonRemove : patch.addonRemove.id;
           const id = validateAddonId(rawId);
@@ -468,11 +468,11 @@ export function createJsonSettingsStore({
           current.customButtonsUpdatedAt = ts;
         }
 
-        if (Object.prototype.hasOwnProperty.call(patch, 'disabledRuntimeAddonIds')) {
+        if (Object.hasOwn(patch, 'disabledRuntimeAddonIds')) {
           current.disabledRuntimeAddonIds = validateDisabledAddonIds(patch.disabledRuntimeAddonIds);
         }
 
-        if (Object.prototype.hasOwnProperty.call(patch, 'modelLimit') && patch.modelLimit) {
+        if (Object.hasOwn(patch, 'modelLimit') && patch.modelLimit) {
           const model = validateModelName(patch.modelLimit.model);
           const limit = validateCustomLimit(patch.modelLimit.limit);
           const lower = model.toLowerCase();
@@ -490,7 +490,7 @@ export function createJsonSettingsStore({
           current.modelLimits = pruneModelLimits(current.modelLimits, MAX_MODEL_LIMITS);
         }
 
-        if (Object.prototype.hasOwnProperty.call(patch, 'sessionLimit') && patch.sessionLimit) {
+        if (Object.hasOwn(patch, 'sessionLimit') && patch.sessionLimit) {
           const sid = validateSessionId(patch.sessionLimit.sessionId);
           const limit = validateCustomLimit(patch.sessionLimit.limit);
           const prevEntry = current.sessions.get(sid);

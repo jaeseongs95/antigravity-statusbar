@@ -6,8 +6,8 @@
 
 ## 사전 요구사항
 
-- Node.js `20.0.0` 이상
-- Antigravity 데스크톱에 설치된 [Extenra](https://github.com/jaeseongs95/extenra) `3.9.5` 이상
+- Node.js `24.0.0` 이상
+- Antigravity 데스크톱에 설치된 [Extenra](https://github.com/jaeseongs95/extenra) `4.0.0` 이상
 - Antigravity 플러그인 디렉터리(기본값 `~/.gemini/config/plugins`) 쓰기 권한
 
 ## 데스크톱 설치 또는 업그레이드
@@ -44,9 +44,9 @@
 
 5. Antigravity 데스크톱을 재시작하고 **Plugins Manager**에서 **Antigravity Statusbar**가 활성화되어 있는지 확인합니다.
 
-## 데스크톱 내장 업데이트 (Extenra `v3.9.5+`)
+## 데스크톱 내장 업데이트 (Extenra `v4.0.0+`)
 
-Extenra `v3.9.5+` 환경에 설치된 경우 **설정 → 상태바 → 업데이트** 카드나 `check-updates` 명령으로 체크섬 검증 GitHub 릴리즈(`antigravity-statusbar-v<version>.tar.gz` + `SHA256SUMS.txt`)를 확인할 수 있습니다. `antigravity-statusbar`는 `trusted` 애드온이므로 Extenra에서 호스트의 명시적 승인이 필요하며, **데스크톱 설정 → 애드온 관리**에서 업데이트를 승인·설치한 뒤 렌더러 번들 해시가 변경된 경우 `node bin/addon-host.js trust approve antigravity-statusbar` 실행 후 Antigravity 데스크톱을 다시 로드합니다.
+Extenra `v4.0.0+` 환경에 설치된 경우 **설정 → 상태바 → 업데이트** 카드나 `check-updates` 명령으로 체크섬 검증 GitHub 릴리즈(`antigravity-statusbar-v<version>.tar.gz` + `SHA256SUMS.txt`)를 확인할 수 있습니다. `antigravity-statusbar`는 `trusted` 애드온이므로 Extenra에서 호스트의 명시적 승인이 필요하며, **데스크톱 설정 → 애드온 관리**에서 업데이트를 승인·설치한 뒤 렌더러 번들 해시가 변경된 경우 `node bin/addon-host.js trust approve antigravity-statusbar` 실행 후 Antigravity 데스크톱을 다시 로드합니다.
 
 ## 원격 웹 페어링 (선택)
 
@@ -84,7 +84,7 @@ Extenra `v3.9.5+` 환경에 설치된 경우 **설정 → 상태바 → 업데�
 
 | 증상 / 오류 | 원인 | 해결 방법 |
 | --- | --- | --- |
-| 수동 클론 설치 후 Sidecar가 부팅되지 않음 | Node.js 버전이 최소 요구사항(`>= 20.0.0`) 미만입니다. | Node.js `20.0.0` 이상으로 업그레이드한 뒤 `npm run install-plugin`을 다시 실행합니다. |
+| Sidecar 또는 CLI가 `ERR_UNSUPPORTED_NODE_VERSION`으로 종료됨 | Node.js 버전이 최소 요구사항(`>= 24.0.0`) 미만입니다. | Node.js `24.0.0` LTS 이상으로 업그레이드한 뒤 `npm run install-plugin`을 다시 실행합니다. |
 | 업그레이드 후 플러그인이 로드되지 않음 | 정적 렌더러 SHA-256 해시가 변경되어 재승인이 필요합니다. | `node bin/addon-host.js trust approve antigravity-statusbar` 실행 후 Antigravity를 새로고침합니다. |
 | `Refusing to install over symlink destination` | 대상 플러그인 또는 `data/` 경로가 심볼릭링크입니다. | 심볼릭링크를 실제 디렉터리로 교체한 뒤 다시 설치합니다. |
 | 원격 웹에 `Host Bridge 미연결` 표시 | Remote Host Bridge가 꺼져 있거나 미페어링 상태입니다. | 데스크톱 설정에서 **Remote Host Bridge**를 켜고 원격 웹 **Addons → Host Bridge**에서 페어링합니다. |

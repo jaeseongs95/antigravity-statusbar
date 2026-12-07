@@ -29,10 +29,8 @@ export function parseLoopbackLsAddress(rawAddress) {
   const trimmed = rawAddress.trim();
   const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
 
-  let parsed;
-  try {
-    parsed = new URL(normalized);
-  } catch {
+  const parsed = URL.parse(normalized);
+  if (!parsed) {
     throw new DomainError(
       ERROR_CODES.TELEMETRY_UNAVAILABLE,
       503,

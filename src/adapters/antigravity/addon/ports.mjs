@@ -5,6 +5,13 @@
  * directly in Node unit tests and deterministically assembled into the renderer bundle.
  */
 
+/**
+ * Validates that a host adapter fulfills the required `RendererHostPort` contract.
+ *
+ * @template {Record<string, unknown>} T
+ * @param {T} port
+ * @returns {T}
+ */
 export function assertRendererHostPort(port) {
   if (!port || typeof port !== 'object') {
     throw new Error('ERR_INVALID_RENDERER_HOST_PORT');
@@ -67,6 +74,13 @@ export function assertRendererHostPort(port) {
   return port;
 }
 
+/**
+ * Validates that a host adapter provides overlay popup and modal factory methods.
+ *
+ * @template {Record<string, unknown>} T
+ * @param {T} port
+ * @returns {T}
+ */
 export function assertOverlayHostPort(port) {
   if (!port || typeof port !== 'object') {
     throw new Error('ERR_INVALID_OVERLAY_HOST_PORT');
@@ -80,6 +94,13 @@ export function assertOverlayHostPort(port) {
   return port;
 }
 
+/**
+ * Validates that a Sidecar API client fulfills the `StatusbarApiPort` contract.
+ *
+ * @template {Record<string, unknown>} T
+ * @param {T} port
+ * @returns {T}
+ */
 export function assertStatusbarApiPort(port) {
   if (!port || typeof port !== 'object') {
     throw new Error('ERR_INVALID_STATUSBAR_API_PORT');
@@ -100,6 +121,13 @@ export function assertStatusbarApiPort(port) {
   return port;
 }
 
+/**
+ * Validates that a registry object fulfills the `AddonRegistryPort` contract.
+ *
+ * @template {Record<string, unknown>} T
+ * @param {T} port
+ * @returns {T}
+ */
 export function assertAddonRegistryPort(port) {
   if (!port || typeof port !== 'object') {
     throw new Error('ERR_INVALID_ADDON_REGISTRY_PORT');
@@ -131,6 +159,13 @@ export function assertAddonRegistryPort(port) {
   return port;
 }
 
+/**
+ * Validates that a runtime publisher fulfills the `RendererPublisherPort` contract.
+ *
+ * @template {Record<string, unknown>} T
+ * @param {T} port
+ * @returns {T}
+ */
 export function assertRendererPublisherPort(port) {
   if (!port || typeof port !== 'object') {
     throw new Error('ERR_INVALID_RENDERER_PUBLISHER_PORT');

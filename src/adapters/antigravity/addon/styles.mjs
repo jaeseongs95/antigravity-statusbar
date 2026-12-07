@@ -7,8 +7,18 @@
  * themes via `--ag-*` semantic host CSS tokens.
  */
 
+/**
+ * Stable style identifier registered via `ctx.ui.injectStyle`.
+ *
+ * @type {string}
+ */
 export const STATUSBAR_STYLE_ID = 'statusbar-main';
 
+/**
+ * Compact Tier-3 inline statusbar stylesheet scoped to `antigravity-statusbar.root`.
+ *
+ * @type {string}
+ */
 export const STATUSBAR_STYLES = `
 .agy-inline-statusbar {
   display: flex;

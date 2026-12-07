@@ -10,8 +10,11 @@
  * - Delegates all popups, modals, settings pages, commands, toasts, storage, services,
  *   networking (`ctx.net.fetch`), theme tokens, and AbortSignal lifecycle directly to `ctx`.
  * - Never exposes `addonHost` on `window` or DOM and never creates raw `<style>` tags.
+ *
+ * @param {Record<string, unknown>} addonHost - Extenra `AddonContextV3` capability handle.
+ * @param {string | { root?: string }} [slotSpec='antigravity-statusbar.root'] - Target statusbar slot identifier.
+ * @returns {Record<string, unknown>} Frozen `RendererHostPort` facade.
  */
-
 export function createAddonHostAdapter(addonHost, slotSpec = 'antigravity-statusbar.root') {
   if (!addonHost || typeof addonHost !== 'object') {
     throw new Error('ERR_MISSING_ADDON_HOST_CAPABILITY_HANDLE');

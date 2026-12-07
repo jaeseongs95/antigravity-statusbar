@@ -7,8 +7,10 @@
  * - Well-known `host.statusbar` delegated status items (`left` & `right` alignments with icon/label/badge/tooltip)
  * - Persisted custom command buttons & legacy runtime buttons
  * - Compact & Settings trigger buttons
+ *
+ * @param {{ doc: Document, i18n: Record<string, unknown> }} deps
+ * @returns {Record<string, unknown>}
  */
-
 export function createBarView({ doc, i18n }) {
   const isFn = (v) => typeof v === 'function';
   function el(tag, cls = '', text = '') {
