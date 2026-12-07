@@ -545,24 +545,24 @@ test('COV-SCRIPTS-02: scripts/install-plugin.mjs parseArgs, resolveInstallWorkPa
 
     // 4j-4. TOCTOU before atomic-rename swap: destDir replaced by regular file after initial pre-check
     const toctouAtomicDest = path.join(tmpDir, 'toctou-atomic-regular-file');
-    await fs.writeFile(toctouAtomicDest, sentinelBytes, 'utf8');
+    let plantedToctouFile = false;
     await assert.rejects(
       () =>
         installPlugin({
           repoRoot: okSourceRepo,
           destDir: toctouAtomicDest,
           dryRun: false,
-          lstatFn: async (p) => {
-            if (path.resolve(p) === path.resolve(toctouAtomicDest)) {
-              const err = new Error('simulated pre-check ENOENT');
-              err.code = 'ENOENT';
-              throw err;
+          accessFn: async (p, mode) => {
+            await fs.access(p, mode);
+            if (!plantedToctouFile) {
+              plantedToctouFile = true;
+              await fs.writeFile(toctouAtomicDest, sentinelBytes, 'utf8');
             }
-            return fs.lstat(p);
           },
         }),
       /Refusing to install over non-directory destination/,
     );
+    assert.equal(plantedToctouFile, true);
     assert.equal(
       await fs.readFile(toctouAtomicDest, 'utf8'),
       sentinelBytes,

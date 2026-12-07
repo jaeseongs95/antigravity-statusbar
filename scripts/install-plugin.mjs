@@ -468,17 +468,16 @@ export async function installPlugin({
       mode: 0o600,
     });
 
-    // Preserve user data/ (settings.json) if it already exists — re-verify immediately before copy (TOCTOU)
-    if (await assertSafePreservedDataDir(preservedDataDir)) {
-      await copySafe(preservedDataDir, stagedDataDir);
-    }
-
+    // Re-verify destination directory immediately before preserving data/ and swapping (TOCTOU)
     assertNoSymlinkAncestors(parentDir);
     await assertSafeDirectoryTarget(parentDir, 'Refusing to install into non-directory parent');
     const hadExisting = await assertSafeDirectoryTarget(
       safeDestDir,
       'Refusing to install over non-directory destination',
     );
+    if (hadExisting && (await assertSafePreservedDataDir(preservedDataDir))) {
+      await copySafe(preservedDataDir, stagedDataDir);
+    }
 
     let movedExistingToBackup = false;
     const renameOpts = { renameFn, maxTotalMs: renameMaxTotalMs };
