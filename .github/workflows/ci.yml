@@ -53,8 +53,10 @@ jobs:
       - name: Run static vendor-neutral boundary checks
         run: npm run test:static
 
-      - name: Verify deterministic static renderer bundle
-        run: node scripts/build-renderer.mjs --check
+      - name: Build and verify deterministic static renderer bundle
+        run: |
+          npm run build:renderer
+          node scripts/build-renderer.mjs --check
 
       - name: Verify AddonManifest.v3 & bundled Acorn AST via @extenra/sdk
         run: node ../extenra/packages/sdk/bin/ag-addon.js check
