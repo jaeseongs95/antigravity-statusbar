@@ -1,18 +1,19 @@
 /**
  * Confined atomic publishers implementing `RendererPublisherPort` (SRP / DIP / LSP).
  *
- * v3.2.0 (`trustLevel: "trusted"`):
- * - `createSettingsBridgePublisher` publishes Desktop Sidecar runtime connection metadata
- *   (`{ schemaVersion, mode, baseUrl, token, updatedAt }`) strictly inside host-owned
+ * v5.0.0 (`trustLevel: "trusted"`, `settingsBridge.rejectSecrets: true` default-deny):
+ * - `createSettingsBridgePublisher` publishes secret-free Desktop Sidecar runtime discovery metadata
+ *   (`{ schemaVersion, mode, baseUrl, instanceId, updatedAt }`) strictly inside host-owned
  *   `HOST_DATA_DIR/<fileName>` (default `antigravity-statusbar-runtime.json`) so the signed
- *   `runtime/statusbar-renderer.js` stays 100% static and immutable (SHA-256 pinned).
+ *   `runtime/statusbar-renderer.js` stays 100% static and immutable (SHA-256 pinned) with ZERO plaintext tokens.
  * - Rejects reserved host filenames, path traversal, separators, null bytes, and symlinks.
- * - Uses zero-dependency atomic writes (`0o600`) and scrubs credentials back to `mode: "standby"` on
- *   `teardown()` / `teardownSync()`.
+ * - Uses zero-dependency atomic writes (`0o600`) and resets back to `mode: "standby"` on
+ *   `teardown()` / `teardownSync()` using non-secret `instanceId` ownership checks.
  *
  * Legacy `createAddonRuntimePublisher` is retained for unit/backward compatibility.
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -33,7 +34,7 @@ export const DEFAULT_SETTINGS_BRIDGE_FILE = 'antigravity-statusbar-runtime.json'
 
 const SETTINGS_FILE_RE = /^[a-z0-9][a-z0-9._-]{1,63}\.json$/;
 const LOOPBACK_URL_RE = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):([1-9]\d{0,4})$/;
-const MIN_TOKEN_LENGTH = 16;
+const INSTANCE_ID_RE = /^sb-[1-9]\d{0,9}-[a-f0-9]{8}$/;
 const RESERVED_SETTINGS_FILES = new Set([
   'trust-policy.json',
   'config.json',
@@ -42,6 +43,18 @@ const RESERVED_SETTINGS_FILES = new Set([
   'package.json',
   'remote-preferences.json',
 ]);
+
+/**
+ * Generates a non-secret sidecar instance identifier (`sb-<pid>-<randomHex8>`) for multi-instance
+ * `settingsBridge` teardown ownership checks without writing plaintext credentials.
+ *
+ * @param {number} [pid=process.pid]
+ * @returns {string}
+ */
+export function createSidecarInstanceId(pid = process.pid) {
+  const safePid = Number.isInteger(pid) && pid > 0 ? pid : 1;
+  return `sb-${safePid}-${crypto.randomBytes(4).toString('hex')}`;
+}
 
 /**
  * Runs `fsApi.lstatSync` directly without `existsSync`, returning `null` only on `ENOENT`.
@@ -143,15 +156,15 @@ export function resolveConfinedSettingsBridgeTarget(
 
 /**
  * Creates a confined `settingsBridge` runtime publisher (`RendererPublisherPort` LSP).
- * Keeps `runtime/statusbar-renderer.js` 100% immutable while delivering per-launch Desktop
- * loopback credentials atomically to `HOST_DATA_DIR/antigravity-statusbar-runtime.json`.
+ * Keeps `runtime/statusbar-renderer.js` 100% immutable while delivering secret-free Desktop
+ * loopback discovery metadata atomically to `HOST_DATA_DIR/antigravity-statusbar-runtime.json`.
  *
  * @param {{
  *   hostDataDir: string,
  *   fileName?: string,
  * }} opts
  * @returns {Readonly<{
- *   publish: (conn: { baseUrl: string, token: string }) => Promise<string>,
+ *   publish: (conn: { baseUrl: string, instanceId: string }) => Promise<string>,
  *   teardown: () => Promise<string>,
  *   teardownSync: () => string,
  * }>}
@@ -162,23 +175,23 @@ export function createSettingsBridgePublisher({
 }) {
   // Fail-closed validation at construction time
   resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
-  let lastPublishedToken = null;
+  let lastPublishedInstanceId = null;
 
-  function buildActivePayload({ baseUrl, token }) {
+  function buildActivePayload({ baseUrl, instanceId }) {
     const m = typeof baseUrl === 'string' ? LOOPBACK_URL_RE.exec(baseUrl.trim()) : null;
     const port = m ? Number(m[1]) : 0;
     if (!m || !Number.isInteger(port) || port < 1 || port > 65535) {
       throw new Error('ERR_INVALID_LOOPBACK_BASE_URL');
     }
-    if (typeof token !== 'string' || token.length < MIN_TOKEN_LENGTH) {
-      throw new Error('ERR_INVALID_SIDECAR_TOKEN');
+    if (typeof instanceId !== 'string' || !INSTANCE_ID_RE.test(instanceId)) {
+      throw new Error('ERR_INVALID_INSTANCE_ID');
     }
     return `${JSON.stringify(
       {
         schemaVersion: 1,
         mode: 'active',
         baseUrl: baseUrl.trim(),
-        token,
+        instanceId,
         updatedAt: new Date().toISOString(),
       },
       null,
@@ -192,7 +205,7 @@ export function createSettingsBridgePublisher({
         schemaVersion: 1,
         mode: 'standby',
         baseUrl: null,
-        token: null,
+        instanceId: null,
         updatedAt: new Date().toISOString(),
       },
       null,
@@ -209,9 +222,9 @@ export function createSettingsBridgePublisher({
         parsed &&
           typeof parsed === 'object' &&
           parsed.mode === 'active' &&
-          typeof parsed.token === 'string' &&
-          parsed.token.length >= MIN_TOKEN_LENGTH &&
-          parsed.token !== lastPublishedToken,
+          typeof parsed.instanceId === 'string' &&
+          INSTANCE_ID_RE.test(parsed.instanceId) &&
+          parsed.instanceId !== lastPublishedInstanceId,
       );
     } catch {
       return false;
@@ -238,14 +251,14 @@ export function createSettingsBridgePublisher({
     return verifiedTarget;
   }
 
-  async function publish({ baseUrl, token }) {
-    const payloadText = buildActivePayload({ baseUrl, token });
+  async function publish({ baseUrl, instanceId }) {
+    const payloadText = buildActivePayload({ baseUrl, instanceId });
     return enqueue(async () => {
       if (tornDown) {
         return resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
       }
       const written = await writeAtomically(payloadText);
-      lastPublishedToken = token;
+      lastPublishedInstanceId = instanceId;
       return written;
     });
   }
@@ -258,7 +271,7 @@ export function createSettingsBridgePublisher({
         return verifiedTarget;
       }
       const written = await writeAtomically(buildStandbyPayload());
-      lastPublishedToken = null;
+      lastPublishedInstanceId = null;
       return written;
     });
   }
@@ -275,7 +288,7 @@ export function createSettingsBridgePublisher({
       return verifiedTarget;
     }
     writeFileAtomicSync(verifiedTarget, buildStandbyPayload(), { encoding: 'utf8', mode: 0o600 });
-    lastPublishedToken = null;
+    lastPublishedInstanceId = null;
     return verifiedTarget;
   }
 
@@ -351,6 +364,11 @@ export function resolveConfinedRendererTarget(
       if (lstat.isSymbolicLink()) {
         throw new Error('ERR_SYMLINK_FORBIDDEN');
       }
+      if (i < segments.length - 1 && !lstat.isDirectory()) {
+        const err = new Error('ERR_NOT_A_DIRECTORY');
+        err.code = 'ENOTDIR';
+        throw err;
+      }
       const realCursor = fsApi.realpathSync(cursor);
       if (isUnsafeWindowsOrUncPath(realCursor)) {
         throw new Error('ERR_RENDERER_ENTRY_ESCAPES_PLUGIN_ROOT');
@@ -403,7 +421,10 @@ export function createAddonRuntimePublisher({
   }
 
   async function publish({ baseUrl, token }) {
-    const bundleSource = buildBundle({ baseUrl, token });
+    if (typeof token !== 'string' || token.trim().length < 16 || /[\x00-\x1f\x7f]/.test(token)) {
+      throw new Error('ERR_INVALID_SIDECAR_TOKEN');
+    }
+    const bundleSource = buildBundle({ baseUrl, token: token.trim() });
     return writeAtomically(bundleSource);
   }
 

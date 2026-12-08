@@ -118,122 +118,99 @@ export function startAddonStatusbar({
   hasStaticInitialConnection = false,
 }) {
   const isFn = (v) => typeof v === 'function';
-  const isRemoteWeb = Boolean(hp && hp.surface === 'remote-web');
-  const NORMAL_POLL_MS = pollConfig.normalPollMs || 1000;
-  const BURST_POLL_MS = pollConfig.burstPollMs || 400;
-  const QUOTA_POLL_MS = pollConfig.quotaPollMs || 15000;
-  const QUOTA_EXPIRED_RETRY_MS = pollConfig.quotaExpiredRetryMs || 5000;
-  const QUOTA_FOCUS_THROTTLE_MS = pollConfig.quotaFocusThrottleMs || 3000;
-  const SESSIONS_FALLBACK_POLL_MS = pollConfig.sessionsFallbackPollMs || 15000;
-  const HIDDEN_POLL_MS = pollConfig.hiddenPollMs || Math.max(NORMAL_POLL_MS * 5, 5000);
-  const MAX_BURST_MS = pollConfig.maxBurstMs || 20000;
-  const DOM_DEBOUNCE_MS = pollConfig.domDebounceMs || 150;
+  const isRem = Boolean(hp && hp.surface === 'remote-web');
+  const hasStatInit = hasStaticInitialConnection;
+  const NORM_MS = pollConfig.normalPollMs || 1000;
+  const BURST_MS = pollConfig.burstPollMs || 400;
+  const Q_MS = pollConfig.quotaPollMs || 15000;
+  const Q_EXP_MS = pollConfig.quotaExpiredRetryMs || 5000;
+  const Q_FOC_MS = pollConfig.quotaFocusThrottleMs || 3000;
+  const SESS_MS = pollConfig.sessionsFallbackPollMs || 15000;
+  const HID_MS = pollConfig.hiddenPollMs || Math.max(NORM_MS * 5, 5000);
+  const MAX_BURST = pollConfig.maxBurstMs || 20000;
+  const DOM_DEB = pollConfig.domDebounceMs || 150;
+  const TARGET = 'antigravity-sidecar';
+  const PORT_MS = pollConfig.portResolveRetryMs || 2000;
+  const REBIND_MS = typeof pollConfig.leaseRebindWaitMs === 'number' && pollConfig.leaseRebindWaitMs >= 0 ? pollConfig.leaseRebindWaitMs : 1250;
+  const COOL_MS = typeof pollConfig.leaseRotateCooldownMs === 'number' && pollConfig.leaseRotateCooldownMs >= 0 ? pollConfig.leaseRotateCooldownMs : 2000;
+  const MAX_ROT = 2;
 
   let disposed = false;
   let burstUntil = 0;
-  let snapshotPollTimer = null;
-  let quotaPollTimer = null;
-  let domActivityTimer = null;
-  let quotaInFlight = false;
-  let lastQuotaRefreshAt = 0;
-  let lastExpiredQuotaRetryAt = 0;
-  let lastSessionsPollAt = 0;
-  let observer = null;
-  let hasHostLocaleAuthority = false;
-  let lastSyncedHostLocaleToSidecar = null;
-  const hostDisposables = [];
-  const disposableStore =
-    isFn(hp.createDisposableStore) ? hp.createDisposableStore() : null;
-  let currentSlotEl = null;
-  let activeBoxEl = null;
-  let mountedBoxEl = null;
-  let preferredBoxEl = null;
+  let snapT = null;
+  let quotaT = null;
+  let domT = null;
+  let qFlight = false;
+  let lastQAt = 0;
+  let lastExpQAt = 0;
+  let lastSessAt = 0;
+  let obs = null;
+  let locAuth = false;
+  let syncedLoc = null;
+  const hDisps = [];
+  const dStore = isFn(hp.createDisposableStore) ? hp.createDisposableStore() : null;
+  let slotEl = null;
+  let activeBox = null;
+  let mountedBox = null;
+  let prefBox = null;
+  let brTok = '';
+  let brUrl = '';
+  let hostOrig = '';
+  let verifiedOrig = '';
+  let portFlight = null;
+  let lastPortAt = 0;
+  let rotTries = 0;
+  let rotFlight = null;
+  let lastRotAt = 0;
+  const rotWaits = new Set();
 
-  const scheduleTimeout = (fn, ms) =>
-    isFn(hp.setTimeout) ? hp.setTimeout(fn, ms) : setTimeout(fn, ms);
-  const cancelTimeout = (id) => {
-    if (id === null || id === undefined) return;
-    if (isFn(hp.clearTimeout)) hp.clearTimeout(id);
-    else clearTimeout(id);
+  const setT = (fn, ms) => (isFn(hp.setTimeout) ? hp.setTimeout(fn, ms) : setTimeout(fn, ms));
+  const clrT = (id) => {
+    if (id !== null && id !== undefined) (isFn(hp.clearTimeout) ? hp.clearTimeout : clearTimeout)(id);
   };
-  const scheduleInterval = (fn, ms) =>
-    isFn(hp.setInterval) ? hp.setInterval(fn, ms) : setInterval(fn, ms);
-  const cancelInterval = (id) => {
-    if (id === null || id === undefined) return;
-    if (isFn(hp.clearInterval)) hp.clearInterval(id);
-    else clearInterval(id);
+  const setI = (fn, ms) => (isFn(hp.setInterval) ? hp.setInterval(fn, ms) : setInterval(fn, ms));
+  const clrI = (id) => {
+    if (id !== null && id !== undefined) (isFn(hp.clearInterval) ? hp.clearInterval : clearInterval)(id);
   };
 
-  function trackDisposable(item) {
+  function track(item) {
     if (!item) return;
-    if (disposableStore && isFn(disposableStore.add)) {
-      disposableStore.add(item);
+    if (dStore && isFn(dStore.add)) {
+      dStore.add(item);
       return;
     }
-    if (isFn(item)) {
-      hostDisposables.push(item);
-    } else if (isFn(item.dispose)) {
-      hostDisposables.push(() => item.dispose());
-    } else if (isFn(item.unregister)) {
-      hostDisposables.push(() => item.unregister());
-    }
+    if (isFn(item)) hDisps.push(item);
+    else if (isFn(item.dispose)) hDisps.push(() => item.dispose());
+    else if (isFn(item.unregister)) hDisps.push(() => item.unregister());
   }
 
-  function isDocumentHidden() {
-    if (isFn(hp.isVisible)) {
-      return !hp.isVisible();
-    }
-    return Boolean(doc && doc.hidden === true);
+  const isHidden = () => (isFn(hp.isVisible) ? !hp.isVisible() : Boolean(doc && doc.hidden === true));
+
+  function hasAutoTokens() {
+    const m = /^(\d+)\.(\d+)/.exec(typeof hp.hostVersion === 'string' ? hp.hostVersion.trim() : '');
+    return Boolean(m && (Number(m[1]) > 3 || (Number(m[1]) === 3 && Number(m[2]) >= 5)));
   }
 
-  function hasAutoCanvasTokens() {
-    const raw = typeof hp.hostVersion === 'string' ? hp.hostVersion.trim() : '';
-    const match = /^(\d+)\.(\d+)/.exec(raw);
-    if (!match) return false;
-    const major = Number(match[1]);
-    const minor = Number(match[2]);
-    return major > 3 || (major === 3 && minor >= 5);
-  }
-
-  const remoteBridgeState = {
-    eventConnected: null,
-    baseUrl: '',
-  };
-
-  if (isRemoteWeb && isFn(hp.getRemoteBridgeState)) {
+  const remSt = { on: null, baseUrl: '' };
+  if (isRem && isFn(hp.getRemoteBridgeState)) {
     try {
-      const initialBridge = hp.getRemoteBridgeState();
-      if (initialBridge && typeof initialBridge.connected === 'boolean') {
-        remoteBridgeState.eventConnected = initialBridge.connected;
-      }
-      if (initialBridge && typeof initialBridge.baseUrl === 'string') {
-        remoteBridgeState.baseUrl = initialBridge.baseUrl.trim();
-      }
+      const b = hp.getRemoteBridgeState();
+      if (b && typeof b.connected === 'boolean') remSt.on = b.connected;
+      if (b && typeof b.baseUrl === 'string') remSt.baseUrl = b.baseUrl.trim();
     } catch {}
   }
 
-  function isRemoteBridgeConnected() {
-    if (!isRemoteWeb) return true;
-    if (typeof remoteBridgeState.eventConnected === 'boolean') {
-      return remoteBridgeState.eventConnected;
-    }
-    return Boolean(
-      hp.capabilities?.hasRemoteHostBridge || hp.capabilities?.hasLocalLoopback,
-    );
-  }
+  const isRemOn = () =>
+    !isRem
+      ? true
+      : typeof remSt.on === 'boolean'
+        ? remSt.on
+        : Boolean(hp.capabilities?.hasRemoteHostBridge || hp.capabilities?.hasLocalLoopback);
 
-  function getRemoteBridgeState() {
-    return {
-      connected: isRemoteBridgeConnected(),
-      baseUrl: remoteBridgeState.baseUrl,
-    };
-  }
+  const getRemState = () => ({ connected: isRemOn(), baseUrl: remSt.baseUrl });
+  const isConvTid = (tid) => tid === 'conversation-view' || tid.endsWith('-tab-conversation');
 
-  function isConversationViewTestId(tid) {
-    return tid === 'conversation-view' || tid.endsWith('-tab-conversation');
-  }
-
-  const sharedState = {
+  const sh = {
     autoCompactEnabled: true,
     autoCompactWhileRunning: 'resume',
     defaultCustomLimit: null,
@@ -243,206 +220,146 @@ export function startAddonStatusbar({
     fallbackSessionId: '',
   };
 
-  function isApiConfigured() {
-    return isFn(api.isConfigured) ? Boolean(api.isConfigured()) : true;
-  }
+  const isApiCfg = () => (isFn(api.isConfigured) ? Boolean(api.isConfigured()) : true);
+  const canPoll = () => (!isRem || isRemOn()) && isApiCfg();
+  const hasBroker = () => Boolean((hp.capabilities?.hasLocalLoopback || hp.capabilities?.hasRemoteHostBridge) && isFn(hp.netFetch));
 
-  function canPollSidecar() {
-    if (isRemoteWeb && !isRemoteBridgeConnected()) return false;
-    return isApiConfigured();
-  }
-
-  function applyThemeAndStyles() {
+  function applyTheme() {
     if (disposed) return;
-    let tokenCss = '';
-    if (!hasAutoCanvasTokens() && hp.theme && isFn(hp.theme.getTokenCss)) {
+    let tok = '';
+    if (!hasAutoTokens() && hp.theme && isFn(hp.theme.getTokenCss)) {
       try {
-        tokenCss = String(hp.theme.getTokenCss() || '');
+        tok = String(hp.theme.getTokenCss() || '');
       } catch {}
     }
-    const combinedCss = tokenCss ? `${tokenCss}\n${cssText || ''}` : cssText || '';
-    if (hp.slotId) {
-      hp.injectStyle(styleId, combinedCss, { slotId: hp.slotId });
-    } else {
-      hp.injectStyle(styleId, combinedCss);
-    }
+    const css = tok ? `${tok}\n${cssText || ''}` : cssText || '';
+    if (hp.slotId) hp.injectStyle(styleId, css, { slotId: hp.slotId });
+    else hp.injectStyle(styleId, css);
   }
 
-  function normalizeHostUiLocale(raw) {
-    const lower = String(raw || '').trim().toLowerCase();
-    if (lower === 'en' || lower.startsWith('en-')) return 'en';
-    if (lower === 'ko' || lower.startsWith('ko-')) return 'ko';
+  function normLoc(raw) {
+    const l = String(raw || '').trim().toLowerCase();
+    if (l === 'en' || l.startsWith('en-')) return 'en';
+    if (l === 'ko' || l.startsWith('ko-')) return 'ko';
     return null;
   }
 
-  // Extenra v3.3.2+ host i18n (header [한국어|EN] switch) is the single source of truth for UI locale
   if (hp.hostI18n) {
     try {
-      const rawHostLoc =
-        isFn(hp.hostI18n.getLanguage)
-          ? hp.hostI18n.getLanguage()
-          : isFn(hp.hostI18n.getLocale)
-            ? hp.hostI18n.getLocale()
-            : '';
-      const hostLoc = normalizeHostUiLocale(rawHostLoc);
-      if (hostLoc) {
-        hasHostLocaleAuthority = true;
-        i18n.setLocale(hostLoc);
+      const r = isFn(hp.hostI18n.getLanguage)
+        ? hp.hostI18n.getLanguage()
+        : isFn(hp.hostI18n.getLocale)
+          ? hp.hostI18n.getLocale()
+          : '';
+      const hl = normLoc(r);
+      if (hl) {
+        locAuth = true;
+        i18n.setLocale(hl);
       }
     } catch {}
   }
 
-  function injectOverlayStyle(containerEl) {
-    if (!containerEl || !overlayCssText || !isFn(hp.createStyleElementSafe)) {
-      return;
-    }
-    const root = isFn(containerEl.getRootNode) ? containerEl.getRootNode() : null;
-    const target = root && isFn(root.appendChild) ? root : containerEl;
-    if (isFn(target.querySelector) && target.querySelector('[data-agy-surface-style="1"]')) {
-      return;
-    }
-    const styleEl = hp.createStyleElementSafe(overlayCssText);
-    if (!styleEl) return;
-    styleEl.setAttribute('data-agy-surface-style', '1');
-    target.appendChild(styleEl);
+  function injectOvStyle(cEl) {
+    if (!cEl || !overlayCssText || !isFn(hp.createStyleElementSafe)) return;
+    const root = isFn(cEl.getRootNode) ? cEl.getRootNode() : null;
+    const tgt = root && isFn(root.appendChild) ? root : cEl;
+    if (isFn(tgt.querySelector) && tgt.querySelector('[data-agy-surface-style="1"]')) return;
+    const sEl = hp.createStyleElementSafe(overlayCssText);
+    if (!sEl) return;
+    sEl.setAttribute('data-agy-surface-style', '1');
+    tgt.appendChild(sEl);
   }
 
-  let controllerRef = null;
-  applyThemeAndStyles();
+  let ctrlRef = null;
+  applyTheme();
   if (hp.theme && isFn(hp.theme.onDidChange)) {
     try {
-      trackDisposable(
+      track(
         hp.theme.onDidChange((snap) => {
-          if (!hasAutoCanvasTokens()) {
-            applyThemeAndStyles();
-          }
-          if (controllerRef && isFn(controllerRef.setTheme)) {
-            controllerRef.setTheme(snap?.mode === 'light' ? 'light' : 'dark');
-          }
+          if (!hasAutoTokens()) applyTheme();
+          if (ctrlRef && isFn(ctrlRef.setTheme)) ctrlRef.setTheme(snap?.mode === 'light' ? 'light' : 'dark');
         }),
       );
     } catch {}
   }
 
-  // Provide well-known service `host.statusbar` for Extenra Host's internal status-item-registry only.
-  // SEC-02 / W6-03: Default-deny allowedCallers ([]) + visibility: 'host-only' blocks peer RPC access.
-  const hostBrokerHandles = new Map();
+  const brokerMap = new Map();
   if (hp.services && isFn(hp.services.provide) && addons.statusbarService) {
     try {
-      const hostStatusbarBroker = Object.freeze({
+      const broker = Object.freeze({
         registerItem(spec) {
-          const handle = addons.statusbarService.registerItem(spec);
-          const key = `${String(spec.pluginId).trim()}:${String(spec.id).trim()}`;
-          hostBrokerHandles.set(key, handle);
+          const h = addons.statusbarService.registerItem(spec);
+          const k = `${String(spec.pluginId).trim()}:${String(spec.id).trim()}`;
+          brokerMap.set(k, h);
           return Object.freeze({
-            update(patch) {
-              return handle.update(patch);
-            },
+            update: (p) => h.update(p),
             dispose() {
-              if (hostBrokerHandles.get(key) === handle) {
-                hostBrokerHandles.delete(key);
-              }
-              return handle.dispose();
+              if (brokerMap.get(k) === h) brokerMap.delete(k);
+              return h.dispose();
             },
           });
         },
-        updateItem(pluginId, id, patch, ownerToken) {
-          if (ownerToken !== undefined) {
-            return addons.statusbarService.updateItem(pluginId, id, patch, ownerToken);
-          }
-          const key = `${String(pluginId || '').trim()}:${String(id || '').trim()}`;
-          const handle = hostBrokerHandles.get(key);
-          return handle ? handle.update(patch) : false;
+        updateItem(pid, id, p, tok) {
+          if (tok !== undefined) return addons.statusbarService.updateItem(pid, id, p, tok);
+          const h = brokerMap.get(`${String(pid || '').trim()}:${String(id || '').trim()}`);
+          return h ? h.update(p) : false;
         },
-        removeItem(pluginId, id, ownerToken) {
-          const removed = addons.statusbarService.removeItem(pluginId, id, ownerToken);
-          if (removed) {
-            const key = `${String(pluginId || '').trim()}:${String(id || '').trim()}`;
-            hostBrokerHandles.delete(key);
-          }
-          return removed;
+        removeItem(pid, id, tok) {
+          const rm = addons.statusbarService.removeItem(pid, id, tok);
+          if (rm) brokerMap.delete(`${String(pid || '').trim()}:${String(id || '').trim()}`);
+          return rm;
         },
       });
-      trackDisposable(
-        hp.services.provide('host.statusbar', hostStatusbarBroker, {
-          allowedCallers: [],
-          visibility: 'host-only',
-        }),
-      );
+      track(hp.services.provide('host.statusbar', broker, { allowedCallers: [], visibility: 'host-only' }));
     } catch {}
   }
 
   const barView = createBarViewFn({ doc, i18n });
-  const surfaceViews =
-    isFn(createSurfaceViewsFn)
-      ? createSurfaceViewsFn({ doc, i18n, injectOverlayStyle })
-      : null;
+  const surfaceViews = isFn(createSurfaceViewsFn) ? createSurfaceViewsFn({ doc, i18n, injectOverlayStyle: injectOvStyle }) : null;
 
-  function applySettingsPayload(settings, { fromUser = false } = {}) {
-    if (!settings || typeof settings !== 'object') return;
-    if (settings.locale === 'ko' || settings.locale === 'en') {
-      if (hasHostLocaleAuthority) {
-        // Never allow stale Sidecar settings.locale to revert Extenra Host's authoritative locale.
-        // Align Sidecar's persisted locale with the host locale once per mismatch.
-        const activeHostLocale = i18n.getLocale();
-        if (
-          !fromUser &&
-          settings.locale !== activeHostLocale &&
-          lastSyncedHostLocaleToSidecar !== activeHostLocale &&
-          canPollSidecar()
-        ) {
-          lastSyncedHostLocaleToSidecar = activeHostLocale;
-          api
-            .post('/api/settings/update', { locale: activeHostLocale }, hp.lifecycleSignal || undefined)
-            .catch(() => {
-              if (lastSyncedHostLocaleToSidecar === activeHostLocale) {
-                lastSyncedHostLocaleToSidecar = null;
-              }
-            });
+  function applyCfg(s, { fromUser = false } = {}) {
+    if (!s || typeof s !== 'object') return;
+    if (s.locale === 'ko' || s.locale === 'en') {
+      if (locAuth) {
+        const hl = i18n.getLocale();
+        if (!fromUser && s.locale !== hl && syncedLoc !== hl && canPoll()) {
+          syncedLoc = hl;
+          api.post('/api/settings/update', { locale: hl }, hp.lifecycleSignal || undefined).catch(() => {
+            if (syncedLoc === hl) syncedLoc = null;
+          });
         }
       } else {
-        i18n.setLocale(settings.locale);
+        i18n.setLocale(s.locale);
       }
     }
-    if (typeof settings.autoCompact === 'boolean') {
-      sharedState.autoCompactEnabled = settings.autoCompact;
+    if (typeof s.autoCompact === 'boolean') sh.autoCompactEnabled = s.autoCompact;
+    if (s.autoCompactWhileRunning === 'resume' || s.autoCompactWhileRunning === 'defer') {
+      sh.autoCompactWhileRunning = s.autoCompactWhileRunning;
     }
-    if (settings.autoCompactWhileRunning === 'resume' || settings.autoCompactWhileRunning === 'defer') {
-      sharedState.autoCompactWhileRunning = settings.autoCompactWhileRunning;
+    if (s.defaultCustomLimit === null || typeof s.defaultCustomLimit === 'number') {
+      sh.defaultCustomLimit = s.defaultCustomLimit;
     }
-    if (settings.defaultCustomLimit === null || typeof settings.defaultCustomLimit === 'number') {
-      sharedState.defaultCustomLimit = settings.defaultCustomLimit;
+    if (Array.isArray(s.modelLimits)) {
+      sh.modelLimits = s.modelLimits.filter((m) => m && typeof m.model === 'string' && typeof m.limit === 'number');
     }
-    if (Array.isArray(settings.modelLimits)) {
-      sharedState.modelLimits = settings.modelLimits.filter(
-        (m) => m && typeof m.model === 'string' && typeof m.limit === 'number',
-      );
-    }
-    if (Array.isArray(settings.sessions)) {
-      sharedState.sessionLimits.clear();
-      for (const entry of settings.sessions) {
-        if (entry && typeof entry.sessionId === 'string' && typeof entry.limit === 'number') {
-          sharedState.sessionLimits.set(entry.sessionId, entry.limit);
+    if (Array.isArray(s.sessions)) {
+      sh.sessionLimits.clear();
+      for (const e of s.sessions) {
+        if (e && typeof e.sessionId === 'string' && typeof e.limit === 'number') {
+          sh.sessionLimits.set(e.sessionId, e.limit);
         }
       }
     }
-    addons.applyPersistedSettings(settings);
+    addons.applyPersistedSettings(s);
   }
 
-  function scheduleSnapshotPoll() {
-    if (snapshotPollTimer) cancelTimeout(snapshotPollTimer);
+  function schedPoll() {
+    if (snapT) clrT(snapT);
     if (disposed) return;
-    const isHidden = isDocumentHidden();
-    const delay = isHidden
-      ? HIDDEN_POLL_MS
-      : Date.now() < burstUntil
-        ? BURST_POLL_MS
-        : NORMAL_POLL_MS;
-    snapshotPollTimer = scheduleTimeout(async () => {
-      if (!disposed && !isDocumentHidden()) {
-        await pollSessionsAndSnapshots();
-      }
-      scheduleSnapshotPoll();
+    const delay = isHidden() ? HID_MS : Date.now() < burstUntil ? BURST_MS : NORM_MS;
+    snapT = setT(async () => {
+      if (!disposed && !isHidden()) await pollSnapSess();
+      schedPoll();
     }, delay);
   }
 
@@ -453,597 +370,637 @@ export function startAddonStatusbar({
     barView,
     surfaceViews,
     hostPort: hp,
-    sharedState,
-    isRemoteWeb,
-    getRemoteBridgeState,
-    onSettingsChanged(updated) {
-      applySettingsPayload(updated, { fromUser: true });
+    sharedState: sh,
+    isRemoteWeb: isRem,
+    getRemoteBridgeState: getRemState,
+    onSettingsChanged(u) {
+      applyCfg(u, { fromUser: true });
       controller.render();
     },
     onBurstRequested() {
-      burstUntil = Date.now() + MAX_BURST_MS;
-      scheduleSnapshotPoll();
+      burstUntil = Date.now() + MAX_BURST;
+      schedPoll();
     },
-    onRemoteHostDisconnected() {
-      handleRemoteHostDisconnected();
+    onRemoteHostDisconnected: () => onRemDisc(),
+    onSidecarRequestError: (err) => {
+      void recoverLease(err);
     },
   });
-  controllerRef = controller;
+  ctrlRef = controller;
 
-  const LOOPBACK_TARGET = 'antigravity-sidecar';
-  const PORT_RESOLVE_RETRY_MS = pollConfig.portResolveRetryMs || 2000;
-  let lastBridgeToken = '';
-  let lastBridgeBaseUrl = '';
-  let resolvedHostOrigin = '';
-  let portResolveInFlight = null;
-  let lastPortResolveAt = 0;
+  function cleanErr(inp, fb = 'ERR_SETTINGS_BRIDGE_UNAVAILABLE') {
+    if (isFn(hp.sanitizeError)) {
+      try {
+        const r = hp.sanitizeError(inp, { fallbackCode: fb });
+        if (r && typeof r.code === 'string' && r.code) return r;
+      } catch {}
+    }
+    const raw =
+      typeof inp === 'string'
+        ? inp
+        : inp?.diagnostic?.code || inp?.code || inp?.reason || '';
+    const base = typeof raw === 'string' ? raw.split(':')[0].trim() : '';
+    const code = /^[A-Z][A-Z0-9_]{1,63}$/.test(base) ? base : fb;
+    return { code, reason: code, safeSummary: code };
+  }
 
-  function applyResolvedSidecarConnection({ triggerPoll = true } = {}) {
-    if (disposed || !isFn(api.configure)) return false;
-    const effectiveBaseUrl = resolvedHostOrigin || lastBridgeBaseUrl;
-    if (!effectiveBaseUrl || !lastBridgeToken) return false;
+  function setBridgeErr(diag) {
+    if (isFn(controller.setBridgeError)) controller.setBridgeError(diag);
+    else if (isFn(barView.setNote)) {
+      barView.setNote(diag?.code ? i18n.formatTemplate(i18n.t().bridgeError || 'Statusbar error ({code})', { code: diag.code }) : '');
+    }
+  }
+
+  function clearConn() {
+    brUrl = '';
+    brTok = '';
+    hostOrig = '';
+    verifiedOrig = '';
+    rotTries = 0;
+    if (!hasStatInit && isFn(api.clearConnection)) {
+      if (api.clearConnection() && isFn(controller.resetConnectionState)) controller.resetConnectionState();
+    }
+  }
+
+  function waitRot(ms) {
+    if (disposed || ms <= 0) return Promise.resolve();
+    return new Promise((res) => {
+      const entry = { id: null, res };
+      entry.id = setT(() => {
+        rotWaits.delete(entry);
+        res();
+      }, ms);
+      rotWaits.add(entry);
+    });
+  }
+
+  function isLeaseErr(err) {
+    if (!err || typeof err !== 'object') return false;
+    const c = typeof err.code === 'string' ? err.code : '';
+    if (c === 'FORBIDDEN_LEASE' || err.status === 403) return true;
+    if (hostOrig && brUrl && hostOrig !== brUrl && hostOrig !== verifiedOrig) return true;
+    return c === 'ERR_NET_REQUEST_FAILED' || c === 'ERR_NET_CONNECTION_REFUSED' || c.startsWith('ERR_NET_LOOPBACK_PORT_NOT_ALLOWED');
+  }
+
+  function readBridgeSnap(opts) {
+    if (disposed || !isFn(hp.getSettings)) return;
     try {
-      const changed = api.configure({ baseUrl: effectiveBaseUrl, token: lastBridgeToken });
-      if (changed && triggerPoll && canPollSidecar()) {
-        void pollQuotaAndSettings();
-        void pollSessionsAndSnapshots();
+      applyBridgeSnap(hp.getSettings(), opts);
+    } catch (err) {
+      if (!disposed) {
+        clearConn();
+        setBridgeErr(cleanErr(err, 'ERR_SETTINGS_BRIDGE_UNAVAILABLE'));
       }
-      return changed;
+    }
+  }
+
+  function recoverLease(err) {
+    if (disposed || isRem || !brUrl || !isFn(hp.allocatePort) || rotTries >= MAX_ROT || !isLeaseErr(err)) {
+      return Promise.resolve(false);
+    }
+    if (rotFlight) return rotFlight;
+    const prevOrig = hostOrig || brUrl;
+    let flight = null;
+    flight = (async () => {
+      try {
+        if (isFn(hp.resolvePort)) {
+          const fresh = await resolveOrigin({ triggerPoll: false });
+          if (disposed) return false;
+          if (fresh && fresh !== prevOrig) {
+            if (!canPoll()) return true;
+            try {
+              const s = await api.post('/api/settings/get', {}, hp.lifecycleSignal || undefined);
+              if (disposed) return false;
+              verifiedOrig = fresh;
+              rotTries = 0;
+              applyCfg(s);
+              controller.render();
+              void refreshQuota({ forceRefresh: hasExpQuota(sh.quotaState, Date.now()) });
+              void pollSnapSess();
+              return true;
+            } catch (e) {
+              if (disposed || checkRemDisc(e?.code) || !isLeaseErr(e)) return false;
+            }
+          }
+        }
+        while (!disposed && rotTries < MAX_ROT) {
+          if (lastRotAt > 0) {
+            const el = Date.now() - lastRotAt;
+            if (el < COOL_MS) {
+              await waitRot(COOL_MS - el);
+              if (disposed) return false;
+            }
+          }
+          if (disposed || rotTries >= MAX_ROT) return false;
+          rotTries += 1;
+          lastRotAt = Date.now();
+          const rot = await hp.allocatePort(TARGET, { forceRotate: true });
+          if (disposed) return false;
+          const nextO = rot?.ok && typeof rot.origin === 'string' ? rot.origin.trim() : '';
+          await waitRot(REBIND_MS);
+          if (disposed) return false;
+          if (nextO) {
+            hostOrig = nextO;
+            applyConn({ triggerPoll: false });
+          }
+          readBridgeSnap({ triggerPoll: false });
+          if (disposed) return false;
+          if (isFn(hp.resolvePort)) await resolveOrigin({ triggerPoll: false });
+          if (disposed) return false;
+          if (!canPoll()) return Boolean(nextO);
+          try {
+            const s = await api.post('/api/settings/get', {}, hp.lifecycleSignal || undefined);
+            if (disposed) return false;
+            if (hostOrig) verifiedOrig = hostOrig;
+            rotTries = 0;
+            applyCfg(s);
+            controller.render();
+            void refreshQuota({ forceRefresh: hasExpQuota(sh.quotaState, Date.now()) });
+            void pollSnapSess();
+            return true;
+          } catch (probeErr) {
+            if (disposed || checkRemDisc(probeErr?.code) || !isLeaseErr(probeErr)) return false;
+          }
+        }
+        return false;
+      } catch {
+        return false;
+      } finally {
+        if (rotFlight === flight) rotFlight = null;
+      }
+    })();
+    rotFlight = flight;
+    return flight;
+  }
+
+  function applyConn({ triggerPoll = true } = {}) {
+    if (disposed || !isFn(api.configure) || !brUrl) return false;
+    const effUrl = hostOrig || brUrl;
+    if (!effUrl) return false;
+    const useBr = !brTok && hasBroker();
+    if (!useBr && !brTok) return false;
+    try {
+      const ch = useBr
+        ? api.configure({ baseUrl: effUrl, token: null, authMode: 'broker' })
+        : api.configure({ baseUrl: effUrl, token: brTok, authMode: 'token' });
+      if (ch && triggerPoll && canPoll()) {
+        void pollQuotaCfg();
+        void pollSnapSess();
+      }
+      return ch;
     } catch {
       return false;
     }
   }
 
-  function isRemoteBridgeDisconnectedReason(reason) {
-    return reason === 'ERR_REMOTE_HOST_NOT_CONNECTED' || reason === 'ERR_REMOTE_HOST_DISPOSED';
-  }
+  const isRemDisc = (r) => r === 'ERR_REMOTE_HOST_NOT_CONNECTED' || r === 'ERR_REMOTE_HOST_DISPOSED';
 
-  function handleRemoteHostDisconnected() {
-    if (disposed || !isRemoteWeb) return;
-    remoteBridgeState.eventConnected = false;
-    lastBridgeBaseUrl = '';
-    lastBridgeToken = '';
-    resolvedHostOrigin = '';
+  function onRemDisc() {
+    if (disposed || !isRem) return;
+    remSt.on = false;
+    brUrl = '';
+    brTok = '';
+    hostOrig = '';
     if (isFn(api.abortAll)) api.abortAll();
     if (isFn(api.clearConnection)) api.clearConnection();
-    sharedState.quotaState = null;
-    if (controllerRef && isFn(controllerRef.resetConnectionState)) {
-      controllerRef.resetConnectionState();
-    }
+    sh.quotaState = null;
+    if (ctrlRef && isFn(ctrlRef.resetConnectionState)) ctrlRef.resetConnectionState();
   }
 
-  function maybeHandleRemoteDisconnect(reason) {
-    if (!isRemoteWeb || !isRemoteBridgeDisconnectedReason(reason)) return false;
-    handleRemoteHostDisconnected();
+  function checkRemDisc(r) {
+    if (!isRem || !isRemDisc(r)) return false;
+    onRemDisc();
     return true;
   }
 
-  function resolveHostSidecarOrigin({ triggerPoll = true } = {}) {
-    if (
-      disposed ||
-      !isFn(hp.resolvePort) ||
-      (isRemoteWeb && !isRemoteBridgeConnected())
-    ) {
-      return Promise.resolve('');
-    }
-    if (portResolveInFlight) return portResolveInFlight;
-    lastPortResolveAt = Date.now();
-    portResolveInFlight = Promise.resolve()
-      .then(() => hp.resolvePort(LOOPBACK_TARGET))
+  function resolveOrigin({ triggerPoll = true } = {}) {
+    if (disposed || !isFn(hp.resolvePort) || (isRem && !isRemOn())) return Promise.resolve('');
+    if (portFlight) return portFlight;
+    lastPortAt = Date.now();
+    portFlight = Promise.resolve()
+      .then(() => hp.resolvePort(TARGET))
       .then((lease) => {
         if (disposed) return '';
-        if (lease && lease.ok === false && maybeHandleRemoteDisconnect(lease.reason)) {
-          return '';
-        }
-        const nextOrigin =
-          lease && lease.ok && typeof lease.origin === 'string' ? lease.origin.trim() : '';
-        if (nextOrigin && nextOrigin !== resolvedHostOrigin) {
-          resolvedHostOrigin = nextOrigin;
-          applyResolvedSidecarConnection({ triggerPoll });
+        if (lease?.ok === false && checkRemDisc(lease.reason)) return '';
+        const nextO = lease?.ok && typeof lease.origin === 'string' ? lease.origin.trim() : '';
+        if (nextO && nextO !== hostOrig) {
+          hostOrig = nextO;
+          applyConn({ triggerPoll });
           controller.render();
         }
-        return nextOrigin;
+        return nextO;
       })
       .catch(() => '')
       .finally(() => {
-        portResolveInFlight = null;
+        portFlight = null;
       });
-    return portResolveInFlight;
+    return portFlight;
   }
 
-  function syncHostPortAndPoll() {
+  function syncPortAndPoll() {
     if (isFn(hp.resolvePort)) {
-      void resolveHostSidecarOrigin({ triggerPoll: false }).then((origin) => {
+      void resolveOrigin({ triggerPoll: false }).then((orig) => {
         if (disposed) return;
-        if (!origin && (!isRemoteWeb || isRemoteBridgeConnected())) {
-          applyResolvedSidecarConnection({ triggerPoll: false });
-        }
-        if (canPollSidecar()) {
-          void pollQuotaAndSettings();
-          void pollSessionsAndSnapshots();
+        if (!orig && (!isRem || isRemOn())) applyConn({ triggerPoll: false });
+        if (canPoll()) {
+          void pollQuotaCfg();
+          void pollSnapSess();
         } else {
           controller.render();
         }
       });
-    } else if (canPollSidecar()) {
-      void pollQuotaAndSettings();
-      void pollSessionsAndSnapshots();
+    } else if (canPoll()) {
+      void pollQuotaCfg();
+      void pollSnapSess();
     } else {
       controller.render();
     }
   }
 
-  function applyHostSettingsBridgeSnapshot(snap, { triggerPoll = true } = {}) {
-    if (disposed) return;
-    if (!snap || typeof snap !== 'object') return;
-    if (isRemoteWeb && snap.persistence === 'packed-initial') return;
+  function applyBridgeSnap(snap, { triggerPoll = true } = {}) {
+    if (disposed || !snap || typeof snap !== 'object') return;
+    if (isRem && snap.persistence === 'packed-initial') return;
     const data = snap.data && typeof snap.data === 'object' ? snap.data : null;
-    if (snap.status !== 'ok' || !data) return;
+    if (snap.status === 'missing') {
+      setBridgeErr(null);
+      clearConn();
+      controller.render();
+      return;
+    }
+    if (snap.status !== 'ok' || !data) {
+      clearConn();
+      if (snap.status !== 'ok' || snap.reason || snap.diagnostic) {
+        setBridgeErr(cleanErr(snap, 'ERR_SETTINGS_BRIDGE_UNAVAILABLE'));
+      } else {
+        setBridgeErr(null);
+        controller.render();
+      }
+      return;
+    }
 
-    if (
-      data.mode === 'active' &&
-      typeof data.baseUrl === 'string' &&
-      typeof data.token === 'string' &&
-      isFn(api.configure)
-    ) {
-      lastBridgeBaseUrl = data.baseUrl.trim();
-      lastBridgeToken = data.token.trim();
-      const hasResolvePort = isFn(hp.resolvePort);
-      if (hasResolvePort && !resolvedHostOrigin) {
+    setBridgeErr(null);
+    const nUrl = typeof data.baseUrl === 'string' ? data.baseUrl.trim() : '';
+    const nTok = typeof data.token === 'string' ? data.token.trim() : '';
+    if (data.mode === 'active' && nUrl && (nTok || hasBroker()) && isFn(api.configure)) {
+      brUrl = nUrl;
+      brTok = nTok;
+      if (hostOrig && hostOrig === nUrl) rotTries = 0;
+      const hasRP = isFn(hp.resolvePort);
+      if (hasRP && !hostOrig) {
         if (triggerPoll) {
-          void resolveHostSidecarOrigin({ triggerPoll: true }).then((origin) => {
-            if (!disposed && !origin && (!isRemoteWeb || isRemoteBridgeConnected())) {
-              applyResolvedSidecarConnection({ triggerPoll: true });
-            }
+          void resolveOrigin({ triggerPoll: true }).then((o) => {
+            if (!disposed && !o && (!isRem || isRemOn())) applyConn({ triggerPoll: true });
           });
         }
       } else {
-        applyResolvedSidecarConnection({ triggerPoll });
-        if (hasResolvePort && triggerPoll) {
-          void resolveHostSidecarOrigin({ triggerPoll: true });
-        }
+        applyConn({ triggerPoll });
+        if (hasRP && triggerPoll) void resolveOrigin({ triggerPoll: true });
       }
-    } else if (data.mode === 'standby' && !hasStaticInitialConnection) {
-      lastBridgeBaseUrl = '';
-      lastBridgeToken = '';
-      resolvedHostOrigin = '';
-      if (isFn(api.clearConnection)) {
-        const cleared = api.clearConnection();
-        if (cleared && isFn(controller.resetConnectionState)) {
-          controller.resetConnectionState();
-        }
-      }
+    } else if (data.mode === 'standby' && !hasStatInit) {
+      clearConn();
     }
     controller.render();
   }
 
-  function handleRemoteBridgeChanged(payload) {
-    if (disposed || !isRemoteWeb) return;
-    const hasExplicitFlag = payload && typeof payload.connected === 'boolean';
-    remoteBridgeState.eventConnected = hasExplicitFlag
-      ? payload.connected
-      : Boolean(
-          hp.capabilities?.hasRemoteHostBridge || hp.capabilities?.hasLocalLoopback,
-        );
-    remoteBridgeState.baseUrl =
-      payload && typeof payload.baseUrl === 'string' ? payload.baseUrl.trim() : '';
+  function onRemChange(p) {
+    if (disposed || !isRem) return;
+    remSt.on =
+      p && typeof p.connected === 'boolean'
+        ? p.connected
+        : Boolean(hp.capabilities?.hasRemoteHostBridge || hp.capabilities?.hasLocalLoopback);
+    remSt.baseUrl = p && typeof p.baseUrl === 'string' ? p.baseUrl.trim() : '';
 
-    if (isRemoteBridgeConnected()) {
-      resolvedHostOrigin = '';
-      if (isFn(hp.getSettings)) {
-        try {
-          applyHostSettingsBridgeSnapshot(hp.getSettings(), { triggerPoll: false });
-        } catch {}
-      }
-      if (isFn(controller.resetConnectionState)) {
-        controller.resetConnectionState();
-      }
-      syncHostPortAndPoll();
+    if (isRemOn()) {
+      hostOrig = '';
+      readBridgeSnap({ triggerPoll: false });
+      if (isFn(controller.resetConnectionState)) controller.resetConnectionState();
+      syncPortAndPoll();
     } else {
-      handleRemoteHostDisconnected();
+      onRemDisc();
       controller.render();
     }
   }
 
-  function isElementVisible(el) {
+  function isVis(el) {
     if (!el) return false;
     if (isFn(el.getClientRects)) {
-      const rects = el.getClientRects();
-      if (rects && rects.length > 0) return true;
+      const r = el.getClientRects();
+      if (r && r.length > 0) return true;
     }
     return el.offsetParent !== null;
   }
 
-  function readCascadeId(el) {
+  function readCid(el) {
     if (!el || !isFn(el.getAttribute)) return '';
     const raw = String(el.getAttribute('data-cascade-id') || '').trim();
     return raw && raw !== 'remote-session' ? raw : '';
   }
 
-  function isConversationViewEl(el) {
+  function isConvEl(el) {
     if (!el || !isFn(el.getAttribute)) return false;
     const tid = String(el.getAttribute('data-testid') || '').trim();
-    return Boolean(tid && isConversationViewTestId(tid));
+    return Boolean(tid && isConvTid(tid));
   }
 
-  function findClosestCascadeCarrier(startEl) {
-    let cur = startEl && startEl.nodeType === 3 ? startEl.parentElement : startEl;
+  function closestCid(sEl) {
+    let cur = sEl?.nodeType === 3 ? sEl.parentElement : sEl;
     while (cur && cur.nodeType === 1) {
-      if (readCascadeId(cur)) return cur;
-      // Stop at the nearest conversation/subagent view boundary so a nested subagent view
-      // without its own data-cascade-id never leaks an outer parent conversation's ID.
-      if (isConversationViewEl(cur)) return null;
+      if (readCid(cur)) return cur;
+      if (isConvEl(cur)) return null;
       cur = cur.parentElement;
     }
     return null;
   }
 
-  function findClosestConversationView(startEl) {
-    let cur = startEl && startEl.nodeType === 3 ? startEl.parentElement : startEl;
+  function closestView(sEl) {
+    let cur = sEl?.nodeType === 3 ? sEl.parentElement : sEl;
     while (cur && cur.nodeType === 1) {
-      if (isConversationViewEl(cur)) return cur;
+      if (isConvEl(cur)) return cur;
       cur = cur.parentElement;
     }
     return null;
   }
 
-  function isElementHiddenForCascade(el) {
-    if (!el) return true;
-    if (el.hidden === true) return true;
+  function isHiddenEl(el) {
+    if (!el || el.hidden === true) return true;
     if (el.style && (el.style.display === 'none' || el.style.visibility === 'hidden')) return true;
     if (isFn(el.getAttribute) && el.getAttribute('aria-hidden') === 'true') return true;
     if (isFn(el.getClientRects)) {
-      const rects = el.getClientRects();
-      if (!rects || rects.length === 0) return true;
+      const r = el.getClientRects();
+      if (!r || r.length === 0) return true;
     }
     return false;
   }
 
-  function isSidebarOrNavEl(el) {
+  function isNavEl(el) {
     if (!el || el.nodeType !== 1) return false;
     const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
     if (tag === 'ASIDE' || tag === 'NAV') return true;
     if (isFn(el.getAttribute)) {
-      const tid = String(el.getAttribute('data-testid') || '').trim();
-      if (
-        tid === 'conversation-list-sidebar' ||
-        tid === 'sidebar' ||
-        tid === 'left-sidebar'
-      ) {
-        return true;
-      }
+      const t = String(el.getAttribute('data-testid') || '').trim();
+      if (t === 'conversation-list-sidebar' || t === 'sidebar' || t === 'left-sidebar') return true;
     }
     return false;
   }
 
-  function findSingleDescendantViewOrCarrier(rootEl) {
+  function singleDesc(rootEl) {
     if (!rootEl || !rootEl.childNodes) return null;
-    let firstCarrier = null;
-    let matchedCascadeId = '';
-    let ambiguousCarrier = false;
-    let matchedView = null;
-    let viewCount = 0;
+    let c1 = null;
+    let cid1 = '';
+    let ambig = false;
+    let v1 = null;
+    let vCnt = 0;
 
-    function walk(node, insideView) {
+    function walk(node, inV) {
       if (!node || !node.childNodes) return;
       for (let i = 0; i < node.childNodes.length; i += 1) {
         const ch = node.childNodes[i];
-        if (!ch || ch.nodeType !== 1 || isOwnNode(ch) || isHostIgnoredNode(ch) || isSidebarOrNavEl(ch) || isElementHiddenForCascade(ch)) {
-          continue;
-        }
-        const chIsView = isConversationViewEl(ch);
-        if (chIsView && insideView) {
-          // Do not descend into a nested subagent/tab conversation inside another conversation view.
-          continue;
-        }
-        const cid = readCascadeId(ch);
+        if (!ch || ch.nodeType !== 1 || isOwnNode(ch) || isIgnNode(ch) || isNavEl(ch) || isHiddenEl(ch)) continue;
+        const chV = isConvEl(ch);
+        if (chV && inV) continue;
+        const cid = readCid(ch);
         if (cid) {
-          if (!firstCarrier) {
-            firstCarrier = ch;
-            matchedCascadeId = cid;
-          } else if (cid !== matchedCascadeId) {
-            ambiguousCarrier = true;
-          }
+          if (!c1) {
+            c1 = ch;
+            cid1 = cid;
+          } else if (cid !== cid1) ambig = true;
         }
-        if (chIsView) {
-          if (!matchedView) matchedView = ch;
-          viewCount += 1;
+        if (chV) {
+          if (!v1) v1 = ch;
+          vCnt += 1;
         }
-        walk(ch, insideView || chIsView);
+        walk(ch, inV || chV);
       }
     }
 
-    walk(rootEl, isConversationViewEl(rootEl));
-    if (ambiguousCarrier) return null;
-    if (firstCarrier) return firstCarrier;
-    if (viewCount === 1 && matchedView) return matchedView;
-    return null;
+    walk(rootEl, isConvEl(rootEl));
+    if (ambig) return null;
+    return c1 || (vCnt === 1 ? v1 : null);
   }
 
-  function resolveConversationView(boxEl) {
+  function resolveView(boxEl) {
     if (!boxEl) return null;
-    const carrier = findClosestCascadeCarrier(boxEl);
-    if (carrier) return carrier;
-    const viewEl = findClosestConversationView(boxEl);
-    if (viewEl) return viewEl;
+    const c = closestCid(boxEl);
+    if (c) return c;
+    const v = closestView(boxEl);
+    if (v) return v;
 
     let cur = boxEl.parentElement;
     while (cur && cur.nodeType === 1 && cur !== doc.body) {
-      const paneBoxes =
-        isFn(cur.querySelectorAll)
-          ? Array.from(cur.querySelectorAll('[data-testid="agent-input-box"]'))
-          : [];
-      const visiblePaneBoxes = paneBoxes.filter(isElementVisible);
-      const effectiveCount =
-        visiblePaneBoxes.length > 0 ? visiblePaneBoxes.length : paneBoxes.length;
-      if (effectiveCount > 1) break;
-      const candidate = findSingleDescendantViewOrCarrier(cur);
-      if (candidate) return candidate;
+      const pBoxes = isFn(cur.querySelectorAll) ? Array.from(cur.querySelectorAll('[data-testid="agent-input-box"]')) : [];
+      const vis = pBoxes.filter(isVis);
+      if ((vis.length > 0 ? vis.length : pBoxes.length) > 1) break;
+      const cand = singleDesc(cur);
+      if (cand) return cand;
       cur = cur.parentElement;
     }
     if (isFn(hp.queryAnchor)) {
       try {
-        const anchorView = hp.queryAnchor('conversation-view');
-        if (anchorView && isFn(anchorView.contains) && anchorView.contains(boxEl)) {
-          return anchorView;
-        }
+        const av = hp.queryAnchor('conversation-view');
+        if (av && isFn(av.contains) && av.contains(boxEl)) return av;
       } catch {}
     }
     return boxEl;
   }
 
-  function findBoxForView(viewEl, boxes) {
-    if (!viewEl || !Array.isArray(boxes) || boxes.length === 0) return null;
-    const directMatches = boxes.filter((b) => resolveConversationView(b) === viewEl);
-    if (directMatches.length > 0) {
-      const vis = directMatches.filter(isElementVisible);
-      return vis.length > 0 ? vis[vis.length - 1] : directMatches[0];
+  function findBox(vEl, boxes) {
+    if (!vEl || !Array.isArray(boxes) || boxes.length === 0) return null;
+    const dir = boxes.filter((b) => resolveView(b) === vEl);
+    if (dir.length > 0) {
+      const vis = dir.filter(isVis);
+      return vis.length > 0 ? vis[vis.length - 1] : dir[0];
     }
-    if (isFn(viewEl.querySelector)) {
-      const boxInView = viewEl.querySelector('[data-testid="agent-input-box"]');
-      if (boxInView && boxes.includes(boxInView)) {
-        const nearestView = findClosestConversationView(boxInView);
-        if (!nearestView || nearestView === viewEl) return boxInView;
+    if (isFn(vEl.querySelector)) {
+      const b = vEl.querySelector('[data-testid="agent-input-box"]');
+      if (b && boxes.includes(b)) {
+        const nv = closestView(b);
+        if (!nv || nv === vEl) return b;
       }
     }
     return null;
   }
 
-  function isNodeInDocument(node) {
+  function inDoc(node) {
     if (!node) return false;
     if (isFn(doc.contains)) return doc.contains(node);
-    if (doc.documentElement && isFn(doc.documentElement.contains)) {
-      return doc.documentElement.contains(node);
-    }
-    if (doc.body && isFn(doc.body.contains)) {
-      return doc.body.contains(node);
-    }
+    if (doc.documentElement && isFn(doc.documentElement.contains)) return doc.documentElement.contains(node);
+    if (doc.body && isFn(doc.body.contains)) return doc.body.contains(node);
     return node.isConnected !== false;
   }
 
-  function findActiveInputBox() {
+  function findActiveBox() {
     if (!doc || !doc.body) return null;
-    const boxes = Array.from(doc.querySelectorAll('[data-testid="agent-input-box"]')).filter(
-      (b) => !isHostIgnoredNode(b),
-    );
+    const boxes = Array.from(doc.querySelectorAll('[data-testid="agent-input-box"]')).filter((b) => !isIgnNode(b));
     if (boxes.length === 0) {
       if (isFn(hp.queryAnchor)) {
         try {
-          const anchorComposer = hp.queryAnchor('active-composer');
-          if (anchorComposer) return anchorComposer;
+          const ac = hp.queryAnchor('active-composer');
+          if (ac) return ac;
         } catch {}
       }
       return null;
     }
 
-    if (preferredBoxEl) {
-      if (isNodeInDocument(preferredBoxEl) && boxes.includes(preferredBoxEl) && isElementVisible(preferredBoxEl)) {
-        return preferredBoxEl;
-      }
-      preferredBoxEl = null;
+    if (prefBox) {
+      if (inDoc(prefBox) && boxes.includes(prefBox) && isVis(prefBox)) return prefBox;
+      prefBox = null;
     }
 
-    const focused = doc.activeElement;
-    if (focused && focused.nodeType === 1) {
-      const focusedBox =
-        isFn(focused.closest)
-          ? focused.closest('[data-testid="agent-input-box"]')
-          : null;
-      if (focusedBox && boxes.includes(focusedBox) && isElementVisible(focusedBox)) return focusedBox;
-
-      const focusedView =
-        findClosestConversationView(focused) || findClosestCascadeCarrier(focused);
-      if (focusedView) {
-        const boxInView = findBoxForView(focusedView, boxes);
-        if (boxInView && isElementVisible(boxInView)) return boxInView;
+    const foc = doc.activeElement;
+    if (foc && foc.nodeType === 1) {
+      const fb = isFn(foc.closest) ? foc.closest('[data-testid="agent-input-box"]') : null;
+      if (fb && boxes.includes(fb) && isVis(fb)) return fb;
+      const fv = closestView(foc) || closestCid(foc);
+      if (fv) {
+        const bv = findBox(fv, boxes);
+        if (bv && isVis(bv)) return bv;
       }
     }
 
-    if (activeBoxEl && isNodeInDocument(activeBoxEl) && boxes.includes(activeBoxEl)) {
-      if (isElementVisible(activeBoxEl)) return activeBoxEl;
-    }
-
-    const visibleBoxes = boxes.filter(isElementVisible);
-    if (visibleBoxes.length > 0) {
-      return visibleBoxes[visibleBoxes.length - 1];
-    }
-    return boxes[boxes.length - 1];
+    if (activeBox && inDoc(activeBox) && boxes.includes(activeBox) && isVis(activeBox)) return activeBox;
+    const vis = boxes.filter(isVis);
+    return vis.length > 0 ? vis[vis.length - 1] : boxes[boxes.length - 1];
   }
 
   function mountToActiveBox({ force = false } = {}) {
     if (disposed) return false;
-    const boxEl = findActiveInputBox();
+    const boxEl = findActiveBox();
     if (!boxEl) {
-      if (!isRemoteWeb) return false;
-      activeBoxEl = null;
-      mountedBoxEl = null;
-      const anchorSlotEl = hp.mountSlot(null);
-      if (!anchorSlotEl) return false;
-      currentSlotEl = anchorSlotEl;
-      if (isFn(barView.setRemoteDockMode)) {
-        barView.setRemoteDockMode(true);
-      }
-      if (controller.rootEl.parentNode !== anchorSlotEl) {
-        anchorSlotEl.appendChild(controller.rootEl);
-      }
+      if (!isRem) return false;
+      activeBox = null;
+      mountedBox = null;
+      const aSlot = hp.mountSlot(null);
+      if (!aSlot) return false;
+      slotEl = aSlot;
+      if (isFn(barView.setRemoteDockMode)) barView.setRemoteDockMode(true);
+      if (controller.rootEl.parentNode !== aSlot) aSlot.appendChild(controller.rootEl);
       controller.setTargetView(null, null);
       return true;
     }
 
-    if (!force && mountedBoxEl === boxEl && isCurrentMountHealthy()) {
-      activeBoxEl = boxEl;
-      const viewEl = resolveConversationView(boxEl) || boxEl;
-      controller.setTargetView(viewEl, boxEl);
+    if (!force && mountedBox === boxEl && mountOk()) {
+      activeBox = boxEl;
+      controller.setTargetView(resolveView(boxEl) || boxEl, boxEl);
       return true;
     }
 
-    activeBoxEl = boxEl;
-    const slotEl = hp.mountSlot(boxEl);
-    if (!slotEl) return false;
-    mountedBoxEl = boxEl;
-    currentSlotEl = slotEl;
-    if (isFn(barView.setRemoteDockMode)) {
-      barView.setRemoteDockMode(false);
-    }
-    if (controller.rootEl.parentNode !== slotEl) {
-      slotEl.appendChild(controller.rootEl);
-    }
-    const viewEl = resolveConversationView(boxEl) || boxEl;
-    controller.setTargetView(viewEl, boxEl);
+    activeBox = boxEl;
+    const sEl = hp.mountSlot(boxEl);
+    if (!sEl) return false;
+    mountedBox = boxEl;
+    slotEl = sEl;
+    if (isFn(barView.setRemoteDockMode)) barView.setRemoteDockMode(false);
+    if (controller.rootEl.parentNode !== sEl) sEl.appendChild(controller.rootEl);
+    controller.setTargetView(resolveView(boxEl) || boxEl, boxEl);
     return true;
   }
 
-  function isCurrentMountHealthy() {
-    return Boolean(
-      activeBoxEl &&
-        currentSlotEl &&
-        isNodeInDocument(activeBoxEl) &&
-        isNodeInDocument(currentSlotEl) &&
-        controller.rootEl.parentNode === currentSlotEl,
-    );
+  function mountOk() {
+    return Boolean(activeBox && slotEl && inDoc(activeBox) && inDoc(slotEl) && controller.rootEl.parentNode === slotEl);
   }
 
-  function triggerImmediateActivityRefresh({ structural = false } = {}) {
+  function triggerRefresh({ structural = false } = {}) {
     if (disposed) return;
-    if (structural) {
-      burstUntil = Math.max(burstUntil, Date.now() + 8000);
-    }
-    if (domActivityTimer) return;
-    domActivityTimer = scheduleTimeout(() => {
-      domActivityTimer = null;
+    if (structural) burstUntil = Math.max(burstUntil, Date.now() + 8000);
+    if (domT) return;
+    domT = setT(() => {
+      domT = null;
       if (disposed) return;
-      if (structural || !isCurrentMountHealthy()) {
-        mountToActiveBox();
-      }
-      if (canPollSidecar()) {
-        controller.refreshSnapshot();
-      }
-    }, DOM_DEBOUNCE_MS);
+      if (structural || !mountOk()) mountToActiveBox();
+      if (canPoll()) controller.refreshSnapshot();
+    }, DOM_DEB);
   }
 
-  function hasExpiredQuotaBucket(quotaState, now) {
-    if (!quotaState || !quotaState.available || !Array.isArray(quotaState.groups)) return false;
-    for (const g of quotaState.groups) {
-      const buckets = Array.isArray(g?.buckets) ? g.buckets : [];
-      for (const b of buckets) {
+  function hasExpQuota(qs, now) {
+    if (!qs?.available || !Array.isArray(qs.groups)) return false;
+    for (const g of qs.groups) {
+      for (const b of Array.isArray(g?.buckets) ? g.buckets : []) {
         if (typeof b?.remainingPercent !== 'number' || b.remainingPercent >= 100) continue;
         if (typeof b?.resetTime !== 'string' || !b.resetTime.trim()) continue;
-        const resetMs = Date.parse(b.resetTime.trim());
-        if (Number.isFinite(resetMs) && resetMs <= now) {
-          return true;
-        }
+        const ms = Date.parse(b.resetTime.trim());
+        if (Number.isFinite(ms) && ms <= now) return true;
       }
     }
     return false;
   }
 
-  async function refreshQuotaNow({ forceRefresh = false } = {}) {
-    if (disposed || !canPollSidecar() || quotaInFlight) return;
-    quotaInFlight = true;
-    lastQuotaRefreshAt = Date.now();
+  async function refreshQuota({ forceRefresh = false } = {}) {
+    if (disposed || !canPoll() || qFlight) return;
+    qFlight = true;
+    lastQAt = Date.now();
     try {
-      const payload = forceRefresh ? { forceRefresh: true } : {};
-      sharedState.quotaState = await api.post('/api/quota', payload, hp.lifecycleSignal || undefined);
+      sh.quotaState = await api.post('/api/quota', forceRefresh ? { forceRefresh: true } : {}, hp.lifecycleSignal || undefined);
+      if (hostOrig) verifiedOrig = hostOrig;
+      rotTries = 0;
     } catch (err) {
-      maybeHandleRemoteDisconnect(err?.code);
+      if (!checkRemDisc(err?.code)) void recoverLease(err);
     } finally {
-      quotaInFlight = false;
+      qFlight = false;
       if (!disposed) controller.render();
     }
   }
 
-  async function pollSessionsAndSnapshots() {
+  async function pollSnapSess() {
     if (disposed) return;
     mountToActiveBox();
-    if (!canPollSidecar()) {
+    if (!canPoll()) {
       controller.render();
       return;
     }
     const now = Date.now();
-    if (
-      !api.isConnected() &&
-      isFn(hp.resolvePort) &&
-      now - lastPortResolveAt >= PORT_RESOLVE_RETRY_MS
-    ) {
-      void resolveHostSidecarOrigin({ triggerPoll: true });
+    if (!api.isConnected() && isFn(hp.resolvePort) && now - lastPortAt >= PORT_MS) {
+      void resolveOrigin({ triggerPoll: true });
     }
-    if (
-      hasExpiredQuotaBucket(sharedState.quotaState, now) &&
-      now - lastExpiredQuotaRetryAt >= QUOTA_EXPIRED_RETRY_MS
-    ) {
-      lastExpiredQuotaRetryAt = now;
-      void refreshQuotaNow({ forceRefresh: true });
+    if (hasExpQuota(sh.quotaState, now) && now - lastExpQAt >= Q_EXP_MS) {
+      lastExpQAt = now;
+      void refreshQuota({ forceRefresh: true });
     }
-    const snapshotPromise = controller.refreshSnapshot();
-    const hasExplicitSid =
-      isFn(controller.hasExplicitSessionId) &&
-      controller.hasExplicitSessionId();
-    const shouldPollSessions =
-      !hasExplicitSid ||
-      !sharedState.fallbackSessionId ||
-      now - lastSessionsPollAt >= SESSIONS_FALLBACK_POLL_MS;
-    const sessionsPromise = shouldPollSessions
-      ? ((lastSessionsPollAt = now),
+    const snapP = controller.refreshSnapshot();
+    const hasSid = isFn(controller.hasExplicitSessionId) && controller.hasExplicitSessionId();
+    const needSess = !hasSid || !sh.fallbackSessionId || now - lastSessAt >= SESS_MS;
+    const sessP = needSess
+      ? ((lastSessAt = now),
         api
           .post('/api/sessions', {}, hp.lifecycleSignal || undefined)
-          .then((sessRes) => {
-            if (Array.isArray(sessRes?.sessions) && sessRes.sessions.length > 0) {
-              const preferredSession =
-                sessRes.sessions.find((s) => s && s.sessionId && !s.isSubagent) ||
-                sessRes.sessions[0];
-              const topSid = preferredSession?.sessionId || '';
-              if (topSid && topSid !== sharedState.fallbackSessionId) {
-                sharedState.fallbackSessionId = topSid;
-                if (
-                  !isFn(controller.hasExplicitSessionId) ||
-                  !controller.hasExplicitSessionId()
-                ) {
+          .then((res) => {
+            if (Array.isArray(res?.sessions) && res.sessions.length > 0) {
+              const pref = res.sessions.find((s) => s?.sessionId && !s.isSubagent) || res.sessions[0];
+              const top = pref?.sessionId || '';
+              if (top && top !== sh.fallbackSessionId) {
+                sh.fallbackSessionId = top;
+                if (!isFn(controller.hasExplicitSessionId) || !controller.hasExplicitSessionId()) {
                   controller.refreshSnapshot();
                 }
               }
             }
           })
           .catch((err) => {
-            maybeHandleRemoteDisconnect(err?.code);
+            if (!checkRemDisc(err?.code)) void recoverLease(err);
           }))
       : Promise.resolve();
-    await Promise.all([snapshotPromise, sessionsPromise]);
+    await Promise.all([snapP, sessP]);
+    if (api.isConnected()) {
+      if (hostOrig) verifiedOrig = hostOrig;
+      rotTries = 0;
+    }
   }
 
-  async function pollQuotaAndSettings() {
-    if (disposed || !canPollSidecar()) return;
+  async function pollQuotaCfg() {
+    if (disposed || !canPoll()) return;
     try {
-      const settings = await api.post('/api/settings/get', {}, hp.lifecycleSignal || undefined);
-      applySettingsPayload(settings);
+      const s = await api.post('/api/settings/get', {}, hp.lifecycleSignal || undefined);
+      if (hostOrig) verifiedOrig = hostOrig;
+      rotTries = 0;
+      applyCfg(s);
       controller.render();
     } catch (err) {
-      if (maybeHandleRemoteDisconnect(err?.code)) return;
+      if (checkRemDisc(err?.code)) return;
+      void recoverLease(err);
     }
-    const shouldForce = hasExpiredQuotaBucket(sharedState.quotaState, Date.now());
-    await refreshQuotaNow({ forceRefresh: shouldForce });
+    await refreshQuota({ forceRefresh: hasExpQuota(sh.quotaState, Date.now()) });
   }
 
-  function isHostIgnoredNode(node) {
+  function isIgnNode(node) {
     if (!node || !isFn(hp.isElementInsideIgnored)) return false;
     try {
       return Boolean(hp.isElementInsideIgnored(node));
@@ -1053,13 +1010,9 @@ export function startAddonStatusbar({
   }
 
   function isOwnNode(node) {
-    let cur = node && node.nodeType === 3 ? node.parentElement : node;
+    let cur = node?.nodeType === 3 ? node.parentElement : node;
     while (cur && cur.nodeType === 1) {
-      if (
-        cur === currentSlotEl ||
-        cur === controller.rootEl ||
-        (cur.getAttribute && cur.getAttribute('data-addon-host-owner') === hp.pluginId)
-      ) {
+      if (cur === slotEl || cur === controller.rootEl || cur.getAttribute?.('data-addon-host-owner') === hp.pluginId) {
         return true;
       }
       cur = cur.parentElement;
@@ -1067,293 +1020,229 @@ export function startAddonStatusbar({
     return false;
   }
 
-  function isOwnMutation(m) {
-    if (isOwnNode(m.target) || isHostIgnoredNode(m.target)) return true;
+  function isOwnMut(m) {
+    if (isOwnNode(m.target) || isIgnNode(m.target)) return true;
     if (m.type === 'childList') {
-      const added = m.addedNodes ? Array.from(m.addedNodes) : [];
-      const removed = m.removedNodes ? Array.from(m.removedNodes) : [];
-      const changed = added.concat(removed);
-      if (changed.length > 0 && changed.every((n) => isOwnNode(n))) {
-        return true;
-      }
+      const ch = [...(m.addedNodes ? Array.from(m.addedNodes) : []), ...(m.removedNodes ? Array.from(m.removedNodes) : [])];
+      if (ch.length > 0 && ch.every(isOwnNode)) return true;
     }
     return false;
   }
 
   const onFocusIn = () => {
     if (disposed) return;
-    preferredBoxEl = null;
+    prefBox = null;
     mountToActiveBox();
   };
   const onPointerDown = (e) => {
-    if (disposed || !e || !e.target) return;
-    const target = e.target.nodeType === 3 ? e.target.parentElement : e.target;
-    if (!target || target.nodeType !== 1 || isOwnNode(target) || isHostIgnoredNode(target)) return;
+    if (disposed || !e?.target) return;
+    const tgt = e.target.nodeType === 3 ? e.target.parentElement : e.target;
+    if (!tgt || tgt.nodeType !== 1 || isOwnNode(tgt) || isIgnNode(tgt)) return;
     const boxes = Array.from(doc.querySelectorAll('[data-testid="agent-input-box"]'));
     if (boxes.length === 0) return;
-    let targetBox =
-      isFn(target.closest)
-        ? target.closest('[data-testid="agent-input-box"]')
-        : null;
-    if (targetBox && !boxes.includes(targetBox)) {
-      targetBox = null;
+    let tb = isFn(tgt.closest) ? tgt.closest('[data-testid="agent-input-box"]') : null;
+    if (tb && !boxes.includes(tb)) tb = null;
+    if (!tb) {
+      const cv = closestView(tgt) || closestCid(tgt);
+      if (cv) tb = findBox(cv, boxes);
     }
-    if (!targetBox) {
-      const clickedView =
-        findClosestConversationView(target) || findClosestCascadeCarrier(target);
-      if (clickedView) {
-        targetBox = findBoxForView(clickedView, boxes);
-      }
-    }
-    if (targetBox && isElementVisible(targetBox)) {
-      preferredBoxEl = targetBox;
-      activeBoxEl = targetBox;
+    if (tb && isVis(tb)) {
+      prefBox = tb;
+      activeBox = tb;
       mountToActiveBox();
     }
   };
-  const onQuotaFocusOrVisible = () => {
-    if (disposed || !canPollSidecar()) return;
-    if (isDocumentHidden()) return;
-    scheduleSnapshotPoll();
-    const now = Date.now();
-    if (now - lastQuotaRefreshAt < QUOTA_FOCUS_THROTTLE_MS) return;
-    void refreshQuotaNow({ forceRefresh: true });
+  const onQVis = () => {
+    if (disposed || !canPoll() || isHidden()) return;
+    schedPoll();
+    if (Date.now() - lastQAt < Q_FOC_MS) return;
+    void refreshQuota({ forceRefresh: true });
   };
-  const onQuotaClick = (ev) => {
-    if (!ev || ev.isTrusted !== true) return;
-    if (disposed || !canPollSidecar()) return;
-    void refreshQuotaNow({ forceRefresh: true });
+  const onQClick = (ev) => {
+    if (!ev || ev.isTrusted !== true || disposed || !canPoll()) return;
+    void refreshQuota({ forceRefresh: true });
   };
 
-  function bindManaged(target, type, listener) {
-    if (!target || !isFn(target.addEventListener)) return;
+  function bindMan(t, type, fn) {
+    if (!t || !isFn(t.addEventListener)) return;
     if (isFn(hp.addManagedListener)) {
-      trackDisposable(hp.addManagedListener(target, type, listener));
+      track(hp.addManagedListener(t, type, fn));
     } else {
-      target.addEventListener(type, listener);
-      trackDisposable(() => {
-        if (isFn(target.removeEventListener)) {
-          target.removeEventListener(type, listener);
-        }
+      t.addEventListener(type, fn);
+      track(() => {
+        if (isFn(t.removeEventListener)) t.removeEventListener(type, fn);
       });
     }
   }
 
-  bindManaged(doc, 'focusin', onFocusIn);
-  bindManaged(doc, 'pointerdown', onPointerDown);
+  bindMan(doc, 'focusin', onFocusIn);
+  bindMan(doc, 'pointerdown', onPointerDown);
   if (isFn(hp.onVisibilityChange)) {
     try {
-      trackDisposable(
+      track(
         hp.onVisibilityChange((ev) => {
           if (disposed) return;
-          scheduleSnapshotPoll();
-          if (ev && ev.visible && ev.reason !== 'blur') {
-            onQuotaFocusOrVisible();
-          }
+          schedPoll();
+          if (ev?.visible && ev.reason !== 'blur') onQVis();
         }),
       );
     } catch {}
   } else {
-    bindManaged(doc, 'visibilitychange', onQuotaFocusOrVisible);
-    if (win) bindManaged(win, 'focus', onQuotaFocusOrVisible);
+    bindMan(doc, 'visibilitychange', onQVis);
+    if (win) bindMan(win, 'focus', onQVis);
   }
-  if (barView.quota5hEl) bindManaged(barView.quota5hEl, 'click', onQuotaClick);
-  if (barView.quotaEl) bindManaged(barView.quotaEl, 'click', onQuotaClick);
+  if (barView.quota5hEl) bindMan(barView.quota5hEl, 'click', onQClick);
+  if (barView.quotaEl) bindMan(barView.quotaEl, 'click', onQClick);
 
-  function isStructuralNode(node) {
-    if (!node || node.nodeType !== 1) return false;
-    if (readCascadeId(node) || isConversationViewEl(node)) return true;
-    if (isFn(node.getAttribute) && node.getAttribute('data-testid') === 'agent-input-box') {
-      return true;
-    }
-    if (node.childNodes && node.childNodes.length === 0) return false;
-    if (isFn(node.querySelector)) {
-      return Boolean(node.querySelector('[data-testid="agent-input-box"], [data-cascade-id]'));
-    }
-    return false;
+  function isStructNode(n) {
+    if (!n || n.nodeType !== 1) return false;
+    if (readCid(n) || isConvEl(n) || n.getAttribute?.('data-testid') === 'agent-input-box') return true;
+    if (n.childNodes && n.childNodes.length === 0) return false;
+    return Boolean(isFn(n.querySelector) && n.querySelector('[data-testid="agent-input-box"], [data-cascade-id]'));
   }
 
-  function hasStructuralNodes(mutation) {
-    if (mutation.type !== 'childList') return false;
-    const lists = [mutation.addedNodes, mutation.removedNodes];
-    for (const list of lists) {
+  function hasStructNodes(m) {
+    if (m.type !== 'childList') return false;
+    for (const list of [m.addedNodes, m.removedNodes]) {
       if (!list) continue;
       for (let i = 0; i < list.length; i += 1) {
-        if (isStructuralNode(list[i])) return true;
+        if (isStructNode(list[i])) return true;
       }
     }
     return false;
   }
 
-  const handleBodyMutations = (mutations) => {
-    if (disposed || !Array.isArray(mutations)) return;
-    let sawCascadeAttr = false;
-    let sawExternalChange = false;
-    let sawStructuralChange = false;
-    for (const m of mutations) {
-      if (isOwnMutation(m)) continue;
-      sawExternalChange = true;
-      if (m.type === 'attributes' && m.attributeName === 'data-cascade-id') {
-        sawCascadeAttr = true;
-      } else if (!sawStructuralChange && hasStructuralNodes(m)) {
-        sawStructuralChange = true;
-      }
+  const onBodyMut = (muts) => {
+    if (disposed || !Array.isArray(muts)) return;
+    let sawCid = false;
+    let sawExt = false;
+    let sawStr = false;
+    for (const m of muts) {
+      if (isOwnMut(m)) continue;
+      sawExt = true;
+      if (m.type === 'attributes' && m.attributeName === 'data-cascade-id') sawCid = true;
+      else if (!sawStr && hasStructNodes(m)) sawStr = true;
     }
-    if (sawCascadeAttr) {
+    if (sawCid) {
       burstUntil = Math.max(burstUntil, Date.now() + 8000);
       mountToActiveBox({ force: true });
-      if (canPollSidecar()) controller.refreshSnapshot();
-    } else if (sawExternalChange) {
-      const needsRemount = sawStructuralChange || !isCurrentMountHealthy();
-      if (needsRemount) {
-        mountToActiveBox({ force: true });
-      }
-      triggerImmediateActivityRefresh({ structural: needsRemount });
+      if (canPoll()) controller.refreshSnapshot();
+    } else if (sawExt) {
+      const remount = sawStr || !mountOk();
+      if (remount) mountToActiveBox({ force: true });
+      triggerRefresh({ structural: remount });
     }
   };
 
-  observer = createBodyMutationObserver(
+  obs = createBodyMutationObserver(
     win,
     doc,
     hp,
-    handleBodyMutations,
+    onBodyMut,
     { childList: true, subtree: true, attributes: true, attributeFilter: ['data-cascade-id'] },
-    {
-      debounceMs: 0,
-      maxPendingRecords: 1000,
-      maxWaitMs: 250,
-      ignoreHostOwned: true,
-      ignoreEditable: true,
-      deferDuringComposition: true,
-    },
+    { debounceMs: 0, maxPendingRecords: 1000, maxWaitMs: 250, ignoreHostOwned: true, ignoreEditable: true, deferDuringComposition: true },
     () => {
       if (!disposed) mountToActiveBox({ force: true });
     },
   );
 
-  // Register Tier-1 commands across both Desktop and Remote Web
   if (isFn(hp.registerCommand)) {
-    const mkCmd = (id, getSuffix, run) => ({
-      id,
-      getLabel: () => `${i18n.t().settingsTitle}: ${getSuffix()}`,
-      run,
-    });
-    const commands = [
-      mkCmd('open-settings', () => i18n.t().tabSettings, () => !disposed && controller.openSettings()),
-      mkCmd('open-global-limits', () => i18n.t().globalLimitBtn, () => !disposed && controller.openGlobalLimits()),
-      mkCmd('refresh-quota', () => i18n.t().reloadNow, () => {
-        if (!disposed && canPollSidecar()) void refreshQuotaNow({ forceRefresh: true });
+    const mk = (id, getS, run) => ({ id, getLabel: () => `${i18n.t().settingsTitle}: ${getS()}`, run });
+    const cmds = [
+      mk('open-settings', () => i18n.t().tabSettings, () => !disposed && controller.openSettings()),
+      mk('open-global-limits', () => i18n.t().globalLimitBtn, () => !disposed && controller.openGlobalLimits()),
+      mk('refresh-quota', () => i18n.t().reloadNow, () => {
+        if (!disposed && canPoll()) void refreshQuota({ forceRefresh: true });
       }),
-      mkCmd('compact-now', () => '/compact', () => {
-        if (!disposed && canPollSidecar() && isFn(controller.triggerCompact)) controller.triggerCompact();
+      mk('compact-now', () => '/compact', () => {
+        if (!disposed && canPoll() && isFn(controller.triggerCompact)) controller.triggerCompact();
       }),
-      mkCmd('check-updates', () => i18n.t().updateCheckBtn, () => {
+      mk('check-updates', () => i18n.t().updateCheckBtn, () => {
         if (!disposed && isFn(controller.checkUpdates)) void controller.checkUpdates({ notify: true });
       }),
     ];
-    if (isRemoteWeb && isFn(hp.openHostBridgeDialog)) {
-      commands.push(
-        mkCmd('open-host-bridge', () => i18n.t().remoteBridgeOpenBtn, () => {
-          if (!disposed && isFn(controller.openHostBridgeDialog)) controller.openHostBridgeDialog();
-        }),
-      );
+    if (isRem && isFn(hp.openHostBridgeDialog)) {
+      cmds.push(mk('open-host-bridge', () => i18n.t().remoteBridgeOpenBtn, () => {
+        if (!disposed && isFn(controller.openHostBridgeDialog)) controller.openHostBridgeDialog();
+      }));
     }
     if (isFn(hp.writeClipboardText)) {
-      commands.push(
-        mkCmd('copy-summary', () => i18n.t().copySummaryBtn, () => {
-          if (!disposed && isFn(controller.copySummary)) void controller.copySummary();
-        }),
-      );
+      cmds.push(mk('copy-summary', () => i18n.t().copySummaryBtn, () => {
+        if (!disposed && isFn(controller.copySummary)) void controller.copySummary();
+      }));
     }
-    for (const cmd of commands) {
+    for (const c of cmds) {
       try {
-        trackDisposable(
-          hp.registerCommand(cmd.id, {
-            label: cmd.getLabel(),
-            getLabel: cmd.getLabel,
-            run: cmd.run,
-          }),
-        );
+        track(hp.registerCommand(c.id, { label: c.getLabel(), getLabel: c.getLabel, run: c.run }));
       } catch {}
     }
   }
 
-  // Subscribe to Extenra v3.3.2+ centralized host global locale changes (Settings header, Addon Manager & Remote Web drawer)
   if (hp.hostI18n && isFn(hp.hostI18n.onDidChange)) {
     try {
-      trackDisposable(
-        hp.hostI18n.onDidChange((nextLocale) => {
+      track(
+        hp.hostI18n.onDidChange((nextL) => {
           if (disposed) return;
-          const normalized = normalizeHostUiLocale(nextLocale);
-          if (!normalized) return;
-          hasHostLocaleAuthority = true;
-          lastSyncedHostLocaleToSidecar = normalized;
-          i18n.setLocale(normalized);
+          const n = normLoc(nextL);
+          if (!n) return;
+          locAuth = true;
+          syncedLoc = n;
+          i18n.setLocale(n);
           controller.render();
-          if (canPollSidecar()) {
-            api
-              .post('/api/settings/update', { locale: normalized }, hp.lifecycleSignal || undefined)
-              .catch(() => {
-                if (lastSyncedHostLocaleToSidecar === normalized) {
-                  lastSyncedHostLocaleToSidecar = null;
-                }
-              });
+          if (canPoll()) {
+            api.post('/api/settings/update', { locale: n }, hp.lifecycleSignal || undefined).catch(() => {
+              if (syncedLoc === n) syncedLoc = null;
+            });
           }
         }),
       );
     } catch {}
   }
 
-  // Subscribe to central Remote Host Bridge transitions on Remote Web (v3.5.0 typed API preferred)
-  if (isRemoteWeb) {
+  if (isRem) {
     if (isFn(hp.onRemoteBridgeChange)) {
       try {
-        trackDisposable(hp.onRemoteBridgeChange(handleRemoteBridgeChanged));
+        track(hp.onRemoteBridgeChange(onRemChange));
       } catch {}
     } else if (hp.events && isFn(hp.events.on)) {
       try {
-        trackDisposable(hp.events.on('host:remote-bridge-changed', handleRemoteBridgeChanged));
+        track(hp.events.on('host:remote-bridge-changed', onRemChange));
       } catch {}
     }
   }
 
-  // Host settingsBridge subscription (Desktop + Remote Web via Native Host v3.1.1 central Host Bridge)
-  if (isFn(hp.getSettings)) {
-    try {
-      applyHostSettingsBridgeSnapshot(hp.getSettings(), { triggerPoll: false });
-    } catch {}
-  }
+  readBridgeSnap({ triggerPoll: false });
   if (isFn(hp.onSettingsChange)) {
     try {
-      trackDisposable(
-        hp.onSettingsChange((nextSnap) => {
-          applyHostSettingsBridgeSnapshot(nextSnap, { triggerPoll: true });
-        }),
-      );
+      track(hp.onSettingsChange((s) => applyBridgeSnap(s, { triggerPoll: true })));
     } catch {}
   }
 
   function dispose() {
     if (disposed) return;
     disposed = true;
-    if (snapshotPollTimer) cancelTimeout(snapshotPollTimer);
-    if (domActivityTimer) cancelTimeout(domActivityTimer);
-    if (quotaPollTimer) cancelInterval(quotaPollTimer);
-    if (observer) observer.disconnect();
-    if (disposableStore && isFn(disposableStore.dispose)) {
+    clrT(snapT);
+    clrT(domT);
+    for (const w of rotWaits) {
+      clrT(w.id);
+      w.res();
+    }
+    rotWaits.clear();
+    clrI(quotaT);
+    if (obs) obs.disconnect();
+    if (dStore && isFn(dStore.dispose)) {
       try {
-        disposableStore.dispose();
+        dStore.dispose();
       } catch {}
     }
-    while (hostDisposables.length > 0) {
-      const fn = hostDisposables.pop();
+    while (hDisps.length > 0) {
       try {
-        fn();
+        hDisps.pop()();
       } catch {}
     }
     api.abortAll();
     controller.destroy();
-    hostBrokerHandles.clear();
+    brokerMap.clear();
     addons.clear();
     try {
       hp.unmountSlot();
@@ -1369,9 +1258,9 @@ export function startAddonStatusbar({
   hp.onDispose(dispose);
 
   mountToActiveBox();
-  syncHostPortAndPoll();
-  scheduleSnapshotPoll();
-  quotaPollTimer = scheduleInterval(pollQuotaAndSettings, QUOTA_POLL_MS);
+  syncPortAndPoll();
+  schedPoll();
+  quotaT = setI(pollQuotaCfg, Q_MS);
 
   return Object.freeze({
     render: controller.render,

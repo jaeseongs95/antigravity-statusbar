@@ -8,14 +8,17 @@
  *   all host network privileges remain behind the host `ctx.net.fetch` broker.
  * - Restricts requests strictly to loopback `http://127.0.0.1|localhost|[::1]:<port>`
  *   (on Remote Web, Extenra transparently proxies `localLoopback` over the paired Host Bridge).
- * - Seals `token` strictly inside closure scope; never writes or returns it on `window`, DOM, or API getters.
+ * - Supports dual auth modes (`authMode: 'broker' | 'token'`):
+ *   - `'broker'`: Extenra v5.0.0+ tokenless host-brokered lease auth via `ctx.net.fetch`
+ *     (Fail-Closed with `ERR_BROKER_NET_FETCH_REQUIRED` if `netFetchImpl` is absent; omits `x-statusbar-token`).
+ *   - `'token'`: Legacy/standalone 256-bit `x-statusbar-token` header sealed strictly inside closure scope.
  *
  * @typedef {object} StatusbarApiPort
  * @property {(pathname: string, bodyObj?: Record<string, unknown>, externalSignal?: AbortSignal | null) => Promise<Record<string, unknown>>} post
  * @property {() => boolean} isConnected
  * @property {() => boolean} isConfigured
  * @property {() => string} getBaseUrl
- * @property {(cfg: { baseUrl: string, token: string }) => boolean} configure
+ * @property {(cfg: { baseUrl: string, token?: string | null, authMode?: 'broker' | 'token' }) => boolean} configure
  * @property {() => boolean} clearConnection
  * @property {() => void} abortAll
  */
@@ -23,43 +26,52 @@
 /**
  * Creates a loopback-only, closure-sealed Sidecar API client with `AbortSignal.any()` cancellation.
  *
- * @param {{ baseUrl?: string | null, token?: string | null, netFetchImpl?: ((url: string, init?: Record<string, unknown>) => Promise<Record<string, unknown>>) | null, fetchImpl?: typeof fetch | null }} [options]
+ * @param {{ baseUrl?: string | null, token?: string | null, authMode?: 'broker' | 'token', netFetchImpl?: ((url: string, init?: Record<string, unknown>) => Promise<Record<string, unknown>>) | null, fetchImpl?: typeof fetch | null }} [options]
  * @returns {StatusbarApiPort}
  */
 export function createSidecarApiClient({
   baseUrl = null,
   token = null,
+  authMode = 'token',
   netFetchImpl = null,
   fetchImpl,
 } = {}) {
-  const LOOPBACK_RE = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(\d{1,5})\/?$/;
+  const LOOPBACK_RE = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):([1-9]\d{0,4})\/?$/;
 
-  function normalizeValidatedBaseUrl(rawUrl) {
-    if (typeof rawUrl !== 'string') {
+  function normUrl(raw) {
+    if (typeof raw !== 'string') throw new Error('ERR_INVALID_LOOPBACK_BASE_URL');
+    const t = raw.trim();
+    const m = LOOPBACK_RE.exec(t);
+    const p = m ? Number(m[1]) : 0;
+    if (!m || !Number.isInteger(p) || p < 1 || p > 65535) {
       throw new Error('ERR_INVALID_LOOPBACK_BASE_URL');
     }
-    const trimmed = rawUrl.trim();
-    const loopbackMatch = LOOPBACK_RE.exec(trimmed);
-    if (loopbackMatch) {
-      const port = Number(loopbackMatch[1]);
-      if (!Number.isInteger(port) || port < 1 || port > 65535) {
-        throw new Error('ERR_INVALID_LOOPBACK_BASE_URL');
-      }
-      return trimmed.endsWith('/') ? trimmed.slice(0, -1) : trimmed;
-    }
-    throw new Error('ERR_INVALID_LOOPBACK_BASE_URL');
+    return t.endsWith('/') ? t.slice(0, -1) : t;
   }
 
-  function normalizeValidatedToken(rawToken) {
-    if (typeof rawToken !== 'string' || rawToken.trim().length < 16) {
+  function normTok(raw) {
+    if (typeof raw !== 'string' || raw.trim().length < 16 || /[\x00-\x1f\x7f]/.test(raw)) {
       throw new Error('ERR_INVALID_SIDECAR_TOKEN');
     }
-    return rawToken.trim();
+    return raw.trim();
   }
 
-  let normalizedBaseUrl = '';
-  let sealedToken = '';
-  const doNetFetch = typeof netFetchImpl === 'function' ? netFetchImpl : null;
+  function normMode(raw) {
+    if (raw === undefined || raw === null || raw === 'token') return 'token';
+    if (raw === 'broker') return 'broker';
+    throw new Error('ERR_INVALID_AUTH_MODE');
+  }
+
+  function brokerReqErr() {
+    const e = new Error('ERR_BROKER_NET_FETCH_REQUIRED');
+    e.code = 'ERR_BROKER_NET_FETCH_REQUIRED';
+    return e;
+  }
+
+  let bUrl = '';
+  let sTok = null;
+  let aMode = normMode(authMode);
+  const doNet = typeof netFetchImpl === 'function' ? netFetchImpl : null;
   const doFetch =
     fetchImpl === null
       ? null
@@ -68,174 +80,150 @@ export function createSidecarApiClient({
         : typeof fetch === 'function'
           ? fetch
           : null;
-  const activeControllers = new Set();
+  const ctrls = new Set();
   let connected = false;
 
-  if ((baseUrl !== null && baseUrl !== undefined) || (token !== null && token !== undefined)) {
-    normalizedBaseUrl = normalizeValidatedBaseUrl(baseUrl);
-    sealedToken = normalizeValidatedToken(token);
+  if (aMode === 'broker' && !doNet) throw brokerReqErr();
+  if ((baseUrl !== null && baseUrl !== undefined) || (aMode === 'token' && token !== null && token !== undefined)) {
+    bUrl = normUrl(baseUrl);
+    sTok = aMode === 'broker' ? null : normTok(token);
   }
 
   function abortAll() {
-    for (const c of activeControllers) {
+    for (const c of ctrls) {
       try {
         c.abort();
       } catch {}
     }
-    activeControllers.clear();
+    ctrls.clear();
   }
 
-  function configure({ baseUrl: nextUrl, token: nextToken }) {
-    const validatedUrl = normalizeValidatedBaseUrl(nextUrl);
-    const validatedToken = normalizeValidatedToken(nextToken);
-    if (validatedUrl === normalizedBaseUrl && validatedToken === sealedToken) {
-      return false;
-    }
+  function configure({ baseUrl: nextUrl, token: nextTok = null, authMode: nextMode = 'token' } = {}) {
+    const m = normMode(nextMode);
+    if (m === 'broker' && !doNet) throw brokerReqErr();
+    const u = normUrl(nextUrl);
+    const tk = m === 'broker' ? null : normTok(nextTok);
+    if (u === bUrl && tk === sTok && m === aMode) return false;
     abortAll();
-    normalizedBaseUrl = validatedUrl;
-    sealedToken = validatedToken;
+    bUrl = u;
+    sTok = tk;
+    aMode = m;
     connected = false;
     return true;
   }
 
   function clearConnection() {
-    const hadConn = Boolean(normalizedBaseUrl || sealedToken);
+    const had = Boolean(bUrl || sTok);
     abortAll();
-    normalizedBaseUrl = '';
-    sealedToken = '';
+    bUrl = '';
+    sTok = null;
+    aMode = 'token';
     connected = false;
-    return hadConn;
+    return had;
   }
 
   function isConfigured() {
-    return Boolean(normalizedBaseUrl && sealedToken);
+    return Boolean(bUrl && (aMode === 'broker' ? doNet : sTok));
   }
 
   function getBaseUrl() {
-    return normalizedBaseUrl;
+    return bUrl;
   }
 
-  async function postViaNetBroker(targetUrl, targetToken, payloadText, signal) {
-    if (signal && signal.aborted) {
-      const abortErr = new Error('aborted');
-      abortErr.name = 'AbortError';
-      throw abortErr;
-    }
-    const resp = await doNetFetch(targetUrl, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-statusbar-token': targetToken,
-      },
-      body: payloadText,
-      signal,
-    });
-    if ((signal && signal.aborted) || resp?.aborted === true || resp?.reason === 'ERR_NET_ABORTED') {
-      const abortErr = new Error('aborted');
-      abortErr.name = 'AbortError';
-      throw abortErr;
+  async function postBroker(url, tk, m, body, signal) {
+    const headers = { 'content-type': 'application/json' };
+    if (m !== 'broker' && tk) headers['x-statusbar-token'] = tk;
+    const resp = await doNet(url, { method: 'POST', headers, body, signal });
+    if (signal?.aborted || resp?.aborted === true || resp?.reason === 'ERR_NET_ABORTED') {
+      const e = new Error('aborted');
+      e.name = 'AbortError';
+      throw e;
     }
     const status = typeof resp?.status === 'number' ? resp.status : 0;
     let json = {};
     if (typeof resp?.json === 'function') {
       try {
-        const parsed = await resp.json();
-        if (parsed && typeof parsed === 'object') {
-          json = parsed;
-        }
-      } catch {
-        json = {};
-      }
-    } else {
-      const rawText = typeof resp?.bodyText === 'string' ? resp.bodyText : '';
-      if (rawText) {
-        try {
-          json = JSON.parse(rawText);
-        } catch {
-          json = {};
-        }
-      }
+        const p = await resp.json();
+        if (p && typeof p === 'object') json = p;
+      } catch {}
+    } else if (typeof resp?.bodyText === 'string' && resp.bodyText) {
+      try {
+        json = JSON.parse(resp.bodyText);
+      } catch {}
     }
     if (!resp || resp.ok === false || (status > 0 && (status < 200 || status >= 300))) {
-      if (status === 0 || status >= 500 || status === 401 || status === 403) {
-        connected = false;
-      }
+      if (status === 0 || status >= 500 || status === 401 || status === 403) connected = false;
       const reason = resp?.reason || json?.error?.code || 'HTTP_ERROR';
-      const err = new Error(json?.error?.message || resp?.reason || `HTTP ${status}`);
-      if (status > 0) err.status = status;
-      err.code = reason;
-      throw err;
+      const e = new Error(json?.error?.message || resp?.reason || `HTTP ${status}`);
+      if (status > 0) e.status = status;
+      e.code = reason;
+      if (resp?.diagnostic && typeof resp.diagnostic === 'object') e.diagnostic = resp.diagnostic;
+      throw e;
     }
     connected = true;
     return json;
   }
 
   async function post(pathname, bodyObj, externalSignal) {
-    if (!normalizedBaseUrl || !sealedToken) {
-      const err = new Error('Sidecar connection is not configured.');
-      err.code = 'ERR_SIDECAR_NOT_CONFIGURED';
-      throw err;
+    if (aMode === 'broker' && !doNet) throw brokerReqErr();
+    if (!bUrl || (aMode === 'token' && !sTok)) {
+      const e = new Error('Sidecar connection is not configured.');
+      e.code = 'ERR_SIDECAR_NOT_CONFIGURED';
+      throw e;
     }
     const ctrl = new AbortController();
-    activeControllers.add(ctrl);
-    let activeSignal = ctrl.signal;
+    ctrls.add(ctrl);
+    let sig = ctrl.signal;
     let onAbort = null;
     if (externalSignal) {
       if (externalSignal.aborted) {
-        activeControllers.delete(ctrl);
-        const abortErr = new Error('aborted');
-        abortErr.name = 'AbortError';
-        throw abortErr;
+        ctrls.delete(ctrl);
+        const e = new Error('aborted');
+        e.name = 'AbortError';
+        throw e;
       }
       if (typeof AbortSignal !== 'undefined' && externalSignal instanceof AbortSignal && AbortSignal.any) {
-        activeSignal = AbortSignal.any([ctrl.signal, externalSignal]);
+        sig = AbortSignal.any([ctrl.signal, externalSignal]);
       } else if (typeof externalSignal.addEventListener === 'function') {
         onAbort = () => ctrl.abort();
         externalSignal.addEventListener('abort', onAbort, { once: true });
       }
     }
-    const targetBase = normalizedBaseUrl;
-    const targetToken = sealedToken;
-    const targetUrl = `${targetBase}${pathname}`;
-    const payloadText = JSON.stringify(bodyObj || {});
+    const url = `${bUrl}${pathname}`;
+    const tk = sTok;
+    const m = aMode;
+    const payload = JSON.stringify(bodyObj || {});
     try {
-      if (doNetFetch) {
-        return await postViaNetBroker(targetUrl, targetToken, payloadText, activeSignal);
-      }
+      if (doNet) return await postBroker(url, tk, m, payload, sig);
       if (!doFetch) {
-        const err = new Error('No permitted network transport available.');
-        err.code = 'ERR_NET_UNAVAILABLE';
-        throw err;
+        const e = new Error('No permitted network transport available.');
+        e.code = 'ERR_NET_UNAVAILABLE';
+        throw e;
       }
-      const res = await doFetch(targetUrl, {
+      const res = await doFetch(url, {
         method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-statusbar-token': targetToken,
-        },
-        body: payloadText,
-        signal: activeSignal,
+        headers: { 'content-type': 'application/json', 'x-statusbar-token': tk },
+        body: payload,
+        signal: sig,
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        if (res.status >= 500 || res.status === 401 || res.status === 403) {
-          connected = false;
-        }
-        const err = new Error(json?.error?.message || `HTTP ${res.status}`);
-        err.status = res.status;
-        err.code = json?.error?.code || 'HTTP_ERROR';
-        throw err;
+        if (res.status >= 500 || res.status === 401 || res.status === 403) connected = false;
+        const e = new Error(json?.error?.message || `HTTP ${res.status}`);
+        e.status = res.status;
+        e.code = json?.error?.code || 'HTTP_ERROR';
+        throw e;
       }
       connected = true;
       return json;
     } catch (err) {
-      const isAborted = err?.name === 'AbortError' || err?.message === 'aborted' || activeSignal.aborted;
-      if (!isAborted && (err?.status === undefined || err.status >= 500 || err.status === 401 || err.status === 403)) {
+      const ab = err?.name === 'AbortError' || err?.message === 'aborted' || sig.aborted;
+      if (!ab && (err?.status === undefined || err.status >= 500 || err.status === 401 || err.status === 403)) {
         connected = false;
       }
       throw err;
     } finally {
-      activeControllers.delete(ctrl);
+      ctrls.delete(ctrl);
       if (onAbort && externalSignal && typeof externalSignal.removeEventListener === 'function') {
         externalSignal.removeEventListener('abort', onAbort);
       }

@@ -171,7 +171,7 @@ test('plugin.json, sidecars/statusbar/sidecar.json, and addon-manifest.v3.json d
     fs.readFileSync(path.join(REPO_ROOT, 'addon-manifest.v3.json'), 'utf8'),
   );
   assert.equal(pluginManifest.name, 'antigravity-statusbar');
-  assert.equal(pluginManifest.version, '4.0.2');
+  assert.equal(pluginManifest.version, '5.0.0');
   assert.equal(sidecarManifest.has_web_ui, false);
   assert.equal(sidecarManifest.ui_config, undefined);
 
@@ -182,10 +182,10 @@ test('plugin.json, sidecars/statusbar/sidecar.json, and addon-manifest.v3.json d
   assert.equal(addonManifest.schemaVersion, 3);
   assert.equal(addonManifest.apiVersion, 3);
   assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-  assert.equal(addonManifest.version, '4.0.2');
+  assert.equal(addonManifest.version, '5.0.0');
   assert.equal(addonManifest.trustLevel, 'trusted');
   assert.deepEqual(addonManifest.compatibility?.surfaces, ['desktop', 'remote-web']);
-  assert.equal(addonManifest.compatibility?.minHostVersion, '4.0.0');
+  assert.equal(addonManifest.compatibility?.minHostVersion, '5.0.0');
   assert.deepEqual(addonManifest.update, {
     github: 'jaeseongs95/antigravity-statusbar',
     checksumAsset: 'SHA256SUMS.txt',
@@ -223,6 +223,7 @@ test('plugin.json, sidecars/statusbar/sidecar.json, and addon-manifest.v3.json d
   assert.deepEqual(addonManifest.settingsBridge, {
     fileName: 'antigravity-statusbar-runtime.json',
     maxBytes: 16384,
+    rejectSecrets: true,
   });
   assert.equal(addonManifest.configBridge, undefined);
   assert.equal(addonManifest.uiSlots.length, 1, 'v3 manifest must declare only the status-bar Tier-3 slot (no manual overlay/modal slots)');

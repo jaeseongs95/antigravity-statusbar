@@ -506,6 +506,35 @@ test('COV-SCRIPTS-02: scripts/install-plugin.mjs parseArgs, resolveInstallWorkPa
     assert.equal(safeDryRes.dryRun, true);
     assert.equal(safeDryRes.installed, false);
 
+    // 4i-6. Non-directory, missing, or manifest-less repoRoot must fail closed across dryRun: true & false
+    const fileAsRepoRoot = path.join(tmpDir, 'repo-is-regular-file');
+    await fs.writeFile(fileAsRepoRoot, 'not-a-repo-dir', 'utf8');
+    const missingRepoRoot = path.join(tmpDir, 'repo-does-not-exist');
+    const manifestLessRepo = path.join(tmpDir, 'repo-missing-manifest');
+    await fs.mkdir(manifestLessRepo, { recursive: true });
+    const protectedDest = path.join(tmpDir, 'protected-existing-install');
+    await fs.mkdir(protectedDest, { recursive: true });
+    await fs.writeFile(path.join(protectedDest, 'plugin.json'), '{"version":"keep"}\n', 'utf8');
+    for (const dryRunMode of [true, false]) {
+      await assert.rejects(
+        () => installPlugin({ repoRoot: fileAsRepoRoot, destDir: protectedDest, dryRun: dryRunMode }),
+        /Refusing to install from non-directory source/,
+      );
+      await assert.rejects(
+        () => installPlugin({ repoRoot: missingRepoRoot, destDir: protectedDest, dryRun: dryRunMode }),
+        /Source repository directory not found/,
+      );
+      await assert.rejects(
+        () => installPlugin({ repoRoot: manifestLessRepo, destDir: protectedDest, dryRun: dryRunMode }),
+        /Source repository is missing plugin manifest/,
+      );
+    }
+    assert.equal(
+      await fs.readFile(path.join(protectedDest, 'plugin.json'), 'utf8'),
+      '{"version":"keep"}\n',
+      'Rejected invalid repoRoot must leave existing installation untouched',
+    );
+
     // 4j. Existing regular file at destDir (or parent/ancestor) must fail closed across
     //     dryRun, atomic-rename, in-place-fallback, and TOCTOU swaps with zero byte loss
     const regularDestFile = path.join(tmpDir, 'existing-regular-dest-file');
@@ -842,19 +871,21 @@ test('COV-SCRIPTS-04: scripts/pack-release.mjs determinism, PAX long paths, CLI 
     }
     assert.equal(await fs.readFile(fileAsOutDir, 'utf8'), 'keep-me');
 
-    // Existing directory at archivePath or checksumPath must be rejected before writeFile
+    // Existing directory at archivePath or checksumPath must be rejected in BOTH check: true and check: false
     const dirArchiveOut = path.join(tmpDir, 'dir-archive-out');
     await fs.mkdir(path.join(dirArchiveOut, checkRes.archiveName), { recursive: true });
-    await assert.rejects(
-      () => packRelease({ repoRoot: REPO_ROOT, outDir: dirArchiveOut, check: false }),
-      /ERR_OUT_PATH_NOT_FILE/,
-    );
     const dirChecksumOut = path.join(tmpDir, 'dir-checksum-out');
     await fs.mkdir(path.join(dirChecksumOut, checkRes.checksumName), { recursive: true });
-    await assert.rejects(
-      () => packRelease({ repoRoot: REPO_ROOT, outDir: dirChecksumOut, check: false }),
-      /ERR_OUT_PATH_NOT_FILE/,
-    );
+    for (const checkMode of [true, false]) {
+      await assert.rejects(
+        () => packRelease({ repoRoot: REPO_ROOT, outDir: dirArchiveOut, check: checkMode }),
+        /ERR_OUT_PATH_NOT_FILE/,
+      );
+      await assert.rejects(
+        () => packRelease({ repoRoot: REPO_ROOT, outDir: dirChecksumOut, check: checkMode }),
+        /ERR_OUT_PATH_NOT_FILE/,
+      );
+    }
 
     await fs.writeFile(path.join(badRepo, 'package.json'), '{"version":"1.0.0"}\n', 'utf8');
     await fs.writeFile(path.join(badRepo, 'plugin.json'), '{"version":"2.0.0"}\n', 'utf8');
@@ -896,17 +927,13 @@ test('COV-SCRIPTS-04: scripts/pack-release.mjs determinism, PAX long paths, CLI 
       /ERR_SYMLINK_NOT_ALLOWED/,
     );
 
-    // Output path that is an existing junction/symlink must be rejected before writeFile
+    // Output path that is an existing junction/symlink must be rejected in BOTH check: true and check: false
     const symOutDir = path.join(tmpDir, 'sym-out');
     await fs.mkdir(symOutDir, { recursive: true });
     await fs.symlink(
       outsideDir,
       path.join(symOutDir, checkRes.archiveName),
       process.platform === 'win32' ? 'junction' : 'dir',
-    );
-    await assert.rejects(
-      () => packRelease({ repoRoot: REPO_ROOT, outDir: symOutDir, check: false }),
-      /ERR_SYMLINK_NOT_ALLOWED/,
     );
     const symChecksumOutDir = path.join(tmpDir, 'sym-checksum-out');
     await fs.mkdir(symChecksumOutDir, { recursive: true });
@@ -915,10 +942,16 @@ test('COV-SCRIPTS-04: scripts/pack-release.mjs determinism, PAX long paths, CLI 
       path.join(symChecksumOutDir, checkRes.checksumName),
       process.platform === 'win32' ? 'junction' : 'dir',
     );
-    await assert.rejects(
-      () => packRelease({ repoRoot: REPO_ROOT, outDir: symChecksumOutDir, check: false }),
-      /ERR_SYMLINK_NOT_ALLOWED/,
-    );
+    for (const checkMode of [true, false]) {
+      await assert.rejects(
+        () => packRelease({ repoRoot: REPO_ROOT, outDir: symOutDir, check: checkMode }),
+        /ERR_SYMLINK_NOT_ALLOWED/,
+      );
+      await assert.rejects(
+        () => packRelease({ repoRoot: REPO_ROOT, outDir: symChecksumOutDir, check: checkMode }),
+        /ERR_SYMLINK_NOT_ALLOWED/,
+      );
+    }
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }

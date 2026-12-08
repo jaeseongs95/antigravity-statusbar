@@ -52,6 +52,7 @@ export function assertRendererHostPort(port) {
     'observeMutations',
     'isElementInsideIgnored',
     'redactText',
+    'sanitizeError',
     'netFetch',
     'resolvePort',
     'allocatePort',
@@ -70,6 +71,15 @@ export function assertRendererHostPort(port) {
     if (port[key] !== undefined && port[key] !== null && typeof port[key] !== 'function') {
       throw new Error(`ERR_INVALID_RENDERER_HOST_PORT:invalid_${key}`);
     }
+  }
+  if (
+    port.capabilities !== undefined &&
+    port.capabilities !== null &&
+    typeof port.capabilities === 'object' &&
+    port.capabilities.hasStructuredDiagnostics !== undefined &&
+    typeof port.capabilities.hasStructuredDiagnostics !== 'boolean'
+  ) {
+    throw new Error('ERR_INVALID_RENDERER_HOST_PORT:invalid_hasStructuredDiagnostics');
   }
   return port;
 }

@@ -22,6 +22,7 @@
  *   onSettingsChanged?: (settings: Record<string, unknown>) => void,
  *   onBurstRequested?: () => void,
  *   onRemoteHostDisconnected?: () => void,
+ *   onSidecarRequestError?: ((err: unknown) => void) | null,
  *   presets?: number[],
  * }} deps
  * @returns {Record<string, unknown>}
@@ -39,6 +40,7 @@ export function createBarController({
   onSettingsChanged,
   onBurstRequested,
   onRemoteHostDisconnected = null,
+  onSidecarRequestError = null,
   presets,
 }) {
   const isFn = (v) => typeof v === 'function';
@@ -84,6 +86,7 @@ export function createBarController({
     lastAutoErrAt: 0,
     snapFails: 0,
     connErr: null,
+    bridgeErr: null,
     notifiedDisc: false,
     // Controlled form drafts (preserved across live poll updates)
     popupDraft: {
@@ -1815,6 +1818,7 @@ export function createBarController({
       compacting: st.compacting,
       hasSession: Boolean(getSessionId()),
       isSubagent: isSubagentView,
+      bridgeError: st.bridgeErr,
     });
     if (
       configured &&
@@ -1947,6 +1951,7 @@ export function createBarController({
           }
           render();
         } else {
+          if (isFn(onSidecarRequestError)) onSidecarRequestError(err);
           if (!st.snapshot || st.snapFails >= 2 || !api.isConnected()) {
             barView.setReconnecting();
           }
@@ -2216,6 +2221,29 @@ export function createBarController({
     void refreshSnapshot();
   }
 
+  function setBridgeError(diag) {
+    const prevCode = st.bridgeErr?.code || '';
+    const nextDiag =
+      diag && typeof diag === 'object' && typeof diag.code === 'string' && diag.code
+        ? {
+            code: diag.code,
+            safeSummary:
+              typeof diag.safeSummary === 'string' && diag.safeSummary
+                ? diag.safeSummary
+                : diag.code,
+          }
+        : null;
+    st.bridgeErr = nextDiag;
+    if (nextDiag && nextDiag.code !== prevCode) {
+      emitToast(
+        fmt(i18n.t().bridgeError || 'Statusbar error ({code})', { code: nextDiag.code }),
+        'error',
+        5000,
+      );
+    }
+    render();
+  }
+
   function resetConnectionState() {
     if (st.abortCtrl) {
       try {
@@ -2276,6 +2304,7 @@ export function createBarController({
     setTheme,
     refreshSnapshot,
     resetConnectionState,
+    setBridgeError,
     openContextPopup,
     openSettings,
     openGlobalLimits,

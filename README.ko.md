@@ -11,7 +11,7 @@
 ```mermaid
 flowchart LR
   UI["인라인 상태바\n(데스크톱 · 원격 웹)"] -->|"ctx.net.fetch +\nctx.settingsBridge"| Host["Extenra 호스트 브로커"]
-  Host -->|"루프백 POST /api/*\nX-Statusbar-Token"| Sidecar["헤드리스 로컬 Sidecar"]
+  Host -->|"루프백 POST /api/*\n호스트 리스 인증"| Sidecar["헤드리스 로컬 Sidecar"]
   Sidecar --> LS["Antigravity\nLanguage Server"]
   Sidecar --> Store["원자적 JSON\n설정 저장소"]
 ```
@@ -28,7 +28,7 @@ flowchart LR
 
 - **운영체제**: Windows, macOS 또는 Linux
 - **런타임**: Node.js `24.0.0` 이상
-- **호스트**: Antigravity 데스크톱에 설치된 [Extenra](https://github.com/jaeseongs95/extenra) `4.0.0` 이상
+- **호스트**: Antigravity 데스크톱에 설치된 [Extenra](https://github.com/jaeseongs95/extenra) `5.0.0` 이상
 
 ## 설치
 
@@ -74,15 +74,15 @@ npm run install-plugin
 | --- | :---: | --- | --- |
 | `ANTIGRAVITY_PLUGIN_DATA_DIR` | 아니오 | `~/.gemini/config/plugins/antigravity-statusbar/data` | `settings.json` 저장 경로 |
 | `ANTIGRAVITY_ADDON_HOST_DATA_DIR` | 아니오 | `~/.gemini/antigravity` | `settingsBridge` 런타임 메타데이터용 호스트 데이터 경로 |
-| `STATUSBAR_SIDECAR_PORT` | 아니오 | 호스트 할당 리스 (폴백 `18910`) | 루프백 포트 명시 재정의(`1024`–`65535`, `0` 지정 시 OS 임시 포트); 미지정 시 Extenra `v4.0.0+` 호스트 할당 리스 사용 |
+| `STATUSBAR_SIDECAR_PORT` | 아니오 | 호스트 할당 리스 (폴백 `18910`) | 루프백 포트 명시 재정의(`1024`–`65535`, `0` 지정 시 OS 임시 포트); 미지정 시 Extenra `v5.0.0+` 호스트 할당 리스 사용 |
 
 모든 환경변수, `settings.json` 스키마 및 한도 범위는 [설정 레퍼런스](docs/reference/configuration.ko.md)에서 확인하세요.
 
 ## 보안 모델
 
 - **호스트 바이너리 무변조**: 호스트 바이너리 패치나 전역 엔진 플래그 수정 없이 공식 Antigravity 네이티브 플러그인과 로컬 헤드리스 Sidecar로 동작합니다.
-- **SHA-256 신뢰 핀 및 자격증명 격리**: 설치되는 `runtime/statusbar-renderer.js` 번들은 결정론적이고 자격증명이 포함되지 않습니다. 실행 시점 루프백 연결 정보는 `settingsBridge`에 원자적(`0o600`)으로 기록되고 종료 시 `standby`로 회수됩니다.
-- **호스트 중계 기반 엄격 격리**: Sidecar API는 `127.0.0.1` 전용으로 바인딩되며 256비트 토큰·`POST` 전용·정확한 루프백 `Host` 검증 및 Extenra `ctx.net.fetch` 브로커를 통해서만 통신합니다. 피어 플러그인은 `ctx.ui.registerStatusItem(...)`으로만 연동됩니다.
+- **SHA-256 신뢰 핀 및 무비밀 브리지**: 설치되는 `runtime/statusbar-renderer.js` 번들은 결정론적이고 자격증명이 포함되지 않습니다. 실행 시점 루프백 탐색 메타데이터(`baseUrl` 및 비비밀 `instanceId`)만 `rejectSecrets: true`가 적용된 `settingsBridge`에 원자적(`0o600`)으로 기록되고 종료 시 `standby`로 초기화됩니다.
+- **호스트 중계 기반 엄격 격리**: Sidecar API는 `127.0.0.1` 전용으로 바인딩되며 `POST` 전용·정확한 루프백 `Host` 검증·Extenra 브로커 경로의 호스트 리스 인증(`403 FORBIDDEN_LEASE`, 단독 로컬 호출은 256비트 토큰 검증) 및 Extenra `ctx.net.fetch` 브로커를 통해서만 통신합니다. 피어 플러그인은 `ctx.ui.registerStatusItem(...)`으로만 연동됩니다.
 
 자세한 신뢰 경계는 [아키텍처 및 신뢰 경계](docs/architecture/overview.ko.md)를, 취약점 제보 및 지원 버전 정책은 [보안 정책](SECURITY.ko.md)을 참고하세요.
 

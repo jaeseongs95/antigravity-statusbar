@@ -63,11 +63,12 @@ test('TC-ADDON-01: addon-manifest.v3.json conforms strictly to AddonManifest.v3 
   assert.equal(manifest.pluginId, 'antigravity-statusbar');
   assert.equal(manifest.displayName, 'Antigravity Statusbar');
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
-  assert.equal(manifest.version, '4.0.2');
+  assert.equal(manifest.version, '5.0.0');
   assert.equal(manifest.trustLevel, 'trusted');
   assert.deepEqual(manifest.settingsBridge, {
     fileName: DEFAULT_SETTINGS_BRIDGE_FILE,
     maxBytes: 16384,
+    rejectSecrets: true,
   });
   assert.deepEqual(manifest.update, {
     github: 'jaeseongs95/antigravity-statusbar',
@@ -94,7 +95,7 @@ test('TC-ADDON-01: addon-manifest.v3.json conforms strictly to AddonManifest.v3 
     surfaces: ['desktop', 'remote-web'],
     hostProfile: 'antigravity-desktop',
     hostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
-    minHostVersion: '4.0.0',
+    minHostVersion: '5.0.0',
   });
   assert.deepEqual(manifest.capabilities, ['renderer']);
   assert.deepEqual(manifest.entry, {
@@ -471,27 +472,33 @@ test('TC-ADDON-04: runtime-publisher.mjs enforces confinement for both settingsB
       createSettingsBridgePublisher({ hostDataDir }),
     );
     await assert.rejects(
-      () => bridgePublisher.publish({ baseUrl: 'https://evil.example:443', token: TEST_TOKEN }),
+      () => bridgePublisher.publish({ baseUrl: 'https://evil.example:443', instanceId: 'sb-12345-a1b2c3d4' }),
       /ERR_INVALID_LOOPBACK_BASE_URL/,
     );
-    await assert.rejects(
-      () => bridgePublisher.publish({ baseUrl: 'http://127.0.0.1:44123', token: 'short' }),
-      /ERR_INVALID_SIDECAR_TOKEN/,
-    );
+    for (const badId of ['', 'short', TEST_TOKEN, 'sb-0-a1b2c3d4', 'sb-123-zzzzzzzz']) {
+      await assert.rejects(
+        () => bridgePublisher.publish({ baseUrl: 'http://127.0.0.1:44123', instanceId: badId }),
+        /ERR_INVALID_INSTANCE_ID/,
+      );
+    }
 
     const bridgePath = await bridgePublisher.publish({
       baseUrl: 'http://127.0.0.1:44123',
-      token: TEST_TOKEN,
+      instanceId: 'sb-12345-a1b2c3d4',
     });
     assert.equal(path.basename(bridgePath), DEFAULT_SETTINGS_BRIDGE_FILE);
     const activeJson = JSON.parse(await fs.readFile(bridgePath, 'utf8'));
     assert.equal(activeJson.mode, 'active');
     assert.equal(activeJson.baseUrl, 'http://127.0.0.1:44123');
-    assert.equal(activeJson.token, TEST_TOKEN);
+    assert.equal(activeJson.instanceId, 'sb-12345-a1b2c3d4');
+    assert.equal(activeJson.token, undefined);
 
     await bridgePublisher.teardown();
     const standbyJson = JSON.parse(await fs.readFile(bridgePath, 'utf8'));
     assert.equal(standbyJson.mode, 'standby');
+    assert.equal(standbyJson.baseUrl, null);
+    assert.equal(standbyJson.instanceId, null);
+    assert.equal(standbyJson.token, undefined);
 
     assert.throws(
       () => resolveConfinedRendererTarget(pluginDir, '../outside.js'),
@@ -501,9 +508,28 @@ test('TC-ADDON-04: runtime-publisher.mjs enforces confinement for both settingsB
       () => resolveConfinedRendererTarget(pluginDir, outsideFile),
       /ERR_RENDERER_ENTRY_ESCAPES_PLUGIN_ROOT/,
     );
+    // Intermediate non-directory file must throw ERR_NOT_A_DIRECTORY (ENOTDIR) on Windows & POSIX
+    const fileAsDirRoot = path.join(tempRoot, 'file-as-dir-plugin');
+    await fs.mkdir(fileAsDirRoot, { recursive: true });
+    await fs.writeFile(path.join(fileAsDirRoot, 'runtime'), 'not-a-dir', 'utf8');
+    assert.throws(
+      () => resolveConfinedRendererTarget(fileAsDirRoot, 'runtime/statusbar-renderer.js'),
+      (err) => err && err.message === 'ERR_NOT_A_DIRECTORY' && err.code === 'ENOTDIR',
+      'Intermediate regular file must fail closed with ERR_NOT_A_DIRECTORY / ENOTDIR across Windows & POSIX',
+    );
 
     const publisher = assertRendererPublisherPort(
       createAddonRuntimePublisher({ pluginRootDir: pluginDir }),
+    );
+    await assert.rejects(
+      () => publisher.publish({ baseUrl: 'http://127.0.0.1:44123', token: ' '.repeat(20) }),
+      /ERR_INVALID_SIDECAR_TOKEN/,
+      'Whitespace-only token must be rejected immediately at publish time',
+    );
+    await assert.rejects(
+      () => publisher.publish({ baseUrl: 'http://127.0.0.1:44123', token: '0123456789abcdef\n' }),
+      /ERR_INVALID_SIDECAR_TOKEN/,
+      'Control characters in token must be rejected immediately at publish time',
     );
     const writtenPath = await publisher.publish({
       baseUrl: 'http://127.0.0.1:44123',
@@ -536,9 +562,64 @@ test('TC-ADDON-05: i18n.mjs, api-client.mjs (ctx.net.fetch + fetchImpl), and add
     /ERR_INVALID_LOOPBACK_BASE_URL/,
   );
   assert.throws(
+    () => createSidecarApiClient({ baseUrl: 'http://127.0.0.1:080', token: TEST_TOKEN }),
+    /ERR_INVALID_LOOPBACK_BASE_URL/,
+    'Leading-zero port :080 must be rejected consistently with sibling validators',
+  );
+  assert.throws(
+    () => createSidecarApiClient({ baseUrl: 'http://127.0.0.1:00001', token: TEST_TOKEN }),
+    /ERR_INVALID_LOOPBACK_BASE_URL/,
+  );
+  assert.throws(
     () => createSidecarApiClient({ baseUrl: 'http://127.0.0.1:45555', token: 'short' }),
     /ERR_INVALID_SIDECAR_TOKEN/,
   );
+  assert.throws(
+    () => createSidecarApiClient({ baseUrl: 'http://127.0.0.1:45555', token: ' '.repeat(20) }),
+    /ERR_INVALID_SIDECAR_TOKEN/,
+  );
+  assert.throws(
+    () => createSidecarApiClient({ baseUrl: 'http://127.0.0.1:45555', token: '0123456789abcdef\r\n' }),
+    /ERR_INVALID_SIDECAR_TOKEN/,
+  );
+  assert.throws(
+    () => createSidecarApiClient({ baseUrl: 'http://127.0.0.1:45555', authMode: 'broker', netFetchImpl: null }),
+    /ERR_BROKER_NET_FETCH_REQUIRED/,
+  );
+  assert.throws(
+    () => createSidecarApiClient({ authMode: 'invalid' }),
+    /ERR_INVALID_AUTH_MODE/,
+  );
+  const noBrokerApi = createSidecarApiClient({ netFetchImpl: null, fetchImpl: null });
+  assert.throws(
+    () => noBrokerApi.configure({ baseUrl: 'http://127.0.0.1:45555', authMode: 'broker' }),
+    /ERR_BROKER_NET_FETCH_REQUIRED/,
+  );
+
+  // 1b. v5.0.0 tokenless broker mode via ctx.net.fetch omits x-statusbar-token
+  const brokerOnlyCalls = [];
+  const brokerOnlyApi = assertStatusbarApiPort(
+    createSidecarApiClient({
+      netFetchImpl: async (url, init) => {
+        brokerOnlyCalls.push({ url, init });
+        return { ok: true, status: 200, bodyText: JSON.stringify({ ok: true, via: 'broker-lease' }) };
+      },
+      fetchImpl: null,
+    }),
+  );
+  assert.equal(brokerOnlyApi.isConfigured(), false);
+  assert.equal(
+    brokerOnlyApi.configure({ baseUrl: 'http://127.0.0.1:43219/', token: null, authMode: 'broker' }),
+    true,
+  );
+  assert.equal(
+    brokerOnlyApi.configure({ baseUrl: 'http://127.0.0.1:43219', authMode: 'broker' }),
+    false,
+  );
+  assert.equal(brokerOnlyApi.isConfigured(), true);
+  const brokerOnlyRes = await brokerOnlyApi.post('/api/settings/get', {});
+  assert.equal(brokerOnlyRes.via, 'broker-lease');
+  assert.equal(Object.hasOwn(brokerOnlyCalls[0].init.headers, 'x-statusbar-token'), false);
 
   // 1. v3 ctx.net.fetch broker transport (success + policy rejection propagation)
   const netCalls = [];
@@ -844,59 +925,76 @@ test('TC-ADDON-14 (v3.10.0): addon-host-adapter forwards ctx.net port allocation
     () => assertRendererHostPort({ ...adapted, importText: 'not-a-fn' }),
     /ERR_INVALID_RENDERER_HOST_PORT:invalid_importText/,
   );
+  assert.throws(
+    () => assertRendererHostPort({ ...adapted, sanitizeError: 'not-a-fn' }),
+    /ERR_INVALID_RENDERER_HOST_PORT:invalid_sanitizeError/,
+  );
+  assert.throws(
+    () =>
+      assertRendererHostPort({
+        ...adapted,
+        capabilities: { hasStructuredDiagnostics: 'yes' },
+      }),
+    /ERR_INVALID_RENDERER_HOST_PORT:invalid_hasStructuredDiagnostics/,
+  );
+  assert.equal(typeof adapted.capabilities.hasStructuredDiagnostics, 'boolean');
 
-  // 2. Race-safe settingsBridge teardown: stale publisher A never clobbers live publisher B
+  // 2. Race-safe settingsBridge teardown: stale publisher A never clobbers live publisher B (non-secret instanceId)
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'statusbar-race-teardown-'));
   try {
     const pubA = createSettingsBridgePublisher({ hostDataDir: tmpDir });
     const pubB = createSettingsBridgePublisher({ hostDataDir: tmpDir });
-    const tokenA = 'sidecar-instance-a-token-32-chars';
-    const tokenB = 'sidecar-instance-b-token-32-chars';
+    const instanceA = 'sb-1001-aaaa1111';
+    const instanceB = 'sb-1002-bbbb2222';
 
-    const bridgePath = await pubA.publish({ baseUrl: 'http://127.0.0.1:49210', token: tokenA });
-    await pubB.publish({ baseUrl: 'http://127.0.0.1:49211', token: tokenB });
+    const bridgePath = await pubA.publish({ baseUrl: 'http://127.0.0.1:49210', instanceId: instanceA });
+    await pubB.publish({ baseUrl: 'http://127.0.0.1:49211', instanceId: instanceB });
 
     // Exiting older instance A calls both teardown() and teardownSync() -> B's active state must survive
     await pubA.teardown();
     let current = JSON.parse(await fs.readFile(bridgePath, 'utf8'));
     assert.equal(current.mode, 'active');
     assert.equal(current.baseUrl, 'http://127.0.0.1:49211');
-    assert.equal(current.token, tokenB);
+    assert.equal(current.instanceId, instanceB);
+    assert.equal(current.token, undefined);
 
     pubA.teardownSync();
     current = JSON.parse(await fs.readFile(bridgePath, 'utf8'));
     assert.equal(current.mode, 'active');
-    assert.equal(current.token, tokenB);
+    assert.equal(current.instanceId, instanceB);
+    assert.equal(current.token, undefined);
 
-    // Unpublished secondary instance C (lastPublishedToken === null) must NEVER clobber active B
+    // Unpublished secondary instance C (lastPublishedInstanceId === null) must NEVER clobber active B
     const pubC = createSettingsBridgePublisher({ hostDataDir: tmpDir });
     await pubC.teardown();
     current = JSON.parse(await fs.readFile(bridgePath, 'utf8'));
     assert.equal(current.mode, 'active');
-    assert.equal(current.token, tokenB);
+    assert.equal(current.instanceId, instanceB);
     pubC.teardownSync();
     current = JSON.parse(await fs.readFile(bridgePath, 'utf8'));
     assert.equal(current.mode, 'active');
-    assert.equal(current.token, tokenB);
+    assert.equal(current.instanceId, instanceB);
 
     // Live instance B calls teardown() -> cleanly transitions back to standby
     await pubB.teardown();
     current = JSON.parse(await fs.readFile(bridgePath, 'utf8'));
     assert.equal(current.mode, 'standby');
     assert.equal(current.baseUrl, null);
-    assert.equal(current.token, null);
+    assert.equal(current.instanceId, null);
+    assert.equal(current.token, undefined);
 
     // Serialized publish + teardown race: teardown queued behind in-flight publish leaves standby,
     // and any subsequent publish after teardown is ignored
     const pubRace = createSettingsBridgePublisher({ hostDataDir: tmpDir });
-    const raceToken = 'sidecar-race-instance-token-32-ch';
-    const p1 = pubRace.publish({ baseUrl: 'http://127.0.0.1:49212', token: raceToken });
+    const raceInstance = 'sb-1003-cccc3333';
+    const p1 = pubRace.publish({ baseUrl: 'http://127.0.0.1:49212', instanceId: raceInstance });
     const t1 = pubRace.teardown();
-    const pLate = pubRace.publish({ baseUrl: 'http://127.0.0.1:49213', token: raceToken });
+    const pLate = pubRace.publish({ baseUrl: 'http://127.0.0.1:49213', instanceId: raceInstance });
     await Promise.all([p1, t1, pLate]);
     current = JSON.parse(await fs.readFile(bridgePath, 'utf8'));
     assert.equal(current.mode, 'standby');
-    assert.equal(current.token, null);
+    assert.equal(current.instanceId, null);
+    assert.equal(current.token, undefined);
 
     // If runtime bridge file was externally corrupted or removed, teardown recovers cleanly to standby
     await fs.writeFile(bridgePath, '{corrupt', 'utf8');

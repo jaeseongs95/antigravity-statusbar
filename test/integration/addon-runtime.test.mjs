@@ -845,11 +845,11 @@ test('TC-ADDON-10b (v3.1.1): Remote Web static bundle falls back to host dock, s
     assert.equal(popBody.querySelector('[data-ag-node-id="set-remote-token"]'), null);
     assert.ok(popBody.querySelector('[data-ag-node-id="set-remote-bridge-status"]')?.textContent?.includes('호스트 브리지'));
 
-    // Native Host pairs Remote Bridge -> pushes settingsBridge snapshot + emits host:remote-bridge-changed
+    // Native Host pairs Remote Bridge -> pushes secret-free settingsBridge snapshot + emits host:remote-bridge-changed
     await settingsBridge.save({
       mode: 'active',
       baseUrl: 'http://127.0.0.1:43210',
-      token: TEST_TOKEN,
+      instanceId: 'sb-4100-11223344',
     });
     host.setRemoteBridgeConnected(true, 'http://127.0.0.1:19384');
     await flushMicrotasks();
@@ -873,7 +873,7 @@ test('TC-ADDON-10b (v3.1.1): Remote Web static bundle falls back to host dock, s
     await flushMicrotasks();
 
     const activeRec = host.slots.get('antigravity-statusbar.root');
-    assert.ok(netLog.some((r) => r.url === 'http://127.0.0.1:43210/api/snapshot' && r.token === TEST_TOKEN));
+    assert.ok(netLog.some((r) => r.url === 'http://127.0.0.1:43210/api/snapshot' && r.token === undefined));
     assert.equal(activeRec.rootEl.querySelector('.agy-inline-metric-btn').style.display, '');
     assert.ok(activeRec.rootEl.querySelector('.agy-inline-metric-btn').textContent.includes('75.0K'));
 

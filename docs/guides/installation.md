@@ -7,7 +7,7 @@ This guide shows how to install or upgrade `antigravity-statusbar` on Antigravit
 ## Prerequisites
 
 - Node.js `>= 24.0.0`
-- [Extenra](https://github.com/jaeseongs95/extenra) `>= 4.0.0` installed on Antigravity Desktop
+- [Extenra](https://github.com/jaeseongs95/extenra) `>= 5.0.0` installed on Antigravity Desktop
 - Write access to your Antigravity plugins directory (default `~/.gemini/config/plugins`)
 
 ## Desktop installation or upgrade
@@ -44,9 +44,9 @@ This guide shows how to install or upgrade `antigravity-statusbar` on Antigravit
 
 5. Restart Antigravity Desktop and ensure **Antigravity Statusbar** is enabled in **Plugins Manager**.
 
-## Built-in updates on Desktop (Extenra `v4.0.0+`)
+## Built-in updates on Desktop (Extenra `v5.0.0+`)
 
-Once installed on Extenra `v4.0.0+`, you can check for official checksum-verified GitHub Releases (`antigravity-statusbar-v<version>.tar.gz` + `SHA256SUMS.txt`) from **Settings → Statusbar → Updates** or via the `check-updates` command. Because `antigravity-statusbar` is a `trusted` addon, Extenra requires explicit host approval to apply updates: approve and install updates from **Desktop Settings → Addon Manager**, then approve trust when the renderer bundle hash changes and reload Antigravity Desktop.
+Once installed on Extenra `v5.0.0+`, you can check for official checksum-verified GitHub Releases (`antigravity-statusbar-v<version>.tar.gz` + `SHA256SUMS.txt`) from **Settings → Statusbar → Updates** or via the `check-updates` command. Because `antigravity-statusbar` is a `trusted` addon, Extenra requires explicit host approval to apply updates: approve and install updates from **Desktop Settings → Addon Manager**, then approve trust when the renderer bundle hash changes and reload Antigravity Desktop.
 
 ## Remote Web pairing (optional)
 
@@ -58,7 +58,7 @@ Once installed on Extenra `v4.0.0+`, you can check for official checksum-verifie
    node bin/addon-host.js --build-remote --out-dir ~/.gemini/antigravity/remote-dist
    ```
 
-   Do not pass `--include-settings-snapshots`, because the Desktop `settingsBridge` file contains per-launch local loopback credentials.
+   Do not pass `--include-settings-snapshots`, because the Desktop `settingsBridge` file contains per-launch local loopback runtime metadata.
 
 2. In Antigravity Desktop, open **Settings → Addon Manager** and enable **Remote Host Bridge**.
 3. Open Antigravity Remote Web, navigate to **Addons → Host Bridge**, and complete the one-time pairing flow.

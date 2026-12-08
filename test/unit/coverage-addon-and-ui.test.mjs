@@ -333,7 +333,12 @@ test('COV-PORTS-HOST: ports assertions, addon-host-adapter, api-client, addon-br
         hasConfigBridge: true,
         hasSettingsBridge: true,
         hasDocumentTransform: true,
+        hasStructuredDiagnostics: true,
       },
+    },
+    security: {
+      redactText: (s) => String(s),
+      sanitizeError: (e) => ({ code: e?.code || 'ERR_UNKNOWN', reason: e?.code || 'ERR_UNKNOWN', safeSummary: 'sanitized' }),
     },
     ui: {
       mountCanvas(id, opts) {
@@ -359,6 +364,9 @@ test('COV-PORTS-HOST: ports assertions, addon-host-adapter, api-client, addon-br
   assert.equal(adapted.capabilities.hasConfigBridge, true);
   assert.equal(adapted.capabilities.hasSettingsBridge, true);
   assert.equal(adapted.capabilities.hasDocumentTransform, true);
+  assert.equal(adapted.capabilities.hasStructuredDiagnostics, true);
+  assert.equal(typeof adapted.sanitizeError, 'function');
+  assert.equal(adapted.sanitizeError({ code: 'ERR_TEST' }).code, 'ERR_TEST');
   assert.equal(adapted.unmountSlot(), false);
   adapted.injectStyle('st1', '.a{}');
   assert.equal(styleCalls[0].length, 2);
@@ -384,26 +392,41 @@ test('COV-PORTS-HOST: ports assertions, addon-host-adapter, api-client, addon-br
     fetchImpl: null,
   });
   await assert.rejects(() => noNetApi.post('/api/x', {}), (e) => e.code === 'ERR_NET_UNAVAILABLE');
+  assert.throws(() => noNetApi.configure({ baseUrl: 'http://127.0.0.1:8080', authMode: 'broker' }), /ERR_BROKER_NET_FETCH_REQUIRED/);
   assert.equal(noNetApi.clearConnection(), true);
 
-  // postViaNetBroker pre-aborted, post-aborted, invalid JSON, 500 error
+  // postViaNetBroker pre-aborted, post-aborted, invalid JSON, 500 error, diagnostic propagation, and broker tokenless mode
   let brokerMode = 'ok';
+  const brokerSeenHeaders = [];
   const brokerClient = createSidecarApiClient({
     baseUrl: 'http://127.0.0.1:8080',
-    token: 'x'.repeat(20),
-    netFetchImpl: async () => {
+    authMode: 'broker',
+    netFetchImpl: async (_url, init) => {
+      brokerSeenHeaders.push(init?.headers || {});
       if (brokerMode === 'badjson') return { ok: true, status: 200, bodyText: '{bad' };
-      if (brokerMode === 'err500') return { ok: false, status: 500, bodyText: '{"error":{"code":"BOOM","message":"boom"}}' };
+      if (brokerMode === 'err500') {
+        return {
+          ok: false,
+          status: 500,
+          bodyText: '{"error":{"code":"BOOM","message":"boom"}}',
+          diagnostic: { code: 'ERR_INTERNAL', category: 'internal', httpStatus: 500, retryable: false, safeSummary: 'Internal error.' },
+        };
+      }
       return { ok: true, status: 200, bodyText: '{}' };
     },
   });
+  assert.equal(brokerClient.isConfigured(), true);
   const preAborted = new AbortController();
   preAborted.abort();
   await assert.rejects(() => brokerClient.post('/api/x', {}, preAborted.signal), (e) => e.name === 'AbortError');
   brokerMode = 'badjson';
   assert.deepEqual(await brokerClient.post('/api/x', {}), {});
+  assert.equal(Object.hasOwn(brokerSeenHeaders[0], 'x-statusbar-token'), false);
   brokerMode = 'err500';
-  await assert.rejects(() => brokerClient.post('/api/x', {}), (e) => e.status === 500 && e.code === 'BOOM');
+  await assert.rejects(
+    () => brokerClient.post('/api/x', {}),
+    (e) => e.status === 500 && e.code === 'BOOM' && e.diagnostic?.code === 'ERR_INTERNAL',
+  );
   assert.equal(brokerClient.isConnected(), false);
 
   // fetchImpl 500 error path
@@ -1491,4 +1514,593 @@ test('COV-UI-APP: src/ui/app.js compaction, error, empty-sessions, burst, and vi
   } finally {
     app.dispose();
   }
+});
+
+test('TC-COV-V410-01: bootstrap handles settingsBridge error/missing via hp.sanitizeError, recovers EADDRINUSE/403 with max-2 forceRotate + cooldown, and clears timers on dispose', async () => {
+  const { doc } = createMockDom();
+  const box = doc.createElement('div');
+  box.setAttribute('data-testid', 'agent-input-box');
+  box.offsetParent = doc.body;
+  doc.body.appendChild(box);
+
+  let settingsSub = null;
+  let currentSnap = {
+    status: 'ok',
+    data: { mode: 'active', baseUrl: 'http://127.0.0.1:54321', instanceId: 'sb-4100-11223344' },
+  };
+  let resolvedPort = 18910;
+  let activeSidecarPort = 54321;
+  const rotateCalls = [];
+  const toasts = [];
+  const slotContainer = doc.createElement('div');
+  doc.body.appendChild(slotContainer);
+
+  let failWith403 = true;
+  const netFetch = async (url) => {
+    const port = Number(new URL(url).port);
+    if (failWith403 || port !== activeSidecarPort) {
+      return { ok: false, status: 403, bodyText: JSON.stringify({ error: { code: 'FORBIDDEN_LEASE', message: 'lease mismatch' } }) };
+    }
+    return { ok: true, status: 200, bodyText: JSON.stringify({ locale: 'ko', autoCompact: true, customButtons: [], disabledRuntimeAddonIds: [] }) };
+  };
+
+  const hp = {
+    surface: 'desktop',
+    hostVersion: '5.0.0',
+    pluginId: 'antigravity-statusbar',
+    capabilities: { hasLocalLoopback: true, hasSettingsBridge: true, hasStructuredDiagnostics: true },
+    mountSlot: () => slotContainer,
+    unmountSlot: () => true,
+    injectStyle: () => {},
+    removeStyle: () => {},
+    onDispose: () => {},
+    showToast: (t) => toasts.push(t),
+    sanitizeError: (err, opts) => {
+      const raw = err?.diagnostic?.code || err?.code || err?.reason || opts?.fallbackCode || 'ERR_UNKNOWN';
+      const code = /^[A-Z][A-Z0-9_]{1,63}$/.test(raw) ? raw : opts?.fallbackCode || 'ERR_UNKNOWN';
+      return { code, reason: code, safeSummary: `Safe(${code})` };
+    },
+    netFetch,
+    resolvePort: async () => ({ ok: true, origin: `http://127.0.0.1:${resolvedPort}`, port: resolvedPort }),
+    allocatePort: async (_target, opts) => {
+      rotateCalls.push({ at: Date.now(), opts });
+      resolvedPort += 1;
+      // 1st rotate still fails (double EADDRINUSE); 2nd rotate succeeds
+      if (rotateCalls.length === 2) {
+        activeSidecarPort = resolvedPort;
+        failWith403 = false;
+        currentSnap = {
+          status: 'ok',
+          data: { mode: 'active', baseUrl: `http://127.0.0.1:${resolvedPort}`, instanceId: 'sb-4100-11223344' },
+        };
+      }
+      return { ok: true, origin: `http://127.0.0.1:${resolvedPort}`, port: resolvedPort };
+    },
+    getSettings: () => currentSnap,
+    onSettingsChange: (cb) => {
+      settingsSub = cb;
+      return () => { settingsSub = null; };
+    },
+  };
+
+  const api = createSidecarApiClient({ netFetchImpl: netFetch, fetchImpl: null });
+  const i18n = createInlineI18n('ko');
+  const addons = createAddonRegistry({ api, onChange() {} });
+  const app = startAddonStatusbar({
+    hostPort: hp,
+    api,
+    i18n,
+    addons,
+    createBarViewFn: createBarView,
+    createSurfaceViewsFn: createSurfaceViews,
+    createBarControllerFn: createBarController,
+    doc,
+    win: {},
+    cssText: '',
+    pollConfig: {
+      normalPollMs: 60_000,
+      quotaPollMs: 60_000,
+      leaseRebindWaitMs: 30,
+      leaseRotateCooldownMs: 80,
+    },
+  });
+
+  try {
+    // Wait for 1st rotate + 30ms rebind wait + >=80ms cooldown + 2nd rotate + 30ms rebind wait
+    await new Promise((r) => setTimeout(r, 260));
+    assert.equal(rotateCalls.length, 2, 'Should perform up to 2 forceRotate attempts to recover double EADDRINUSE');
+    assert.deepEqual(rotateCalls[0].opts, { forceRotate: true });
+    assert.deepEqual(rotateCalls[1].opts, { forceRotate: true });
+    assert.ok(
+      rotateCalls[1].at - rotateCalls[0].at >= 65,
+      `2nd forceRotate must respect cooldown backoff (gap=${rotateCalls[1].at - rotateCalls[0].at}ms)`,
+    );
+    assert.equal(api.getBaseUrl(), `http://127.0.0.1:${activeSidecarPort}`);
+    assert.equal(api.isConnected(), true);
+
+    // Trigger settingsBridge status='error' with secret-laden raw text -> MUST sanitize and render error on statusbar (no silent return)
+    settingsSub({
+      status: 'error',
+      reason: 'ERR_SETTINGS_PLAINTEXT_SECRET_FORBIDDEN',
+      message: 'sk-ant-raw-secret-must-never-leak',
+    });
+    assert.equal(api.isConfigured(), false, 'Bridge error must clear stale connection');
+    const barEl = slotContainer.querySelector('.agy-inline-statusbar');
+    assert.equal(barEl.getAttribute('data-bridge-error'), 'ERR_SETTINGS_PLAINTEXT_SECRET_FORBIDDEN');
+    assert.ok(barEl.textContent.includes('ERR_SETTINGS_PLAINTEXT_SECRET_FORBIDDEN'));
+    assert.equal(barEl.textContent.includes('sk-ant-raw-secret'), false);
+    assert.ok(toasts.some((t) => t.variant === 'error' && t.message.includes('ERR_SETTINGS_PLAINTEXT_SECRET_FORBIDDEN')));
+
+    // Trigger settingsBridge status='missing' -> clears bridge error back to standby cleanly
+    settingsSub({ status: 'missing', data: null });
+    assert.equal(barEl.getAttribute('data-bridge-error') || '', '');
+    assert.equal(api.isConfigured(), false);
+  } finally {
+    app.dispose();
+  }
+
+  // Verify max-2 cap stops rotating on persistent failure AND dispose() cancels pending cooldown wait immediately
+  let persistentRotates = 0;
+  const hpCap = {
+    ...hp,
+    sanitizeError: undefined, // Also exercise Fail-Closed local fallback without hp.sanitizeError
+    resolvePort: async () => ({ ok: true, origin: 'http://127.0.0.1:18910', port: 18910 }),
+    allocatePort: async () => {
+      persistentRotates += 1;
+      return { ok: true, origin: `http://127.0.0.1:${18910 + persistentRotates}`, port: 18910 + persistentRotates };
+    },
+    netFetch: async () => ({ ok: false, status: 403, bodyText: JSON.stringify({ error: { code: 'FORBIDDEN_LEASE' } }) }),
+    getSettings: () => ({ status: 'ok', data: { mode: 'active', baseUrl: 'http://127.0.0.1:59999', instanceId: 'sb-4100-55667788' } }),
+    onSettingsChange: (cb) => {
+      settingsSub = cb;
+      return () => { settingsSub = null; };
+    },
+  };
+  const apiCap = createSidecarApiClient({ netFetchImpl: hpCap.netFetch, fetchImpl: null });
+  const appCap = startAddonStatusbar({
+    hostPort: hpCap,
+    api: apiCap,
+    i18n: createInlineI18n('en'),
+    addons: createAddonRegistry({ api: apiCap, onChange() {} }),
+    createBarViewFn: createBarView,
+    createSurfaceViewsFn: createSurfaceViews,
+    createBarControllerFn: createBarController,
+    doc,
+    win: {},
+    cssText: '',
+    pollConfig: {
+      normalPollMs: 30,
+      quotaPollMs: 60_000,
+      leaseRebindWaitMs: 15,
+      leaseRotateCooldownMs: 25,
+    },
+  });
+  try {
+    await new Promise((r) => setTimeout(r, 180));
+    assert.equal(persistentRotates, 2, 'Persistent failure must cap forceRotate at max 2 attempts');
+    // Local sanitize fallback on untrusted raw reason string -> closed fallback code, zero raw echo
+    settingsSub({ status: 'error', reason: 'raw secret C:\\Users\\leak\\token=abc' });
+    assert.ok(slotContainer.textContent.includes('ERR_SETTINGS_BRIDGE_UNAVAILABLE'));
+    assert.equal(slotContainer.textContent.includes('C:\\Users'), false);
+    // status='ok' with null data & no reason clears bridge error safely
+    settingsSub({ status: 'ok', data: null });
+    assert.equal(apiCap.isConfigured(), false);
+    // Malformed baseUrl in settingsBridge must be caught cleanly without throwing
+    settingsSub({ status: 'ok', data: { mode: 'active', baseUrl: 'https://not-loopback.example', instanceId: 'sb-4100-55667788' } });
+    assert.equal(apiCap.isConfigured(), false);
+  } finally {
+    appCap.dispose();
+  }
+
+  // Verify dispose() mid-rebind wait cancels pending rotation timer cleanly with ZERO post-dispose calls or leaked timers
+  let midWaitRotates = 0;
+  let midWaitPosts = 0;
+  const midActiveTimers = new Map();
+  let midTimerSeq = 1;
+  const hpMidDispose = {
+    ...hp,
+    setTimeout: (fn, ms) => {
+      const id = midTimerSeq++;
+      const realId = setTimeout(() => {
+        midActiveTimers.delete(id);
+        fn();
+      }, ms);
+      midActiveTimers.set(id, { realId, ms });
+      return id;
+    },
+    clearTimeout: (id) => {
+      const entry = midActiveTimers.get(id);
+      if (entry) {
+        clearTimeout(entry.realId);
+        midActiveTimers.delete(id);
+      }
+    },
+    sanitizeError: () => {
+      throw new Error('host sanitizer crashed');
+    },
+    resolvePort: async () => ({ ok: true, origin: 'http://127.0.0.1:18910', port: 18910 }),
+    allocatePort: async () => {
+      midWaitRotates += 1;
+      return { ok: true, origin: 'http://127.0.0.1:18990', port: 18990 };
+    },
+    netFetch: async () => {
+      midWaitPosts += 1;
+      return { ok: false, status: 403, bodyText: JSON.stringify({ error: { code: 'FORBIDDEN_LEASE' } }) };
+    },
+    getSettings: () => ({ status: 'ok', data: { mode: 'active', baseUrl: 'http://127.0.0.1:59998', instanceId: 'sb-4100-99887766' } }),
+    onSettingsChange: (cb) => {
+      settingsSub = cb;
+      return () => { settingsSub = null; };
+    },
+  };
+  const apiMid = createSidecarApiClient({ netFetchImpl: hpMidDispose.netFetch, fetchImpl: null });
+  const notesSeen = [];
+  const appMid = startAddonStatusbar({
+    hostPort: hpMidDispose,
+    api: apiMid,
+    i18n: createInlineI18n('en'),
+    addons: createAddonRegistry({ api: apiMid, onChange() {} }),
+    createBarViewFn: ({ doc: d, i18n: i }) => {
+      const bv = createBarView({ doc: d, i18n: i });
+      return {
+        ...bv,
+        setNote: (txt) => {
+          notesSeen.push(txt);
+          bv.setNote(txt);
+        },
+      };
+    },
+    createSurfaceViewsFn: createSurfaceViews,
+    createBarControllerFn: (deps) => {
+      const ctrl = createBarController(deps);
+      // Omit setBridgeError to verify barView.setNote fallback path
+      const { setBridgeError: _omitted, ...minimalCtrl } = ctrl;
+      return minimalCtrl;
+    },
+    doc,
+    win: {},
+    cssText: '',
+    pollConfig: {
+      normalPollMs: 60_000,
+      quotaPollMs: 60_000,
+      leaseRebindWaitMs: 5_000,
+      leaseRotateCooldownMs: 5_000,
+    },
+  });
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(midWaitRotates, 1, '1st forceRotate should be waiting inside 5s rebind window');
+  // Trigger bridge error with crashing hp.sanitizeError -> falls back to closed code via barView.setNote
+  settingsSub({ status: 'error', reason: 'ERR_SETTINGS_READ_FAILED' });
+  assert.ok(notesSeen.some((n) => n.includes('ERR_SETTINGS_READ_FAILED')));
+  const postsAtDispose = midWaitPosts;
+  assert.ok(
+    Array.from(midActiveTimers.values()).some((e) => e.ms === 5_000),
+    '5s rotation rebind timer must be active before dispose()',
+  );
+  appMid.dispose();
+  assert.equal(midActiveTimers.size, 0, 'dispose() must cancel active 5s rotWaits timer with ZERO leaked handles');
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(midWaitRotates, 1, 'dispose() must cancel active rebind timer with zero additional rotations');
+  assert.equal(midWaitPosts, postsAtDispose, 'dispose() must prevent post-dispose Sidecar calls');
+
+  // Verify resolvePort returning a fresh origin on ERR_NET_REQUEST_FAILED heals WITHOUT calling allocatePort
+  let healRotates = 0;
+  let healPort = 18910;
+  const hpHeal = {
+    ...hp,
+    resolvePort: async () => ({ ok: true, origin: `http://127.0.0.1:${healPort}`, port: healPort }),
+    allocatePort: async () => {
+      healRotates += 1;
+      throw new Error('allocatePort boom');
+    },
+    netFetch: async (url) => {
+      const port = Number(new URL(url).port);
+      if (port === 18910) {
+        healPort = 18955; // Host already rotated before recovery calls resolvePort
+        return { ok: false, reason: 'ERR_NET_REQUEST_FAILED' };
+      }
+      return { ok: true, status: 200, bodyText: JSON.stringify({ locale: 'en', autoCompact: true, customButtons: [], disabledRuntimeAddonIds: [] }) };
+    },
+    getSettings: () => ({ status: 'ok', data: { mode: 'active', baseUrl: 'http://127.0.0.1:18910', instanceId: 'sb-4100-12121212' } }),
+    onSettingsChange: () => () => {},
+  };
+  const apiHeal = createSidecarApiClient({ netFetchImpl: hpHeal.netFetch, fetchImpl: null });
+  const appHeal = startAddonStatusbar({
+    hostPort: hpHeal,
+    api: apiHeal,
+    i18n: createInlineI18n('en'),
+    addons: createAddonRegistry({ api: apiHeal, onChange() {} }),
+    createBarViewFn: createBarView,
+    createSurfaceViewsFn: createSurfaceViews,
+    createBarControllerFn: createBarController,
+    doc,
+    win: {},
+    cssText: '',
+    pollConfig: { normalPollMs: 60_000, quotaPollMs: 60_000, leaseRebindWaitMs: 10, leaseRotateCooldownMs: 10 },
+  });
+  try {
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(healRotates, 0, 'Fresh resolvePort origin must heal without invoking forceRotate');
+    assert.equal(apiHeal.getBaseUrl(), 'http://127.0.0.1:18955');
+    assert.equal(apiHeal.isConnected(), true);
+  } finally {
+    appHeal.dispose();
+  }
+
+  // Verify allocatePort throwing does not crash or deadlock recovery
+  let throwRotates = 0;
+  const hpThrow = {
+    ...hp,
+    resolvePort: async () => ({ ok: true, origin: 'http://127.0.0.1:18910', port: 18910 }),
+    allocatePort: async () => {
+      throwRotates += 1;
+      throw new Error('ERR_PORT_ALLOC_IO_FAILED');
+    },
+    netFetch: async () => ({ ok: false, status: 403, bodyText: JSON.stringify({ error: { code: 'FORBIDDEN_LEASE' } }) }),
+    getSettings: () => ({ status: 'ok', data: { mode: 'active', baseUrl: 'http://127.0.0.1:59997', instanceId: 'sb-4100-34343434' } }),
+    onSettingsChange: () => () => {},
+  };
+  const apiThrow = createSidecarApiClient({ netFetchImpl: hpThrow.netFetch, fetchImpl: null });
+  const appThrow = startAddonStatusbar({
+    hostPort: hpThrow,
+    api: apiThrow,
+    i18n: createInlineI18n('en'),
+    addons: createAddonRegistry({ api: apiThrow, onChange() {} }),
+    createBarViewFn: createBarView,
+    createSurfaceViewsFn: createSurfaceViews,
+    createBarControllerFn: createBarController,
+    doc,
+    win: {},
+    cssText: '',
+    pollConfig: { normalPollMs: 60_000, quotaPollMs: 60_000, leaseRebindWaitMs: 10, leaseRotateCooldownMs: 10 },
+  });
+  try {
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(throwRotates, 1);
+  } finally {
+    appThrow.dispose();
+  }
+
+  // I-0150: High-frequency concurrent pollers during persistent 403 must preserve single-flight lock
+  // (allocatePort <= 2, 2nd gap >= COOL_MS) and leave ZERO active wait timers after dispose()
+  const activeTimers = new Map();
+  let nextTimerId = 1;
+  const concRotateTimes = [];
+  const hpConc = {
+    ...hp,
+    setTimeout: (fn, ms) => {
+      const id = nextTimerId++;
+      const realId = setTimeout(() => {
+        activeTimers.delete(id);
+        fn();
+      }, ms);
+      activeTimers.set(id, realId);
+      return id;
+    },
+    clearTimeout: (id) => {
+      const realId = activeTimers.get(id);
+      if (realId !== undefined) {
+        clearTimeout(realId);
+        activeTimers.delete(id);
+      }
+    },
+    resolvePort: async () => ({ ok: true, origin: 'http://127.0.0.1:18910', port: 18910 }),
+    allocatePort: async () => {
+      concRotateTimes.push(Date.now());
+      const p = 18970 + concRotateTimes.length;
+      return { ok: true, origin: `http://127.0.0.1:${p}`, port: p };
+    },
+    netFetch: async () => ({ ok: false, status: 403, bodyText: JSON.stringify({ error: { code: 'FORBIDDEN_LEASE' } }) }),
+    getSettings: () => ({ status: 'ok', data: { mode: 'active', baseUrl: 'http://127.0.0.1:59990', instanceId: 'sb-5000-aa11bb22' } }),
+    onSettingsChange: () => () => {},
+  };
+  const apiConc = createSidecarApiClient({ netFetchImpl: hpConc.netFetch, fetchImpl: null });
+  const appConc = startAddonStatusbar({
+    hostPort: hpConc,
+    api: apiConc,
+    i18n: createInlineI18n('en'),
+    addons: createAddonRegistry({ api: apiConc, onChange() {} }),
+    createBarViewFn: createBarView,
+    createSurfaceViewsFn: createSurfaceViews,
+    createBarControllerFn: createBarController,
+    doc,
+    win: {},
+    cssText: '',
+    pollConfig: {
+      normalPollMs: 5,
+      quotaPollMs: 60_000,
+      leaseRebindWaitMs: 20,
+      leaseRotateCooldownMs: 60,
+    },
+  });
+  try {
+    await new Promise((r) => setTimeout(r, 170));
+    assert.equal(concRotateTimes.length, 2, 'Concurrent pollers must never bypass MAX_ROT=2');
+    assert.ok(
+      concRotateTimes[1] - concRotateTimes[0] >= 45,
+      `Concurrent pollers must never bypass COOL_MS (gap=${concRotateTimes[1] - concRotateTimes[0]}ms)`,
+    );
+  } finally {
+    appConc.dispose();
+  }
+  assert.equal(activeTimers.size, 0, 'dispose() must clear 100% of tracked rotation/poll timers');
+
+  // I-0154: Production default REBIND_MS (>1000ms) and COOL_MS (>=2000ms) without pollConfig override
+  const recordedDelays = [];
+  let defRotCount = 0;
+  const hpDefaults = {
+    ...hp,
+    setTimeout: (fn, ms) => {
+      recordedDelays.push(ms);
+      // Fire rotation wait timers synchronously/next-tick while leaving long normal poll timers deferred
+      if (ms !== 1000 && ms !== 5000 && ms !== 150) {
+        return setTimeout(fn, 0);
+      }
+      return setTimeout(() => {}, 60_000);
+    },
+    clearTimeout: (id) => clearTimeout(id),
+    setInterval: () => 0,
+    clearInterval: () => {},
+    resolvePort: async () => ({ ok: true, origin: 'http://127.0.0.1:18910', port: 18910 }),
+    allocatePort: async () => {
+      defRotCount += 1;
+      return { ok: true, origin: `http://127.0.0.1:${18980 + defRotCount}`, port: 18980 + defRotCount };
+    },
+    netFetch: async () => ({ ok: false, status: 403, bodyText: JSON.stringify({ error: { code: 'FORBIDDEN_LEASE' } }) }),
+    getSettings: () => ({ status: 'ok', data: { mode: 'active', baseUrl: 'http://127.0.0.1:59991', instanceId: 'sb-5000-cc33dd44' } }),
+    onSettingsChange: () => () => {},
+  };
+  const apiDef = createSidecarApiClient({ netFetchImpl: hpDefaults.netFetch, fetchImpl: null });
+  const appDef = startAddonStatusbar({
+    hostPort: hpDefaults,
+    api: apiDef,
+    i18n: createInlineI18n('en'),
+    addons: createAddonRegistry({ api: apiDef, onChange() {} }),
+    createBarViewFn: createBarView,
+    createSurfaceViewsFn: createSurfaceViews,
+    createBarControllerFn: createBarController,
+    doc,
+    win: {},
+    cssText: '',
+  });
+  try {
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(defRotCount, 2, 'Default pollConfig must attempt 2 forceRotates on persistent 403');
+    const rotWaitDelays = recordedDelays.filter((ms) => ms > 1000 && ms < 5000);
+    assert.ok(
+      rotWaitDelays.some((ms) => ms === 1250),
+      `Production default REBIND_MS must be >1000ms (1250ms), saw delays: ${JSON.stringify(recordedDelays)}`,
+    );
+    assert.ok(
+      rotWaitDelays.some((ms) => ms >= 1900 && ms <= 2000),
+      `Production default COOL_MS must enforce >=2000ms cooldown before 2nd rotate, saw delays: ${JSON.stringify(recordedDelays)}`,
+    );
+  } finally {
+    appDef.dispose();
+  }
+
+  // I-0158: On 403 FORBIDDEN_LEASE, if resolvePort already returns a fresh working origin, probe it first with 0 forceRotates
+  let rot403Fresh = 0;
+  let port403Fresh = 18910;
+  const hp403Fresh = {
+    ...hp,
+    resolvePort: async () => ({ ok: true, origin: `http://127.0.0.1:${port403Fresh}`, port: port403Fresh }),
+    allocatePort: async () => {
+      rot403Fresh += 1;
+      return { ok: true, origin: 'http://127.0.0.1:18999', port: 18999 };
+    },
+    netFetch: async (url) => {
+      const p = Number(new URL(url).port);
+      if (p === 18910) {
+        port403Fresh = 18966; // Host already rotated before 403 recovery runs resolvePort
+        return { ok: false, status: 403, bodyText: JSON.stringify({ error: { code: 'FORBIDDEN_LEASE' } }) };
+      }
+      return { ok: true, status: 200, bodyText: JSON.stringify({ locale: 'en', autoCompact: true, customButtons: [], disabledRuntimeAddonIds: [] }) };
+    },
+    getSettings: () => ({ status: 'ok', data: { mode: 'active', baseUrl: 'http://127.0.0.1:18910', instanceId: 'sb-5000-ee55ff66' } }),
+    onSettingsChange: () => () => {},
+  };
+  const api403Fresh = createSidecarApiClient({ netFetchImpl: hp403Fresh.netFetch, fetchImpl: null });
+  const app403Fresh = startAddonStatusbar({
+    hostPort: hp403Fresh,
+    api: api403Fresh,
+    i18n: createInlineI18n('en'),
+    addons: createAddonRegistry({ api: api403Fresh, onChange() {} }),
+    createBarViewFn: createBarView,
+    createSurfaceViewsFn: createSurfaceViews,
+    createBarControllerFn: createBarController,
+    doc,
+    win: {},
+    cssText: '',
+    pollConfig: { normalPollMs: 60_000, quotaPollMs: 60_000, leaseRebindWaitMs: 10, leaseRotateCooldownMs: 10 },
+  });
+  try {
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(rot403Fresh, 0, '403 recovery must probe fresh resolvePort origin first without spurious forceRotate');
+    assert.equal(api403Fresh.getBaseUrl(), 'http://127.0.0.1:18966');
+    assert.equal(api403Fresh.isConnected(), true);
+  } finally {
+    app403Fresh.dispose();
+  }
+
+  // I-0159: Synchronous hp.getSettings() exception must NOT be swallowed silently; surfaces sanitized error on bar
+  const syncThrowSlot = doc.createElement('div');
+  doc.body.appendChild(syncThrowSlot);
+  const hpSyncThrow = {
+    ...hp,
+    mountSlot: () => syncThrowSlot,
+    unmountSlot: () => {
+      syncThrowSlot.textContent = '';
+    },
+    getSettings: () => {
+      const err = new Error('raw disk path C:\\Users\\secret\\bridge-crash');
+      err.code = 'ERR_SETTINGS_BRIDGE_READ_FAILED';
+      throw err;
+    },
+    onSettingsChange: () => () => {},
+  };
+  const apiSyncThrow = createSidecarApiClient({ netFetchImpl: hpSyncThrow.netFetch, fetchImpl: null });
+  const appSyncThrow = startAddonStatusbar({
+    hostPort: hpSyncThrow,
+    api: apiSyncThrow,
+    i18n: createInlineI18n('en'),
+    addons: createAddonRegistry({ api: apiSyncThrow, onChange() {} }),
+    createBarViewFn: createBarView,
+    createSurfaceViewsFn: createSurfaceViews,
+    createBarControllerFn: createBarController,
+    doc,
+    win: {},
+    cssText: '',
+    pollConfig: { normalPollMs: 60_000, quotaPollMs: 60_000 },
+  });
+  try {
+    const errBar = syncThrowSlot.querySelector('.agy-inline-statusbar');
+    assert.equal(errBar.getAttribute('data-bridge-error'), 'ERR_SETTINGS_BRIDGE_READ_FAILED');
+    assert.ok(errBar.textContent.includes('ERR_SETTINGS_BRIDGE_READ_FAILED'));
+    assert.equal(errBar.textContent.includes('C:\\Users\\secret'), false);
+  } finally {
+    appSyncThrow.dispose();
+    syncThrowSlot.remove();
+  }
+
+  // I-0155: barView ctxBtn.title clears cleanly across error -> standby -> active snap transitions
+  const bvTest = createBarView({ doc, i18n: createInlineI18n('en') });
+  bvTest.renderSnapshot({
+    snap: null,
+    connected: false,
+    configured: false,
+    compacting: false,
+    hasSession: false,
+    bridgeError: { code: 'ERR_SETTINGS_PLAINTEXT_SECRET_FORBIDDEN', safeSummary: 'Plaintext secret rejected' },
+  });
+  assert.equal(bvTest.ctxBtn.title, 'Plaintext secret rejected');
+  // Transition error -> standby clears ctxBtn.title
+  bvTest.renderSnapshot({
+    snap: null,
+    connected: false,
+    configured: false,
+    compacting: false,
+    hasSession: false,
+    bridgeError: null,
+  });
+  assert.equal(bvTest.ctxBtn.title, '', 'ctxBtn.title must clear when bridgeError resets to standby');
+  // Transition error -> active snap directly also clears ctxBtn.title
+  bvTest.renderSnapshot({
+    snap: null,
+    connected: false,
+    configured: false,
+    compacting: false,
+    hasSession: false,
+    bridgeError: { code: 'ERR_SETTINGS_BRIDGE_UNAVAILABLE', safeSummary: 'Bridge unavailable' },
+  });
+  assert.equal(bvTest.ctxBtn.title, 'Bridge unavailable');
+  bvTest.renderSnapshot({
+    snap: { usedTokens: 1000, effectiveLimit: 100000, usagePercent: 1, cacheHitPercent: 50 },
+    connected: true,
+    configured: true,
+    compacting: false,
+    hasSession: true,
+    bridgeError: null,
+  });
+  assert.equal(bvTest.ctxBtn.title, '', 'ctxBtn.title must clear when normal snapshot renders');
 });

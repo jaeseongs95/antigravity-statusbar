@@ -3,7 +3,7 @@
  * Deterministic static renderer bundle builder for AddonManifest.v3.
  *
  * Emits the credential-free `runtime/statusbar-renderer.js` expected by
- * Extenra (`>= 4.0.0`) (`--build-addon-userscript` and Desktop trusted SHA-256 pinning).
+ * Extenra (`>= 5.0.0`) (`--build-addon-userscript` and Desktop trusted SHA-256 pinning).
  *
  * Usage:
  *   node scripts/build-renderer.mjs [--out <path>] [--check]
