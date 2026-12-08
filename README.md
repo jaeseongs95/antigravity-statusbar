@@ -11,7 +11,7 @@
 ```mermaid
 flowchart LR
   UI["Inline Statusbar\n(Desktop & Remote Web)"] -->|"ctx.net.fetch +\nctx.settingsBridge"| Host["Extenra Host Broker"]
-  Host -->|"Loopback POST /api/*\nX-Statusbar-Token"| Sidecar["Headless Local Sidecar"]
+  Host -->|"Loopback POST /api/*\nHost Lease Auth"| Sidecar["Headless Local Sidecar"]
   Sidecar --> LS["Antigravity\nLanguage Server"]
   Sidecar --> Store["Atomic JSON\nSettings Store"]
 ```
@@ -28,7 +28,7 @@ flowchart LR
 
 - **OS**: Windows, macOS, or Linux
 - **Runtime**: Node.js `>= 24.0.0`
-- **Host**: [Extenra](https://github.com/jaeseongs95/extenra) `>= 4.0.0` installed on Antigravity Desktop
+- **Host**: [Extenra](https://github.com/jaeseongs95/extenra) `>= 5.0.0` installed on Antigravity Desktop
 
 ## Installation
 
@@ -74,15 +74,15 @@ For Remote Web usage and full setup verification, see [Getting Started](docs/tut
 | --- | :---: | --- | --- |
 | `ANTIGRAVITY_PLUGIN_DATA_DIR` | No | `~/.gemini/config/plugins/antigravity-statusbar/data` | Directory storing `settings.json` |
 | `ANTIGRAVITY_ADDON_HOST_DATA_DIR` | No | `~/.gemini/antigravity` | Host data directory for `settingsBridge` runtime metadata |
-| `STATUSBAR_SIDECAR_PORT` | No | Host-allocated lease (fallback `18910`) | Explicit loopback port override (`1024`–`65535`, or `0` for OS-assigned ephemeral); unset binds Extenra `v4.0.0+` host-allocated lease |
+| `STATUSBAR_SIDECAR_PORT` | No | Host-allocated lease (fallback `18910`) | Explicit loopback port override (`1024`–`65535`, or `0` for OS-assigned ephemeral); unset binds Extenra `v5.0.0+` host-allocated lease |
 
 See [Configuration Reference](docs/reference/configuration.md) for all environment variables, `settings.json` fields, and limits.
 
 ## Security Model
 
 - **Zero Host Binary Patching**: Runs strictly as an official Antigravity native plugin and local headless Sidecar without modifying host binaries or global engine flags.
-- **SHA-256 Trust Pinning & Credential Isolation**: The installed `runtime/statusbar-renderer.js` bundle is deterministic and credential-free. Per-launch loopback credentials are published atomically (`0o600`) to `settingsBridge` and scrubbed back to `standby` on exit.
-- **Strict Host-Brokered Boundaries**: All Sidecar API calls bind exclusively to `127.0.0.1`, require `POST` with a 256-bit token and exact loopback `Host` validation, and route through Extenra's `ctx.net.fetch` broker. Peer plugins integrate exclusively via `ctx.ui.registerStatusItem(...)`.
+- **SHA-256 Trust Pinning & Zero-Secret Bridge**: The installed `runtime/statusbar-renderer.js` bundle is deterministic and credential-free. Per-launch loopback discovery metadata (`baseUrl` and non-secret `instanceId`) is published atomically (`0o600`) to `settingsBridge` with `rejectSecrets: true` and reset to `standby` on exit.
+- **Strict Host-Brokered Boundaries**: All Sidecar API calls bind exclusively to `127.0.0.1`, require `POST` with exact loopback `Host` validation, enforce fail-closed host-owned lease authentication (`403 FORBIDDEN_LEASE`) for Extenra brokered calls (and 256-bit token auth for standalone local calls), and route through Extenra's `ctx.net.fetch` broker. Peer plugins integrate exclusively via `ctx.ui.registerStatusItem(...)`.
 
 See [Architecture & Trust Boundaries](docs/architecture/overview.md) for full details, and [SECURITY.md](SECURITY.md) for vulnerability reporting and supported versions.
 

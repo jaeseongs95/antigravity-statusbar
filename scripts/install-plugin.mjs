@@ -391,6 +391,21 @@ export async function installPlugin({
   const safeTmpDir = resolveSafeLocalPath(tmpDir, 'ERR_UNSAFE_TMP_DIR');
   const parentDir = path.dirname(safeDestDir);
   assertNoSymlinkAncestors(safeRepoRoot);
+  let repoStat;
+  try {
+    repoStat = await lstatFn(safeRepoRoot);
+  } catch (err) {
+    if (err?.code === 'ENOENT') {
+      throw new Error(`Source repository directory not found: ${safeRepoRoot}`);
+    }
+    throw err;
+  }
+  if (repoStat.isSymbolicLink()) {
+    throw new Error(`Refusing to install from symlink source directory: ${safeRepoRoot}`);
+  }
+  if (typeof repoStat.isDirectory !== 'function' || !repoStat.isDirectory()) {
+    throw new Error(`Refusing to install from non-directory source: ${safeRepoRoot}`);
+  }
   assertNoSymlinkAncestors(parentDir);
   await assertSafeDirectoryTarget(
     parentDir,
@@ -430,6 +445,10 @@ export async function installPlugin({
       }
     }
     plannedFiles.push(rel);
+  }
+
+  if (!plannedFiles.includes('plugin.json') && !plannedFiles.includes('addon-manifest.v3.json')) {
+    throw new Error(`Source repository is missing plugin manifest: ${safeRepoRoot}`);
   }
 
   const preservedDataDir = path.join(safeDestDir, 'data');

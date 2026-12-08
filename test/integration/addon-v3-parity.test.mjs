@@ -118,7 +118,7 @@ test('TC-V3-PARITY-01 (Desktop): @extenra/sdk createTestHost({ surface: "desktop
         data: {
           mode: 'active',
           baseUrl: 'http://127.0.0.1:43210',
-          token: TEST_TOKEN,
+          instanceId: 'sb-4101-11112222',
         },
       },
     },
@@ -211,29 +211,42 @@ test('TC-V3-PARITY-01 (Desktop): @extenra/sdk createTestHost({ surface: "desktop
   try {
     await flush(40);
 
-    // 1. Desktop env capabilities, ctx.settingsBridge dynamic loopback port & ctx.net.fetch routing
+    // 1. Desktop env capabilities, ctx.settingsBridge dynamic loopback port & tokenless ctx.net.fetch routing
     assert.equal(ctx.env.surface, 'desktop');
     assert.equal(ctx.env.capabilities.hasLocalLoopback, true);
     assert.equal(ctx.env.capabilities.hasSettingsBridge, true);
+    assert.equal(ctx.env.capabilities.hasStructuredDiagnostics, true);
+    assert.equal(mountedApp.hostPort.capabilities.hasStructuredDiagnostics, true);
+    assert.equal(typeof mountedApp.hostPort.sanitizeError, 'function');
     assert.ok(ctx.settingsBridge, 'v3.0.3 trusted Desktop context must expose ctx.settingsBridge');
     assert.ok(
-      netCalls.some((c) => c.url === 'http://127.0.0.1:43210/api/snapshot' && c.token === TEST_TOKEN),
-      'Statusbar must route dynamic port from ctx.settingsBridge through ctx.net.fetch',
+      netCalls.some((c) => c.url === 'http://127.0.0.1:43210/api/snapshot' && c.token === undefined),
+      'Statusbar v5.0.0 must route dynamic port from ctx.settingsBridge via tokenless broker ctx.net.fetch',
     );
     assert.ok(netCalls.some((c) => c.url === 'http://127.0.0.1:43210/api/quota'));
 
-    // Dynamic host-owned port rotation + ctx.settingsBridge update switches live target without restart
-    const rotatedLease = await ctx.net.allocatePort('antigravity-sidecar', { forceRotate: true });
-    assert.equal(rotatedLease.ok, true);
-    await ctx.settingsBridge.save({
+    // settingsBridge.rejectSecrets: true MUST reject any attempt to persist plaintext token
+    const rejectedSecretSave = await ctx.settingsBridge.save({
       mode: 'active',
-      baseUrl: rotatedLease.origin,
+      baseUrl: 'http://127.0.0.1:43210',
       token: TEST_TOKEN,
     });
+    assert.equal(rejectedSecretSave.ok, false);
+    assert.equal(rejectedSecretSave.reason, 'ERR_SETTINGS_PLAINTEXT_SECRET_FORBIDDEN');
+
+    // Dynamic host-owned port rotation + secret-free ctx.settingsBridge update switches live target without restart
+    const rotatedLease = await ctx.net.allocatePort('antigravity-sidecar', { forceRotate: true });
+    assert.equal(rotatedLease.ok, true);
+    const savedRotated = await ctx.settingsBridge.save({
+      mode: 'active',
+      baseUrl: rotatedLease.origin,
+      instanceId: 'sb-4101-11112222',
+    });
+    assert.equal(savedRotated.ok, true);
     await flush(50);
     assert.ok(
-      netCalls.some((c) => c.url === `${rotatedLease.origin}/api/snapshot` && c.token === TEST_TOKEN),
-      'Host port rotation + live ctx.settingsBridge update must switch Sidecar loopback port cleanly',
+      netCalls.some((c) => c.url === `${rotatedLease.origin}/api/snapshot` && c.token === undefined),
+      'Host port rotation + live secret-free ctx.settingsBridge update must switch Sidecar loopback port cleanly',
     );
 
     // 2. Well-known `host.statusbar` delegation accepts another plugin's `ctx.ui.registerStatusItem()`
@@ -590,7 +603,7 @@ test('TC-V3-PARITY-03 (Remote Web, Host Bridge Connected): @extenra/sdk v3.1.1 c
         data: {
           mode: 'active',
           baseUrl: 'http://127.0.0.1:43210',
-          token: TEST_TOKEN,
+          instanceId: 'sb-4101-11112222',
         },
       },
     },
@@ -713,8 +726,8 @@ test('TC-V3-PARITY-03 (Remote Web, Host Bridge Connected): @extenra/sdk v3.1.1 c
     assert.equal(ctx.env.capabilities.hasNetHttps, false);
     assert.equal(typeof ctx.net?.fetch, 'function');
     assert.ok(
-      netCalls.some((c) => c.url === 'http://127.0.0.1:43210/api/snapshot' && c.token === TEST_TOKEN),
-      'Remote Web with connected Host Bridge must route Sidecar loopback calls via ctx.net.fetch identically to Desktop',
+      netCalls.some((c) => c.url === 'http://127.0.0.1:43210/api/snapshot' && c.token === undefined),
+      'Remote Web with connected Host Bridge must route Sidecar loopback calls via tokenless broker ctx.net.fetch identically to Desktop',
     );
     assert.equal((await ctx.storage.keys()).length, 0, 'Plugin must NOT store any remote credentials in ctx.storage');
 
@@ -747,7 +760,7 @@ test('TC-V3-PARITY-03 (Remote Web, Host Bridge Connected): @extenra/sdk v3.1.1 c
     await ctx.settingsBridge.save({
       mode: 'active',
       baseUrl: 'http://127.0.0.1:43211',
-      token: TEST_TOKEN,
+      instanceId: 'sb-4103-33334444',
     });
     await flush(50);
     assert.ok(badgeEl.textContent.includes('Host Bridge 미연결'));
@@ -816,7 +829,7 @@ test('TC-V3-PARITY-05 (Extenra v3.7.0 ctx.updates): Desktop & Remote Web update 
     initialSettings: {
       'antigravity-statusbar': {
         status: 'ok',
-        data: { mode: 'active', baseUrl: 'http://127.0.0.1:43210', token: TEST_TOKEN },
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:43210', instanceId: 'sb-4100-aabbccdd' },
       },
     },
     netHandler: () => ({ ok: true, status: 200, bodyText: '{}' }),
@@ -982,13 +995,18 @@ test('TC-V3-PARITY-05 (Extenra v3.7.0 ctx.updates): Desktop & Remote Web update 
     const manifestValidation = validateAddonManifest(extractedManifest, {
       pluginsRootDir: pluginsRoot,
       checkFilesExist: true,
-      hostVersion: '4.0.0',
+      hostVersion: '5.0.0',
       strictTrustPolicy: true,
       fsPort: createNodeFileSystemPort(),
     });
     assert.equal(manifestValidation.ok, true, `Manifest validation failed: ${JSON.stringify(manifestValidation.errors)}`);
 
-    // 4. Extenra v4.0.0 @extenra/sdk static AST + fallback sink analyzer must report zero violations
+    // 4. Extenra v5.0.0 @extenra/sdk unified bundled Acorn 8.19 AST sink analyzer must report zero violations
+    assert.equal(
+      fs.existsSync(path.join(extenraRoot, 'packages', 'sdk', 'dist', 'acorn.cjs')),
+      true,
+      'Extenra v5.0.0 @extenra/sdk must ship standalone bundled Acorn parser',
+    );
     const sdkCli = req(path.join(extenraRoot, 'packages', 'sdk', 'bin', 'ag-addon.js'));
     const extractedBundleSrc = fs.readFileSync(
       path.join(pluginDir, 'runtime', 'statusbar-renderer.js'),
@@ -996,8 +1014,6 @@ test('TC-V3-PARITY-05 (Extenra v3.7.0 ctx.updates): Desktop & Remote Web update 
     );
     const astScan = sdkCli.scanUnsafeSinksAst(extractedBundleSrc);
     assert.deepEqual(astScan, { ok: true, violations: [] });
-    const fallbackScan = sdkCli.scanUnsafeSinksAst(extractedBundleSrc, { forceFallback: true });
-    assert.deepEqual(fallbackScan, { ok: true, violations: [] });
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -1060,7 +1076,7 @@ test('TC-V3-PARITY-06 (Extenra v3.8.3): trusted addon host-approval update UX, r
     initialSettings: {
       'antigravity-statusbar': {
         status: 'ok',
-        data: { mode: 'active', baseUrl: 'http://127.0.0.1:43210', token: TEST_TOKEN },
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:43210', instanceId: 'sb-4100-aabbccdd' },
       },
     },
     netHandler: () => ({ ok: true, status: 200, bodyText: '{}' }),
@@ -1170,7 +1186,7 @@ test('TC-V3-PARITY-07 (Extenra v3.9.0): Host-Owned Loopback Port Allocation rout
     initialSettings: {
       'antigravity-statusbar': {
         status: 'ok',
-        data: { mode: 'active', baseUrl: 'http://127.0.0.1:18910', token: TEST_TOKEN },
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:18910', instanceId: 'sb-4100-aabbccdd' },
       },
     },
     netHandler: (_pluginId, url) => {
@@ -1265,7 +1281,7 @@ test('TC-V3-PARITY-07 (Extenra v3.9.0): Host-Owned Loopback Port Allocation rout
     initialSettings: {
       'antigravity-statusbar': {
         status: 'ok',
-        data: { mode: 'active', baseUrl: 'http://127.0.0.1:18910', token: TEST_TOKEN },
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:18910', instanceId: 'sb-4100-aabbccdd' },
       },
     },
     netHandler: (_pluginId, url) => {
@@ -1303,7 +1319,7 @@ test('TC-V3-PARITY-07 (Extenra v3.9.0): Host-Owned Loopback Port Allocation rout
   }
 });
 
-test('TC-V3-PARITY-08 (Extenra v4.0.0): enforces minHostVersion 4.0.0, frozen port descriptors, and ERR_REMOTE_HOST_DISPOSED offline fail-closed across bootstrap and controller', async (t) => {
+test('TC-V3-PARITY-08 (Extenra v5.0.0): enforces minHostVersion 5.0.0, AddonManifest.v3-only schema, frozen port descriptors, and ERR_REMOTE_HOST_DISPOSED offline fail-closed', async (t) => {
   const sdk = loadAddonsSdk();
   if (!sdk || typeof sdk.createTestHost !== 'function') {
     if (process.env.REQUIRE_ADDONS_SDK === '1') {
@@ -1318,31 +1334,36 @@ test('TC-V3-PARITY-08 (Extenra v4.0.0): enforces minHostVersion 4.0.0, frozen po
   const extenraRoot = path.resolve(REPO_ROOT, '..', 'extenra');
   const { validateAddonManifest } = req(path.join(extenraRoot, 'src', 'core', 'manifest-validator.js'));
 
-  // 1. minHostVersion 4.0.0 gate rejects 3.9.5 / 3.10.2 / 3.10.3 and accepts 4.0.0
+  // 1. minHostVersion 5.0.0 gate rejects 3.9.5 / 4.0.0 / 4.1.0 and accepts 5.0.0; schemaVersion !== 3 rejected
   const reject395 = validateAddonManifest(manifest, {
     checkFilesExist: false,
     hostVersion: '3.9.5',
     strictTrustPolicy: false,
   });
-  const reject3102 = validateAddonManifest(manifest, {
-    checkFilesExist: false,
-    hostVersion: '3.10.2',
-    strictTrustPolicy: false,
-  });
-  const reject3103 = validateAddonManifest(manifest, {
-    checkFilesExist: false,
-    hostVersion: '3.10.3',
-    strictTrustPolicy: false,
-  });
-  const accept400 = validateAddonManifest(manifest, {
+  const reject400 = validateAddonManifest(manifest, {
     checkFilesExist: false,
     hostVersion: '4.0.0',
     strictTrustPolicy: false,
   });
+  const reject410 = validateAddonManifest(manifest, {
+    checkFilesExist: false,
+    hostVersion: '4.1.0',
+    strictTrustPolicy: false,
+  });
+  const accept500 = validateAddonManifest(manifest, {
+    checkFilesExist: false,
+    hostVersion: '5.0.0',
+    strictTrustPolicy: false,
+  });
+  const rejectV2 = validateAddonManifest(
+    { ...manifest, schemaVersion: 2 },
+    { checkFilesExist: false, hostVersion: '5.0.0', strictTrustPolicy: false },
+  );
   assert.equal(reject395.ok, false, 'Manifest must reject Extenra 3.9.5');
-  assert.equal(reject3102.ok, false, 'Manifest must reject Extenra 3.10.2');
-  assert.equal(reject3103.ok, false, 'Manifest must reject Extenra 3.10.3');
-  assert.equal(accept400.ok, true, `Manifest must accept Extenra 4.0.0: ${JSON.stringify(accept400.errors)}`);
+  assert.equal(reject400.ok, false, 'Manifest must reject Extenra 4.0.0');
+  assert.equal(reject410.ok, false, 'Manifest must reject Extenra 4.1.0');
+  assert.equal(accept500.ok, true, `Manifest must accept Extenra 5.0.0: ${JSON.stringify(accept500.errors)}`);
+  assert.equal(rejectV2.ok, false, 'Extenra v5.0.0 must reject legacy schemaVersion 2 fail-closed');
 
   // 2. Extenra v3.9.2 frozen port descriptors + ERR_REMOTE_HOST_DISPOSED during snapshot polling
   let simulateDisposed = false;
@@ -1360,7 +1381,7 @@ test('TC-V3-PARITY-08 (Extenra v4.0.0): enforces minHostVersion 4.0.0, frozen po
     initialSettings: {
       'antigravity-statusbar': {
         status: 'ok',
-        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49208', token: TEST_TOKEN },
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49208', instanceId: 'sb-4100-aabbccdd' },
       },
     },
     netHandler: (_pluginId, url) => {
@@ -1437,7 +1458,7 @@ test('TC-V3-PARITY-08 (Extenra v4.0.0): enforces minHostVersion 4.0.0, frozen po
     initialSettings: {
       'antigravity-statusbar': {
         status: 'ok',
-        data: { mode: 'active', baseUrl: 'http://127.0.0.1:18910', token: TEST_TOKEN },
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:18910', instanceId: 'sb-4100-aabbccdd' },
       },
     },
     netHandler: (_pluginId, url) => {
@@ -1513,7 +1534,7 @@ test('TC-V3-PARITY-09 (Extenra v3.9.3): uses ctx.dom.observeMutations (IME defer
     initialSettings: {
       'antigravity-statusbar': {
         status: 'ok',
-        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49213', token: TEST_TOKEN },
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49213', instanceId: 'sb-4100-aabbccdd' },
       },
     },
     netHandler: () => ({ ok: true, status: 200, bodyText: '{}' }),
@@ -1617,7 +1638,7 @@ test('TC-V3-PARITY-09 (Extenra v3.9.3): uses ctx.dom.observeMutations (IME defer
     initialSettings: {
       'antigravity-statusbar': {
         status: 'ok',
-        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49213', token: TEST_TOKEN },
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49213', instanceId: 'sb-4100-aabbccdd' },
       },
     },
     netHandler: () => ({ ok: true, status: 200, bodyText: '{}' }),
@@ -1887,7 +1908,7 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
     initialSettings: {
       'antigravity-statusbar': {
         status: 'ok',
-        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49222', token: TEST_TOKEN },
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49222', instanceId: 'sb-4100-aabbccdd' },
       },
     },
     netHandler: (_pluginId, url, init) => {
@@ -2302,7 +2323,7 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
     initialSettings: {
       'antigravity-statusbar': {
         status: 'ok',
-        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49222', token: TEST_TOKEN },
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49222', instanceId: 'sb-4100-aabbccdd' },
       },
     },
     onOpenHostBridgeDialog: () => {
@@ -2381,7 +2402,7 @@ test('TC-V3-PARITY-12 (v3.11.1): Remote Web resolvePort and poller ERR_REMOTE_HO
     initialSettings: {
       'antigravity-statusbar': {
         status: 'ok',
-        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49230', token: TEST_TOKEN },
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49230', instanceId: 'sb-4100-aabbccdd' },
       },
     },
     netHandler: (_pluginId, url) => {
@@ -2494,7 +2515,7 @@ test('TC-V3-PARITY-12 (v3.11.1): Remote Web resolvePort and poller ERR_REMOTE_HO
     initialSettings: {
       'antigravity-statusbar': {
         status: 'ok',
-        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49231', token: TEST_TOKEN },
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49231', instanceId: 'sb-4100-aabbccdd' },
       },
     },
     netHandler: (_pluginId, url) => {
@@ -2578,7 +2599,7 @@ test('TC-V3-PARITY-12 (v3.11.1): Remote Web resolvePort and poller ERR_REMOTE_HO
     failResolveNow = true;
     capturedOnSettings({
       status: 'ok',
-      data: { mode: 'active', baseUrl: 'http://127.0.0.1:49231', token: TEST_TOKEN },
+      data: { mode: 'active', baseUrl: 'http://127.0.0.1:49231', instanceId: 'sb-4100-aabbccdd' },
     });
     await flush(40);
     assert.equal(resApp.api.isConfigured(), false, 'resolvePort ERR_REMOTE_HOST_DISPOSED must clear API credentials');
@@ -2617,7 +2638,7 @@ test('TC-V3-PARITY-13 (Extenra v3.9.5): error toasts render with data-variant="e
     initialSettings: {
       'antigravity-statusbar': {
         status: 'ok',
-        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49240', token: TEST_TOKEN },
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49240', instanceId: 'sb-4100-aabbccdd' },
       },
     },
     async netHandler(_pluginId, url) {
@@ -2708,7 +2729,7 @@ test('TC-V3-PARITY-14 (v3.11.4): Orchestrator composer model syncs primary badge
     initialSettings: {
       'antigravity-statusbar': {
         status: 'ok',
-        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49241', token: TEST_TOKEN },
+        data: { mode: 'active', baseUrl: 'http://127.0.0.1:49241', instanceId: 'sb-4100-aabbccdd' },
       },
     },
     async netHandler(_pluginId, url, opts) {
@@ -2980,7 +3001,7 @@ test('TC-V3-PARITY-15: mismatched boot locale (host="en" vs Sidecar="ko") preser
         data: {
           mode: 'active',
           baseUrl: 'http://127.0.0.1:43219',
-          token: TEST_TOKEN,
+          instanceId: 'sb-4100-aabbccdd',
         },
       },
     },
@@ -3102,5 +3123,324 @@ test('TC-V3-PARITY-15: mismatched boot locale (host="en" vs Sidecar="ko") preser
     settingsHandle.close();
   } finally {
     host.disposePlugin('antigravity-statusbar');
+  }
+});
+
+test('TC-V3-PARITY-16 (Extenra v5.0.0): settingsBridge default-deny rejectSecrets + ctx.security.sanitizeError surface sanitized bar errors, sanitizeNetHeaders null-proto safety, and Desktop EADDRINUSE recovers via allocatePort forceRotate + real Sidecar rebindToLease', async (t) => {
+  const sdk = loadAddonsSdk();
+  if (!sdk || typeof sdk.createTestHost !== 'function') {
+    if (process.env.REQUIRE_ADDONS_SDK === '1') {
+      assert.fail('REQUIRE_ADDONS_SDK=1 set, but @extenra/sdk could not be loaded');
+    }
+    t.skip('@extenra/sdk sibling repo is not present on this CI runner');
+    return;
+  }
+
+  const http = await import('node:http');
+  const { startSidecar } = await import('../../src/adapters/antigravity/sidecar-entry.mjs');
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'statusbar-v410-eaddrinuse-'));
+  const hostDataDir = path.join(tmpDir, 'host-data');
+  const pluginDataDir = path.join(tmpDir, 'plugin-data');
+  fs.mkdirSync(path.join(hostDataDir, 'port-leases'), { recursive: true });
+  fs.mkdirSync(pluginDataDir, { recursive: true });
+
+  // Occupy a loopback port so Sidecar hits EADDRINUSE on initial host-allocated port
+  const blocker = http.createServer((_req, res) => {
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((resolve) => blocker.listen(0, '127.0.0.1', resolve));
+  const blockedPort = blocker.address().port;
+
+  const leasePath = path.join(hostDataDir, 'port-leases', 'antigravity-statusbar.json');
+  const writeLease = (port, leaseId, leaseToken) => {
+    fs.writeFileSync(
+      leasePath,
+      `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          pluginId: 'antigravity-statusbar',
+          targets: {
+            'antigravity-sidecar': {
+              host: '127.0.0.1',
+              port,
+              origin: `http://127.0.0.1:${port}`,
+              leaseId,
+              leaseToken,
+            },
+          },
+        },
+        null,
+        2,
+      )}\n`,
+      'utf8',
+    );
+  };
+
+  let activeLeaseRecord = {
+    port: blockedPort,
+    leaseId: 'v410-lease-blocked-0001',
+    leaseToken: 'v410-lease-token-blocked-0123456789abcdef',
+  };
+  writeLease(activeLeaseRecord.port, activeLeaseRecord.leaseId, activeLeaseRecord.leaseToken);
+
+  let started = null;
+  let host = null;
+  try {
+    started = await startSidecar(
+      {
+        ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
+        ANTIGRAVITY_CSRF_TOKEN: 'test-csrf',
+        ANTIGRAVITY_PLUGIN_DATA_DIR: pluginDataDir,
+        ANTIGRAVITY_ADDON_HOST_DATA_DIR: hostDataDir,
+        STATUSBAR_SWEEP_INTERVAL_MS: '600000',
+      },
+      { leaseSyncIntervalMs: 200 },
+    );
+
+    // Sidecar hit EADDRINUSE on blockedPort -> fell back to ephemeral port with lease === null
+    assert.notEqual(started.port, blockedPort);
+    assert.equal(started.getActiveLease(), null);
+
+    const runtimeJson = JSON.parse(
+      fs.readFileSync(path.join(hostDataDir, 'antigravity-statusbar-runtime.json'), 'utf8'),
+    );
+    assert.equal(runtimeJson.mode, 'active');
+    assert.equal(runtimeJson.baseUrl, started.url);
+    assert.equal(runtimeJson.token, undefined);
+    assert.match(runtimeJson.instanceId, /^sb-[1-9]\d{0,9}-[a-f0-9]{8}$/);
+
+    // Let Extenra SDK createTestHost allocate & authorize the rotated port directly
+    const forceRotateCalls = [];
+    const brokerRequestLogs = [];
+
+    const req = createRequire(import.meta.url);
+    const extenraRoot = path.resolve(REPO_ROOT, '..', 'extenra');
+    const { sanitizeNetHeaders } = req(path.join(extenraRoot, 'src', 'core', 'net-policy.js'));
+    const nullProtoHeaders = sanitizeNetHeaders({ 'content-type': 'application/json' });
+    assert.equal(
+      Object.getPrototypeOf(nullProtoHeaders),
+      null,
+      'Extenra v5.0.0 sanitizeNetHeaders() must return null-prototype dictionary',
+    );
+    assert.equal(Object.hasOwn(nullProtoHeaders, 'content-type'), true);
+
+    host = sdk.createTestHost({
+      surface: 'desktop',
+      hostVersion: '5.0.0',
+      viewport: { width: 1280, height: 800 },
+      locale: 'ko',
+      themeMode: 'dark',
+      initialPortAllocations: {
+        'antigravity-statusbar': {
+          'antigravity-sidecar': blockedPort,
+        },
+      },
+      initialSettings: {
+        'antigravity-statusbar': {
+          status: 'ok',
+          data: runtimeJson,
+        },
+      },
+      netHandler: async (_pluginId, url, init) => {
+        const parsed = new URL(url);
+        const sentHeaders = init?.headers || {};
+        brokerRequestLogs.push({
+          port: Number(parsed.port),
+          pathname: parsed.pathname,
+          hasStatusbarToken: Object.hasOwn(sentHeaders, 'x-statusbar-token'),
+        });
+        // Real Node HTTP forwarding mirroring Extenra Main net-fetch-broker (injects X-Addon-Host-Broker + lease headers)
+        return new Promise((resolve) => {
+          const req = http.request(
+            {
+              hostname: '127.0.0.1',
+              port: Number(parsed.port),
+              method: init?.method || 'POST',
+              path: parsed.pathname,
+              headers: {
+                host: `127.0.0.1:${parsed.port}`,
+                origin: `http://127.0.0.1:${parsed.port}`,
+                'content-type': 'application/json',
+                'x-addon-host-broker': '1',
+                'x-addon-host-plugin': 'antigravity-statusbar',
+                'x-addon-host-port-target': 'antigravity-sidecar',
+                'x-addon-host-lease-id': activeLeaseRecord.leaseId,
+                'x-addon-host-lease-token': activeLeaseRecord.leaseToken,
+              },
+            },
+            (res) => {
+              const chunks = [];
+              res.on('data', (c) => chunks.push(c));
+              res.on('end', () => {
+                const bodyText = Buffer.concat(chunks).toString('utf8');
+                resolve({
+                  ok: res.statusCode >= 200 && res.statusCode < 300,
+                  status: res.statusCode,
+                  bodyText,
+                });
+              });
+            },
+          );
+          req.on('error', () => resolve({ ok: false, reason: 'ERR_NET_REQUEST_FAILED' }));
+          req.end(init?.body || '{}');
+        });
+      },
+    });
+
+    appendConversationInputBox(host.doc, 'sess-v500-recover');
+    let mountedApp = null;
+    let capturedCtx = null;
+    let sanitizeCallCount = 0;
+    const settingsListeners = new Set();
+    await host.mountPlugin(manifest, (addonCtx) => {
+      capturedCtx = addonCtx;
+      assert.equal(addonCtx.env.capabilities.hasStructuredDiagnostics, true);
+      assert.equal(typeof addonCtx.security.sanitizeError, 'function');
+      const wrappedNet = {
+        ...addonCtx.net,
+        async allocatePort(target, opts) {
+          forceRotateCalls.push({ target, opts });
+          const sdkLease = await addonCtx.net.allocatePort(target, opts);
+          if (sdkLease && sdkLease.ok) {
+            activeLeaseRecord = {
+              port: sdkLease.port,
+              leaseId: sdkLease.leaseId || 'v500-lease-rotated-0002',
+              leaseToken: 'v500-lease-token-rotated-fedcba9876543210',
+            };
+            writeLease(activeLeaseRecord.port, activeLeaseRecord.leaseId, activeLeaseRecord.leaseToken);
+          }
+          return sdkLease;
+        },
+      };
+      const wrappedSecurity = {
+        ...addonCtx.security,
+        sanitizeError(err, opts) {
+          sanitizeCallCount += 1;
+          return addonCtx.security.sanitizeError(err, opts);
+        },
+      };
+      const subscribeSettings = (fnName) => (cb) => {
+        settingsListeners.add(cb);
+        const unsub = addonCtx.settingsBridge[fnName](cb);
+        return () => {
+          settingsListeners.delete(cb);
+          unsub();
+        };
+      };
+      const wrappedSettingsBridge = {
+        ...addonCtx.settingsBridge,
+        onChange: subscribeSettings('onChange'),
+        onSettingsChange: subscribeSettings('onSettingsChange'),
+        onDidChange: subscribeSettings('onDidChange'),
+      };
+      mountedApp = setupStatusbarV3(
+        { ...addonCtx, net: wrappedNet, security: wrappedSecurity, settingsBridge: wrappedSettingsBridge },
+        {
+          doc: host.doc,
+          win: host.win,
+          pollConfig: {
+            normalPollMs: 60_000,
+            quotaPollMs: 60_000,
+            leaseRebindWaitMs: 350,
+            leaseRotateCooldownMs: 400,
+          },
+        },
+      );
+    });
+
+    // Wait for initial failure on blockedPort -> forceRotate -> Sidecar reconcileHostLease -> rebindToLease -> 200 OK
+    await flush(750);
+
+    assert.equal(forceRotateCalls.length, 1, 'Renderer must call allocatePort({ forceRotate: true }) once on EADDRINUSE mismatch');
+    assert.deepEqual(forceRotateCalls[0], { target: 'antigravity-sidecar', opts: { forceRotate: true } });
+    assert.notEqual(activeLeaseRecord.port, blockedPort);
+    assert.equal(started.port, activeLeaseRecord.port, 'Sidecar must hot-rebind to newly allocated host lease port');
+    assert.equal(started.getActiveLease()?.leaseId, activeLeaseRecord.leaseId);
+    assert.equal(mountedApp.api.getBaseUrl(), `http://127.0.0.1:${activeLeaseRecord.port}`);
+    assert.equal(mountedApp.api.isConnected(), true, 'Tokenless brokered connection must succeed after rebind');
+    assert.equal(capturedCtx.services.has('host.statusbar'), true, 'Unconditional service-bus declaration must allow host.statusbar');
+    assert.ok(
+      brokerRequestLogs.every((r) => r.hasStatusbarToken === false),
+      'Zero x-statusbar-token headers may be sent in v5.0.0 broker mode',
+    );
+    const updatedRuntimeJson = JSON.parse(
+      fs.readFileSync(path.join(hostDataDir, 'antigravity-statusbar-runtime.json'), 'utf8'),
+    );
+    assert.equal(updatedRuntimeJson.baseUrl, `http://127.0.0.1:${activeLeaseRecord.port}`);
+    assert.equal(updatedRuntimeJson.token, undefined);
+
+    // Real @extenra/sdk v5.0.0 rejectSecrets enforcement + ctx.security.sanitizeError statusbar UI surfacing
+    const secretSaveRes = await capturedCtx.settingsBridge.saveSettings({
+      mode: 'active',
+      baseUrl: updatedRuntimeJson.baseUrl,
+      token: 'sk-ant-raw-secret-must-never-leak-0123456789',
+    });
+    assert.equal(secretSaveRes.ok, false, 'Extenra v5.0.0 settingsBridge must reject plaintext tokens by default');
+    assert.equal(secretSaveRes.reason, 'ERR_SETTINGS_PLAINTEXT_SECRET_FORBIDDEN');
+    assert.equal(secretSaveRes.diagnostic?.code, 'ERR_SETTINGS_PLAINTEXT_SECRET_FORBIDDEN');
+
+    // Emit settingsBridge error snapshot containing both canonical diagnostic and raw secret text
+    for (const listener of settingsListeners) {
+      listener({
+        status: 'error',
+        data: null,
+        reason: secretSaveRes.reason,
+        diagnostic: secretSaveRes.diagnostic,
+        message: 'sk-ant-raw-secret-must-never-leak-0123456789 C:\\Users\\secret\\path',
+      });
+    }
+    await flush(30);
+    assert.ok(sanitizeCallCount >= 1, 'Real @extenra/sdk ctx.security.sanitizeError must be invoked on settingsBridge error');
+    assert.equal(mountedApp.api.isConfigured(), false, 'Bridge error must clear stale connection');
+    const barEl = findDeepByClass(host.doc.body, 'agy-inline-statusbar');
+    assert.ok(barEl, 'Mounted statusbar element must exist in Shadow DOM');
+    assert.equal(barEl.getAttribute('data-bridge-error'), 'ERR_SETTINGS_PLAINTEXT_SECRET_FORBIDDEN');
+    assert.ok(barEl.textContent.includes('ERR_SETTINGS_PLAINTEXT_SECRET_FORBIDDEN'));
+    assert.equal(barEl.textContent.includes('sk-ant-raw-secret'), false, 'Raw secret must never leak to statusbar DOM');
+    assert.equal(barEl.textContent.includes('C:\\Users\\secret'), false, 'Raw local path must never leak to statusbar DOM');
+    const toastRootEl = host.doc.body.querySelector('[data-addon-host-toast-root="1"]');
+    assert.ok(toastRootEl, 'Expected host toast root element');
+    const toastContainer = toastRootEl.shadowRoot || toastRootEl;
+    const toastEls = toastContainer
+      .querySelectorAll('[data-toast-id]')
+      .filter((el) => el.getAttribute('data-variant') === 'error');
+    assert.ok(
+      toastEls.some((el) => String(el.textContent || '').includes('ERR_SETTINGS_PLAINTEXT_SECRET_FORBIDDEN')),
+      'Host toast manager must render data-variant="error" toast with sanitized bridge error code',
+    );
+    assert.equal(
+      toastEls.some((el) => String(el.textContent || '').includes('sk-ant-raw-secret')),
+      false,
+      'Host error toast must never echo raw secret text',
+    );
+
+    // Emit raw-only untrusted error snapshot -> SDK sanitizeError must still sanitize without leaking raw text
+    for (const listener of settingsListeners) {
+      listener({
+        status: 'error',
+        data: null,
+        reason: 'raw unformatted secret sk-ant-raw-secret-second',
+      });
+    }
+    await flush(20);
+    assert.equal(barEl.textContent.includes('sk-ant-raw-secret-second'), false);
+
+    // Restoring standby clears data-bridge-error and ctxBtn.title tooltip completely
+    for (const listener of settingsListeners) {
+      listener({ status: 'missing', data: null });
+    }
+    await flush(20);
+    assert.equal(barEl.getAttribute('data-bridge-error') || '', '');
+    const ctxBtn = findDeepByClass(barEl, 'agy-inline-metric-btn');
+    assert.equal(ctxBtn?.title || '', '', 'ctxBtn.title error tooltip must clear on recovery to standby');
+  } finally {
+    if (host) host.disposePlugin('antigravity-statusbar');
+    if (started) await started.stop();
+    blocker.closeAllConnections?.();
+    await new Promise((resolve) => blocker.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

@@ -7,16 +7,16 @@ This guide explains how to migrate peer plugins off the removed `window.statusba
 ## Prerequisites
 
 - Node.js `>= 24.0.0`
-- [Extenra](https://github.com/jaeseongs95/extenra) `>= 4.0.0`
-- `antigravity-statusbar` `>= 4.0.0` (peer `window.statusbarAddons` was removed in `v3.5.2`)
+- [Extenra](https://github.com/jaeseongs95/extenra) `>= 5.0.0`
+- `antigravity-statusbar` `>= 5.0.0` (peer `window.statusbarAddons` was removed in `v3.5.2`)
 
-## Upgrade from `v3.x` to `v4.0.0`
+## Upgrade from `v3.x` / `v4.x` to `v5.0.0`
 
-`v4.0.0` raises the minimum supported Node.js runtime to **`>= 24.0.0`** and aligns `compatibility.minHostVersion` with **Extenra `>= 4.0.0`**:
+`v5.0.0` requires Node.js **`>= 24.0.0`** and aligns `compatibility.minHostVersion` with **Extenra `>= 5.0.0`** (`AddonManifest.v3`-only runtime, default-deny `settingsBridge.rejectSecrets: true`, tokenless host-brokered lease authentication, unconditional `permissions.services.provide` enforcement, and direct structured diagnostics via `ctx.security.sanitizeError`):
 
 1. Verify your Node.js runtime is `24.0.0` or newer (`node -v`). Earlier versions fail fast with `ERR_UNSUPPORTED_NODE_VERSION`.
-2. Upgrade your desktop Extenra host to `v4.0.0` or later (`node bin/addon-host.js --upgrade`).
-3. Install `antigravity-statusbar` `v4.0.0` using `npm run install-plugin` (or update through **Settings → Addon Manager**) and approve the updated renderer SHA-256 trust pin once:
+2. Upgrade your desktop Extenra host to `v5.0.0` or later (`node bin/addon-host.js --upgrade`) and rebuild Remote Web userscript/extension bundles (Extenra `v5.0.0` retired bookmarklets and legacy v1/v2 manifests).
+3. Install `antigravity-statusbar` `v5.0.0` using `npm run install-plugin` (or update through **Settings → Addon Manager**) and approve the updated renderer SHA-256 trust pin once:
 
    ```bash
    node bin/addon-host.js trust approve antigravity-statusbar

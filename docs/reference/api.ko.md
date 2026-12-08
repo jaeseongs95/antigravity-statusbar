@@ -14,7 +14,9 @@ Sidecar는 오직 `127.0.0.1:<boundPort>`에만 바인딩됩니다.
 - **헤더**:
   - `Host`: 정확히 바인딩된 루프백 호스트(`127.0.0.1:<port>`, `localhost:<port>` 또는 `[::1]:<port>`).
   - `Content-Type`: `application/json`.
-  - `X-Statusbar-Token`: 활성 256비트 Sidecar 토큰(상수 시간 SHA-256 비교 검증).
+  - **인증 (호출 경로별 상호 배타적 적용)**:
+    - **Extenra `v5.0.0+` 호스트 브로커 경유 요청 (1차 주 인증, 무토큰)**: `X-Addon-Host-Broker: 1` 및 호스트가 주입한 리스 헤더 4종(`X-Addon-Host-Plugin`, `X-Addon-Host-Port-Target`, `X-Addon-Host-Lease-Id`, `X-Addon-Host-Lease-Token`). 토큰 검증 이전에 Fail-Closed로 우선 평가되며, 리스 누락·회수·불일치 시 `X-Statusbar-Token` 없이 즉시 `403 FORBIDDEN_LEASE`를 반환합니다.
+    - **단독 실행 / 비-브로커 로컬 API 요청**: 활성 256비트 Sidecar 토큰을 담은 `X-Statusbar-Token` 헤더(상수 시간 SHA-256 비교 검증; 누락 또는 불일치 시 `401 UNAUTHORIZED`).
 - **요청 본문 상한**: JSON 페이로드 최대 `16 KB` (초과 시 `413` 반환).
 
 ### 엔드포인트
@@ -87,6 +89,9 @@ Sidecar는 오직 `127.0.0.1:<boundPort>`에만 바인딩됩니다.
 | 코드 | 의미 |
 | --- | --- |
 | `ERR_NET_UNAVAILABLE` | 호스트 컨텍스트에 `ctx.net.fetch`가 없어 Sidecar 요청이 안전하게 차단됨. |
+| `ERR_BROKER_NET_FETCH_REQUIRED` | 무토큰 `'broker'` 모드로 Sidecar API 클라이언트를 구성했으나 호스트 `ctx.net.fetch` 구현이 제공되지 않음. |
+| `ERR_SETTINGS_PLAINTEXT_SECRET_FORBIDDEN` | Extenra `settingsBridge`가 평문 시크릿 키 또는 자격증명 값이 포함된 설정 파일을 기본 거부(`rejectSecrets: true`)로 차단함. |
+| `ERR_SETTINGS_BRIDGE_UNAVAILABLE` | `settingsBridge`가 오류 상태를 반환하거나 탐색 메타데이터 조회 중 예외가 발생함(`ctx.security.sanitizeError` 경유 정제 표출, 원문 비노출). |
 | `ERR_REMOTE_HOST_NOT_CONNECTED` | 원격 웹 Remote Host Bridge가 오프라인이거나 미페어링 상태임. |
 | `ERR_REMOTE_HOST_DISPOSED` | 원격 웹 Remote Host Bridge 또는 렌더러 호스트 핸들이 이미 정리(dispose)됨. |
 | `ERR_INVALID_STATUS_ITEM_ID` | 위임 항목의 `pluginId` 또는 `id`가 식별자 검증에 실패함. |

@@ -10,8 +10,8 @@ Security updates are provided for the versions listed below. Users on unsupporte
 
 | Version | Supported |
 | --- | :---: |
-| `4.0.x` | Yes |
-| `< 4.0.0` | No |
+| `5.0.x` | Yes |
+| `< 5.0.0` | No |
 
 ## Reporting a Vulnerability
 
@@ -31,7 +31,7 @@ Report security vulnerabilities privately through GitHub **Private Vulnerability
 
 ## Scope Notes
 
-- **In scope**: The `AddonManifest.v3` renderer isolation boundary, local headless Sidecar HTTP API (`127.0.0.1`), `settingsBridge` credential handling, atomic settings storage, CLI scripts, release archive packager, and plugin installer shipped in this repository.
-- **Out of scope**: Unsupported versions (`< 4.0.0`), user-modified installations, or defects solely within third-party hosts or external runtimes outside this repository's control. We still welcome notifications that help improve defensive documentation.
+- **In scope**: The `AddonManifest.v3` renderer isolation boundary, local headless Sidecar HTTP API (`127.0.0.1`), host-brokered loopback lease authentication, secret-free `settingsBridge` discovery metadata handling, atomic settings storage, CLI scripts, release archive packager, and plugin installer shipped in this repository.
+- **Out of scope**: Unsupported versions (`< 5.0.0`), user-modified installations, or defects solely within third-party hosts or external runtimes outside this repository's control. We still welcome notifications that help improve defensive documentation.
 
 For an architectural overview of trust boundaries, see [Architecture and Trust Boundaries](docs/architecture/overview.md).

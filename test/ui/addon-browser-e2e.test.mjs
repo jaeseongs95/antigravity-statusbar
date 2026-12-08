@@ -145,6 +145,13 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
   }
 
   const token = 'real-addon-e2e-token-32chars-valid';
+  const hostLease = Object.freeze({
+    pluginId: 'antigravity-statusbar',
+    target: 'antigravity-sidecar',
+    leaseId: 'e2e-host-lease-0123456789',
+    leaseToken: crypto.randomBytes(24).toString('hex'),
+  });
+  const brokerSeenTokenHeaders = [];
   const settingsUpdates = [];
   const quotaRequests = [];
   let failSnapshots = false;
@@ -155,6 +162,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
 
   const sidecar = createSidecarServer({
     token,
+    hostLease,
     service: {
       listSessions: async () => ({
         sessions: [
@@ -617,7 +625,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
       const settingsBridgeListeners = new Set();
       let currentBridgeSnap = {
         status: 'ok',
-        data: { mode: 'standby', baseUrl: null, token: null },
+        data: { mode: 'standby', baseUrl: null, instanceId: null },
       };
       window.__publishSettingsBridgeActive = () => {
         currentBridgeSnap = {
@@ -625,7 +633,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
           data: {
             mode: 'active',
             baseUrl: 'http://127.0.0.1:18910',
-            token: ${JSON.stringify(token)},
+            instanceId: 'sb-4100-e2e00001',
           },
         };
         Array.from(settingsBridgeListeners).forEach((cb) => {
@@ -635,8 +643,16 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
 
       window.addonHost = {
         apiVersion: 3,
-        meta: { pluginId: 'antigravity-statusbar', displayName: 'Antigravity Statusbar', version: '4.0.2', trustLevel: 'trusted' },
-        env: { surface: 'desktop', hostVersion: '4.0.0', layoutMode: 'desktop', capabilities: { hasLocalLoopback: true, hasNetHttps: false, hasSettingsBridge: true } },
+        meta: { pluginId: 'antigravity-statusbar', displayName: 'Antigravity Statusbar', version: '5.0.0', trustLevel: 'trusted' },
+        env: { surface: 'desktop', hostVersion: '5.0.0', layoutMode: 'desktop', capabilities: { hasLocalLoopback: true, hasNetHttps: false, hasSettingsBridge: true, hasStructuredDiagnostics: true } },
+        security: {
+          redactText: (s) => String(s || ''),
+          sanitizeError: (err, opts) => {
+            const raw = (err && (err.code || err.reason)) || (opts && opts.fallbackCode) || 'ERR_UNKNOWN';
+            const code = /^[A-Z][A-Z0-9_]{1,63}$/.test(String(raw)) ? String(raw) : 'ERR_UNKNOWN';
+            return Object.freeze({ code, reason: code, category: 'internal', httpStatus: null, retryable: false, safeSummary: code });
+          },
+        },
         settingsBridge: {
           getSnapshot: () => currentBridgeSnap,
           onDidChange(cb) {
@@ -656,16 +672,21 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
           },
           async fetch(url, init) {
             window.__e2eNetUrls.push(String(url));
-            const resp = await hostNativeFetch(url, {
-              method: init && init.method ? init.method : 'POST',
-              headers: init && init.headers ? init.headers : {},
-              body: init && init.body !== undefined ? init.body : undefined,
+            const resp = await hostNativeFetch('/__host_broker_net_fetch', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                url: String(url),
+                method: init && init.method ? init.method : 'POST',
+                headers: init && init.headers ? init.headers : {},
+                body: init && init.body !== undefined ? init.body : undefined,
+              }),
             });
-            const bodyText = await resp.text();
+            const brokerPayload = await resp.json();
             if (String(url).includes('/api/quota')) {
               window.__e2eQuotaCompleted += 1;
             }
-            return { ok: resp.ok, status: resp.status, bodyText };
+            return brokerPayload;
           },
         },
         theme: { getMode: () => 'dark', getTokenCss: () => ':host { --ag-accent: #38bdf8; }', onDidChange: () => () => {} },
@@ -778,10 +799,74 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
 </body>
 </html>`;
 
+  assert.equal(harnessHtml.includes(token), false, 'Browser harness HTML must contain zero Sidecar tokens');
+  assert.equal(harnessHtml.includes(hostLease.leaseToken), false, 'Browser harness HTML must contain zero host lease tokens');
+
   const harnessServer = http.createServer((req, res) => {
     if (req.url === '/bundle.js') {
       res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' });
       res.end(bundleSource);
+      return;
+    }
+    if (req.url === '/__host_broker_net_fetch' && req.method === 'POST') {
+      const reqChunks = [];
+      req.on('data', (c) => reqChunks.push(c));
+      req.on('end', () => {
+        try {
+          const parsedReq = JSON.parse(Buffer.concat(reqChunks).toString('utf8') || '{}');
+          const target = new URL(parsedReq.url);
+          if (target.origin !== sidecarUrl) {
+            res.writeHead(403, { 'content-type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, status: 403, reason: 'ERR_NET_LOOPBACK_PORT_NOT_ALLOWED' }));
+            return;
+          }
+          const rendererHeaders = parsedReq.headers && typeof parsedReq.headers === 'object' ? parsedReq.headers : {};
+          if (Object.hasOwn(rendererHeaders, 'x-statusbar-token')) {
+            brokerSeenTokenHeaders.push(rendererHeaders['x-statusbar-token']);
+          }
+          const proxyReq = http.request(
+            {
+              hostname: '127.0.0.1',
+              port: sidecarPort,
+              method: parsedReq.method || 'POST',
+              path: target.pathname + target.search,
+              headers: {
+                host: `127.0.0.1:${sidecarPort}`,
+                origin: sidecarUrl,
+                'content-type': 'application/json',
+                'x-addon-host-broker': '1',
+                'x-addon-host-plugin': hostLease.pluginId,
+                'x-addon-host-port-target': hostLease.target,
+                'x-addon-host-lease-id': hostLease.leaseId,
+                'x-addon-host-lease-token': hostLease.leaseToken,
+              },
+            },
+            (proxyRes) => {
+              const respChunks = [];
+              proxyRes.on('data', (c) => respChunks.push(c));
+              proxyRes.on('end', () => {
+                const bodyText = Buffer.concat(respChunks).toString('utf8');
+                res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+                res.end(
+                  JSON.stringify({
+                    ok: proxyRes.statusCode >= 200 && proxyRes.statusCode < 300,
+                    status: proxyRes.statusCode,
+                    bodyText,
+                  }),
+                );
+              });
+            },
+          );
+          proxyReq.on('error', () => {
+            res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, reason: 'ERR_NET_REQUEST_FAILED' }));
+          });
+          proxyReq.end(parsedReq.body !== undefined ? String(parsedReq.body) : '{}');
+        } catch {
+          res.writeHead(400, { 'content-type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, reason: 'ERR_NET_INVALID_URL' }));
+        }
+      });
       return;
     }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
@@ -1219,6 +1304,11 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
     failSnapshots = true;
     await waitFor("window.__e2eShadows.root.textContent.includes('재연결')", 8_000);
     assert.ok(sidecarPort > 0);
+    assert.deepEqual(
+      brokerSeenTokenHeaders,
+      [],
+      'Browser renderer must send zero x-statusbar-token headers over Extenra v5.0.0 broker proxy',
+    );
   } finally {
     cdp?.close();
     browser.kill('SIGTERM');

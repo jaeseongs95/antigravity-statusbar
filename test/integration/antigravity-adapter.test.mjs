@@ -856,12 +856,13 @@ test('F4: real sidecars/statusbar/main.mjs (startSidecar + createAntigravityTele
         },
       },
     });
-    // Verify settingsBridge active payload was published strictly in isolated hostDataDir
+    // Verify secret-free settingsBridge active payload was published strictly in isolated hostDataDir
     const bridgeRuntimePath = path.join(hostDataDir, 'antigravity-statusbar-runtime.json');
     const publishedBridge = JSON.parse(await fs.readFile(bridgeRuntimePath, 'utf8'));
     assert.equal(publishedBridge.mode, 'active');
     assert.equal(publishedBridge.baseUrl, origin);
-    assert.equal(publishedBridge.token, token);
+    assert.equal(publishedBridge.token, undefined);
+    assert.match(publishedBridge.instanceId, /^sb-[1-9]\d{0,9}-[a-f0-9]{8}$/);
 
     await stopSidecarChildGracefully(child);
     const afterStopBridge = JSON.parse(
@@ -869,7 +870,8 @@ test('F4: real sidecars/statusbar/main.mjs (startSidecar + createAntigravityTele
     );
     assert.equal(afterStopBridge.mode, 'standby');
     assert.equal(afterStopBridge.baseUrl, null);
-    assert.equal(afterStopBridge.token, null);
+    assert.equal(afterStopBridge.instanceId, null);
+    assert.equal(afterStopBridge.token, undefined);
   } finally {
     await stopSidecarChildGracefully(child);
     lsServer.closeAllConnections?.();
@@ -916,14 +918,14 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
     const preserved = await fs.readFile(path.join(dataDir, 'settings.json'), 'utf8');
     assert.equal(preserved, '{"locale":"ko"}');
     const manifest = JSON.parse(await fs.readFile(path.join(destDir, 'plugin.json'), 'utf8'));
-    assert.equal(manifest.version, '4.0.2');
+    assert.equal(manifest.version, '5.0.0');
     const addonManifest = JSON.parse(
       await fs.readFile(path.join(destDir, 'addon-manifest.v3.json'), 'utf8'),
     );
     assert.equal(addonManifest.schemaVersion, 3);
     assert.equal(addonManifest.apiVersion, 3);
     assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-    assert.equal(addonManifest.version, '4.0.2');
+    assert.equal(addonManifest.version, '5.0.0');
     assert.equal(addonManifest.trustLevel, 'trusted');
     assert.deepEqual(addonManifest.compatibility.surfaces, ['desktop', 'remote-web']);
     assert.deepEqual(addonManifest.compatibility.hostProfiles, [
@@ -931,7 +933,7 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
       'antigravity-remote-web',
     ]);
     assert.equal(addonManifest.compatibility.excludeHostProfiles, undefined);
-    assert.equal(addonManifest.compatibility.minHostVersion, '4.0.0');
+    assert.equal(addonManifest.compatibility.minHostVersion, '5.0.0');
     assert.deepEqual(addonManifest.permissions.net, {
       localLoopback: ['antigravity-sidecar'],
     });
@@ -942,6 +944,7 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
     assert.deepEqual(addonManifest.settingsBridge, {
       fileName: 'antigravity-statusbar-runtime.json',
       maxBytes: 16384,
+      rejectSecrets: true,
     });
     assert.equal(addonManifest.uiSlots.length, 1);
     assert.equal(addonManifest.uiSlots[0].anchor, 'status-bar');
@@ -1005,7 +1008,8 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
       );
       assert.equal(bridgeData.mode, 'active');
       assert.equal(bridgeData.baseUrl, `http://127.0.0.1:${ready.port}`);
-      assert.equal(bridgeData.token, 'installed-dest-token-32-chars-ok');
+      assert.equal(bridgeData.token, undefined);
+      assert.match(bridgeData.instanceId, /^sb-[1-9]\d{0,9}-[a-f0-9]{8}$/);
     } finally {
       await stopSidecarChildGracefully(installedChild);
     }
@@ -1021,7 +1025,8 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
     );
     assert.equal(bridgeAfter.mode, 'standby');
     assert.equal(bridgeAfter.baseUrl, null);
-    assert.equal(bridgeAfter.token, null);
+    assert.equal(bridgeAfter.instanceId, null);
+    assert.equal(bridgeAfter.token, undefined);
   } finally {
     await fs.rm(tempRoot, { recursive: true, force: true });
   }
@@ -1751,7 +1756,7 @@ test('TC-ADDON-15 (v3.10.0): Sidecar binds Extenra v3.9.0 host-owned port lease,
     );
     assert.equal(bridge2.baseUrl, `http://127.0.0.1:${port2}`);
 
-    // Verify brokered POST on newly bound port2 succeeds with lease2 headers and rejects lease1 headers
+    // Verify tokenless brokered POST on newly bound port2 succeeds with lease2 headers and rejects lease1 headers
     const postToPort2 = (leaseHeaders) =>
       new Promise((resolve, reject) => {
         const req = http.request(
@@ -1764,7 +1769,6 @@ test('TC-ADDON-15 (v3.10.0): Sidecar binds Extenra v3.9.0 host-owned port lease,
               host: `127.0.0.1:${port2}`,
               origin: `http://127.0.0.1:${port2}`,
               'content-type': 'application/json',
-              'x-statusbar-token': sidecarToken,
               'x-addon-host-broker': '1',
               'x-addon-host-plugin': 'antigravity-statusbar',
               'x-addon-host-port-target': 'antigravity-sidecar',

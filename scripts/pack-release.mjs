@@ -410,27 +410,27 @@ export async function packRelease({
   assertWithinRoot(safeOutDir, archivePath);
   assertWithinRoot(safeOutDir, checksumPath);
 
+  const assertSafeOutputFile = async (targetPath) => {
+    const existing = await lstatSafe(targetPath);
+    if (!existing) return;
+    if (existing.isSymbolicLink()) {
+      throw new Error(`ERR_SYMLINK_NOT_ALLOWED: ${targetPath}`);
+    }
+    if (!existing.isFile()) {
+      throw new Error(`ERR_OUT_PATH_NOT_FILE: ${targetPath}`);
+    }
+  };
+
+  // Validate existing output file paths consistently in BOTH --check and write modes
+  await assertSafeOutputFile(archivePath);
+  await assertSafeOutputFile(checksumPath);
+
   if (!check) {
     await fs.mkdir(safeOutDir, { recursive: true });
     assertNoSymlinkAncestors(safeOutDir);
-    const existingArchive = await lstatSafe(archivePath);
-    if (existingArchive) {
-      if (existingArchive.isSymbolicLink()) {
-        throw new Error(`ERR_SYMLINK_NOT_ALLOWED: ${archivePath}`);
-      }
-      if (!existingArchive.isFile()) {
-        throw new Error(`ERR_OUT_PATH_NOT_FILE: ${archivePath}`);
-      }
-    }
-    const existingChecksum = await lstatSafe(checksumPath);
-    if (existingChecksum) {
-      if (existingChecksum.isSymbolicLink()) {
-        throw new Error(`ERR_SYMLINK_NOT_ALLOWED: ${checksumPath}`);
-      }
-      if (!existingChecksum.isFile()) {
-        throw new Error(`ERR_OUT_PATH_NOT_FILE: ${checksumPath}`);
-      }
-    }
+    // Re-validate immediately prior to writes (TOCTOU defense)
+    await assertSafeOutputFile(archivePath);
+    await assertSafeOutputFile(checksumPath);
     await fs.writeFile(archivePath, archiveBuffer);
     await fs.writeFile(checksumPath, checksumContent, 'utf8');
   }

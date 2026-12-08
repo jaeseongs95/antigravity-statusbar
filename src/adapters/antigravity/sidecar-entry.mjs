@@ -14,7 +14,10 @@ import {
   readHostPortLease,
   statHostPortLeaseFingerprint,
 } from './addon/port-lease-reader.mjs';
-import { createSettingsBridgePublisher } from './addon/runtime-publisher.mjs';
+import {
+  createSettingsBridgePublisher,
+  createSidecarInstanceId,
+} from './addon/runtime-publisher.mjs';
 import { createAntigravityCompactionAdapter } from './compaction-adapter.mjs';
 import { isWindowsReservedDeviceSegment } from './fs-safety.mjs';
 import { createLsTransport } from './ls-transport.mjs';
@@ -384,26 +387,14 @@ export function createSidecarServer({
       vary: 'Origin',
     };
 
-    // SHA-256 32-byte timingSafeEqual token validation
-    const suppliedToken = req.headers['x-statusbar-token'];
-    if (!timingSafeTokenMatch(expectedTokenDigest, suppliedToken)) {
-      sendJson(
-        res,
-        401,
-        { error: { code: 'UNAUTHORIZED', message: 'Invalid authentication token.' } },
-        corsHeaders,
-      );
-      return;
-    }
-
-    // Extenra v3.9.0 host-owned loopback lease authentication (defense-in-depth on brokered calls)
-    if (req.headers['x-addon-host-broker'] === '1' && activeLease) {
-      let leaseOk = verifyBrokerLeaseHeaders(req.headers, activeLease);
+    // Extenra v5.0.0+ host-brokered loopback lease authentication (strict Fail-Closed primary auth)
+    if (req.headers['x-addon-host-broker'] === '1') {
+      let leaseOk = activeLease !== null && verifyBrokerLeaseHeaders(req.headers, activeLease);
       if (!leaseOk && typeof onLeaseMismatch === 'function') {
         const refreshed = normalizeHostLeaseState(onLeaseMismatch());
-        if (refreshed && verifyBrokerLeaseHeaders(req.headers, refreshed)) {
-          activeLease = refreshed;
-          leaseOk = true;
+        activeLease = refreshed;
+        if (refreshed) {
+          leaseOk = verifyBrokerLeaseHeaders(req.headers, refreshed);
         }
       }
       if (!leaseOk) {
@@ -411,6 +402,18 @@ export function createSidecarServer({
           res,
           403,
           { error: { code: 'FORBIDDEN_LEASE', message: 'Invalid host port lease credentials.' } },
+          corsHeaders,
+        );
+        return;
+      }
+    } else {
+      // Standalone / non-broker local API calls require SHA-256 32-byte timingSafeEqual token validation
+      const suppliedToken = req.headers['x-statusbar-token'];
+      if (!timingSafeTokenMatch(expectedTokenDigest, suppliedToken)) {
+        sendJson(
+          res,
+          401,
+          { error: { code: 'UNAUTHORIZED', message: 'Invalid authentication token.' } },
           corsHeaders,
         );
         return;
@@ -696,7 +699,7 @@ async function bindInitialSidecarServer(makeServer, targetPort, initialLease) {
 
 function createHostLeaseReconciler({
   hostDataDir,
-  token,
+  instanceId,
   readLeaseFn,
   statLeaseFn,
   makeServer,
@@ -735,7 +738,7 @@ function createHostLeaseReconciler({
     const pub = getPublisher();
     if (pub && !isShuttingDown()) {
       try {
-        await pub.publish({ baseUrl: nextInfo.url, token });
+        await pub.publish({ baseUrl: nextInfo.url, instanceId });
       } catch (pubErr) {
         process.stderr.write(
           `[statusbar-sidecar] settingsBridge runtime publish warning: ${pubErr?.message || String(pubErr)}\n`,
@@ -809,9 +812,10 @@ export async function startSidecar(env = process.env, deps = {}) {
     }
     token = rawToken;
   } else {
-    // Headless mode (has_web_ui: false): mint a 256-bit per-process cryptographic token for inline addon bridge.
+    // Headless mode (has_web_ui: false): mint a 256-bit per-process cryptographic token for standalone local API auth.
     token = crypto.randomBytes(32).toString('hex');
   }
+  const instanceId = createSidecarInstanceId();
 
   const hostDataDir =
     env.ANTIGRAVITY_ADDON_HOST_DATA_DIR ||
@@ -888,7 +892,7 @@ export async function startSidecar(env = process.env, deps = {}) {
   runtimeState.url = initialBind.info.url;
   runtimeState.lease = initialBind.lease;
 
-  // v3.2.0 (trusted): Publish live Desktop loopback connection exclusively via host settingsBridge
+  // v5.0.0 (trusted, settingsBridge.rejectSecrets: true default-deny): Publish secret-free Desktop loopback discovery metadata
   // (`HOST_DATA_DIR/antigravity-statusbar-runtime.json`) so `runtime/statusbar-renderer.js` stays 100% immutable.
   const addonPublishDisabled = env.STATUSBAR_DISABLE_ADDON_PUBLISH === '1';
   let rendererPublisher = null;
@@ -900,7 +904,7 @@ export async function startSidecar(env = process.env, deps = {}) {
             hostDataDir,
           }),
       );
-      await rendererPublisher.publish({ baseUrl: runtimeState.url, token });
+      await rendererPublisher.publish({ baseUrl: runtimeState.url, instanceId });
     } catch (pubErr) {
       // Non-fatal: Sidecar remains operational even if host data directory is read-only
       process.stderr.write(
@@ -927,7 +931,7 @@ export async function startSidecar(env = process.env, deps = {}) {
     explicitEnvPort === null
       ? createHostLeaseReconciler({
           hostDataDir,
-          token,
+          instanceId,
           readLeaseFn,
           statLeaseFn,
           makeServer,

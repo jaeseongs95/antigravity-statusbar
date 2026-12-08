@@ -9,6 +9,8 @@
  *   unmounts via `ctx.dom.unmountSlot(slotId)`.
  * - Delegates all popups, modals, settings pages, commands, toasts, storage, services,
  *   networking (`ctx.net.fetch`), theme tokens, and AbortSignal lifecycle directly to `ctx`.
+ * - Exposes `ctx.env.capabilities.hasStructuredDiagnostics` and `ctx.security.sanitizeError`
+ *   when provided by Extenra (`>= 5.0.0`) for Fail-Closed structured diagnostics.
  * - Never exposes `addonHost` on `window` or DOM and never creates raw `<style>` tags.
  *
  * @param {Record<string, unknown>} addonHost - Extenra `AddonContextV3` capability handle.
@@ -63,6 +65,7 @@ export function createAddonHostAdapter(addonHost, slotSpec = 'antigravity-status
     'hasConfigBridge',
     'hasSettingsBridge',
     'hasDocumentTransform',
+    'hasStructuredDiagnostics',
   ]) {
     Object.defineProperty(capObj, capKey, {
       enumerable: true,
@@ -175,7 +178,7 @@ export function createAddonHostAdapter(addonHost, slotSpec = 'antigravity-status
     ['onStatusChange', 'onUpdateStatusChange'],
   ]);
   bindOpt(addonHost.dom, ['queryAnchor', 'listAnchors', 'observeMutations', 'isElementInsideIgnored']);
-  bindOpt(addonHost.security, ['redactText']);
+  bindOpt(addonHost.security, ['redactText', 'sanitizeError']);
   bindOpt(addonHost.clipboard, [['writeText', 'writeClipboardText']]);
   bindOpt(addonHost.files, ['exportText', 'importText']);
   bindOpt(addonHost.ui, [

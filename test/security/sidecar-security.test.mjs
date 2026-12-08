@@ -405,6 +405,12 @@ test('v3.2.0 static renderer bundle is deterministic, credential-free, AST-safe,
   assert.throws(() =>
     renderAddonRendererBundle({ baseUrl: 'http://127.0.0.1:43210', token: 'short' }),
   );
+  assert.throws(() =>
+    renderAddonRendererBundle({ baseUrl: 'http://127.0.0.1:43210', token: ' '.repeat(16) }),
+  );
+  assert.throws(() =>
+    renderAddonRendererBundle({ baseUrl: 'http://127.0.0.1:43210', token: '0123456789abcdef\n' }),
+  );
   const script = renderAddonRendererBundle({
     baseUrl: 'http://127.0.0.1:43210',
     token: TEST_TOKEN,
@@ -930,6 +936,41 @@ test('TC-LEASE-SEC-01 (v3.10.0): port-lease-reader enforces path/symlink/schema 
       });
       assert.equal(rotatedRes.status, 200);
 
+      // Tokenless brokered request (NO x-statusbar-token) with valid lease headers MUST succeed (200)
+      const tokenlessHeaders = {
+        host: `127.0.0.1:${port}`,
+        origin: `http://127.0.0.1:${port}`,
+        'content-type': 'application/json',
+      };
+      const okTokenlessBroker = await rawHttpRequest({
+        port,
+        method: 'POST',
+        path: '/api/sessions',
+        headers: {
+          ...tokenlessHeaders,
+          'x-addon-host-broker': '1',
+          'x-addon-host-plugin': 'antigravity-statusbar',
+          'x-addon-host-port-target': 'antigravity-sidecar',
+          'x-addon-host-lease-id': rotatedLease.leaseId,
+          'x-addon-host-lease-token': rotatedLease.leaseToken,
+        },
+        body: '{}',
+      });
+      assert.equal(okTokenlessBroker.status, 200);
+
+      // OPTIONS preflight must keep access-control-allow-headers strictly limited to content-type, x-statusbar-token
+      const preflight = await rawHttpRequest({
+        port,
+        method: 'OPTIONS',
+        path: '/api/sessions',
+        headers: {
+          host: `127.0.0.1:${port}`,
+          origin: `http://127.0.0.1:${port}`,
+        },
+      });
+      assert.equal(preflight.status, 204);
+      assert.equal(preflight.headers['access-control-allow-headers'], 'content-type, x-statusbar-token');
+
       // Direct non-broker local API call with valid token still succeeds
       const directRes = await rawHttpRequest({
         port,
@@ -940,7 +981,9 @@ test('TC-LEASE-SEC-01 (v3.10.0): port-lease-reader enforces path/symlink/schema 
       });
       assert.equal(directRes.status, 200);
 
-      // Invalid/partial lease passed to setHostLease clears active lease safely (fail-open only for non-lease state)
+      // v5.0.0 Fail-Closed: when activeLease is cleared to null and onLeaseMismatch returns null,
+      // x-addon-host-broker: 1 MUST fail closed with 403 FORBIDDEN_LEASE (even if x-statusbar-token is present!)
+      rotatedLease = null;
       sidecar.setHostLease({ pluginId: null, target: 123, leaseId: 456, leaseToken: null });
       const afterClearedLease = await rawHttpRequest({
         port,
@@ -949,7 +992,107 @@ test('TC-LEASE-SEC-01 (v3.10.0): port-lease-reader enforces path/symlink/schema 
         headers: { ...baseHeaders, 'x-addon-host-broker': '1' },
         body: '{}',
       });
-      assert.equal(afterClearedLease.status, 200);
+      assert.equal(afterClearedLease.status, 403);
+      assert.equal(JSON.parse(afterClearedLease.body).error.code, 'FORBIDDEN_LEASE');
+
+      // Revoked lease invalidation: when onLeaseMismatch() returns null on mismatch,
+      // activeLease MUST be cleared immediately so the old revoked lease cannot be reused before next reconcile tick
+      const validLeaseHeaders = {
+        host: `127.0.0.1:${port}`,
+        origin: `http://127.0.0.1:${port}`,
+        'content-type': 'application/json',
+        'x-addon-host-broker': '1',
+        'x-addon-host-plugin': 'antigravity-statusbar',
+        'x-addon-host-port-target': 'antigravity-sidecar',
+        'x-addon-host-lease-id': 'lease-revoke-0001',
+        'x-addon-host-lease-token': 'lease-revoke-token-0123456789abcdef01234567',
+      };
+      const liveLeaseObj = {
+        pluginId: 'antigravity-statusbar',
+        target: 'antigravity-sidecar',
+        leaseId: 'lease-revoke-0001',
+        leaseToken: 'lease-revoke-token-0123456789abcdef01234567',
+      };
+      sidecar.setHostLease(liveLeaseObj);
+      rotatedLease = liveLeaseObj;
+      // Forged wrong header when lease file still holds valid live lease -> 403, but valid lease stays intact
+      const forgedWhileValid = await rawHttpRequest({
+        port,
+        method: 'POST',
+        path: '/api/sessions',
+        headers: { ...validLeaseHeaders, 'x-addon-host-lease-token': 'forged-wrong-token-aaaaaaaaaaaaaaaaaaaaaaaa' },
+        body: '{}',
+      });
+      assert.equal(forgedWhileValid.status, 403);
+      const validStillWorks = await rawHttpRequest({
+        port,
+        method: 'POST',
+        path: '/api/sessions',
+        headers: validLeaseHeaders,
+        body: '{}',
+      });
+      assert.equal(validStillWorks.status, 200, 'Valid lease must stay intact when onLeaseMismatch confirms active lease');
+
+      // Now lease file is removed (onLeaseMismatch returns null): mismatch immediately clears activeLease
+      rotatedLease = null;
+      const triggerRevoke = await rawHttpRequest({
+        port,
+        method: 'POST',
+        path: '/api/sessions',
+        headers: { ...validLeaseHeaders, 'x-addon-host-lease-token': 'forged-wrong-token-bbbbbbbbbbbbbbbbbbbbbbbb' },
+        body: '{}',
+      });
+      assert.equal(triggerRevoke.status, 403);
+      const reuseOldAfterRevoke = await rawHttpRequest({
+        port,
+        method: 'POST',
+        path: '/api/sessions',
+        headers: validLeaseHeaders,
+        body: '{}',
+      });
+      assert.equal(reuseOldAfterRevoke.status, 403, 'Revoked activeLease must be invalidated immediately on null onLeaseMismatch');
+      assert.equal(JSON.parse(reuseOldAfterRevoke.body).error.code, 'FORBIDDEN_LEASE');
+
+      // Boot-order race recovery: activeLease === null -> single onLeaseMismatch() reload succeeds (200)
+      let reloadCalls = 0;
+      const bootRaceLease = {
+        pluginId: 'antigravity-statusbar',
+        target: 'antigravity-sidecar',
+        leaseId: 'lease-boot-race-1234567890',
+        leaseToken: 'lease-boot-race-token-1234567890abcdef123456',
+      };
+      const bootSidecar = createSidecarServer({
+        token: TEST_TOKEN,
+        service: createFakeService(),
+        hostLease: null,
+        onLeaseMismatch: () => {
+          reloadCalls += 1;
+          return bootRaceLease;
+        },
+      });
+      const { port: bootPort } = await bootSidecar.listen();
+      try {
+        const bootOk = await rawHttpRequest({
+          port: bootPort,
+          method: 'POST',
+          path: '/api/sessions',
+          headers: {
+            host: `127.0.0.1:${bootPort}`,
+            origin: `http://127.0.0.1:${bootPort}`,
+            'content-type': 'application/json',
+            'x-addon-host-broker': '1',
+            'x-addon-host-plugin': bootRaceLease.pluginId,
+            'x-addon-host-port-target': bootRaceLease.target,
+            'x-addon-host-lease-id': bootRaceLease.leaseId,
+            'x-addon-host-lease-token': bootRaceLease.leaseToken,
+          },
+          body: '{}',
+        });
+        assert.equal(bootOk.status, 200);
+        assert.equal(reloadCalls, 1, 'Boot-order activeLease===null must perform single lazy reload');
+      } finally {
+        await bootSidecar.close();
+      }
     } finally {
       await sidecar.close();
     }

@@ -105,6 +105,16 @@ function renameWithWindowsRetrySync(srcPath, destPath, fsApi = fsSync, maxAttemp
   }
 }
 
+function toWriteBuffer(data, encoding) {
+  if (Buffer.isBuffer(data)) {
+    return data;
+  }
+  if (ArrayBuffer.isView(data)) {
+    return Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+  }
+  return Buffer.from(String(data), encoding);
+}
+
 /**
  * Atomically writes `data` to `targetPath` using a same-directory exclusive temp file,
  * optional fsync/datasync, and Windows-retryable atomic rename.
@@ -130,7 +140,7 @@ export async function writeFileAtomic(
   let handle = null;
   try {
     handle = await fsOps.open(tmpPath, 'wx', mode);
-    const buf = Buffer.isBuffer(data) ? data : Buffer.from(String(data), encoding);
+    const buf = toWriteBuffer(data, encoding);
     await handle.writeFile(buf);
     if (fsync) {
       await handle.sync();
@@ -173,7 +183,7 @@ export function writeFileAtomicSync(
   let fd = null;
   try {
     fd = fsApi.openSync(tmpPath, 'wx', mode);
-    const buf = Buffer.isBuffer(data) ? data : Buffer.from(String(data), encoding);
+    const buf = toWriteBuffer(data, encoding);
     let offset = 0;
     while (offset < buf.length) {
       offset += fsApi.writeSync(fd, buf, offset, buf.length - offset);

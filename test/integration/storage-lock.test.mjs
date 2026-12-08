@@ -488,7 +488,7 @@ test('TC-ZERO-DEP-BOOT-01: extracted release archive boots storage, runtime-publ
       const store = createJsonSettingsStore({ dataDir: ${JSON.stringify(dataDir)} });
       const updated = await store.update({ locale: 'ko', defaultCustomLimit: 256000 });
       const pub = createSettingsBridgePublisher({ hostDataDir: ${JSON.stringify(hostDataDir)} });
-      await pub.publish({ baseUrl: 'http://127.0.0.1:18910', token: 'zero-dep-boot-smoke-token-123456' });
+      await pub.publish({ baseUrl: 'http://127.0.0.1:18910', instanceId: 'sb-1000-deadbeef' });
       await pub.teardown();
       console.log(JSON.stringify({ ok: true, locale: updated.locale, limit: updated.defaultCustomLimit, hasServerFn: typeof createSidecarServer === 'function' }));
     `;
@@ -659,5 +659,39 @@ test('TC-STORE-PORT-01: json-settings-store forwards injected clock and fsOps to
     } finally {
       await releaseHb();
     }
+
+    // 3. writeFileAtomic & writeFileAtomicSync preserve exact bytes for Buffer, Uint8Array, subarray, and string
+    const binDir = path.join(dir, 'atomic-bytes');
+    await fs.mkdir(binDir, { recursive: true });
+    const rawU8 = new Uint8Array([0x41, 0x42, 0x43]); // "ABC" (3 bytes, never CSV "65,66,67")
+    const fullU8 = new Uint8Array([0x00, 0x58, 0x59, 0x5a, 0xff]);
+    const subU8 = fullU8.subarray(1, 4); // "XYZ" with byteOffset=1, byteLength=3
+    const rawBuf = Buffer.from([0xde, 0xad, 0xbe, 0xef]);
+
+    const asyncU8Path = path.join(binDir, 'async-u8.bin');
+    const asyncSubPath = path.join(binDir, 'async-sub.bin');
+    const asyncBufPath = path.join(binDir, 'async-buf.bin');
+    const asyncStrPath = path.join(binDir, 'async-str.txt');
+    await writeFileAtomic(asyncU8Path, rawU8);
+    await writeFileAtomic(asyncSubPath, subU8);
+    await writeFileAtomic(asyncBufPath, rawBuf);
+    await writeFileAtomic(asyncStrPath, 'hello-utf8-한글');
+    assert.deepEqual(await fs.readFile(asyncU8Path), Buffer.from([0x41, 0x42, 0x43]));
+    assert.deepEqual(await fs.readFile(asyncSubPath), Buffer.from([0x58, 0x59, 0x5a]));
+    assert.deepEqual(await fs.readFile(asyncBufPath), rawBuf);
+    assert.equal(await fs.readFile(asyncStrPath, 'utf8'), 'hello-utf8-한글');
+
+    const syncU8Path = path.join(binDir, 'sync-u8.bin');
+    const syncSubPath = path.join(binDir, 'sync-sub.bin');
+    const syncBufPath = path.join(binDir, 'sync-buf.bin');
+    const syncStrPath = path.join(binDir, 'sync-str.txt');
+    writeFileAtomicSync(syncU8Path, rawU8);
+    writeFileAtomicSync(syncSubPath, subU8);
+    writeFileAtomicSync(syncBufPath, rawBuf);
+    writeFileAtomicSync(syncStrPath, 'sync-utf8-한글');
+    assert.deepEqual(await fs.readFile(syncU8Path), Buffer.from([0x41, 0x42, 0x43]));
+    assert.deepEqual(await fs.readFile(syncSubPath), Buffer.from([0x58, 0x59, 0x5a]));
+    assert.deepEqual(await fs.readFile(syncBufPath), rawBuf);
+    assert.equal(await fs.readFile(syncStrPath, 'utf8'), 'sync-utf8-한글');
   });
 });

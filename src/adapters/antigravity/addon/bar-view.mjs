@@ -123,7 +123,7 @@ export function createBarView({ doc, i18n }) {
     const snap = params.snap;
     const loc = isFn(i18n.getLocale) ? i18n.getLocale() : '';
     if (!snap) {
-      return `null|${loc}|${params.connected ? 1 : 0}|${params.configured ? 1 : 0}|${params.isRemoteWeb ? 1 : 0}|${params.remoteBridgeConnected ? 1 : 0}|${params.compacting ? 1 : 0}|${params.hasSession ? 1 : 0}|${params.isSubagent ? 1 : 0}`;
+      return `null|${loc}|${params.connected ? 1 : 0}|${params.configured ? 1 : 0}|${params.isRemoteWeb ? 1 : 0}|${params.remoteBridgeConnected ? 1 : 0}|${params.compacting ? 1 : 0}|${params.hasSession ? 1 : 0}|${params.isSubagent ? 1 : 0}|${params.bridgeError?.code || ''}|${params.bridgeError?.safeSummary || ''}`;
     }
     const cachePct =
       typeof snap.cacheHitPercent === 'number'
@@ -164,6 +164,7 @@ export function createBarView({ doc, i18n }) {
     compacting,
     hasSession,
     isSubagent = false,
+    bridgeError = null,
   }) {
     const nextKey = buildSnapshotRenderKey({
       snap,
@@ -174,6 +175,7 @@ export function createBarView({ doc, i18n }) {
       compacting,
       hasSession,
       isSubagent,
+      bridgeError,
     });
     if (nextKey === lastSnapshotRenderKey) return;
     lastSnapshotRenderKey = nextKey;
@@ -222,13 +224,32 @@ export function createBarView({ doc, i18n }) {
       }
     }
 
+    if (bridgeError && bridgeError.code) {
+      barEl.setAttribute('data-bridge-error', bridgeError.code);
+    } else if (isFn(barEl.removeAttribute)) {
+      barEl.removeAttribute('data-bridge-error');
+    } else {
+      barEl.setAttribute('data-bridge-error', '');
+    }
+
     if (!snap) {
-      if (isRemoteWeb && !remoteBridgeConnected) {
-        setText(ctxTextEl, tr.remoteSetupNeeded);
-      } else if (!configured) {
-        setText(ctxTextEl, tr.standby);
+      if (bridgeError && bridgeError.code) {
+        setText(
+          ctxTextEl,
+          i18n.formatTemplate(tr.bridgeError || 'Statusbar error ({code})', {
+            code: bridgeError.code,
+          }),
+        );
+        ctxBtn.title = bridgeError.safeSummary || bridgeError.code;
       } else {
-        setText(ctxTextEl, connected ? `${tr.ctx} --` : tr.connecting);
+        ctxBtn.title = '';
+        if (isRemoteWeb && !remoteBridgeConnected) {
+          setText(ctxTextEl, tr.remoteSetupNeeded);
+        } else if (!configured) {
+          setText(ctxTextEl, tr.standby);
+        } else {
+          setText(ctxTextEl, connected ? `${tr.ctx} --` : tr.connecting);
+        }
       }
       fillEl.style.width = '0%';
       fillEl.className = 'agy-inline-bar-fill';
@@ -236,6 +257,8 @@ export function createBarView({ doc, i18n }) {
       setText(cacheEl, `${tr.cache} --`);
       return;
     }
+
+    ctxBtn.title = '';
 
     const rawPct =
       typeof snap.usagePercent === 'number' && Number.isFinite(snap.usagePercent)

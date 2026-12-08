@@ -30,11 +30,11 @@ jobs:
           path: antigravity-statusbar
           persist-credentials: false
 
-      - name: Checkout @extenra/sdk sibling repository (v4.0.0)
+      - name: Checkout @extenra/sdk sibling repository (v5.0.0)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: jaeseongs95/extenra
-          ref: 9d20f95bde39e03356ac9de1e0a9296a0f4aa191 # v4.0.0
+          ref: cf5ad056472f429139abf709a83a8021748298b4 # v5.0.0
           path: extenra
           fetch-depth: 1
           persist-credentials: false
@@ -53,8 +53,13 @@ jobs:
       - name: Run static vendor-neutral boundary checks
         run: npm run test:static
 
-      - name: Verify deterministic static renderer bundle
-        run: node scripts/build-renderer.mjs --check
+      - name: Build and verify deterministic static renderer bundle
+        run: |
+          npm run build:renderer
+          node scripts/build-renderer.mjs --check
+
+      - name: Verify AddonManifest.v3 & bundled Acorn AST via @extenra/sdk
+        run: node ../extenra/packages/sdk/bin/ag-addon.js check
 
       - name: Run unit tests
         run: npm run test:unit

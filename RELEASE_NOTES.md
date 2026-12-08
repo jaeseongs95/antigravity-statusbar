@@ -1,3 +1,89 @@
+# v5.0.0 (2026-12-08)
+
+Major release aligning `antigravity-statusbar` with **Extenra `v5.0.0`**, adopting tokenless host-brokered loopback lease authentication with secret-free `settingsBridge` discovery metadata, adding bounded Desktop port-collision self-healing and structured diagnostics surfacing, and hardening installer, packager, storage, and concurrency boundaries.
+
+## Highlights
+- **Extenra `v5.0.0` Alignment (`AddonManifest.v3` Only)**: Aligns `compatibility.minHostVersion` to `5.0.0`, matches Extenra `v5.0.0`'s default-deny `settingsBridge.rejectSecrets: true` boundary, enforces unconditional `permissions.services.provide` (`host.statusbar`) compatibility, and verifies the static renderer bundle with `@extenra/sdk`'s unified bundled Acorn 8.19 AST analyzer in CI.
+- **Tokenless Host-Brokered Authentication & Secret-Free `settingsBridge`**: Removes plaintext tokens from `antigravity-statusbar-runtime.json` in favor of non-secret instance ownership identifiers (`instanceId`), routes all Desktop and Remote Web host-brokered requests via tokenless `ctx.net.fetch`, and enforces fail-closed `403 FORBIDDEN_LEASE` lease validation on the local Sidecar.
+- **Bounded Desktop Lease Recovery & Structured Error Diagnostics**: Automatically heals Desktop port collisions and lease mismatches via `ctx.net.resolvePort` probing followed by bounded, cooldown-gated `ctx.net.allocatePort({ forceRotate: true })` recovery, and surfaces sanitized bridge diagnostics via `ctx.security.sanitizeError` directly on the statusbar and host error toasts without echoing raw strings.
+- **Storage, Installer & Release Packager Hardening**: Preserves exact binary bytes across `Uint8Array` and subarray inputs in atomic file writes, unifies output path validation across `--check` and write modes in the release packager, and validates source repository directories consistently across `--dry-run` and full installations.
+
+## Upgrading & Breaking Changes
+- **Minimum Host Version Raised to Extenra `5.0.0`**: Upgrade Extenra Desktop to `v5.0.0` or later (`node bin/addon-host.js --upgrade`) and rebuild connected Remote Web userscript/extension bundles before installing `antigravity-statusbar` `v5.0.0` (Node.js `>= 24.0.0` remains required).
+- **Secret-Free `settingsBridge` (`rejectSecrets: true`)**: Desktop Sidecar runtime discovery metadata no longer writes plaintext tokens to `antigravity-statusbar-runtime.json`. Standalone non-broker local API callers continue to authenticate via `X-Statusbar-Token`.
+- **Trusted Renderer Re-Approval**: Because `runtime/statusbar-renderer.js` has been updated, approve the new SHA-256 trust pin once in Extenra (`node bin/addon-host.js trust approve antigravity-statusbar`) and restart Antigravity Desktop. Existing `data/settings.json` limits and custom buttons are preserved automatically.
+
+## What's Changed
+
+### Security
+- Promoted host-brokered loopback lease verification (`X-Addon-Host-Broker: 1` and host lease headers) to fail-closed primary authentication (`403 FORBIDDEN_LEASE`) with immediate invalidation when a lease is revoked, while keeping browser CORS `Access-Control-Allow-Headers` unchanged.
+- Removed plaintext tokens from `settingsBridge` runtime discovery files, enabled `settingsBridge.rejectSecrets: true`, and replaced token-based multi-instance ownership checks with non-secret `instanceId` validation.
+- Enforced fail-closed `ERR_BROKER_NET_FETCH_REQUIRED` when broker auth mode is requested without a host `ctx.net.fetch` implementation, and omitted `X-Statusbar-Token` on brokered calls.
+- Aligned loopback port validation (rejecting leading-zero ports), build/publish token trimming and control-character rejection, intermediate non-directory path checks (`ERR_NOT_A_DIRECTORY`), release packager `--check`/write output target parity, and plugin installer source-directory validation across Windows and POSIX.
+
+### Added
+- Exposed `ctx.env.capabilities.hasStructuredDiagnostics` and `ctx.security.sanitizeError` through the renderer host adapter and port assertions, surfacing sanitized `settingsBridge` diagnostics via statusbar badges, localized templates, and host `error` toasts.
+- Added Desktop `EADDRINUSE` / `403 FORBIDDEN_LEASE` self-healing with `resolvePort` probing, single-flight bounded `allocatePort({ forceRotate: true })` retries, rebind wait, cooldown enforcement, and full timer cleanup on `dispose()`.
+- Added `@extenra/sdk` `ag-addon check` verification pinned to Extenra `v5.0.0` in GitHub Actions CI.
+
+### Changed
+- Raised plugin version and `compatibility.minHostVersion` to `5.0.0` across manifests, lockfiles, `SECURITY.md` / `SECURITY.ko.md` (`5.0.x` supported), and all English/Korean documentation including updated API authentication and error code references.
+
+### Fixed
+- Fixed atomic file write helpers to preserve exact binary bytes for standard `Uint8Array` and sliced `subarray` inputs alongside `Buffer` and `string` inputs.
+- Fixed statusbar tooltip cleanup so error summary tooltips clear immediately when recovering to standby or live session snapshots.
+- Fixed synchronous `settingsBridge` read exception handling so access failures clear stale connections and surface sanitized diagnostics instead of staying silently idle.
+
+## Compatibility & Verification
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 24.0.0`, Extenra `>= 5.0.0`
+- **Release Assets**: `antigravity-statusbar-v5.0.0.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v4.0.2...v5.0.0
+
+---
+
+# v5.0.0 (2026-12-08)
+
+**Extenra `v5.0.0`** 메이저 릴리즈에 맞춰 `antigravity-statusbar`를 전면 정렬하고, 무토큰 호스트 브로커 루프백 리스 주 인증과 무비밀 `settingsBridge` 탐색 메타데이터 전환, 데스크톱 포트 충돌 자동 복구 및 구조화 오류 진단 표출, 저장소·설치기·패키저·동시성 경계 강화를 완료한 메이저 릴리즈입니다.
+
+## 핵심 변경사항
+- **Extenra `v5.0.0` 전면 정렬 (`AddonManifest.v3` 단일 계약)**: `compatibility.minHostVersion`을 `5.0.0`으로 상향하고, Extenra `v5.0.0`의 `settingsBridge.rejectSecrets: true` 기본 거부 정책과 `permissions.services.provide`(`host.statusbar`) 무조건 선언 검증에 정렬했으며, CI에서 `@extenra/sdk` 자립 번들 Acorn 8.19 단일 AST 검증(`ag-addon check`)을 실행합니다.
+- **무토큰 호스트 브로커 인증 및 무비밀 `settingsBridge`**: `antigravity-statusbar-runtime.json`에서 평문 토큰을 완전히 제거하고 비비밀 인스턴스 식별자(`instanceId`) 기반 소유권 모델로 전환했으며, 데스크톱·원격 웹 브로커 요청을 무토큰 `ctx.net.fetch`로 전송하고 로컬 Sidecar에서 엄격한 Fail-Closed(`403 FORBIDDEN_LEASE`) 리스 인증을 강제합니다.
+- **데스크톱 리스 자동 복구 및 구조화 오류 진단 표출**: 데스크톱 포트 충돌·리스 불일치 시 `ctx.net.resolvePort` 우선 프로브 후 횟수·쿨다운이 제한된 단일 비행 `ctx.net.allocatePort({ forceRotate: true })` 복구와 `dispose()` 타이머 완전 정리를 수행하며, `settingsBridge` 오류를 `ctx.security.sanitizeError`로 정제해 원문 노출 없이 상태바와 호스트 오류 토스트에 표출합니다.
+- **저장소·설치기·릴리즈 패키저 경계 강화**: 원자적 파일 쓰기가 `Uint8Array` 및 `subarray` 입력의 원본 바이트를 손실 없이 보존하도록 수정하고, 릴리즈 패키저의 `--check`/쓰기 출력 경로 검증 패리티와 플러그인 설치기의 소스 디렉터리 사전 검증을 크로스 OS로 통일했습니다.
+
+## 업그레이드 안내 및 호환성 변경
+- **최소 Extenra 버전 `5.0.0` 상향**: `antigravity-statusbar` `v5.0.0` 설치 전에 데스크톱 Extenra를 `v5.0.0` 이상으로 업그레이드하고(`node bin/addon-host.js --upgrade`), 연결된 원격 웹 유저스크립트·확장 번들을 다시 빌드하세요(Node.js `24.0.0` 이상 요구 유지).
+- **무비밀 `settingsBridge` (`rejectSecrets: true`)**: 데스크톱 Sidecar 탐색 메타데이터 파일에 더 이상 평문 토큰을 기록하지 않습니다. 단독 실행 비-브로커 로컬 API 호출자는 기존과 동일하게 `X-Statusbar-Token`으로 인증합니다.
+- **신뢰 렌더러 재승인**: 정적 렌더러 번들(`runtime/statusbar-renderer.js`)이 갱신되었으므로 Extenra에서 1회 신뢰 승인(`node bin/addon-host.js trust approve antigravity-statusbar`) 후 Antigravity 데스크톱을 재시작하세요. 기존 `data/settings.json` 한도 설정과 커스텀 버튼은 자동으로 보존됩니다.
+
+## 변경 상세
+
+### 보안 강화
+- 호스트 브로커 루프백 리스 인증(`X-Addon-Host-Broker: 1` 및 리스 헤더 4종)을 Fail-Closed 1차 주 인증(`403 FORBIDDEN_LEASE`)으로 승격하고 리스 회수 확인 시 기존 활성 리스를 즉시 무효화하며, 브라우저 CORS `Access-Control-Allow-Headers` 허용 범위는 그대로 유지했습니다.
+- `settingsBridge` 런타임 탐색 파일에서 평문 토큰을 제거하고 `settingsBridge.rejectSecrets: true`를 명시했으며, 다중 인스턴스 종료 소유권 검사를 비비밀 `instanceId` 검증으로 전환했습니다.
+- 브로커 인증 모드에서 호스트 `ctx.net.fetch`가 없을 때 `ERR_BROKER_NET_FETCH_REQUIRED`로 Fail-Closed 차단하고, 브로커 경유 요청에서는 `X-Statusbar-Token` 헤더를 생략합니다.
+- 선행 0 포트 차단, 빌드·발행 시점 공백 전용 및 제어문자 토큰 거부, 중간 비-디렉터리 경로 거부(`ERR_NOT_A_DIRECTORY`), 릴리즈 패키저 `--check`/쓰기 출력 대상 패리티, 플러그인 설치기 소스 디렉터리 사전 검증을 Windows와 POSIX 모두에서 일관되게 정렬했습니다.
+
+### 신규 기능
+- 렌더러 호스트 어댑터와 포트 검증기에 `ctx.env.capabilities.hasStructuredDiagnostics` 및 `ctx.security.sanitizeError`를 연동해 정제된 `settingsBridge` 진단을 상태바 문구·속성 및 호스트 `error` 토스트로 표출합니다.
+- 데스크톱 `EADDRINUSE` / `403 FORBIDDEN_LEASE` 상황에서 `resolvePort` 프로브, 단일 비행 횟수·쿨다운 제한 `allocatePort({ forceRotate: true })` 재바인딩 복구 및 `dispose()` 타이머 완전 정리를 추가했습니다.
+- GitHub Actions CI에 Extenra `v5.0.0` 고정 커밋 체크아웃과 `@extenra/sdk` `ag-addon check` 정적 검증 단계를 추가했습니다.
+
+### 개선 및 변경
+- 매니페스트, 락파일, 보안 지원 정책(`SECURITY.md` / `SECURITY.ko.md` → `5.0.x` 지원) 및 API 인증·오류 코드 레퍼런스를 포함한 전체 영·한 문서를 `v5.0.0` / Extenra `5.0.0+` 기준으로 동기화했습니다.
+
+### 버그 수정
+- 원자적 파일 쓰기 함수가 `Buffer`·`string`뿐 아니라 표준 `Uint8Array` 및 슬라이스된 `subarray` 입력도 원본 바이트 그대로 기록하도록 수정했습니다.
+- `settingsBridge` 오류 해소 후 대기 상태나 정상 스냅샷으로 복구될 때 상태바 버튼 툴팁에 이전 오류 요약이 남지 않도록 즉시 초기화했습니다.
+- `settingsBridge` 동기 조회 예외가 발생할 때 무음 대기 상태로 머무르지 않고 기존 연결을 정리한 뒤 정제된 오류 진단을 표출하도록 수정했습니다.
+
+## 호환성 및 배포 정보
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 24.0.0`, Extenra `>= 5.0.0`
+- **배포 자산**: `antigravity-statusbar-v5.0.0.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 이력**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v4.0.2...v5.0.0
+
+---
+
 # v4.0.2 (2026-12-07)
 
 Patch release hardening plugin installer destination validation and filesystem target parity across `--dry-run` and full installations, completing SemVer 2.0.0 pre-release validation, supporting symlink/junction-invoked CLI scripts, enforcing build-time loopback port bounds, and locking full JSDoc contract parity across all production modules.

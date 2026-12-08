@@ -14,7 +14,9 @@ The Sidecar listens exclusively on `127.0.0.1:<boundPort>`.
 - **Headers**:
   - `Host`: Exact bound loopback host (`127.0.0.1:<port>`, `localhost:<port>`, or `[::1]:<port>`).
   - `Content-Type`: `application/json`.
-  - `X-Statusbar-Token`: Active 256-bit Sidecar token (constant-time SHA-256 verification).
+  - **Authentication (mutually exclusive by caller path)**:
+    - **Extenra `v5.0.0+` host-brokered calls (primary, tokenless)**: `X-Addon-Host-Broker: 1` together with the host-injected lease headers (`X-Addon-Host-Plugin`, `X-Addon-Host-Port-Target`, `X-Addon-Host-Lease-Id`, `X-Addon-Host-Lease-Token`). Evaluated fail-closed before token validation; missing, revoked, or mismatched leases return `403 FORBIDDEN_LEASE` without sending `X-Statusbar-Token`.
+    - **Standalone / non-broker local API calls**: `X-Statusbar-Token` carrying the active 256-bit Sidecar token (constant-time SHA-256 verification; missing or invalid returns `401 UNAUTHORIZED`).
 - **Body limit**: Maximum `16 KB` JSON payload (`413` on overflow).
 
 ### Endpoints
@@ -87,6 +89,9 @@ Peer plugins do not call `host.statusbar` directly (`allowedCallers: []`). Inste
 | Code | Meaning |
 | --- | --- |
 | `ERR_NET_UNAVAILABLE` | Host context did not provide `ctx.net.fetch`; Sidecar calls fail closed without fallback. |
+| `ERR_BROKER_NET_FETCH_REQUIRED` | Sidecar API client was configured in tokenless `'broker'` mode without a host `ctx.net.fetch` implementation. |
+| `ERR_SETTINGS_PLAINTEXT_SECRET_FORBIDDEN` | Extenra `settingsBridge` rejected a settings file containing plaintext secret-like keys or credential values (`rejectSecrets: true` default-deny). |
+| `ERR_SETTINGS_BRIDGE_UNAVAILABLE` | `settingsBridge` reported an error or threw while reading discovery metadata; surfaced via `ctx.security.sanitizeError` without echoing raw details. |
 | `ERR_REMOTE_HOST_NOT_CONNECTED` | Remote Web Host Bridge is offline or unpaired. |
 | `ERR_REMOTE_HOST_DISPOSED` | Remote Web Host Bridge or renderer host handle has been disposed. |
 | `ERR_INVALID_STATUS_ITEM_ID` | Delegated `pluginId` or `id` failed identifier validation. |

@@ -911,23 +911,25 @@ test('TC-V400-03: metadata, CI pins, docs, security policy, and runtime JSDoc co
   const plugin = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'plugin.json'), 'utf8'));
   const manifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'addon-manifest.v3.json'), 'utf8'));
 
-  assert.equal(pkg.version, '4.0.2');
+  assert.equal(pkg.version, '5.0.0');
   assert.equal(pkg.engines.node, '>=24.0.0');
   assert.equal(lock.version, pkg.version);
   assert.equal(lock.packages[''].version, pkg.version);
   assert.equal(lock.packages[''].engines.node, '>=24.0.0');
   assert.equal(plugin.version, pkg.version);
   assert.equal(manifest.version, pkg.version);
-  assert.equal(manifest.compatibility.minHostVersion, '4.0.0');
+  assert.equal(manifest.compatibility.minHostVersion, '5.0.0');
+  assert.equal(manifest.settingsBridge.rejectSecrets, true);
 
-  // CI workflow pins Node 24, 40-char commit SHAs, and Extenra v4.0.0
+  // CI workflow pins Node 24, 40-char commit SHAs, Extenra v5.0.0, and @extenra/sdk ag-addon check
   const ciYml = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8');
   assert.match(ciYml, /node:\s*\['24'\]/, 'ci.yml must run matrix on Node 24');
   assert.doesNotMatch(ciYml, /node:\s*\['(?:18|20|22)'\]/, 'ci.yml must not retain legacy Node matrix');
-  assert.match(ciYml, /9d20f95bde39e03356ac9de1e0a9296a0f4aa191/, 'ci.yml must pin Extenra v4.0.0 commit SHA');
-  assert.doesNotMatch(ciYml, /204b96e7e4c0a24e23ba43d69f58b175949a2040/, 'ci.yml must not retain stale Extenra v3.9.5 SHA');
+  assert.match(ciYml, /cf5ad056472f429139abf709a83a8021748298b4/, 'ci.yml must pin Extenra v5.0.0 commit SHA');
+  assert.doesNotMatch(ciYml, /9d20f95bde39e03356ac9de1e0a9296a0f4aa191/, 'ci.yml must not retain stale Extenra v4.0.0 SHA');
+  assert.match(ciYml, /node \.\.\/extenra\/packages\/sdk\/bin\/ag-addon\.js check/, 'ci.yml must run @extenra/sdk ag-addon check');
 
-  // Primary EN/KO docs require Node.js 24.0.0+ and Extenra 4.0.0+
+  // Primary EN/KO docs require Node.js 24.0.0+ and Extenra 5.0.0+
   for (const rel of [
     'README.md',
     'README.ko.md',
@@ -940,7 +942,7 @@ test('TC-V400-03: metadata, CI pins, docs, security policy, and runtime JSDoc co
   ]) {
     const doc = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
     assert.match(doc, /24\.0\.0/, `${rel} must document Node.js 24.0.0+ requirement`);
-    assert.match(doc, /4\.0\.0/, `${rel} must document Extenra 4.0.0+ requirement`);
+    assert.match(doc, /5\.0\.0/, `${rel} must document Extenra 5.0.0+ requirement`);
     assert.doesNotMatch(doc, /Node\.js\s*`?(?:>=\s*)?20\.0\.0`?/i, `${rel} must not retain stale Node 20 prerequisite`);
     assert.doesNotMatch(doc, /3\.9\.5/, `${rel} must not retain stale Extenra 3.9.5 prerequisite`);
   }
@@ -953,8 +955,8 @@ test('TC-V400-03: metadata, CI pins, docs, security policy, and runtime JSDoc co
 
   for (const rel of ['SECURITY.md', 'SECURITY.ko.md']) {
     const sec = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
-    assert.match(sec, /`4\.0\.x`/, `${rel} must list 4.0.x as supported`);
-    assert.match(sec, /`< 4\.0\.0`/, `${rel} must list < 4.0.0 as unsupported`);
+    assert.match(sec, /`5\.0\.x`/, `${rel} must list 5.0.x as supported`);
+    assert.match(sec, /`< 5\.0\.0`/, `${rel} must list < 5.0.0 as unsupported`);
   }
 
   // 1) Every exported function across all 36+ production modules must satisfy full JSDoc contract parity:
@@ -1110,6 +1112,7 @@ test('TC-V400-03: metadata, CI pins, docs, security policy, and runtime JSDoc co
       Object.keys(apiClient).toSorted(),
       'StatusbarApiPort JSDoc must match runtime keys 1:1',
     );
+    assert.match(apiProps.get('configure') || '', /authMode\?:\s*'broker'\s*\|\s*'token'/);
     assert.match(apiProps.get('configure') || '', /=>\s*boolean$/);
     assert.match(apiProps.get('clearConnection') || '', /=>\s*boolean$/);
     const cfgChanged = apiClient.configure({
@@ -1139,9 +1142,14 @@ test('TC-V400-03: metadata, CI pins, docs, security policy, and runtime JSDoc co
       'lstatSyncOrNull must not carry resolveConfinedSettingsBridgeTarget JSDoc',
     );
     const sbPubDoc = extractExportFunctionJsDoc(pubSrc, 'createSettingsBridgePublisher');
+    assert.match(sbPubDoc, /instanceId:\s*string/, 'createSettingsBridgePublisher JSDoc must document { baseUrl, instanceId }');
+    assert.doesNotMatch(sbPubDoc, /token:\s*string/, 'createSettingsBridgePublisher JSDoc must not require token');
     const sbPubProps = extractReturnsObjectProperties(sbPubDoc, 'createSettingsBridgePublisher');
     const sbPub = createSettingsBridgePublisher({ hostDataDir: tmpDir });
     assert.deepEqual(Array.from(sbPubProps.keys()).toSorted(), Object.keys(sbPub).toSorted());
+    const adapterSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/adapters/antigravity/addon/addon-host-adapter.mjs'), 'utf8');
+    assert.match(adapterSrc, /hasStructuredDiagnostics/, 'addon-host-adapter.mjs must expose hasStructuredDiagnostics');
+    assert.match(adapterSrc, /sanitizeError/, 'addon-host-adapter.mjs must bind sanitizeError');
     const legacyPubDoc = extractExportFunctionJsDoc(pubSrc, 'createAddonRuntimePublisher');
     const legacyPubProps = extractReturnsObjectProperties(legacyPubDoc, 'createAddonRuntimePublisher');
     const legacyPub = createAddonRuntimePublisher({ pluginRootDir: tmpDir });

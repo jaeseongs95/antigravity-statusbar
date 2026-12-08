@@ -1269,12 +1269,13 @@ test('TC-P0-11 (v3.1.1): startSidecar supports headless mode (unset ANTIGRAVITY_
     /shorter than 16/i,
   );
 
-  // 2. Omitted token (headless has_web_ui: false) mints a 64-char hex cryptographic token and publishes to inline addon bridge
+  // 2. Omitted token (headless has_web_ui: false) mints a 64-char hex cryptographic token (on sidecar_ready stdout)
+  //    while publishing only secret-free { baseUrl, instanceId } to rendererPublisher (zero plaintext tokens in settingsBridge).
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ag-sb-headless-'));
   let published = null;
   const fakePublisher = {
-    publish: async ({ baseUrl, token }) => {
-      published = { baseUrl, token };
+    publish: async (payload) => {
+      published = payload;
       return { bundlePath: path.join(tmpDir, 'statusbar-renderer.js') };
     },
     teardown: async () => {},
@@ -1282,6 +1283,14 @@ test('TC-P0-11 (v3.1.1): startSidecar supports headless mode (unset ANTIGRAVITY_
   };
 
   let started = null;
+  const origStdoutWrite = process.stdout.write.bind(process.stdout);
+  let capturedStdout = '';
+  process.stdout.write = (chunk, encoding, cb) => {
+    capturedStdout += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+    if (typeof encoding === 'function') encoding();
+    else if (typeof cb === 'function') cb();
+    return true;
+  };
   try {
     started = await startSidecar(
       {
@@ -1292,9 +1301,23 @@ test('TC-P0-11 (v3.1.1): startSidecar supports headless mode (unset ANTIGRAVITY_
       },
       { rendererPublisher: fakePublisher },
     );
+  } finally {
+    process.stdout.write = origStdoutWrite;
+  }
 
-    assert.ok(published, 'startSidecar must publish ephemeral token to rendererPublisher');
-    assert.match(published.token, /^[a-f0-9]{64}$/, 'Headless ephemeral token must be 64-char hex (256-bit)');
+  try {
+    assert.ok(published, 'startSidecar must publish discovery metadata to rendererPublisher');
+    assert.equal(published.token, undefined, 'settingsBridge publisher must never receive plaintext token');
+    assert.match(published.instanceId, /^sb-[1-9]\d{0,9}-[a-f0-9]{8}$/, 'Published instanceId must use non-secret sb-<pid>-<hex8> format');
+
+    const readyLine = capturedStdout
+      .split('\n')
+      .map((line) => line.trim())
+      .find((line) => line.includes('"sidecar_ready"'));
+    assert.ok(readyLine, 'startSidecar must emit sidecar_ready JSON line on stdout');
+    const readyObj = JSON.parse(readyLine);
+    const ephemeralToken = new URL(readyObj.url).searchParams.get('token');
+    assert.match(ephemeralToken || '', /^[a-f0-9]{64}$/, 'Headless ephemeral token must be 64-char hex (256-bit)');
 
     const postSettings = (tokenHeader) =>
       new Promise((resolve, reject) => {
@@ -1325,7 +1348,7 @@ test('TC-P0-11 (v3.1.1): startSidecar supports headless mode (unset ANTIGRAVITY_
     const unauth = await postSettings(null);
     assert.equal(unauth.status, 401);
 
-    const auth = await postSettings(published.token);
+    const auth = await postSettings(ephemeralToken);
     assert.equal(auth.status, 200);
     assert.equal(typeof JSON.parse(auth.body).locale, 'string');
   } finally {
