@@ -11,6 +11,7 @@ import test from 'node:test';
 import { renderAddonStaticBundle } from '../../src/adapters/antigravity/addon/bundle-builder.mjs';
 import { createInlineI18n } from '../../src/adapters/antigravity/addon/i18n.mjs';
 import { OVERLAY_SURFACE_STYLES } from '../../src/adapters/antigravity/addon/surface-styles.mjs';
+import { RENDERER_ENUMS } from '../../src/adapters/antigravity/addon/enums.mjs';
 import { createSurfaceViews } from '../../src/adapters/antigravity/addon/surface-views.mjs';
 import { createSidecarServer } from '../../src/adapters/antigravity/sidecar-entry.mjs';
 
@@ -1363,6 +1364,7 @@ test('TC-UI-INLINE-01: real Headless Chromium verifies inline Settings Shadow DO
 <div id="pane"></div>
 <script>
 const createInlineI18n = ${createInlineI18n.toString()};
+const E = ${JSON.stringify(RENDERER_ENUMS)};
 const createSurfaceViews = ${createSurfaceViews.toString()};
 const HOST_INLINE_CSS = ${JSON.stringify(hostInlinePaneCss)};
 const OVERLAY_SURFACE_STYLES = ${JSON.stringify(OVERLAY_SURFACE_STYLES)};
