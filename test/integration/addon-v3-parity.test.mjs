@@ -133,6 +133,9 @@ test('TC-V3-PARITY-01 (Desktop): @extenra/sdk createTestHost({ surface: "desktop
         if (typeof body.autoCompact === 'boolean') storedSettings = { ...storedSettings, autoCompact: body.autoCompact };
         if (typeof body.compactPrompt === 'string') storedSettings = { ...storedSettings, compactPrompt: body.compactPrompt };
         if (body.defaultCustomLimit !== undefined) storedSettings = { ...storedSettings, defaultCustomLimit: body.defaultCustomLimit };
+        if (Array.isArray(body.modelLimits)) {
+          storedSettings = { ...storedSettings, modelLimits: body.modelLimits.map((m) => ({ model: m.model, limit: m.limit })) };
+        }
         if (body.modelLimit) {
           const rest = storedSettings.modelLimits.filter((m) => m.model !== body.modelLimit.model);
           if (body.modelLimit.limit !== null) rest.push({ model: body.modelLimit.model, limit: body.modelLimit.limit });
@@ -1986,8 +1989,13 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
             bodyText: JSON.stringify({ error: 'Failed with Authorization: Bearer ghp_secretToken1234567890abcd' }),
           };
         }
+        const importedModelLimit = Array.isArray(body.modelLimits)
+          ? body.modelLimits.find((m) => m && typeof m.limit === 'number')
+          : null;
         if (body.modelLimit && typeof body.modelLimit.limit === 'number') {
           currentEffectiveLimit = body.modelLimit.limit;
+        } else if (importedModelLimit) {
+          currentEffectiveLimit = importedModelLimit.limit;
         } else if (typeof body.defaultCustomLimit === 'number') {
           currentEffectiveLimit = body.defaultCustomLimit;
         }
@@ -1998,7 +2006,11 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
             defaultCustomLimit: body.defaultCustomLimit ?? 256000,
             autoCompact: body.autoCompact ?? true,
             autoCompactWhileRunning: body.autoCompactWhileRunning ?? 'defer',
-            modelLimits: body.modelLimit ? [body.modelLimit] : [],
+            modelLimits: Array.isArray(body.modelLimits)
+              ? body.modelLimits
+              : body.modelLimit
+                ? [body.modelLimit]
+                : [],
             customButtons: body.customButtons ?? [],
             disabledRuntimeAddonIds: body.disabledRuntimeAddonIds ?? [],
           }),

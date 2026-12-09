@@ -253,7 +253,7 @@ export function resolveStaticAssetPath(rawPathname, uiRootReal) {
 
   let realTarget;
   try {
-    realTarget = fs.realpathSync(candidate);
+    realTarget = (fs.realpathSync.native || fs.realpathSync)(candidate);
   } catch {
     return { ok: false, status: 404 };
   }
@@ -455,7 +455,7 @@ export function createSidecarServer({
     return await flight;
   }
   const defaultUiDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../ui');
-  const uiRootReal = fs.realpathSync(uiRootDir || defaultUiDir);
+  const uiRootReal = (fs.realpathSync.native || fs.realpathSync)(uiRootDir || defaultUiDir);
   const bridgeScriptBuf = Buffer.from(renderUiBridgeScript(), 'utf8');
 
   const cspHeader = [
