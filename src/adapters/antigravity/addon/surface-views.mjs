@@ -187,12 +187,12 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       if (!hasText) return;
       setText(textEl, text);
       attr(el, 'data-variant', variant);
-      attr(el, 'role', variant === 'danger' || variant === 'warning' ? 'alert' : 'status');
-      attr(el, 'aria-live', variant === 'danger' ? 'assertive' : 'polite');
+      attr(el, 'role', variant === E.UV.D || variant === E.UV.W ? 'alert' : 'status');
+      attr(el, 'aria-live', variant === E.UV.D ? 'assertive' : 'polite');
       const modifier =
-        variant === 'danger'
+        variant === E.UV.D
           ? ' agy-banner--danger'
-          : variant === 'warning'
+          : variant === E.UV.W
             ? ' agy-banner--warn'
             : variant === 'success'
               ? ' agy-banner--success'
@@ -306,16 +306,16 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
         const mod =
           badgeVariant === 'success'
             ? ' agy-pill--success'
-            : badgeVariant === 'danger'
+            : badgeVariant === E.UV.D
               ? ' agy-pill--danger'
-              : badgeVariant === 'warning'
+              : badgeVariant === E.UV.W
                 ? ' agy-pill--warn'
                 : '';
         badgeEl.className = `agy-pill${mod}`;
       }
       alertBanner.sync({
         text: statusText || tr.remoteBridgeGuideDisconnected,
-        variant: statusVariant || 'warning',
+        variant: statusVariant || E.UV.W,
       });
       const showBtn = Boolean(canOpenDialog && isFn(onOpenHostBridge));
       setHidden(actionsRow, !showBtn);
@@ -874,7 +874,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
   }
 
   function applyTheme(containerEl, root, mode) {
-    const normalized = mode === 'light' ? 'light' : 'dark';
+    const normalized = mode === E.TM.LIGHT ? E.TM.LIGHT : E.TM.DARK;
     attr(root, 'data-agy-theme', normalized);
     const parent = containerEl && containerEl.parentElement;
     if (parent && isFn(parent.setAttribute)) {
@@ -1070,7 +1070,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     let activeTab = initialTab === E.PT.SETTINGS ? E.PT.SETTINGS : E.PT.CONTEXT;
 
     function applyTabState(focusTab = false) {
-      const isCtx = activeTab === 'context';
+      const isCtx = activeTab === E.PT.CONTEXT;
       attr(tabCtxBtn, 'aria-selected', isCtx ? 'true' : 'false');
       tabCtxBtn.tabIndex = isCtx ? 0 : -1;
       attr(tabSetBtn, 'aria-selected', isCtx ? 'false' : 'true');
@@ -1084,7 +1084,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     }
 
     function switchTab(nextTab, focusTab = false) {
-      const normalized = nextTab === 'settings' ? 'settings' : 'context';
+      const normalized = nextTab === E.PT.SETTINGS ? E.PT.SETTINGS : E.PT.CONTEXT;
       if (normalized === activeTab) return;
       activeTab = normalized;
       applyTabState(focusTab);
@@ -1190,7 +1190,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       setText(applyBtn, tr.apply);
       ctxFeedback.sync({
         text: data.popupFeedback || '',
-        variant: data.popupFeedbackIsErr ? 'danger' : 'success',
+        variant: data.popupFeedbackIsErr ? E.UV.D : E.UV.S,
       });
 
       if (remoteSec) {
@@ -1215,7 +1215,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       updatesSec.sync(data.updateInfo || null);
       setFeedback.sync({
         text: data.settingsFeedback || '',
-        variant: data.settingsFeedbackIsErr ? 'danger' : 'success',
+        variant: data.settingsFeedbackIsErr ? E.UV.D : E.UV.S,
       });
     }
 
@@ -1364,7 +1364,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
         : Boolean(data.settingsFeedback ? data.settingsFeedbackIsErr : data.modalFeedbackIsErr);
       feedbackBanner.sync({
         text: fbText,
-        variant: fbErr ? 'danger' : 'success',
+        variant: fbErr ? E.UV.D : E.UV.S,
       });
     }
 

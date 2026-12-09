@@ -1,6 +1,6 @@
 # ADR-0001: Immutable Static Renderer Bundle and `settingsBridge` Credential Separation
 
-- **Status**: Accepted
+- **Status**: Accepted (partially superseded by [ADR-0004](0004-tokenless-broker-lease-and-secret-free-bridge.md) for secret-free `settingsBridge` metadata and tokenless broker lease authentication)
 - **Date**: 2026-11-26
 
 ## Context

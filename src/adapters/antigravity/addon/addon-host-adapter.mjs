@@ -54,7 +54,7 @@ export function createAddonHostAdapter(addonHost, slotSpec = 'antigravity-status
   }
 
   const envObj = addonHost.env && typeof addonHost.env === 'object' ? addonHost.env : {};
-  const surface = envObj.surface === E.HS.REMOTE_WEB ? 'remote-web' : 'desktop';
+  const surface = envObj.surface === E.HS.REMOTE_WEB ? E.HS.REMOTE_WEB : E.HS.DESKTOP;
   const hostVersion =
     typeof envObj.hostVersion === 'string' && envObj.hostVersion.trim()
       ? envObj.hostVersion.trim()

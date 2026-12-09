@@ -45,6 +45,27 @@ export const THEME_MODE = Object.freeze({
   LIGHT: 'light',
 });
 
+/** @type {Readonly<{ OK: 'ok', ERROR: 'error' }>} */
+export const BRIDGE_STATUS = Object.freeze({
+  OK: 'ok',
+  ERROR: 'error',
+});
+
+/** @type {Readonly<{ DANGER: 'danger', WARNING: 'warning', WARN: 'warn', ERROR: 'error', SUCCESS: 'success' }>} */
+export const UI_VARIANT = Object.freeze({
+  DANGER: 'danger',
+  WARNING: 'warning',
+  WARN: 'warn',
+  ERROR: 'error',
+  SUCCESS: 'success',
+});
+
+/** @type {Readonly<{ POPUP: 'popup', SETTINGS: 'settings' }>} */
+export const FEEDBACK_TARGET = Object.freeze({
+  POPUP: 'popup',
+  SETTINGS: 'settings',
+});
+
 /** @type {Readonly<Record<string, string>>} */
 export const SIDECAR_ERROR_CODE = Object.freeze({
   FORBIDDEN_HOST: 'FORBIDDEN_HOST',
@@ -88,6 +109,9 @@ export const ADDON_ENUMS = Object.freeze({
   HOST_SURFACE,
   POPUP_TAB,
   THEME_MODE,
+  BRIDGE_STATUS,
+  UI_VARIANT,
+  FEEDBACK_TARGET,
   SIDECAR_ERROR_CODE,
   REMOTE_ERROR_CODE,
 });
@@ -102,6 +126,10 @@ export const RENDERER_ENUMS = Object.freeze({
   HS: HOST_SURFACE,
   PT: POPUP_TAB,
   TM: THEME_MODE,
+  SL: Object.freeze({ L: ADDON_SLOT.LEFT, R: ADDON_SLOT.RIGHT }),
+  BS: Object.freeze({ OK: BRIDGE_STATUS.OK, ERR: BRIDGE_STATUS.ERROR }),
+  UV: Object.freeze({ D: UI_VARIANT.DANGER, W: UI_VARIANT.WARNING, WN: UI_VARIANT.WARN, E: UI_VARIANT.ERROR, S: UI_VARIANT.SUCCESS }),
+  FT: Object.freeze({ P: FEEDBACK_TARGET.POPUP, S: FEEDBACK_TARGET.SETTINGS }),
   RE: Object.freeze({
     BNF: REMOTE_ERROR_CODE.BROKER_NET_FETCH_REQUIRED,
     AB: REMOTE_ERROR_CODE.NET_ABORTED,

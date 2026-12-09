@@ -272,7 +272,7 @@ export function createBarController({
   function setDraftFeedback(kind, text, isErr = false, action = null) {
     const safeText = redactUiText(text);
     const isModal = kind === 'modal';
-    const isSettings = kind === 'settings';
+    const isSettings = kind === E.FT.S;
     const timerKey = isModal ? 'modFt' : isSettings ? 'setFt' : 'popFt';
     const draft = isModal ? st.modalDraft : isSettings ? st.settingsDraft : st.popupDraft;
     const ms = isModal ? 4000 : 3500;
@@ -290,7 +290,7 @@ export function createBarController({
     draft.feedback = safeText;
     draft.feedbackIsErr = Boolean(isErr);
     if (safeText) {
-      emitToast(safeText, isErr ? 'error' : 'success', ms, action);
+      emitToast(safeText, isErr ? E.UV.E : E.UV.S, ms, action);
       st[timerKey] = scheduleTimeout(() => {
         st[timerKey] = null;
         if (!st.disposed) {
@@ -303,9 +303,9 @@ export function createBarController({
     sync();
   }
 
-  const setPf = (text, isErr = false, action = null) => setDraftFeedback('popup', text, isErr, action);
+  const setPf = (text, isErr = false, action = null) => setDraftFeedback(E.FT.P, text, isErr, action);
   const setMf = (text, isErr = false, action = null) => setDraftFeedback('modal', text, isErr, action);
-  const setSf = (text, isErr = false, action = null) => setDraftFeedback('settings', text, isErr, action);
+  const setSf = (text, isErr = false, action = null) => setDraftFeedback(E.FT.S, text, isErr, action);
 
   function isConversationViewTestId(tid) {
     return tid === 'conversation-view' || tid.endsWith('-tab-conversation');
@@ -589,7 +589,7 @@ export function createBarController({
   }
 
   function syncPopDraft(force = false) {
-    const scope = st.popupDraft.scope === E.LS.DEFAULT ? 'default' : 'session';
+    const scope = st.popupDraft.scope === E.LS.DEFAULT ? E.LS.DEFAULT : E.LS.SESSION;
     const sid = getSessionId();
     const savedVal = getSavedLimitForScope(scope);
     const nextKey = `${sid}:${scope}:${savedVal === null ? 'null' : savedVal}`;
@@ -618,9 +618,9 @@ export function createBarController({
     if (!bridgeState.connected) {
       return {
         text: tr.remoteBridgeGuideDisconnected,
-        variant: 'warning',
+        variant: E.UV.W,
         badgeText: tr.remoteBridgeBadgeOffline,
-        badgeVariant: 'warning',
+        badgeVariant: E.UV.W,
       };
     }
     if (!isApiConfigured()) {
@@ -628,7 +628,7 @@ export function createBarController({
         text: tr.remoteBridgeStatusStandby,
         variant: 'info',
         badgeText: tr.remoteBridgeBadgeStandby,
-        badgeVariant: 'warning',
+        badgeVariant: E.UV.W,
       };
     }
     if (api.isConnected() || (st.snapshot !== null && !st.connErr)) {
@@ -644,9 +644,9 @@ export function createBarController({
     if (st.connErr) {
       return {
         text: tr.remoteBridgeStatusUnreachable,
-        variant: 'danger',
+        variant: E.UV.D,
         badgeText: tr.remoteBridgeBadgeStandby,
-        badgeVariant: 'danger',
+        badgeVariant: E.UV.D,
       };
     }
     return {
@@ -798,7 +798,7 @@ export function createBarController({
       return {
         ...base,
         badgeText: tr.updateBadgeHostApproval,
-        badgeVariant: 'warn',
+        badgeVariant: E.UV.WN,
         summaryText: fmt(tr.updateSummaryHostApproval, {
           ver: u.latestVersion || curVer,
         }),
@@ -808,7 +808,7 @@ export function createBarController({
       return {
         ...base,
         badgeText: tr.updateBadgeError,
-        badgeVariant: 'danger',
+        badgeVariant: E.UV.D,
         summaryText:
           resolveUpdateFailureMessage(tr, u.reason) ||
           fmt(tr.updateSummaryError, { reason: u.reason }),
@@ -819,7 +819,7 @@ export function createBarController({
       return {
         ...base,
         badgeText: needsTrust ? tr.updateBadgeTrustRequired : tr.updateBadgeUpToDate,
-        badgeVariant: needsTrust ? 'warn' : 'success',
+        badgeVariant: needsTrust ? E.UV.WN : E.UV.S,
         summaryText: fmt(
           needsTrust ? tr.updateSummaryAppliedTrust : tr.updateSummaryApplied,
           { ver: u.appliedVersion },
@@ -830,7 +830,7 @@ export function createBarController({
       return {
         ...base,
         badgeText: tr.updateBadgeTrustRequired,
-        badgeVariant: 'warn',
+        badgeVariant: E.UV.WN,
         summaryText: fmt(tr.updateSummaryAppliedTrust, {
           ver: u.latestVersion || curVer,
         }),
@@ -1093,7 +1093,7 @@ export function createBarController({
     const ok = Boolean(res && res.ok !== false);
     const msg = ok ? tr.summaryCopied : tr.summaryCopyFailed;
     if (st.popH) setPf(msg, !ok);
-    else emitToast(msg, ok ? 'success' : 'error', 3000);
+    else emitToast(msg, ok ? E.UV.S : E.UV.E, 3000);
     return ok;
   }
 
@@ -1312,7 +1312,7 @@ export function createBarController({
   }
 
   function setTheme(mode) {
-    const normalized = mode === 'light' ? 'light' : 'dark';
+    const normalized = mode === E.TM.LIGHT ? E.TM.LIGHT : E.TM.DARK;
     st.themeMode = normalized;
     if (st.popV) st.popV.setTheme(normalized);
     if (st.modV) st.modV.setTheme(normalized);
@@ -1423,7 +1423,7 @@ export function createBarController({
   }
 
   function handlePopupScopeChange(value) {
-    const nextScope = value === 'default' ? 'default' : 'session';
+    const nextScope = value === E.LS.DEFAULT ? E.LS.DEFAULT : E.LS.SESSION;
     st.popupDraft.scope = nextScope;
     if (
       st.popupDraft.dirty &&
@@ -1442,7 +1442,7 @@ export function createBarController({
 
   function openContextPopup(anchorEl, initialTab = E.PT.CONTEXT) {
     if (st.disposed || !hp || !isFn(hp.openPopup)) return null;
-    const requestedTab = initialTab === 'settings' ? 'settings' : 'context';
+    const requestedTab = initialTab === E.PT.SETTINGS ? E.PT.SETTINGS : E.PT.CONTEXT;
     if (st.popH) {
       if (st.popTab !== requestedTab && st.popV) {
         st.popTab = requestedTab;
@@ -1620,7 +1620,7 @@ export function createBarController({
   function registerUnifiedSettingsPage() {
     if (!hp || !isFn(hp.registerSettingsPage)) return null;
     const reg = hp.registerSettingsPage({
-      id: 'settings',
+      id: E.PT.SETTINGS,
       title: i18n.t().settingsTitle,
       getTitle() {
         return i18n.t().settingsTitle;
@@ -1710,7 +1710,7 @@ export function createBarController({
       showNote(`${btnDef.label}: ${i18n.t().cmdSent}`, 4000, 'success');
       if (isFn(onBurstRequested)) onBurstRequested();
     } catch {
-      showNote(`${btnDef.label}: ${i18n.t().cmdFail}`, 4000, 'error');
+      showNote(`${btnDef.label}: ${i18n.t().cmdFail}`, 4000, E.UV.E);
     } finally {
       if (btnEl) btnEl.disabled = false;
     }
@@ -1747,7 +1747,7 @@ export function createBarController({
             title: tr.addonRemoveConfirmTitle,
             message: fmt(tr.addonRemoveConfirmMsg, { name: btnLabel }),
             codeBlock: persisted?.command || undefined,
-            variant: 'danger',
+            variant: E.UV.D,
             destructive: true,
             confirmLabel: tr.delBtn,
             cancelLabel: tr.cancelBtn,
@@ -1841,7 +1841,7 @@ export function createBarController({
             msg: compactErr.message || compactErr.code || 'Error',
           }),
           6000,
-          'error',
+          E.UV.E,
         );
       }
     }
@@ -1947,7 +1947,7 @@ export function createBarController({
             const action = isFn(hp?.openHostBridgeDialog)
               ? { label: tr.remoteBridgeOpenBtn, onClick: () => handleOpenHostBridgeDialog() }
               : null;
-            emitToast(tr.remoteBridgeBadgeOffline, 'warning', 5000, action);
+            emitToast(tr.remoteBridgeBadgeOffline, E.UV.W, 5000, action);
           }
           render();
         } else {
@@ -1989,7 +1989,7 @@ export function createBarController({
       showNote(
         err?.code === 'COMPACTION_IN_PROGRESS' ? i18n.t().compactInProgress : i18n.t().compactFail,
         4000,
-        'error',
+        E.UV.E,
       );
     } finally {
       st.compacting = false;
@@ -2014,7 +2014,7 @@ export function createBarController({
       return;
     }
     const limitVal = parsedLimit.value;
-    const scope = st.popupDraft.scope === E.LS.DEFAULT ? 'default' : 'session';
+    const scope = st.popupDraft.scope === E.LS.DEFAULT ? E.LS.DEFAULT : E.LS.SESSION;
     const sid = getSessionId();
     if (scope === E.LS.SESSION && !sid) {
       setPf(tr.noActiveSession, true);
@@ -2153,7 +2153,7 @@ export function createBarController({
 
   async function handleSetAutoCompactWhileRunning(nextMode) {
     const prev = sh.autoCompactWhileRunning === E.AC.DEFER ? E.AC.DEFER : E.AC.RESUME;
-    const next = nextMode === 'defer' ? 'defer' : 'resume';
+    const next = nextMode === E.AC.DEFER ? E.AC.DEFER : E.AC.RESUME;
     if (next === prev) return;
     sh.autoCompactWhileRunning = next;
     render();
@@ -2237,7 +2237,7 @@ export function createBarController({
     if (nextDiag && nextDiag.code !== prevCode) {
       emitToast(
         fmt(i18n.t().bridgeError || 'Statusbar error ({code})', { code: nextDiag.code }),
-        'error',
+        E.UV.E,
         5000,
       );
     }

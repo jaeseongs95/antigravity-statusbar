@@ -129,11 +129,11 @@ export function createStatusbarService({
   let attemptSeq = 0;
   let snapshotSeq = 0;
 
-  function recordAutoCompactError(sessionId, code, message, trigger = 'auto') {
+  function recordAutoCompactError(sessionId, code, message, trigger = COMPACTION_TRIGGER.AUTO) {
     lastAutoCompactErrors.set(sessionId, {
       code: code || ERROR_CODES.COMPACTION_FAILED,
       message: message || 'Auto-compaction failed.',
-      trigger: trigger === 'manual' ? 'manual' : 'auto',
+      trigger: trigger === COMPACTION_TRIGGER.MANUAL ? COMPACTION_TRIGGER.MANUAL : COMPACTION_TRIGGER.AUTO,
       at: clock(),
     });
     while (lastAutoCompactErrors.size > MAX_SESSION_OVERRIDES) {
@@ -319,9 +319,9 @@ export function createStatusbarService({
       if (hostRunning) {
         return {
           inProgress: true,
-          status: 'running',
+          status: COMPACTION_STATUS.RUNNING,
           startedAt: null,
-          method: 'host',
+          method: COMPACTION_METHOD.HOST,
           trigger: COMPACTION_TRIGGER.MANUAL,
           lastError,
         };
@@ -338,7 +338,7 @@ export function createStatusbarService({
 
     return {
       inProgress: true,
-      status: hostRunning ? 'running' : entry.status,
+      status: hostRunning ? COMPACTION_STATUS.RUNNING : entry.status,
       startedAt: entry.startedAt,
       method: entry.method,
       trigger: entry.trigger,
@@ -735,7 +735,7 @@ export function createStatusbarService({
             }
 
             let resumeAttemptToken = null;
-            if (isRunning && autoCompactWhileRunning === 'resume') {
+            if (isRunning && autoCompactWhileRunning === AUTO_COMPACT_WHILE_RUNNING_MODE.RESUME) {
               resumeAttemptToken = `resume-${now}-${++attemptSeq}`;
               pendingAutoResume.set(sessionId, {
                 attemptToken: resumeAttemptToken,
@@ -808,7 +808,7 @@ export function createStatusbarService({
         selectedModelName,
         stepCount: telemetry.stepCount ?? null,
         usedTokens: telemetry.usedTokens ?? null,
-        usedTokensSource: telemetry.usedTokensSource ?? 'unavailable',
+        usedTokensSource: telemetry.usedTokensSource ?? USED_TOKENS_SOURCE.UNAVAILABLE,
         maxContextTokens: limitInfo.hostMaxTokens,
         effectiveLimit: limitInfo.effectiveLimit,
         customLimit: limitInfo.customLimit,
@@ -1189,7 +1189,7 @@ export function createStatusbarService({
         baselineUsedTokens: null,
         baselineStepCount: null,
         baselineErrorStep: null,
-        status: 'pending',
+        status: COMPACTION_STATUS.PENDING,
       });
 
       const releaseOwnMutex = () => {
@@ -1214,7 +1214,7 @@ export function createStatusbarService({
               ERROR_CODES.COMPACTION_IN_PROGRESS,
               409,
               'Compaction is already running on the host for this session.',
-              { sessionId, status: 'running' },
+              { sessionId, status: COMPACTION_STATUS.RUNNING },
             );
           }
           if (trigger === COMPACTION_TRIGGER.AUTO) {
@@ -1291,7 +1291,7 @@ export function createStatusbarService({
 
         // v3.1.3: Arm autoCompactState on manual compaction so auto-compact never fires a 2nd
         // /compact while a >15s manual compaction is still finishing, and tail probes stay active.
-        if (trigger === 'manual') {
+        if (trigger === COMPACTION_TRIGGER.MANUAL) {
           const prevAutoEntry = autoCompactState.get(sessionId);
           autoCompactState.delete(sessionId);
           autoCompactState.set(sessionId, {

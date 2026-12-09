@@ -71,6 +71,8 @@ export function createStatusbarApp({
   const UI_ENUMS = Object.freeze({
     SELECTION_MODE: Object.freeze({ AUTO: 'auto', MANUAL: 'manual' }),
     COMPACTION_STATUS: Object.freeze({ IDLE: 'idle', COMPACTING: 'compacting', COMPLETED: 'completed', FAILED: 'failed' }),
+    LIMIT_SOURCE: Object.freeze({ SESSION: 'session', MODEL: 'model', DEFAULT: 'default', HOST: 'host' }),
+    THRESHOLD_LEVEL: Object.freeze({ NORMAL: 'normal', WARNING: 'warning', CRITICAL: 'critical', EXCEEDED: 'exceeded', UNKNOWN: 'unknown' }),
   });
 
   const state = {
@@ -115,11 +117,11 @@ export function createStatusbarApp({
 
   function syncLimitInputs(snap) {
     // G-2 & ISS-09: Sync limit preset/input strictly to the active scope (never leak model limit into session input)
-    const scope = el.limitScopeSelect?.value === 'default' ? 'default' : 'session';
+    const scope = el.limitScopeSelect?.value === UI_ENUMS.LIMIT_SOURCE.DEFAULT ? UI_ENUMS.LIMIT_SOURCE.DEFAULT : UI_ENUMS.LIMIT_SOURCE.SESSION;
     const rawLimit =
-      scope === 'default'
+      scope === UI_ENUMS.LIMIT_SOURCE.DEFAULT
         ? state.defaultCustomLimit
-        : snap && snap.limitSource === 'session' && typeof snap.customLimit === 'number'
+        : snap && snap.limitSource === UI_ENUMS.LIMIT_SOURCE.SESSION && typeof snap.customLimit === 'number'
           ? snap.customLimit
           : null;
     const val = typeof rawLimit === 'number' ? String(rawLimit) : '';
@@ -275,18 +277,18 @@ export function createStatusbarApp({
     setTextIfChanged(el.contextTokens, `${usedText} / ${limitText}`);
 
     const sourceLabel =
-      snap.limitSource === 'session'
+      snap.limitSource === UI_ENUMS.LIMIT_SOURCE.SESSION
         ? t.sourceSession
-        : snap.limitSource === 'model'
+        : snap.limitSource === UI_ENUMS.LIMIT_SOURCE.MODEL
           ? t.sourceModel
-          : snap.limitSource === 'default'
+          : snap.limitSource === UI_ENUMS.LIMIT_SOURCE.DEFAULT
             ? t.sourceDefault
             : t.sourceHost;
     setTextIfChanged(el.contextLimitTag, sourceLabel);
 
     const clampedPct = typeof snap.usagePercent === 'number' ? Math.max(0, Math.min(100, snap.usagePercent)) : 0;
     el.contextProgressFill.style.width = `${clampedPct}%`;
-    el.contextProgressFill.className = `progress-fill level-${snap.thresholdLevel || 'normal'}`;
+    el.contextProgressFill.className = `progress-fill level-${snap.thresholdLevel || UI_ENUMS.THRESHOLD_LEVEL.NORMAL}`;
     el.contextProgress.setAttribute('aria-valuenow', String(Math.round(clampedPct)));
 
     if (snap.exceededSoftLimit) {
@@ -637,7 +639,7 @@ export function createStatusbarApp({
 
         const scope = el.limitScopeSelect.value;
         const patch =
-          scope === 'default'
+          scope === UI_ENUMS.LIMIT_SOURCE.DEFAULT
             ? { defaultCustomLimit: limit }
             : targetSessionId
               ? { sessionLimit: { sessionId: targetSessionId, limit } }
@@ -651,11 +653,11 @@ export function createStatusbarApp({
               typeof updatedSettings.defaultCustomLimit === 'number')
           ) {
             state.defaultCustomLimit = updatedSettings.defaultCustomLimit;
-          } else if (scope === 'default') {
+          } else if (scope === UI_ENUMS.LIMIT_SOURCE.DEFAULT) {
             state.defaultCustomLimit = limit;
           }
           // F3: Guard against session switch during async settings update
-          if (state.disposed || (scope !== 'default' && state.selectedSessionId !== targetSessionId)) {
+          if (state.disposed || (scope !== UI_ENUMS.LIMIT_SOURCE.DEFAULT && state.selectedSessionId !== targetSessionId)) {
             return;
           }
           setTextIfChanged(el.limitFeedback, getStrings(state.locale).limitSaved);
@@ -666,7 +668,7 @@ export function createStatusbarApp({
           }
         } catch {
           // F3: Guard against session switch & show backend save error (NOT integer validation error)
-          if (state.disposed || (scope !== 'default' && state.selectedSessionId !== targetSessionId)) {
+          if (state.disposed || (scope !== UI_ENUMS.LIMIT_SOURCE.DEFAULT && state.selectedSessionId !== targetSessionId)) {
             return;
           }
           setTextIfChanged(el.limitFeedback, getStrings(state.locale).limitSaveFailed);

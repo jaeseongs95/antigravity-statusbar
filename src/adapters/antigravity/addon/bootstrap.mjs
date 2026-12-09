@@ -634,9 +634,9 @@ export function startAddonStatusbar({
       controller.render();
       return;
     }
-    if (snap.status !== 'ok' || !data) {
+    if (snap.status !== E.BS.OK || !data) {
       clearConn();
-      if (snap.status !== 'ok' || snap.reason || snap.diagnostic) {
+      if (snap.status !== E.BS.OK || snap.reason || snap.diagnostic) {
         setBridgeErr(cleanErr(snap, E.RE.SB));
       } else {
         setBridgeErr(null);

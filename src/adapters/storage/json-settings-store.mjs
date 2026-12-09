@@ -88,7 +88,7 @@ function parsePersistedState(raw) {
     try {
       state.autoCompactWhileRunning = normalizeAutoCompactWhileRunning(raw.autoCompactWhileRunning);
     } catch {
-      state.autoCompactWhileRunning = 'resume';
+      state.autoCompactWhileRunning = AUTO_COMPACT_WHILE_RUNNING_MODE.RESUME;
     }
   }
 

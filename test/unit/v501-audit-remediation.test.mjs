@@ -511,13 +511,40 @@ test('TC-V501-05: bar-view re-renders when bridgeError changes even while snap i
   view.renderSnapshot({ snap, connected: true, bridgeError: null });
   assert.equal(disabledWrites, 0, 'Identical snap + bridgeError must hit memoization cache');
 
-  // Same non-null snap, changed bridgeError -> must invalidate memoized key and re-render
+  assert.equal(view.barEl.getAttribute('data-bridge-error'), null, 'Initial render without bridgeError must not set data-bridge-error');
+
+  // Same non-null snap, changed bridgeError -> must invalidate memoized key and set data-bridge-error
   view.renderSnapshot({
     snap,
     connected: true,
     bridgeError: { code: 'ERR_SETTINGS_BRIDGE_UNAVAILABLE', safeSummary: 'Bridge offline' },
   });
   assert.ok(disabledWrites > 0, 'Changing bridgeError while snap is non-null must invalidate snapshot render key');
+  assert.equal(
+    view.barEl.getAttribute('data-bridge-error'),
+    'ERR_SETTINGS_BRIDGE_UNAVAILABLE',
+    'Setting bridgeError while snap is non-null must set data-bridge-error attribute',
+  );
+
+  // Changing bridgeError code -> must update data-bridge-error attribute
+  view.renderSnapshot({
+    snap,
+    connected: true,
+    bridgeError: { code: 'ERR_SETTINGS_BRIDGE_READ_FAILED', safeSummary: 'Bridge read failed' },
+  });
+  assert.equal(
+    view.barEl.getAttribute('data-bridge-error'),
+    'ERR_SETTINGS_BRIDGE_READ_FAILED',
+    'Updating bridgeError while snap is non-null must update data-bridge-error attribute',
+  );
+
+  // Clearing bridgeError back to null -> must remove data-bridge-error attribute
+  view.renderSnapshot({ snap, connected: true, bridgeError: null });
+  assert.equal(
+    view.barEl.getAttribute('data-bridge-error'),
+    null,
+    'Clearing bridgeError while snap is non-null must remove data-bridge-error attribute',
+  );
 });
 
 test('TC-V501-06: /compact regex matches newline and tab whitespace in statusbar-service and compaction-adapter', async () => {

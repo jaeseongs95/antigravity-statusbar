@@ -38,6 +38,8 @@ Stored atomically (`0o600`, `fsync: true`) at `<ANTIGRAVITY_PLUGIN_DATA_DIR>/set
 | `customButtons` | `Array<AddonDescriptor>` | `[]` | Max `20` entries | Persisted custom command buttons managed via `scripts/statusbar-addon.mjs` or Settings. |
 | `disabledRuntimeAddonIds` | `string[]` | `[]` | Valid add-on IDs | List of disabled runtime add-on identifiers. |
 
+Internal serialization metadata keys persisted on disk for schema versioning and concurrent field-level merge ordering (not returned as user-editable settings fields): `version` (`number`, schema version), `localeUpdatedAt` (`number`), `defaultCustomLimitUpdatedAt` (`number`), and `customButtonsUpdatedAt` (`number`).
+
 ## Policy constants & preset limits
 
 | Constant | Value | Description |

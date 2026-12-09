@@ -1,3 +1,53 @@
+# v5.0.1 (2026-12-10)
+
+Patch release hardening Desktop lease recovery, asynchronous Sidecar/Publisher I/O, atomic settings import, frozen domain/renderer enumerations, UI accessibility, and bilingual architecture/configuration documentation for **Extenra `v5.0.0+`**.
+
+## What's Changed
+
+### Fixed
+- **Lease Recovery Resilience**: Guarded `recoverLease` single-flight state against synchronous exceptions in host port allocation so subsequent Desktop recovery attempts are never wedged.
+- **Asynchronous Sidecar & Publisher I/O**: Switched Sidecar lease reloads, static asset resolution, and `settingsBridge` publisher path checks to `fs.promises`, added mismatch reload throttling, and aligned Windows `realpathSync.native` canonicalization with `fs.promises.realpath`.
+- **Symmetric Token & Lease Validation**: Aligned control-character and whitespace-padding rejection consistently across Sidecar token checks and host port lease readers.
+- **Statusbar Render Memoization & `/compact` Parsing**: Included `bridgeError` in non-null snapshot render memoization keys so `data-bridge-error` updates and clears reliably, and unified `/compact` boundary matching (`/^\/compact(?:\s|$)/`) across whitespace characters.
+- **Atomic Bulk Settings Import**: Added atomic `modelLimits` array updates in storage and service layers so settings import completes in a single POST and single lock/fsync cycle.
+
+### Changed
+- **Frozen Enumerations & Shared Safety Boundary**: Centralized closed-set domain and renderer string enumerations into `Object.freeze` constants across core, storage, adapters, UI, and CLI, and moved filesystem path safety helpers into `src/adapters/shared/fs-safety.mjs` with static architecture boundary checks.
+- **UI & Accessibility**: Removed unused serialized renderer config fields, linked inline Settings tab/tabpanel ARIA attributes, scoped auxiliary UI live regions, and added `prefers-reduced-motion` and `:focus-visible` styling.
+- **Documentation**: Synchronized English/Korean configuration schemas (disk tuple arrays, internal metadata keys, `STATUSBAR_SWEEP_INTERVAL_MS`), aligned architecture overview docs with secret-free `settingsBridge` + ADR-0004 (with back-reference from ADR-0001), and aligned English/Korean installation trust approval commands.
+
+## Compatibility & Verification
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 24.0.0`, Extenra `>= 5.0.0`
+- **Release Assets**: `antigravity-statusbar-v5.0.1.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v5.0.0...v5.0.1
+
+---
+
+# v5.0.1 (2026-12-10)
+
+**Extenra `v5.0.0+`** 환경에서 데스크톱 리스 복구 안정성, Sidecar·Publisher 비동기 I/O, 설정 가져오기 원자성, 동결 열거형 중앙화, UI 접근성 및 한영 아키텍처·설정 문서를 보강한 패치 릴리즈입니다.
+
+## 변경 상세
+
+### 수정
+- **리스 복구 안정성**: `recoverLease` 단일 비행 상태가 호스트 포트 할당 동기 예외로 영구 고착되지 않도록 보강했습니다.
+- **Sidecar·Publisher 비동기 I/O 및 Windows 경로 정렬**: Sidecar 리스 재읽기, 정적 자산 경로 검증 및 `settingsBridge` 게시 경로 검사를 `fs.promises` 기반으로 전환하고, 불일치 재읽기 스로틀링과 Windows `realpathSync.native` 정규화 일치를 적용했습니다.
+- **토큰·리스 대칭 검증**: Sidecar 토큰 검증과 포트 리스 리더 전반에서 공백 패딩 및 제어문자 거부를 대칭화했습니다.
+- **상태바 메모이제이션 및 `/compact` 경계 파싱**: non-null 스냅샷 메모이제이션 키에 `bridgeError`를 포함해 `data-bridge-error` 속성 갱신·제거가 누락되지 않도록 수정하고, `/compact` 공백 경계 판별을 `/^\/compact(?:\s|$)/`로 통일했습니다.
+- **원자적 설정 일괄 가져오기**: 저장소와 서비스 계층에 `modelLimits` 배열 일괄 원자적 갱신을 추가해 설정 복원이 단일 POST 및 단일 파일 락/fsync로 완료되도록 개선했습니다.
+
+### 변경
+- **동결 열거형 중앙화 및 공용 안전 경계 이전**: 핵심·저장소·어댑터·UI·CLI 전반의 폐쇄 집합 문자열을 `Object.freeze` 열거형으로 중앙화하고, 경로 안전 유틸리티를 `src/adapters/shared/fs-safety.mjs`로 이전해 정적 경계 테스트를 추가했습니다.
+- **UI 및 접근성**: 미사용 렌더러 직렬화 필드를 제거하고 인라인 설정 탭 ARIA 연결, 보조 UI live region 범위 조정, `prefers-reduced-motion` 및 `:focus-visible` 스타일을 보강했습니다.
+- **문서 동기화**: 한영 설정 레퍼런스(디스크 튜플 배열 스키마, 내부 메타 키, `STATUSBAR_SWEEP_INTERVAL_MS`), 무비밀 브리지 아키텍처 개요 및 ADR-0004(ADR-0001 역참조 포함), 설치 가이드 신뢰 승인 CLI 명령어를 최신 구현과 동기화했습니다.
+
+## 호환성 및 검증
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 24.0.0`, Extenra `>= 5.0.0`
+- **릴리즈 자산**: `antigravity-statusbar-v5.0.1.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 이력**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v5.0.0...v5.0.1
+
+---
+
 # v5.0.0 (2026-12-08)
 
 Major release aligning `antigravity-statusbar` with **Extenra `v5.0.0`**, adopting tokenless host-brokered loopback lease authentication with secret-free `settingsBridge` discovery metadata, adding bounded Desktop port-collision self-healing and structured diagnostics surfacing, and hardening installer, packager, storage, and concurrency boundaries.

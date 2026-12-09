@@ -38,6 +38,8 @@
 | `customButtons` | `Array<AddonDescriptor>` | `[]` | 최대 `20`개 | `scripts/statusbar-addon.mjs` 또는 설정에서 관리되는 영속 커스텀 버튼. |
 | `disabledRuntimeAddonIds` | `string[]` | `[]` | 유효한 애드온 ID | 비활성화된 런타임 애드온 ID 목록. |
 
+디스크 파일에는 스키마 버전 관리와 동시 필드 단위 병합 순서 보장을 위해 내부 직렬화 메타 키(`version`, `localeUpdatedAt`, `defaultCustomLimitUpdatedAt`, `customButtonsUpdatedAt`, 모두 `number`)가 함께 저장됩니다(사용자 편집용 설정 필드가 아님).
+
 ## 정책 상수 및 프리셋 한도
 
 | 상수 | 값 | 설명 |

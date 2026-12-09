@@ -13,9 +13,11 @@ export const LIMIT_SOURCE = Object.freeze({
   HOST: 'host',
 });
 
-/** @type {Readonly<{ IDLE: 'idle', COMPACTING: 'compacting', COMPLETED: 'completed', FAILED: 'failed' }>} */
+/** @type {Readonly<{ IDLE: 'idle', PENDING: 'pending', RUNNING: 'running', COMPACTING: 'compacting', COMPLETED: 'completed', FAILED: 'failed' }>} */
 export const COMPACTION_STATUS = Object.freeze({
   IDLE: 'idle',
+  PENDING: 'pending',
+  RUNNING: 'running',
   COMPACTING: 'compacting',
   COMPLETED: 'completed',
   FAILED: 'failed',
@@ -63,9 +65,10 @@ export const ADDON_SOURCE = Object.freeze({
   AGENT: 'agent',
 });
 
-/** @type {Readonly<{ RPC: 'rpc', AGENTAPI: 'agentapi', UNKNOWN: 'unknown' }>} */
+/** @type {Readonly<{ RPC: 'rpc', AGENTAPI: 'agentapi', HOST: 'host', UNKNOWN: 'unknown' }>} */
 export const COMPACTION_METHOD = Object.freeze({
   RPC: 'rpc',
   AGENTAPI: 'agentapi',
+  HOST: 'host',
   UNKNOWN: 'unknown',
 });

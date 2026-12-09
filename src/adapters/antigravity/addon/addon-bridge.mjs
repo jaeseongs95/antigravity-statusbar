@@ -24,6 +24,8 @@
  * @property {() => number} getVersion
  */
 
+import { RENDERER_ENUMS as E } from './enums.mjs';
+
 /**
  * Creates the add-on and delegated `host.statusbar` item registry.
  *
@@ -165,7 +167,7 @@ export function createAddonRegistry({ api, onChange }) {
       icon: typeof spec.icon === 'string' ? spec.icon.slice(0, 8) : '',
       tooltip: typeof spec.tooltip === 'string' ? spec.tooltip.slice(0, 200) : '',
       badge: spec.badge !== undefined && spec.badge !== null ? String(spec.badge).slice(0, 16) : '',
-      align: spec.align === 'left' ? 'left' : 'right',
+      align: spec.align === E.SL.L ? E.SL.L : E.SL.R,
       priority: Number.isFinite(priorityNum) ? priorityNum : 100,
       onClick: typeof spec.onClick === 'function' ? spec.onClick : null,
       ownerToken,
@@ -228,8 +230,8 @@ export function createAddonRegistry({ api, onChange }) {
       return a.id.localeCompare(b.id);
     });
     return {
-      left: sorted.filter((it) => it.align === 'left'),
-      right: sorted.filter((it) => it.align !== 'left'),
+      left: sorted.filter((it) => it.align === E.SL.L),
+      right: sorted.filter((it) => it.align !== E.SL.L),
     };
   }
 

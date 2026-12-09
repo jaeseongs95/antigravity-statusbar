@@ -911,7 +911,7 @@ test('TC-V400-03: metadata, CI pins, docs, security policy, and runtime JSDoc co
   const plugin = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'plugin.json'), 'utf8'));
   const manifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'addon-manifest.v3.json'), 'utf8'));
 
-  assert.equal(pkg.version, '5.0.0');
+  assert.equal(pkg.version, '5.0.1');
   assert.equal(pkg.engines.node, '>=24.0.0');
   assert.equal(lock.version, pkg.version);
   assert.equal(lock.packages[''].version, pkg.version);

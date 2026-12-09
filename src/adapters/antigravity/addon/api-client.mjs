@@ -105,7 +105,7 @@ export function createSidecarApiClient({
     const m = normMode(nextMode);
     if (m === E.AM.BROKER && !doNet) throw brokerReqErr();
     const u = normUrl(nextUrl);
-    const tk = m === 'broker' ? null : normTok(nextTok);
+    const tk = m === E.AM.BROKER ? null : normTok(nextTok);
     if (u === bUrl && tk === sTok && m === aMode) return false;
     abortAll();
     bUrl = u;
