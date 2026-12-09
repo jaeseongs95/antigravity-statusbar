@@ -14,6 +14,7 @@ This document is the single source of truth for environment variables, `settings
 | `ANTIGRAVITY_SIDECAR_UI_TOKEN` | Ephemeral 64-char random hex | Minimum `16` chars if set | Optional Sidecar API bearer token; unset generates a per-process 256-bit token. |
 | `STATUSBAR_SIDECAR_PORT` | Host-allocated lease (fallback `18910`) | Integer `1024`–`65535` or `'0'` | Explicit loopback port override on `127.0.0.1`. When unset, the Sidecar binds the Extenra `v5.0.0+` host-allocated lease port for `antigravity-sidecar` (re-binding automatically if the host rotates the lease, and falling back to `18910` / `'0'` when no lease is present yet). |
 | `STATUSBAR_LEASE_SYNC_INTERVAL_MS` | `1000` | Integer `>= 200` | Interval in milliseconds for checking host-owned port lease updates when `STATUSBAR_SIDECAR_PORT` is unset. |
+| `STATUSBAR_SWEEP_INTERVAL_MS` | `5000` | Integer `>= 1000` | Interval in milliseconds for the background auto-compaction sweep loop across active sessions. |
 | `ANTIGRAVITY_LS_ADDRESS` | Auto-discovered | Loopback only | Explicit Antigravity Language Server address. |
 | `ANTIGRAVITY_CSRF_TOKEN` | Auto-discovered | Non-empty string | CSRF token for Language Server Connect RPC calls (alias: `ANTIGRAVITY_LS_CSRF_TOKEN`). |
 | `ANTIGRAVITY_AGENTAPI_EXE` | Auto-discovered | Local non-UNC executable path | Optional explicit path to the `agentapi` binary used for fallback dispatch. |
@@ -32,8 +33,8 @@ Stored atomically (`0o600`, `fsync: true`) at `<ANTIGRAVITY_PLUGIN_DATA_DIR>/set
 | `autoCompactWhileRunning` | `'resume' \| 'defer'` | `'resume'` | `'resume'` or `'defer'` | Controls auto-compaction during an active `RUNNING` turn. |
 | `compactPrompt` | `string` | `""` | Always normalized to `""` | Legacy field retained for backward-compatible parsing; pure `/compact` never appends trailing text. |
 | `defaultCustomLimit` | `number \| null` | `null` | Integer `32000`–`980000` or `null` | All-models global soft context limit in tokens. |
-| `modelLimits` | `Array<{ model, limit }>` | `[]` | Max `64` entries; `model` 1–128 chars; `limit` `32000`–`980000` | Per-model global soft context limits. |
-| `sessions` | `Array<{ sessionId, limit }>` | `[]` | Max `200` LRU entries; `limit` `32000`–`980000` | Per-session soft context overrides. |
+| `modelLimits` | `Array<[string, { limit: number, updatedAt: number }]>` | `[]` | Max `64` entries; key 1–128 chars; `limit` `32000`–`980000` | Per-model global soft context limits stored as `[modelKey, entry]` tuples on disk (projected to `{ model, limit }` in HTTP API responses). |
+| `sessions` | `Array<[string, { limit: number, updatedAt: number }]>` | `[]` | Max `200` LRU entries; `limit` `32000`–`980000` | Per-session soft context overrides stored as `[sessionId, entry]` tuples on disk (projected to `{ sessionId, limit }` in HTTP API responses). |
 | `customButtons` | `Array<AddonDescriptor>` | `[]` | Max `20` entries | Persisted custom command buttons managed via `scripts/statusbar-addon.mjs` or Settings. |
 | `disabledRuntimeAddonIds` | `string[]` | `[]` | Valid add-on IDs | List of disabled runtime add-on identifiers. |
 

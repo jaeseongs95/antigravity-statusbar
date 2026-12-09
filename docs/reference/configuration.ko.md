@@ -14,6 +14,7 @@
 | `ANTIGRAVITY_SIDECAR_UI_TOKEN` | 64자 랜덤 16진수 (프로세스별 생성) | 지정 시 최소 `16`자 | Sidecar API 인증 토큰; 미지정 시 256비트 임시 토큰을 자동 생성합니다. |
 | `STATUSBAR_SIDECAR_PORT` | 호스트 할당 리스 (폴백 `18910`) | 정수 `1024`–`65535` 또는 `'0'` | `127.0.0.1` 명시 포트 재정의. 미지정 시 Sidecar는 Extenra `v5.0.0+`가 `antigravity-sidecar`에 할당한 호스트 포트 리스에 바인딩하며(호스트 회전 시 자동 재바인딩, 리스 부재 시 `18910` / `'0'` 폴백). |
 | `STATUSBAR_LEASE_SYNC_INTERVAL_MS` | `1000` | 정수 `>= 200` | `STATUSBAR_SIDECAR_PORT` 미지정 시 호스트 포트 리스 변경을 감시하는 주기(ms). |
+| `STATUSBAR_SWEEP_INTERVAL_MS` | `5000` | 정수 `>= 1000` | 활성 세션 전반에 대해 백그라운드 자동 압축 점검을 수행하는 주기(ms). |
 | `ANTIGRAVITY_LS_ADDRESS` | 자동 탐색 | 루프백 주소 전용 | Antigravity Language Server 명시 주소. |
 | `ANTIGRAVITY_CSRF_TOKEN` | 자동 탐색 | 비어 있지 않은 문자열 | Language Server Connect RPC 호출용 CSRF 토큰(별칭: `ANTIGRAVITY_LS_CSRF_TOKEN`). |
 | `ANTIGRAVITY_AGENTAPI_EXE` | 자동 탐색 | UNC가 아닌 로컬 실행 파일 경로 | 폴백 전송에 사용할 `agentapi` 바이너리 명시 경로. |
@@ -32,8 +33,8 @@
 | `autoCompactWhileRunning` | `'resume' \| 'defer'` | `'resume'` | `'resume'` 또는 `'defer'` | `RUNNING` 턴 진행 중 자동 압축 동작 방식. |
 | `compactPrompt` | `string` | `""` | 항상 `""`로 정규화 | 하위 호환을 위해 유지되는 레거시 필드; 순수 `/compact`에는 후속 문구를 붙이지 않습니다. |
 | `defaultCustomLimit` | `number \| null` | `null` | 정수 `32000`–`980000` 또는 `null` | 모든 모델에 공통 적용되는 일괄 전역 소프트 한도(토큰). |
-| `modelLimits` | `Array<{ model, limit }>` | `[]` | 최대 `64`개; `model` 1–128자; `limit` `32000`–`980000` | 모델별 전역 소프트 컨텍스트 한도. |
-| `sessions` | `Array<{ sessionId, limit }>` | `[]` | 최대 `200`개 LRU; `limit` `32000`–`980000` | 세션별 소프트 컨텍스트 한도 재정의. |
+| `modelLimits` | `Array<[string, { limit: number, updatedAt: number }]>` | `[]` | 최대 `64`개; 키 1–128자; `limit` `32000`–`980000` | 모델별 전역 소프트 컨텍스트 한도. 디스크에는 `[modelKey, entry]` 튜플 배열로 저장되며 HTTP API 응답에서는 `{ model, limit }` 형태로 정규화됩니다. |
+| `sessions` | `Array<[string, { limit: number, updatedAt: number }]>` | `[]` | 최대 `200`개 LRU; `limit` `32000`–`980000` | 세션별 소프트 컨텍스트 한도 재정의. 디스크에는 `[sessionId, entry]` 튜플 배열로 저장되며 HTTP API 응답에서는 `{ sessionId, limit }` 형태로 정규화됩니다. |
 | `customButtons` | `Array<AddonDescriptor>` | `[]` | 최대 `20`개 | `scripts/statusbar-addon.mjs` 또는 설정에서 관리되는 영속 커스텀 버튼. |
 | `disabledRuntimeAddonIds` | `string[]` | `[]` | 유효한 애드온 ID | 비활성화된 런타임 애드온 ID 목록. |
 

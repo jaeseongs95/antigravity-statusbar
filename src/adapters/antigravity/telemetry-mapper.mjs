@@ -4,6 +4,7 @@ import {
   normalizeTokenGroups,
   toNonNegativeIntOrNull,
 } from '../../core/model/telemetry.mjs';
+import { USED_TOKENS_SOURCE } from '../../core/model/enums.mjs';
 
 const TOKEN_GROUP_LABELS = Object.freeze({
   TOKEN_GROUP_SYSTEM_PROMPT: 'System Prompt',
@@ -1065,7 +1066,7 @@ function buildPostCompactEstimate(latestUsage, effectiveSummaryChars, estimatedU
   }
   return {
     usedTokens,
-    usedTokensSource: 'after_compaction',
+    usedTokensSource: USED_TOKENS_SOURCE.AFTER_COMPACTION,
     compactionJustCompleted: true,
     postCompactBreakdownOverride: breakdown,
     usedCalibratedFallback: false,
@@ -1089,7 +1090,7 @@ function resolveContextTokenState({
   if (afterCompactBool === true && estimatedUsed !== null) {
     return {
       usedTokens: estimatedUsed,
-      usedTokensSource: compactionIsCurrent ? 'after_compaction' : 'estimated',
+      usedTokensSource: compactionIsCurrent ? USED_TOKENS_SOURCE.AFTER_COMPACTION : USED_TOKENS_SOURCE.ESTIMATED,
       compactionJustCompleted: compactionIsCurrent,
       postCompactBreakdownOverride: null,
       usedCalibratedFallback: streamEstimatedUsed === null && calibratedFallbackTokens !== null,
@@ -1098,7 +1099,7 @@ function resolveContextTokenState({
   if (compactionIsCurrent && afterCompactTokens !== null && afterCompactTokens > 0) {
     return {
       usedTokens: afterCompactTokens,
-      usedTokensSource: 'after_compaction',
+      usedTokensSource: USED_TOKENS_SOURCE.AFTER_COMPACTION,
       compactionJustCompleted: true,
       postCompactBreakdownOverride: null,
       usedCalibratedFallback: false,
@@ -1107,7 +1108,7 @@ function resolveContextTokenState({
   if (streamEstimatedUsed !== null) {
     return {
       usedTokens: streamEstimatedUsed,
-      usedTokensSource: 'estimated',
+      usedTokensSource: USED_TOKENS_SOURCE.ESTIMATED,
       compactionJustCompleted: false,
       postCompactBreakdownOverride: null,
       usedCalibratedFallback: false,
@@ -1119,7 +1120,7 @@ function resolveContextTokenState({
   if (calibratedFallbackTokens !== null) {
     return {
       usedTokens: calibratedFallbackTokens,
-      usedTokensSource: hasCwmEstimate ? 'estimated' : 'usage_fallback',
+      usedTokensSource: hasCwmEstimate ? USED_TOKENS_SOURCE.ESTIMATED : USED_TOKENS_SOURCE.USAGE_FALLBACK,
       compactionJustCompleted: false,
       postCompactBreakdownOverride: null,
       usedCalibratedFallback: true,
@@ -1128,7 +1129,7 @@ function resolveContextTokenState({
   if (hasCwmEstimate) {
     return {
       usedTokens: latestUsage.contextWindowEstimatedTokens,
-      usedTokensSource: 'estimated',
+      usedTokensSource: USED_TOKENS_SOURCE.ESTIMATED,
       compactionJustCompleted: false,
       postCompactBreakdownOverride: null,
       usedCalibratedFallback: false,
@@ -1136,7 +1137,7 @@ function resolveContextTokenState({
   }
   return {
     usedTokens: null,
-    usedTokensSource: 'unavailable',
+    usedTokensSource: USED_TOKENS_SOURCE.UNAVAILABLE,
     compactionJustCompleted: false,
     postCompactBreakdownOverride: null,
     usedCalibratedFallback: false,

@@ -1,3 +1,5 @@
+import { RENDERER_ENUMS as E } from './enums.mjs';
+
 /**
  * Stateful AddonContextV3 statusbar controller (SRP / DIP).
  *
@@ -43,6 +45,7 @@ export function createBarController({
   onSidecarRequestError = null,
   presets,
 }) {
+
   const isFn = (v) => typeof v === 'function';
   const fmt = (tpl, vars) => i18n.formatTemplate(tpl, vars);
   const PRESETS =
@@ -57,10 +60,10 @@ export function createBarController({
     viewEl: null,
     composerEl: null,
     lastComposerModel: '',
-    themeMode: 'dark',
+    themeMode: E.TM.DARK,
     popH: null,
     popV: null,
-    popTab: 'context',
+    popTab: E.PT.CONTEXT,
     modH: null,
     modV: null,
     setH: null,
@@ -90,7 +93,7 @@ export function createBarController({
     notifiedDisc: false,
     // Controlled form drafts (preserved across live poll updates)
     popupDraft: {
-      scope: 'session',
+      scope: E.LS.SESSION,
       preset: '',
       customLimit: '',
       dirty: false,
@@ -166,15 +169,15 @@ export function createBarController({
     if (hp && hp.theme) {
       try {
         if (isFn(hp.theme.getMode)) {
-          return hp.theme.getMode() === 'light' ? 'light' : 'dark';
+          return hp.theme.getMode() === E.TM.LIGHT ? E.TM.LIGHT : E.TM.DARK;
         }
         if (isFn(hp.theme.get)) {
           const snap = hp.theme.get();
-          if (snap && snap.mode === 'light') return 'light';
+          if (snap && snap.mode === E.TM.LIGHT) return E.TM.LIGHT;
         }
       } catch {}
     }
-    return 'dark';
+    return E.TM.DARK;
   }
   st.themeMode = resolveInitialThemeMode();
 
@@ -194,7 +197,7 @@ export function createBarController({
   }
 
   function isRemoteHostDisconnectedCode(code) {
-    return code === 'ERR_REMOTE_HOST_NOT_CONNECTED' || code === 'ERR_REMOTE_HOST_DISPOSED';
+    return code === E.RE.NC || code === E.RE.DP;
   }
 
   function readBridge() {
@@ -569,7 +572,7 @@ export function createBarController({
   }
 
   function getSavedLimitForScope(scope) {
-    if (scope === 'default') {
+    if (scope === E.LS.DEFAULT) {
       return typeof sh.defaultCustomLimit === 'number'
         ? sh.defaultCustomLimit
         : null;
@@ -579,14 +582,14 @@ export function createBarController({
       return sh.sessionLimits.get(sid);
     }
     const snap = st.snapshot;
-    if (snap && snap.limitSource === 'session' && typeof snap.customLimit === 'number') {
+    if (snap && snap.limitSource === E.LS.SESSION && typeof snap.customLimit === 'number') {
       return snap.customLimit;
     }
     return null;
   }
 
   function syncPopDraft(force = false) {
-    const scope = st.popupDraft.scope === 'default' ? 'default' : 'session';
+    const scope = st.popupDraft.scope === E.LS.DEFAULT ? 'default' : 'session';
     const sid = getSessionId();
     const savedVal = getSavedLimitForScope(scope);
     const nextKey = `${sid}:${scope}:${savedVal === null ? 'null' : savedVal}`;
@@ -1039,7 +1042,7 @@ export function createBarController({
       ? `${modelInfo.displayModelName} (Active: ${modelInfo.runtimeModelName})`
       : modelInfo.displayModelName || '--';
     const parts = [
-      `Antigravity Statusbar v${hp.pluginVersion || '--'} (${hp.surface || 'desktop'})`,
+      `Antigravity Statusbar v${hp.pluginVersion || '--'} (${hp.surface || E.HS.DESKTOP})`,
       `Model: ${modelSummary}`,
       s
         ? `Context: ${Math.round(s.usagePercent || 0)}% (${i18n.formatTokens(s.usedTokens)} / ${i18n.formatTokens(s.effectiveLimit)})`
@@ -1103,7 +1106,7 @@ export function createBarController({
       defaultCustomLimit:
         typeof sh.defaultCustomLimit === 'number' ? sh.defaultCustomLimit : null,
       autoCompact: Boolean(sh.autoCompactEnabled),
-      autoCompactWhileRunning: sh.autoCompactWhileRunning === 'defer' ? 'defer' : 'resume',
+      autoCompactWhileRunning: sh.autoCompactWhileRunning === E.AC.DEFER ? E.AC.DEFER : E.AC.RESUME,
       modelLimits: (Array.isArray(sh.modelLimits) ? sh.modelLimits : [])
         .filter((m) => m && typeof m.model === 'string' && typeof m.limit === 'number')
         .map((m) => ({ model: m.model, limit: m.limit })),
@@ -1164,7 +1167,7 @@ export function createBarController({
       }
     }
     if (typeof parsed.autoCompact === 'boolean') patch.autoCompact = parsed.autoCompact;
-    if (parsed.autoCompactWhileRunning === 'defer' || parsed.autoCompactWhileRunning === 'resume') {
+    if (parsed.autoCompactWhileRunning === E.AC.DEFER || parsed.autoCompactWhileRunning === E.AC.RESUME) {
       patch.autoCompactWhileRunning = parsed.autoCompactWhileRunning;
     }
     if (Array.isArray(parsed.customButtons)) patch.customButtons = parsed.customButtons;
@@ -1185,18 +1188,15 @@ export function createBarController({
           )
           .slice(0, 32)
       : [];
-    if (Object.keys(patch).length === 0 && validModelLimits.length === 0) {
+    if (validModelLimits.length > 0) {
+      patch.modelLimits = validModelLimits.map((ml) => ({ model: ml.model.trim(), limit: ml.limit }));
+    }
+    if (Object.keys(patch).length === 0) {
       setSf(tr.settingsImportInvalid, true);
       return false;
     }
     try {
-      let latest = null;
-      if (Object.keys(patch).length > 0) {
-        latest = await api.post('/api/settings/update', patch);
-      }
-      for (const ml of validModelLimits) {
-        latest = await api.post('/api/settings/update', { modelLimit: { model: ml.model.trim(), limit: ml.limit } });
-      }
+      const latest = await api.post('/api/settings/update', patch);
       if (latest) {
         if (isFn(onSettingsChanged)) onSettingsChanged(latest);
         await finSetMut({ resetModalDefault: true });
@@ -1231,7 +1231,7 @@ export function createBarController({
       modelNameInput: st.modalDraft.modelNameInput,
       modelLimitInput: st.modalDraft.modelLimitInput,
       modelPreset: st.modalDraft.modelPreset,
-      sessionOverrideLimit: getSavedLimitForScope('session'),
+      sessionOverrideLimit: getSavedLimitForScope(E.LS.SESSION),
       modalFeedback: st.modalDraft.feedback,
       modalFeedbackIsErr: st.modalDraft.feedbackIsErr,
       isRemoteWeb,
@@ -1247,7 +1247,7 @@ export function createBarController({
       globalSummaryText: buildGlobalLimitsSummary(),
       autoCompact: sh.autoCompactEnabled,
       autoCompactWhileRunning:
-        sh.autoCompactWhileRunning === 'defer' ? 'defer' : 'resume',
+        sh.autoCompactWhileRunning === E.AC.DEFER ? E.AC.DEFER : E.AC.RESUME,
       addonsList: getCombinedAddonsForSettings(),
       updateInfo: buildUpdateSummary(),
       settingsFeedback: st.settingsDraft.feedback,
@@ -1271,10 +1271,10 @@ export function createBarController({
       return;
     }
     if (st.setOpen) {
-      barView.setExpandedState({ open: true, activeTab: 'settings' });
+      barView.setExpandedState({ open: true, activeTab: E.PT.SETTINGS });
       return;
     }
-    barView.setExpandedState({ open: false, activeTab: 'context' });
+    barView.setExpandedState({ open: false, activeTab: E.PT.CONTEXT });
   }
 
   function syncOverlaySurface(handle, view, patchKeyProp, title, shouldReposition = false) {
@@ -1440,7 +1440,7 @@ export function createBarController({
     patchPopup();
   }
 
-  function openContextPopup(anchorEl, initialTab = 'context') {
+  function openContextPopup(anchorEl, initialTab = E.PT.CONTEXT) {
     if (st.disposed || !hp || !isFn(hp.openPopup)) return null;
     const requestedTab = initialTab === 'settings' ? 'settings' : 'context';
     if (st.popH) {
@@ -1460,8 +1460,8 @@ export function createBarController({
     st.settingsDraft.feedbackIsErr = false;
     syncPopDraft(true);
 
-    const prefer = requestedTab === 'settings' ? 'top-end' : 'top-start';
-    const resolvedAnchor = anchorEl || (requestedTab === 'settings' ? barView.settingsBtn : barView.ctxBtn);
+    const prefer = requestedTab === E.PT.SETTINGS ? 'top-end' : 'top-start';
+    const resolvedAnchor = anchorEl || (requestedTab === E.PT.SETTINGS ? barView.settingsBtn : barView.ctxBtn);
     let anchorRect = null;
     if (resolvedAnchor && isFn(resolvedAnchor.getBoundingClientRect)) {
       try {
@@ -1521,8 +1521,8 @@ export function createBarController({
       isRemoteWeb,
       handlers: {
         onTabChange: (tab) => {
-          st.popTab = tab === 'settings' ? 'settings' : 'context';
-          if (st.popTab === 'settings' && !st.updateState.loaded) {
+          st.popTab = tab === E.PT.SETTINGS ? E.PT.SETTINGS : E.PT.CONTEXT;
+          if (st.popTab === E.PT.SETTINGS && !st.updateState.loaded) {
             void loadUpdateStatus();
           }
           syncBar();
@@ -1563,7 +1563,7 @@ export function createBarController({
     view.update(initData);
     st.popH = handle;
     st.popV = view;
-    if (requestedTab === 'settings' && !st.updateState.loaded) {
+    if (requestedTab === E.PT.SETTINGS && !st.updateState.loaded) {
       void loadUpdateStatus();
     }
     syncBar();
@@ -1833,7 +1833,7 @@ export function createBarController({
       if (compactErr && typeof compactErr.at === 'number' && compactErr.at > st.lastAutoErrAt) {
         st.lastAutoErrAt = compactErr.at;
         const errTpl =
-          (compactErr.trigger || snap.compaction?.trigger) === 'manual'
+          (compactErr.trigger || snap.compaction?.trigger) === E.CT.MANUAL
             ? i18n.t().compactError
             : i18n.t().autoCompactError;
         showNote(
@@ -2014,14 +2014,14 @@ export function createBarController({
       return;
     }
     const limitVal = parsedLimit.value;
-    const scope = st.popupDraft.scope === 'default' ? 'default' : 'session';
+    const scope = st.popupDraft.scope === E.LS.DEFAULT ? 'default' : 'session';
     const sid = getSessionId();
-    if (scope === 'session' && !sid) {
+    if (scope === E.LS.SESSION && !sid) {
       setPf(tr.noActiveSession, true);
       return;
     }
     const payload =
-      scope === 'default'
+      scope === E.LS.DEFAULT
         ? { defaultCustomLimit: limitVal }
         : { sessionLimit: { sessionId: sid, limit: limitVal } };
     try {
@@ -2029,8 +2029,8 @@ export function createBarController({
       if (isFn(onSettingsChanged)) onSettingsChanged(updated);
       await finSetMut();
       const hostMax = st.snapshot?.maxContextTokens || 0;
-      const sessionOverrideVal = getSavedLimitForScope('session');
-      if (scope === 'default' && limitVal !== null && typeof sessionOverrideVal === 'number') {
+      const sessionOverrideVal = getSavedLimitForScope(E.LS.SESSION);
+      if (scope === E.LS.DEFAULT && limitVal !== null && typeof sessionOverrideVal === 'number') {
         setPf(
           fmt(tr.appliedMaskedBySession, {
             val: i18n.formatTokens(limitVal),
@@ -2066,7 +2066,7 @@ export function createBarController({
       const updated = await api.post('/api/settings/update', { defaultCustomLimit: limitVal });
       if (isFn(onSettingsChanged)) onSettingsChanged(updated);
       await finSetMut({ resetModalDefault: true });
-      const sessionOverrideVal = getSavedLimitForScope('session');
+      const sessionOverrideVal = getSavedLimitForScope(E.LS.SESSION);
       if (limitVal !== null && typeof sessionOverrideVal === 'number') {
         setMf(
           fmt(tr.appliedMaskedBySession, {
@@ -2152,7 +2152,7 @@ export function createBarController({
   }
 
   async function handleSetAutoCompactWhileRunning(nextMode) {
-    const prev = sh.autoCompactWhileRunning === 'defer' ? 'defer' : 'resume';
+    const prev = sh.autoCompactWhileRunning === E.AC.DEFER ? E.AC.DEFER : E.AC.RESUME;
     const next = nextMode === 'defer' ? 'defer' : 'resume';
     if (next === prev) return;
     sh.autoCompactWhileRunning = next;
@@ -2174,14 +2174,14 @@ export function createBarController({
   barView.ctxBtn.addEventListener('click', (ev) => {
     if (!ev || ev.isTrusted !== true) return;
     if (isRemoteWeb && (!isBridgeOn() || !isApiConfigured())) {
-      openContextPopup(barView.ctxBtn, 'settings');
+      openContextPopup(barView.ctxBtn, E.PT.SETTINGS);
       return;
     }
-    openContextPopup(barView.ctxBtn, 'context');
+    openContextPopup(barView.ctxBtn, E.PT.CONTEXT);
   });
   barView.settingsBtn.addEventListener('click', (ev) => {
     if (!ev || ev.isTrusted !== true) return;
-    openContextPopup(barView.settingsBtn, 'settings');
+    openContextPopup(barView.settingsBtn, E.PT.SETTINGS);
   });
   barView.compactBtn.addEventListener('click', (ev) => {
     if (!ev || ev.isTrusted !== true) return;

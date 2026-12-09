@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
-    <main id="app" class="panel" aria-live="polite">
+    <main id="app" class="panel">
       <header class="panel-header">
         <div class="title-group">
           <h1 id="panel-title" class="panel-title">Statusbar</h1>
@@ -45,7 +45,7 @@
           <button id="btn-compact" class="btn btn-primary" type="button">compact</button>
           <button id="btn-context-detail" class="btn btn-secondary" type="button" aria-expanded="false">context</button>
         </div>
-        <div id="compact-status" class="status-note hidden"></div>
+        <div id="compact-status" class="status-note hidden" role="status" aria-live="polite"></div>
       </section>
 
       <section id="context-detail-panel" class="card hidden" aria-label="Context breakdown">
@@ -70,7 +70,7 @@
           <input id="limit-custom-input" class="text-input" type="text" inputmode="numeric" autocomplete="off" placeholder="32000-980000" aria-label="Custom context limit" />
           <button id="btn-apply-limit" class="btn btn-secondary" type="button">Apply</button>
         </div>
-        <div id="limit-feedback" class="status-note hidden"></div>
+        <div id="limit-feedback" class="status-note hidden" role="status" aria-live="polite"></div>
       </section>
 
       <section class="card" aria-label="Prompt cache">

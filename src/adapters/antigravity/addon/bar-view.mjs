@@ -1,3 +1,5 @@
+import { RENDERER_ENUMS as E } from './enums.mjs';
+
 /**
  * Main Tier-3 inline statusbar DOM view (SRP).
  * Safe DOM construction via createElement + textContent only (no HTML string injection).
@@ -12,6 +14,7 @@
  * @returns {Record<string, unknown>}
  */
 export function createBarView({ doc, i18n }) {
+
   const isFn = (v) => typeof v === 'function';
   function el(tag, cls = '', text = '') {
     const node = doc.createElement(tag);
@@ -152,6 +155,8 @@ export function createBarView({ doc, i18n }) {
       snap.compaction?.inProgress ? 1 : 0,
       snap.compaction?.trigger || '',
       cachePct,
+      params.bridgeError?.code || '',
+      params.bridgeError?.safeSummary || '',
     ].join('|');
   }
 
@@ -183,7 +188,7 @@ export function createBarView({ doc, i18n }) {
     const tr = i18n.t();
     const isBackendCompacting = Boolean(snap?.compaction?.inProgress);
     const isAutoCompacting = Boolean(
-      snap && (snap.autoCompactTriggered || (isBackendCompacting && snap.compaction?.trigger === 'auto')),
+      snap && (snap.autoCompactTriggered || (isBackendCompacting && snap.compaction?.trigger === E.CT.AUTO)),
     );
     const hasCompactionBadge = Boolean(
       snap &&
@@ -591,8 +596,8 @@ export function createBarView({ doc, i18n }) {
   }
 
   function setExpandedState({ open, activeTab }) {
-    ctxBtn.setAttribute('aria-expanded', String(Boolean(open && activeTab === 'context')));
-    settingsBtn.setAttribute('aria-expanded', String(Boolean(open && activeTab === 'settings')));
+    ctxBtn.setAttribute('aria-expanded', String(Boolean(open && activeTab === E.PT.CONTEXT)));
+    settingsBtn.setAttribute('aria-expanded', String(Boolean(open && activeTab === E.PT.SETTINGS)));
   }
 
   function setRemoteDockMode(active) {

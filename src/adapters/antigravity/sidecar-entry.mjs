@@ -9,22 +9,34 @@ import { createStatusbarService } from '../../core/app/statusbar-service.mjs';
 import { DomainError } from '../../core/i18n/error-codes.mjs';
 import { assertSupportedNodeVersion } from '../../core/node-version-guard.mjs';
 import { createJsonSettingsStore } from '../storage/json-settings-store.mjs';
+import { SIDECAR_ERROR_CODE } from './addon/enums.mjs';
 import { assertRendererPublisherPort } from './addon/ports.mjs';
 import {
-  readHostPortLease,
-  statHostPortLeaseFingerprint,
+  readHostPortLeaseAsync,
+  statHostPortLeaseFingerprintAsync,
 } from './addon/port-lease-reader.mjs';
 import {
   createSettingsBridgePublisher,
   createSidecarInstanceId,
 } from './addon/runtime-publisher.mjs';
 import { createAntigravityCompactionAdapter } from './compaction-adapter.mjs';
-import { isWindowsReservedDeviceSegment } from './fs-safety.mjs';
+import { isWindowsReservedDeviceSegment } from '../shared/fs-safety.mjs';
 import { createLsTransport } from './ls-transport.mjs';
 import { createAntigravityTelemetryAdapter } from './telemetry-mapper.mjs';
 import { renderUiBridgeScript } from './ui-bridge.mjs';
 
 const MIN_TOKEN_LENGTH = 16;
+const DEFAULT_LEASE_MISMATCH_COOLDOWN_MS = 250;
+const MAX_MISMATCH_REFRESHES_PER_WINDOW = 2;
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+
+function isValidSidecarToken(value) {
+  return (
+    typeof value === 'string' &&
+    !CONTROL_CHAR_RE.test(value) &&
+    value.trim().length >= MIN_TOKEN_LENGTH
+  );
+}
 const MAX_BODY_BYTES = 16 * 1024; // 16KB hard cap
 const DEFAULT_FRAME_ANCESTORS = "'self' vscode-webview: vscode-file: file: http://127.0.0.1:* http://localhost:*";
 
@@ -51,10 +63,22 @@ function timingSafeTokenMatch(expectedDigest, candidate, minLen = MIN_TOKEN_LENG
 
 function normalizeHostLeaseState(lease) {
   if (!lease || typeof lease !== 'object') return null;
-  const pluginId = typeof lease.pluginId === 'string' ? lease.pluginId.trim() : '';
-  const target = typeof lease.target === 'string' ? lease.target.trim() : '';
-  const leaseId = typeof lease.leaseId === 'string' ? lease.leaseId.trim() : '';
-  const leaseToken = typeof lease.leaseToken === 'string' ? lease.leaseToken.trim() : '';
+  const rawPluginId = typeof lease.pluginId === 'string' ? lease.pluginId : '';
+  const rawTarget = typeof lease.target === 'string' ? lease.target : '';
+  const rawLeaseId = typeof lease.leaseId === 'string' ? lease.leaseId : '';
+  const rawLeaseToken = typeof lease.leaseToken === 'string' ? lease.leaseToken : '';
+  if (
+    CONTROL_CHAR_RE.test(rawPluginId) ||
+    CONTROL_CHAR_RE.test(rawTarget) ||
+    CONTROL_CHAR_RE.test(rawLeaseId) ||
+    CONTROL_CHAR_RE.test(rawLeaseToken)
+  ) {
+    return null;
+  }
+  const pluginId = rawPluginId.trim();
+  const target = rawTarget.trim();
+  const leaseId = rawLeaseId.trim();
+  const leaseToken = rawLeaseToken.trim();
   if (!pluginId || !target || leaseId.length < 8 || leaseToken.length < MIN_TOKEN_LENGTH) {
     return null;
   }
@@ -152,14 +176,14 @@ function readJsonBody(req, maxBytes = MAX_BODY_BYTES) {
       total += chunk.length;
       if (total > maxBytes) {
         req.pause();
-        fail(413, 'PAYLOAD_TOO_LARGE', `Request body exceeds ${maxBytes} bytes.`);
+        fail(413, SIDECAR_ERROR_CODE.PAYLOAD_TOO_LARGE, `Request body exceeds ${maxBytes} bytes.`);
         return;
       }
       chunks.push(chunk);
     });
 
     req.on('error', () => {
-      fail(400, 'BAD_REQUEST', 'Request stream error.');
+      fail(400, SIDECAR_ERROR_CODE.BAD_REQUEST, 'Request stream error.');
     });
 
     req.on('end', () => {
@@ -175,7 +199,7 @@ function readJsonBody(req, maxBytes = MAX_BODY_BYTES) {
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
           const err = new Error('JSON body must be an object.');
           err.httpStatus = 400;
-          err.code = 'INVALID_JSON';
+          err.code = SIDECAR_ERROR_CODE.INVALID_JSON;
           reject(err);
           return;
         }
@@ -183,7 +207,7 @@ function readJsonBody(req, maxBytes = MAX_BODY_BYTES) {
       } catch {
         const err = new Error('Malformed JSON request body.');
         err.httpStatus = 400;
-        err.code = 'INVALID_JSON';
+        err.code = SIDECAR_ERROR_CODE.INVALID_JSON;
         reject(err);
       }
     });
@@ -262,6 +286,71 @@ export function resolveStaticAssetPath(rawPathname, uiRootReal) {
   return { ok: true, filePath: realTarget, ext };
 }
 
+async function resolveStaticAssetPathAsync(rawPathname, uiRootReal) {
+  if (typeof rawPathname !== 'string' || rawPathname.includes('\0')) {
+    return { ok: false, status: 400 };
+  }
+
+  let decoded;
+  try {
+    decoded = decodeURIComponent(rawPathname);
+  } catch {
+    return { ok: false, status: 400 };
+  }
+
+  if (decoded.includes('\0') || decoded.includes('\\') || decoded.includes(':')) {
+    return { ok: false, status: 400 };
+  }
+
+  const relativeReq = decoded === '/' ? 'index.html' : decoded.replace(/^\/+/, '');
+  const segments = relativeReq.split('/').filter(Boolean);
+  for (const seg of segments) {
+    if (isWindowsReservedDeviceSegment(seg)) {
+      return { ok: false, status: 400 };
+    }
+  }
+  const candidate = path.resolve(uiRootReal, relativeReq);
+
+  const relPre = path.relative(uiRootReal, candidate);
+  if (relPre.startsWith('..') || path.isAbsolute(relPre)) {
+    return { ok: false, status: 403 };
+  }
+
+  let realTarget;
+  try {
+    realTarget = await fs.promises.realpath(candidate);
+  } catch {
+    return { ok: false, status: 404 };
+  }
+
+  const relReal = path.relative(uiRootReal, realTarget);
+  if (
+    relReal.startsWith('..') ||
+    path.isAbsolute(relReal) ||
+    (realTarget !== uiRootReal && !realTarget.startsWith(uiRootReal + path.sep))
+  ) {
+    return { ok: false, status: 403 };
+  }
+
+  let stat;
+  try {
+    stat = await fs.promises.stat(realTarget);
+  } catch {
+    return { ok: false, status: 404 };
+  }
+
+  if (!stat.isFile()) {
+    return { ok: false, status: 404 };
+  }
+
+  const ext = path.extname(realTarget).toLowerCase();
+  if (!Object.hasOwn(MIME_TYPES, ext)) {
+    return { ok: false, status: 403 };
+  }
+
+  return { ok: true, filePath: realTarget, ext };
+}
+
 /**
  * Creates the hardened Sidecar HTTP server (injectable for unit/security/integration tests).
  *
@@ -273,7 +362,8 @@ export function resolveStaticAssetPath(rawPathname, uiRootReal) {
  *   port?: number,
  *   enableStaticUi?: boolean,
  *   hostLease?: Record<string, unknown> | null,
- *   onLeaseMismatch?: (() => Record<string, unknown> | null) | null,
+ *   onLeaseMismatch?: (() => Promise<Record<string, unknown> | null> | Record<string, unknown> | null) | null,
+ *   leaseMismatchCooldownMs?: number,
  * }} options
  * @returns {{
  *   server: import('node:http').Server,
@@ -291,16 +381,79 @@ export function createSidecarServer({
   enableStaticUi = true,
   hostLease = null,
   onLeaseMismatch = null,
+  leaseMismatchCooldownMs = DEFAULT_LEASE_MISMATCH_COOLDOWN_MS,
 }) {
-  // Fail-Closed token length check
-  if (typeof token !== 'string' || token.length < MIN_TOKEN_LENGTH) {
+  // Fail-Closed token length & control-char check
+  if (!isValidSidecarToken(token)) {
     throw new Error(
-      `ANTIGRAVITY_SIDECAR_UI_TOKEN must be at least ${MIN_TOKEN_LENGTH} characters (Fail-Closed).`,
+      `ANTIGRAVITY_SIDECAR_UI_TOKEN is shorter than ${MIN_TOKEN_LENGTH} non-whitespace characters or contains control characters (Fail-Closed).`,
     );
   }
 
   const expectedTokenDigest = sha256Buffer(token);
   let activeLease = normalizeHostLeaseState(hostLease);
+  const mismatchCooldownMs =
+    Number.isFinite(leaseMismatchCooldownMs) && leaseMismatchCooldownMs >= 0
+      ? leaseMismatchCooldownMs
+      : DEFAULT_LEASE_MISMATCH_COOLDOWN_MS;
+  let mismatchWindowStart = 0;
+  let mismatchCallsInWindow = 0;
+  let lastMismatchHeaderDigest = '';
+  let leaseMismatchFlight = null;
+
+  function resetMismatchThrottle() {
+    mismatchWindowStart = 0;
+    mismatchCallsInWindow = 0;
+    lastMismatchHeaderDigest = '';
+  }
+
+  function computeBrokerHeaderFingerprint(headers) {
+    const parts = [
+      typeof headers['x-addon-host-plugin'] === 'string' ? headers['x-addon-host-plugin'].slice(0, 128) : '',
+      typeof headers['x-addon-host-port-target'] === 'string' ? headers['x-addon-host-port-target'].slice(0, 128) : '',
+      typeof headers['x-addon-host-lease-id'] === 'string' ? headers['x-addon-host-lease-id'].slice(0, 128) : '',
+      typeof headers['x-addon-host-lease-token'] === 'string' ? headers['x-addon-host-lease-token'].slice(0, 256) : '',
+    ];
+    return crypto.hash('sha256', parts.join('|'), 'hex');
+  }
+
+  async function refreshLeaseOnMismatch(headers) {
+    if (typeof onLeaseMismatch !== 'function') return activeLease;
+    if (leaseMismatchFlight) {
+      return await leaseMismatchFlight;
+    }
+    const now = Date.now();
+    const headerDigest = computeBrokerHeaderFingerprint(headers);
+    const inWindow = mismatchCooldownMs > 0 && now - mismatchWindowStart < mismatchCooldownMs;
+    if (inWindow) {
+      if (
+        headerDigest === lastMismatchHeaderDigest ||
+        mismatchCallsInWindow >= MAX_MISMATCH_REFRESHES_PER_WINDOW
+      ) {
+        return activeLease;
+      }
+      mismatchCallsInWindow += 1;
+    } else {
+      mismatchWindowStart = now;
+      mismatchCallsInWindow = 1;
+    }
+    lastMismatchHeaderDigest = headerDigest;
+    const flight = Promise.resolve()
+      .then(() => onLeaseMismatch())
+      .then((raw) => {
+        const refreshed = normalizeHostLeaseState(raw);
+        activeLease = refreshed;
+        return refreshed;
+      })
+      .catch(() => activeLease)
+      .finally(() => {
+        if (leaseMismatchFlight === flight) {
+          leaseMismatchFlight = null;
+        }
+      });
+    leaseMismatchFlight = flight;
+    return await flight;
+  }
   const defaultUiDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../ui');
   const uiRootReal = fs.realpathSync(uiRootDir || defaultUiDir);
   const bridgeScriptBuf = Buffer.from(renderUiBridgeScript(), 'utf8');
@@ -346,7 +499,7 @@ export function createSidecarServer({
     if (req.method === 'OPTIONS') {
       if (!originAllowed) {
         sendJson(res, 403, {
-          error: { code: 'FORBIDDEN_ORIGIN', message: 'Invalid or missing Origin header.' },
+          error: { code: SIDECAR_ERROR_CODE.FORBIDDEN_ORIGIN, message: 'Invalid or missing Origin header.' },
         });
         return;
       }
@@ -368,7 +521,7 @@ export function createSidecarServer({
       sendJson(
         res,
         405,
-        { error: { code: 'METHOD_NOT_ALLOWED', message: 'API endpoints require POST.' } },
+        { error: { code: SIDECAR_ERROR_CODE.METHOD_NOT_ALLOWED, message: 'API endpoints require POST.' } },
         { allow: 'POST, OPTIONS' },
       );
       return;
@@ -377,7 +530,7 @@ export function createSidecarServer({
     // Strict loopback Origin check (missing or 'null' or foreign -> 403, ZERO CORS headers)
     if (!originAllowed) {
       sendJson(res, 403, {
-        error: { code: 'FORBIDDEN_ORIGIN', message: 'Invalid or missing Origin header.' },
+        error: { code: SIDECAR_ERROR_CODE.FORBIDDEN_ORIGIN, message: 'Invalid or missing Origin header.' },
       });
       return;
     }
@@ -390,9 +543,20 @@ export function createSidecarServer({
     // Extenra v5.0.0+ host-brokered loopback lease authentication (strict Fail-Closed primary auth)
     if (req.headers['x-addon-host-broker'] === '1') {
       let leaseOk = activeLease !== null && verifyBrokerLeaseHeaders(req.headers, activeLease);
-      if (!leaseOk && typeof onLeaseMismatch === 'function') {
-        const refreshed = normalizeHostLeaseState(onLeaseMismatch());
-        activeLease = refreshed;
+      const rawPluginHeader = typeof req.headers['x-addon-host-plugin'] === 'string' ? req.headers['x-addon-host-plugin'].trim() : '';
+      const rawTargetHeader = typeof req.headers['x-addon-host-port-target'] === 'string' ? req.headers['x-addon-host-port-target'].trim() : '';
+      const isStructurallyEligibleLeaseProbe =
+        rawPluginHeader.length > 0 &&
+        rawTargetHeader.length > 0 &&
+        (activeLease === null || (rawPluginHeader === activeLease.pluginId && rawTargetHeader === activeLease.target)) &&
+        typeof req.headers['x-addon-host-lease-id'] === 'string' &&
+        req.headers['x-addon-host-lease-id'].trim().length >= 8 &&
+        !/[\x00-\x1f\x7f]/.test(req.headers['x-addon-host-lease-id']) &&
+        typeof req.headers['x-addon-host-lease-token'] === 'string' &&
+        isValidSidecarToken(req.headers['x-addon-host-lease-token']);
+
+      if (!leaseOk && isStructurallyEligibleLeaseProbe && typeof onLeaseMismatch === 'function') {
+        const refreshed = await refreshLeaseOnMismatch(req.headers);
         if (refreshed) {
           leaseOk = verifyBrokerLeaseHeaders(req.headers, refreshed);
         }
@@ -401,11 +565,12 @@ export function createSidecarServer({
         sendJson(
           res,
           403,
-          { error: { code: 'FORBIDDEN_LEASE', message: 'Invalid host port lease credentials.' } },
+          { error: { code: SIDECAR_ERROR_CODE.FORBIDDEN_LEASE, message: 'Invalid host port lease credentials.' } },
           corsHeaders,
         );
         return;
       }
+      resetMismatchThrottle();
     } else {
       // Standalone / non-broker local API calls require SHA-256 32-byte timingSafeEqual token validation
       const suppliedToken = req.headers['x-statusbar-token'];
@@ -413,7 +578,7 @@ export function createSidecarServer({
         sendJson(
           res,
           401,
-          { error: { code: 'UNAUTHORIZED', message: 'Invalid authentication token.' } },
+          { error: { code: SIDECAR_ERROR_CODE.UNAUTHORIZED, message: 'Invalid authentication token.' } },
           corsHeaders,
         );
         return;
@@ -430,7 +595,7 @@ export function createSidecarServer({
       sendJson(
         res,
         status,
-        { error: { code: err.code || 'BAD_REQUEST', message: err.message } },
+        { error: { code: err.code || SIDECAR_ERROR_CODE.BAD_REQUEST, message: err.message } },
         extraHeaders,
       );
       return;
@@ -498,7 +663,7 @@ export function createSidecarServer({
       sendJson(
         res,
         404,
-        { error: { code: 'NOT_FOUND', message: `Unknown API endpoint: ${pathname}` } },
+        { error: { code: SIDECAR_ERROR_CODE.NOT_FOUND, message: `Unknown API endpoint: ${pathname}` } },
         corsHeaders,
       );
     } catch (err) {
@@ -514,16 +679,16 @@ export function createSidecarServer({
       sendJson(
         res,
         500,
-        { error: { code: 'INTERNAL_ERROR', message: 'Internal server error.' } },
+        { error: { code: SIDECAR_ERROR_CODE.INTERNAL_ERROR, message: 'Internal server error.' } },
         corsHeaders,
       );
     }
   }
 
-  function handleStaticRequest(req, res, pathname) {
+  async function handleStaticRequest(req, res, pathname) {
     if (!enableStaticUi) {
       sendJson(res, 404, {
-        error: { code: 'STATIC_UI_DISABLED', message: 'Static web UI is disabled in headless mode.' },
+        error: { code: SIDECAR_ERROR_CODE.STATIC_UI_DISABLED, message: 'Static web UI is disabled in headless mode.' },
       });
       return;
     }
@@ -531,7 +696,7 @@ export function createSidecarServer({
       sendJson(
         res,
         405,
-        { error: { code: 'METHOD_NOT_ALLOWED', message: 'Static assets require GET.' } },
+        { error: { code: SIDECAR_ERROR_CODE.METHOD_NOT_ALLOWED, message: 'Static assets require GET.' } },
         { allow: 'GET, HEAD' },
       );
       return;
@@ -548,21 +713,21 @@ export function createSidecarServer({
       return;
     }
 
-    const resolved = resolveStaticAssetPath(pathname, uiRootReal);
+    const resolved = await resolveStaticAssetPathAsync(pathname, uiRootReal);
     if (!resolved.ok) {
       sendJson(res, resolved.status, {
-        error: { code: 'STATIC_ERROR', message: 'Asset unavailable.' },
+        error: { code: SIDECAR_ERROR_CODE.STATIC_ERROR, message: 'Asset unavailable.' },
       });
       return;
     }
 
     let content;
     try {
-      // NB1: Guard readFileSync against race deletion/permission errors
-      content = fs.readFileSync(resolved.filePath);
+      // Guard async readFile against race deletion/permission errors without blocking the event loop
+      content = await fs.promises.readFile(resolved.filePath);
     } catch {
       sendJson(res, 404, {
-        error: { code: 'STATIC_ERROR', message: 'Asset unavailable.' },
+        error: { code: SIDECAR_ERROR_CODE.STATIC_ERROR, message: 'Asset unavailable.' },
       });
       return;
     }
@@ -579,7 +744,7 @@ export function createSidecarServer({
     // F8-F9 / I-0039: Strict loopback Host + exact boundPort validation on BOTH static GET and API POST
     if (!isAllowedLoopbackHostHeader(req.headers.host, boundPort)) {
       sendJson(res, 403, {
-        error: { code: 'FORBIDDEN_HOST', message: 'Invalid Host header.' },
+        error: { code: SIDECAR_ERROR_CODE.FORBIDDEN_HOST, message: 'Invalid Host header.' },
       });
       return;
     }
@@ -587,7 +752,7 @@ export function createSidecarServer({
     const rawUrl = req.url || '/';
     if (rawUrl.includes('\0')) {
       sendJson(res, 400, {
-        error: { code: 'BAD_REQUEST', message: 'Invalid request URL.' },
+        error: { code: SIDECAR_ERROR_CODE.BAD_REQUEST, message: 'Invalid request URL.' },
       });
       return;
     }
@@ -595,7 +760,7 @@ export function createSidecarServer({
     const parsedUrl = URL.parse(rawUrl, `http://127.0.0.1:${boundPort}`);
     if (!parsedUrl) {
       sendJson(res, 400, {
-        error: { code: 'BAD_REQUEST', message: 'Malformed request URL.' },
+        error: { code: SIDECAR_ERROR_CODE.BAD_REQUEST, message: 'Malformed request URL.' },
       });
       return;
     }
@@ -605,20 +770,27 @@ export function createSidecarServer({
       handleApiRequest(req, res, pathname).catch(() => {
         if (!res.headersSent) {
           sendJson(res, 500, {
-            error: { code: 'INTERNAL_ERROR', message: 'Unhandled error.' },
+            error: { code: SIDECAR_ERROR_CODE.INTERNAL_ERROR, message: 'Unhandled error.' },
           });
         }
       });
       return;
     }
 
-    handleStaticRequest(req, res, pathname);
+    handleStaticRequest(req, res, pathname).catch(() => {
+      if (!res.headersSent) {
+        sendJson(res, 500, {
+          error: { code: SIDECAR_ERROR_CODE.INTERNAL_ERROR, message: 'Unhandled error.' },
+        });
+      }
+    });
   });
 
   return {
     server,
     setHostLease(nextLease) {
       activeLease = normalizeHostLeaseState(nextLease);
+      resetMismatchThrottle();
     },
     listen() {
       return new Promise((resolve, reject) => {
@@ -751,12 +923,14 @@ function createHostLeaseReconciler({
 
   return async function reconcileHostLease({ force = false } = {}) {
     if (isShuttingDown() || inFlight) return false;
-    const fp = statLeaseFn({ hostDataDir });
-    if (!force && fp === lastFingerprint) return false;
     inFlight = true;
     try {
+      const fp = await Promise.resolve(statLeaseFn({ hostDataDir }));
+      if (isShuttingDown()) return false;
+      if (!force && fp === lastFingerprint) return false;
       lastFingerprint = fp;
-      const nextLease = readLeaseFn({ hostDataDir });
+      const nextLease = await Promise.resolve(readLeaseFn({ hostDataDir }));
+      if (isShuttingDown()) return false;
       const cur = getState();
       if (!nextLease) {
         if (cur.lease) {
@@ -805,9 +979,9 @@ export async function startSidecar(env = process.env, deps = {}) {
   const rawToken = env.ANTIGRAVITY_SIDECAR_UI_TOKEN;
   let token;
   if (typeof rawToken === 'string' && rawToken.length > 0) {
-    if (rawToken.length < MIN_TOKEN_LENGTH) {
+    if (!isValidSidecarToken(rawToken)) {
       throw new Error(
-        `ANTIGRAVITY_SIDECAR_UI_TOKEN is shorter than ${MIN_TOKEN_LENGTH} characters.`,
+        `ANTIGRAVITY_SIDECAR_UI_TOKEN is shorter than ${MIN_TOKEN_LENGTH} non-whitespace characters or contains control characters.`,
       );
     }
     token = rawToken;
@@ -850,15 +1024,17 @@ export async function startSidecar(env = process.env, deps = {}) {
   const enableStaticUi = env.STATUSBAR_ENABLE_STATIC_UI === '1';
   const frameAncestors = env.STATUSBAR_FRAME_ANCESTORS || DEFAULT_FRAME_ANCESTORS;
   const readLeaseFn =
-    typeof deps.readHostPortLease === 'function' ? deps.readHostPortLease : readHostPortLease;
+    typeof deps.readHostPortLease === 'function' ? deps.readHostPortLease : readHostPortLeaseAsync;
   const statLeaseFn =
     typeof deps.statHostPortLeaseFingerprint === 'function'
       ? deps.statHostPortLeaseFingerprint
-      : statHostPortLeaseFingerprint;
+      : statHostPortLeaseFingerprintAsync;
 
   const explicitEnvPort = resolveExplicitSidecarPort(env);
-  const initialFingerprint = explicitEnvPort === null ? statLeaseFn({ hostDataDir }) : null;
-  const initialLease = explicitEnvPort === null ? readLeaseFn({ hostDataDir }) : null;
+  const initialFingerprint =
+    explicitEnvPort === null ? await Promise.resolve(statLeaseFn({ hostDataDir })) : null;
+  const initialLease =
+    explicitEnvPort === null ? await Promise.resolve(readLeaseFn({ hostDataDir })) : null;
   const preferredPort = explicitEnvPort ?? initialLease?.port ?? DEFAULT_SIDECAR_PORT;
 
   const runtimeState = {
@@ -867,6 +1043,7 @@ export async function startSidecar(env = process.env, deps = {}) {
     url: '',
     lease: null,
   };
+  let lastMismatchDiskFp = initialFingerprint;
 
   const makeServer = (targetPort, hostLease) =>
     createSidecarServer({
@@ -876,12 +1053,23 @@ export async function startSidecar(env = process.env, deps = {}) {
       port: targetPort,
       enableStaticUi,
       hostLease,
-      onLeaseMismatch: () => {
-        const latest = readLeaseFn({ hostDataDir });
+      onLeaseMismatch: async () => {
+        const fp = await Promise.resolve(statLeaseFn({ hostDataDir }));
+        if (fp === null) {
+          lastMismatchDiskFp = null;
+          runtimeState.lease = null;
+          return null;
+        }
+        if (fp === lastMismatchDiskFp && runtimeState.lease && runtimeState.lease.port === runtimeState.port) {
+          return runtimeState.lease;
+        }
+        lastMismatchDiskFp = fp;
+        const latest = await Promise.resolve(readLeaseFn({ hostDataDir }));
         if (latest && latest.port === runtimeState.port) {
           runtimeState.lease = latest;
           return latest;
         }
+        runtimeState.lease = null;
         return null;
       },
     });

@@ -343,3 +343,28 @@ test('TC-ZERO-DEP-01: runtime has zero external npm dependencies (compatible wit
     }
   }
 });
+
+test('TC-BOUNDARY-STORAGE-01: src/adapters/storage has zero imports from src/adapters/antigravity (shared fs-safety decoupling)', () => {
+  const storageDir = path.join(REPO_ROOT, 'src', 'adapters', 'storage');
+  const files = walkFiles(storageDir);
+  assert.ok(files.length > 0, 'Expected storage adapter modules');
+  for (const file of files) {
+    const rel = path.relative(REPO_ROOT, file);
+    const content = fs.readFileSync(file, 'utf8');
+    assert.equal(
+      /\.\.\/antigravity\//.test(content),
+      false,
+      `${rel} must not import from ../antigravity/ (use ../shared/fs-safety.mjs instead)`,
+    );
+  }
+  assert.equal(
+    fs.existsSync(path.join(REPO_ROOT, 'src', 'adapters', 'antigravity', 'fs-safety.mjs')),
+    false,
+    'Legacy src/adapters/antigravity/fs-safety.mjs must not exist',
+  );
+  assert.equal(
+    fs.existsSync(path.join(REPO_ROOT, 'src', 'adapters', 'shared', 'fs-safety.mjs')),
+    true,
+    'Shared src/adapters/shared/fs-safety.mjs must exist',
+  );
+});

@@ -33,7 +33,7 @@ const [
   { createJsonSettingsStore },
   { validateAddonDescriptor, validateAddonId },
 ] = await Promise.all([
-  import('../src/adapters/antigravity/fs-safety.mjs'),
+  import('../src/adapters/shared/fs-safety.mjs'),
   import('../src/adapters/storage/json-settings-store.mjs'),
   import('../src/core/model/context-policy.mjs'),
 ]);
@@ -118,6 +118,7 @@ function resolveDefaultDataDir(explicitDir, env = process.env) {
  */
 export async function runAddonCli(argv, { env = process.env, nodeVersion } = {}) {
   assertSupportedNodeVersion(nodeVersion);
+  const { ADDON_SLOT, ADDON_SOURCE } = await import('../src/core/model/enums.mjs');
   const { action, flags } = parseCliArgs(argv);
   const dataDir = resolveDefaultDataDir(flags['data-dir'], env);
   const store = createJsonSettingsStore({ dataDir });
@@ -139,10 +140,10 @@ export async function runAddonCli(argv, { env = process.env, nodeVersion } = {})
       label: flags.label,
       command: flags.command,
       description: typeof flags.description === 'string' ? flags.description : '',
-      slot: flags.slot === 'left' ? 'left' : 'right',
+      slot: flags.slot === ADDON_SLOT.LEFT ? ADDON_SLOT.LEFT : ADDON_SLOT.RIGHT,
       order: flags.order !== undefined ? Number(flags.order) : 100,
       enabled: parseStrictEnabled(flags.enabled, true),
-      source: typeof flags.source === 'string' ? flags.source : 'agent',
+      source: typeof flags.source === 'string' ? flags.source : ADDON_SOURCE.AGENT,
     });
     const updated = await store.update({ addonUpsert: descriptor });
     return { ok: true, action: 'upsert', addon: descriptor, addons: updated.customButtons };

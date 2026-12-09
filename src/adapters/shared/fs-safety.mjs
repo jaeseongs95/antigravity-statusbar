@@ -140,3 +140,52 @@ export function assertNoSymlinkAncestors(targetPath, fsApi = fs, platform = proc
     }
   }
 }
+
+/**
+ * Asynchronous counterpart of `assertNoSymlinkAncestors` using `fs.promises.lstat`
+ * so async request handlers and publishers never block the event loop.
+ *
+ * @param {string} targetPath
+ * @param {{ lstat?: Function }} [fspApi=fs.promises]
+ * @param {string} [platform=process.platform]
+ * @returns {Promise<void>}
+ */
+export async function assertNoSymlinkAncestorsAsync(
+  targetPath,
+  fspApi = fs.promises,
+  platform = process.platform,
+) {
+  const pathApi = platform === 'win32' ? path.win32 : path.posix;
+  const resolved = pathApi.resolve(targetPath);
+  const parsed = pathApi.parse(resolved);
+  const tail = resolved.slice(parsed.root.length);
+  const segments = tail.split(/[\\/]+/).filter(Boolean);
+  if (segments.length > MAX_ANCESTOR_HOPS) {
+    throw new Error('ERR_PATH_TOO_DEEP');
+  }
+
+  let cursor = parsed.root;
+  for (let i = 0; i < segments.length; i += 1) {
+    cursor = pathApi.join(cursor, segments[i]);
+    let st;
+    try {
+      st = await fspApi.lstat(cursor);
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        break;
+      }
+      throw err;
+    }
+    if (st && st.isSymbolicLink()) {
+      if (platform === 'darwin' && i === 0 && DARWIN_SYSTEM_ROOT_LINKS.has(cursor)) {
+        continue;
+      }
+      throw new Error('ERR_SYMLINK_FORBIDDEN');
+    }
+    if (i < segments.length - 1 && st && typeof st.isDirectory === 'function' && !st.isDirectory()) {
+      const err = new Error(`ERR_NOT_A_DIRECTORY: ${cursor}`);
+      err.code = 'ENOTDIR';
+      throw err;
+    }
+  }
+}

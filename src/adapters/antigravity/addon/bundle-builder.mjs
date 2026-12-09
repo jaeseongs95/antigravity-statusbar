@@ -13,11 +13,6 @@
  * - Seals both `addonHost` and `token` strictly inside closure scope (never on `window` or DOM).
  */
 
-import {
-  MAX_CUSTOM_LIMIT,
-  MIN_CUSTOM_LIMIT,
-  PRESET_LIMITS,
-} from '../../../core/model/context-policy.mjs';
 import { createAddonRegistry } from './addon-bridge.mjs';
 import { createAddonHostAdapter } from './addon-host-adapter.mjs';
 import { createSidecarApiClient } from './api-client.mjs';
@@ -28,6 +23,7 @@ import {
   startAddonStatusbar,
   startStandbyStatusbar,
 } from './bootstrap.mjs';
+import { ADDON_ENUMS, RENDERER_ENUMS } from './enums.mjs';
 import { createInlineI18n } from './i18n.mjs';
 import {
   assertAddonRegistryPort,
@@ -419,7 +415,7 @@ export function setupStatusbarV3(
   } = {},
 ) {
   const hostPort = assertRendererHostPort(createAddonHostAdapter(ctx, ADDON_SLOT_IDS));
-  const isRemoteWeb = hostPort.surface === 'remote-web';
+  const isRemoteWeb = hostPort.surface === ADDON_ENUMS.HOST_SURFACE.REMOTE_WEB;
   const hasStaticInitialConnection = Boolean(!isRemoteWeb && baseUrl && token);
   const netFetchImpl = typeof hostPort.netFetch === 'function' ? hostPort.netFetch : null;
   const api = assertStatusbarApiPort(
@@ -494,21 +490,18 @@ export function renderAddonRendererBundle(opts = {}) {
 
   const serializedCfg = serializeSafeJson({
     ...(initialConnection ? { baseUrl: initialConnection.baseUrl, token: initialConnection.token } : {}),
+    e: RENDERER_ENUMS,
     slotIds: ADDON_SLOT_IDS,
     styleId: STATUSBAR_STYLE_ID,
     styles: compactCssText(STATUSBAR_STYLES),
     overlayStyles: compactCssText(OVERLAY_SURFACE_STYLES),
-    limits: {
-      min: MIN_CUSTOM_LIMIT,
-      max: MAX_CUSTOM_LIMIT,
-      presets: PRESET_LIMITS,
-    },
   });
 
   const body = compactJsSource(
     [
       '(function(hostHandle, cfg) {',
       "  if (typeof window === 'undefined' || typeof document === 'undefined') return;",
+      '  const E = cfg.e;',
       `  ${createAddonHostAdapter.toString()}`,
       `  ${createInlineI18n.toString()}`,
       `  ${createSidecarApiClient.toString()}`,
@@ -519,7 +512,7 @@ export function renderAddonRendererBundle(opts = {}) {
       `  ${createBodyMutationObserver.toString()}`,
       `  ${startAddonStatusbar.toString()}`,
       '  const hostPort = createAddonHostAdapter(hostHandle, cfg.slotIds);',
-      "  const isRemoteWeb = hostPort.surface === 'remote-web';",
+      '  const isRemoteWeb = hostPort.surface === E.HS.REMOTE_WEB;',
       '  const hasStaticInitialConnection = Boolean(!isRemoteWeb && cfg.baseUrl && cfg.token);',
       "  const netFetchImpl = typeof hostPort.netFetch === 'function' ? hostPort.netFetch : null;",
       '  const api = createSidecarApiClient({',
@@ -585,6 +578,7 @@ export function renderAddonStaticBundle() {
  */
 export function renderAddonStandbyStub() {
   const serializedCfg = serializeSafeJson({
+    e: RENDERER_ENUMS,
     slotIds: ADDON_SLOT_IDS,
     styleId: STATUSBAR_STYLE_ID,
     styles: STATUSBAR_STYLES,
@@ -595,6 +589,7 @@ export function renderAddonStandbyStub() {
     "'use strict';",
     '(function(hostHandle, cfg) {',
     "  if (typeof window === 'undefined' || typeof document === 'undefined') return;",
+    '  const E = cfg.e;',
     `  ${assertRendererHostPort.toString()}`,
     `  ${createAddonHostAdapter.toString()}`,
     `  ${createInlineI18n.toString()}`,

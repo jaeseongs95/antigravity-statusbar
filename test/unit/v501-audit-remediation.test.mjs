@@ -1,0 +1,778 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import {
+  ADDON_SLOT,
+  ADDON_SOURCE,
+  AUTO_COMPACT_WHILE_RUNNING_MODE,
+  COMPACTION_METHOD,
+  COMPACTION_STATUS,
+  COMPACTION_TRIGGER,
+  LIMIT_SOURCE,
+  THRESHOLD_LEVEL,
+  USED_TOKENS_SOURCE,
+} from '../../src/core/model/enums.mjs';
+import { createStatusbarService } from '../../src/core/app/statusbar-service.mjs';
+import { createJsonSettingsStore } from '../../src/adapters/storage/json-settings-store.mjs';
+import { assertNoSymlinkAncestorsAsync } from '../../src/adapters/shared/fs-safety.mjs';
+import { createAntigravityCompactionAdapter } from '../../src/adapters/antigravity/compaction-adapter.mjs';
+import { createSidecarServer, startSidecar } from '../../src/adapters/antigravity/sidecar-entry.mjs';
+import {
+  readHostPortLeaseAsync,
+} from '../../src/adapters/antigravity/addon/port-lease-reader.mjs';
+import { createSettingsBridgePublisher, createSidecarInstanceId } from '../../src/adapters/antigravity/addon/runtime-publisher.mjs';
+import { ADDON_ENUMS, RENDERER_ENUMS } from '../../src/adapters/antigravity/addon/enums.mjs';
+import { createBarView } from '../../src/adapters/antigravity/addon/bar-view.mjs';
+import { createAddonRegistry } from '../../src/adapters/antigravity/addon/addon-bridge.mjs';
+import { createBarController } from '../../src/adapters/antigravity/addon/bar-controller.mjs';
+import { createInlineI18n } from '../../src/adapters/antigravity/addon/i18n.mjs';
+import { createSurfaceViews } from '../../src/adapters/antigravity/addon/surface-views.mjs';
+import { renderAddonStaticBundle } from '../../src/adapters/antigravity/addon/bundle-builder.mjs';
+import { startAddonStatusbar } from '../../src/adapters/antigravity/addon/bootstrap.mjs';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+function makeMiniEl(tag = 'div') {
+  const attrs = new Map();
+  const children = [];
+  const listeners = new Map();
+  const el = {
+    tagName: String(tag).toUpperCase(),
+    nodeType: 1,
+    style: {},
+    dataset: {},
+    className: '',
+    textContent: '',
+    value: '',
+    checked: false,
+    disabled: false,
+    hidden: false,
+    tabIndex: 0,
+    parentNode: null,
+    childNodes: children,
+    get children() {
+      return children;
+    },
+    setAttribute(k, v) {
+      attrs.set(String(k), String(v));
+      if (k === 'id') el.id = String(v);
+    },
+    getAttribute(k) {
+      return attrs.has(String(k)) ? attrs.get(String(k)) : null;
+    },
+    hasAttribute(k) {
+      return attrs.has(String(k));
+    },
+    removeAttribute(k) {
+      attrs.delete(String(k));
+    },
+    appendChild(child) {
+      if (child) {
+        child.parentNode = el;
+        children.push(child);
+      }
+      return child;
+    },
+    replaceChildren(...nodes) {
+      children.length = 0;
+      for (const n of nodes) el.appendChild(n);
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    dispatchEvent(ev) {
+      for (const fn of listeners.get(ev.type) || []) fn(ev);
+      return true;
+    },
+    click(ev = { isTrusted: true }) {
+      const event = { type: 'click', isTrusted: ev.isTrusted !== false, preventDefault() {}, stopPropagation() {} };
+      el.dispatchEvent(event);
+    },
+    focus() {},
+    getBoundingClientRect() {
+      return { left: 0, top: 0, right: 100, bottom: 24, width: 100, height: 24 };
+    },
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (node) => {
+        for (const c of node.childNodes || []) {
+          if (sel === '[role="tab"]' && c.getAttribute?.('role') === 'tab') out.push(c);
+          else if (sel === '[role="tabpanel"]' && c.getAttribute?.('role') === 'tabpanel') out.push(c);
+          walk(c);
+        }
+      };
+      walk(el);
+      return out;
+    },
+    getElementById(id) {
+      const walk = (node) => {
+        for (const c of node.childNodes || []) {
+          if (c.getAttribute?.('id') === id || c.id === id) return c;
+          const hit = walk(c);
+          if (hit) return hit;
+        }
+        return null;
+      };
+      return walk(el);
+    },
+  };
+  return el;
+}
+
+function makeMiniDoc() {
+  const body = makeMiniEl('body');
+  return {
+    body,
+    documentElement: makeMiniEl('html'),
+    activeElement: null,
+    visibilityState: 'visible',
+    createElement: (tag) => makeMiniEl(tag),
+    createTextNode: (text) => ({ nodeType: 3, textContent: String(text) }),
+    addEventListener() {},
+    removeEventListener() {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  };
+}
+
+function rawHttpPost({ port, path: reqPath, headers = {}, body = '{}' }) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      { host: '127.0.0.1', port, method: 'POST', path: reqPath, headers },
+      (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+      },
+    );
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+test('TC-V501-01: core and addon closed-set enums are frozen, consistent, and injected cleanly into static renderer', () => {
+  const coreGroups = [
+    LIMIT_SOURCE,
+    COMPACTION_STATUS,
+    COMPACTION_TRIGGER,
+    AUTO_COMPACT_WHILE_RUNNING_MODE,
+    USED_TOKENS_SOURCE,
+    THRESHOLD_LEVEL,
+    ADDON_SLOT,
+    ADDON_SOURCE,
+    COMPACTION_METHOD,
+  ];
+  for (const group of coreGroups) {
+    assert.equal(Object.isFrozen(group), true);
+    assert.ok(Object.keys(group).length >= 2);
+  }
+  assert.equal(Object.isFrozen(ADDON_ENUMS), true);
+  assert.equal(Object.isFrozen(RENDERER_ENUMS), true);
+  assert.equal(Object.isFrozen(RENDERER_ENUMS.RE), true);
+  assert.equal(RENDERER_ENUMS.AM.BROKER, 'broker');
+  assert.equal(RENDERER_ENUMS.RE.BNF, 'ERR_BROKER_NET_FETCH_REQUIRED');
+
+  const bundle = renderAddonStaticBundle();
+  assert.ok(Buffer.byteLength(bundle, 'utf8') < 195_000, 'Static bundle must remain below 195KB');
+  assert.equal(bundle.includes('"limits":{'), false, 'Unused serializedCfg.limits must be removed');
+  assert.ok(bundle.includes('const E=cfg.e'), 'Static bundle must bind cfg.e for renderer enums');
+});
+
+test('TC-V501-02: bootstrap recoverLease does not wedge rotFlight when allocatePort throws synchronously', async () => {
+  const doc = makeMiniDoc();
+  let allocateCalls = 0;
+  let currentPort = 18910;
+  let failSyncFirst = true;
+  let capturedRecover = null;
+
+  const hostPort = {
+    surface: 'desktop',
+    pluginVersion: '5.0.0',
+    getLocale: () => 'en',
+    theme: { getMode: () => 'dark', onChange: () => () => {} },
+    capabilities: { net: true, hasLocalLoopback: true, overlays: true, settingsBridge: true, updates: false },
+    injectStyle() {},
+    mountRootSlot: () => ({ shadowRoot: makeMiniEl('div'), container: makeMiniEl('div'), dispose() {} }),
+    getSettings: () => ({ status: 'ok', data: { mode: 'active', baseUrl: `http://127.0.0.1:${currentPort}`, instanceId: 'inst-1' } }),
+    onSettingsBridgeChanged: () => () => {},
+    netFetch: async () => ({ ok: true, status: 200, text: '{}' }),
+    allocatePort: (_target, _opts) => {
+      allocateCalls += 1;
+      if (failSyncFirst) {
+        failSyncFirst = false;
+        throw new Error('SYNCHRONOUS_HOST_IPC_BOOM');
+      }
+      currentPort = 18912;
+      return Promise.resolve({ ok: true, origin: `http://127.0.0.1:${currentPort}`, baseUrl: `http://127.0.0.1:${currentPort}`, port: currentPort });
+    },
+    sanitizeError: (err, fallback) => ({ code: err?.code || fallback, safeSummary: 'safe' }),
+    whenDomReady: (cb) => {
+      cb();
+      return () => {};
+    },
+    observeMutations: () => () => {},
+    isElementInsideIgnored: () => false,
+    provideService: () => () => {},
+    registerSettingsPage: () => () => {},
+    registerCommand: () => () => {},
+    showToast() {},
+    openOverlay: () => ({ close() {}, getElementById: () => null }),
+    onEvent: () => () => {},
+    onDispose: () => () => {},
+  };
+
+  let failFirstReq = false;
+  const configuredUrls = [];
+  const api = {
+    configure(cfg) {
+      configuredUrls.push(cfg.baseUrl);
+      return true;
+    },
+    clearCredentials() {},
+    abortAll() {},
+    isConfigured: () => true,
+    isConnected: () => true,
+    async post(pathname) {
+      if (pathname === '/api/settings') return { locale: 'en', autoCompact: true };
+      if (failFirstReq) {
+        failFirstReq = false;
+        const err = new Error('connection refused');
+        err.code = 'ERR_NET_CONNECTION_REFUSED';
+        throw err;
+      }
+      return { sessions: [] };
+    },
+  };
+
+  const runtime = startAddonStatusbar({
+    hostPort,
+    api,
+    i18n: createInlineI18n('en'),
+    addons: createAddonRegistry({ api, onChange() {} }),
+    createBarViewFn: () => ({
+      root: makeMiniEl('div'),
+      ctxBtn: makeMiniEl('button'),
+      settingsBtn: makeMiniEl('button'),
+      render() {},
+      setExpandedState() {},
+      dispose() {},
+    }),
+    createSurfaceViewsFn: () => ({}),
+    createBarControllerFn: ({ onSidecarRequestError }) => {
+      capturedRecover = onSidecarRequestError;
+      return {
+        setTheme() {},
+        setLocale() {},
+        setBridgeError() {},
+        onSettingsBridgeReady() {},
+        refreshNow: async () => {},
+        refreshSnapshot: async () => {},
+        refreshSessions: async () => {},
+        refreshQuota: async () => {},
+        render() {},
+        destroy() {},
+        dispose() {},
+      };
+    },
+    doc,
+    win: {
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    cssText: '',
+    overlayCssText: '',
+    styleId: 'agy-test',
+    pollConfig: { activeMs: 60000, idleMs: 60000, quotaMs: 60000, leaseRotateCooldownMs: 10, leaseRebindWaitMs: 10 },
+  });
+
+  try {
+    assert.equal(typeof capturedRecover, 'function');
+    // Wait for initial settingsBridge.read() to populate brUrl
+    await new Promise((r) => setTimeout(r, 30));
+    // 1st call: allocatePort throws synchronously -> must NOT wedge rotFlight
+    capturedRecover({ code: 'ERR_NET_CONNECTION_REFUSED' });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(allocateCalls, 1);
+
+    // 2nd call: rotFlight is cleared, so recovery runs again and reconfigures port 18912
+    capturedRecover({ code: 'ERR_NET_CONNECTION_REFUSED' });
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(allocateCalls, 2);
+    assert.ok(configuredUrls.includes('http://127.0.0.1:18912'));
+  } finally {
+    runtime.dispose();
+  }
+});
+
+test('TC-V501-03: token/lease validation rejects whitespace-only and control-character tokens symmetrically', async () => {
+  const dummyService = {
+    listSessions: async () => [],
+    getSessionTelemetry: async () => ({}),
+    getQuotaSummary: async () => ({}),
+    getSettings: async () => ({}),
+    updateSettings: async () => ({}),
+  };
+
+  for (const badToken of [' '.repeat(24), 'short           ', 'validtoken123456\r\n', 'validtoken123456\u0000']) {
+    assert.throws(
+      () => createSidecarServer({ token: badToken, service: dummyService }),
+      /shorter than 16|control characters/i,
+    );
+    await assert.rejects(
+      () => startSidecar({ ANTIGRAVITY_SIDECAR_UI_TOKEN: badToken }, { nodeVersion: process.versions.node }),
+      /shorter than 16|control characters/i,
+    );
+  }
+
+  // readHostPortLeaseAsync rejects control characters and whitespace-padded short IDs/tokens
+  const tmpLeaseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v501-lease-bad-'));
+  try {
+    const leasesSub = path.join(tmpLeaseDir, 'port-leases');
+    fs.mkdirSync(leasesSub, { recursive: true });
+    const leaseFile = path.join(leasesSub, 'antigravity-statusbar.json');
+
+    fs.writeFileSync(
+      leaseFile,
+      JSON.stringify({
+        schemaVersion: 1,
+        pluginId: 'antigravity-statusbar',
+        targets: {
+          'antigravity-sidecar': {
+            port: 18910,
+            host: '127.0.0.1',
+            origin: 'http://127.0.0.1:18910',
+            leaseId: 'lease-id\n123456',
+            leaseToken: 'valid-lease-token-1234567890',
+          },
+        },
+      }),
+      'utf8',
+    );
+    assert.equal(await readHostPortLeaseAsync({ hostDataDir: tmpLeaseDir }), null);
+
+    fs.writeFileSync(
+      leaseFile,
+      JSON.stringify({
+        schemaVersion: 1,
+        pluginId: 'antigravity-statusbar',
+        targets: {
+          'antigravity-sidecar': {
+            port: 18910,
+            host: '127.0.0.1',
+            origin: 'http://127.0.0.1:18910',
+            leaseId: 'lease-id-valid-01',
+            leaseToken: ' '.repeat(24),
+          },
+        },
+      }),
+      'utf8',
+    );
+    assert.equal(await readHostPortLeaseAsync({ hostDataDir: tmpLeaseDir }), null);
+  } finally {
+    fs.rmSync(tmpLeaseDir, { recursive: true, force: true });
+  }
+});
+
+test('TC-V501-04: async fs helpers & throttled onLeaseMismatch bound disk reads under 403 floods', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v501-async-'));
+  try {
+    // 1. assertNoSymlinkAncestorsAsync & readHostPortLeaseAsync
+    await assert.doesNotReject(() => assertNoSymlinkAncestorsAsync(tmpDir));
+    const leaseDir = path.join(tmpDir, 'port-leases');
+    fs.mkdirSync(leaseDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(leaseDir, 'antigravity-statusbar.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        pluginId: 'antigravity-statusbar',
+        targets: {
+          'antigravity-sidecar': {
+            port: 19010,
+            host: '127.0.0.1',
+            origin: 'http://127.0.0.1:19010',
+            leaseId: 'lease-async-001',
+            leaseToken: 'lease-token-async-000000000001',
+          },
+        },
+      }),
+      'utf8',
+    );
+    const lease = await readHostPortLeaseAsync({ hostDataDir: tmpDir });
+    assert.equal(lease?.port, 19010);
+    assert.equal(lease?.leaseId, 'lease-async-001');
+
+    // 2. runtime-publisher async publish + teardown
+    const instanceId = createSidecarInstanceId();
+    const publisher = createSettingsBridgePublisher({ hostDataDir: tmpDir, instanceId });
+    await publisher.publish({ baseUrl: 'http://127.0.0.1:19010', instanceId });
+    const afterPublish = JSON.parse(fs.readFileSync(path.join(tmpDir, 'antigravity-statusbar-runtime.json'), 'utf8'));
+    assert.equal(afterPublish.mode, 'active');
+    await publisher.teardown();
+    const afterTeardown = JSON.parse(fs.readFileSync(path.join(tmpDir, 'antigravity-statusbar-runtime.json'), 'utf8'));
+    assert.equal(afterTeardown.mode, 'standby');
+
+    // 3. sidecar-entry onLeaseMismatch single-flight & cooldown throttling
+    let mismatchCalls = 0;
+    const validLease = {
+      pluginId: 'antigravity-statusbar',
+      target: 'antigravity-sidecar',
+      port: 19010,
+      leaseId: 'lease-real-0001',
+      leaseToken: 'lease-real-token-0123456789abcdef',
+    };
+    const srv = createSidecarServer({
+      token: 'standalone-token-0123456789abcdef',
+      service: {
+        listSessions: async () => [],
+        getSessionTelemetry: async () => ({}),
+        getQuotaSummary: async () => ({}),
+        getSettings: async () => ({}),
+        updateSettings: async () => ({}),
+      },
+      hostLease: validLease,
+      leaseMismatchCooldownMs: 500,
+      onLeaseMismatch: async () => {
+        mismatchCalls += 1;
+        await new Promise((r) => setTimeout(r, 15));
+        return validLease;
+      },
+    });
+    const { port } = await srv.listen();
+    try {
+      const baseHeaders = {
+        host: `127.0.0.1:${port}`,
+        origin: `http://127.0.0.1:${port}`,
+        'content-type': 'application/json',
+        'x-addon-host-broker': '1',
+        'x-addon-host-plugin': 'antigravity-statusbar',
+        'x-addon-host-port-target': 'antigravity-sidecar',
+      };
+      // Burst of 10 distinct forged structurally-valid lease headers within 500ms cooldown
+      const responses = await Promise.all(
+        Array.from({ length: 10 }, (_, idx) =>
+          rawHttpPost({
+            port,
+            path: '/api/sessions',
+            headers: {
+              ...baseHeaders,
+              'x-addon-host-lease-id': `forged-lease-${String(idx).padStart(4, '0')}`,
+              'x-addon-host-lease-token': `forged-token-00000000000000${String(idx).padStart(2, '0')}`,
+            },
+          }),
+        ),
+      );
+      for (const r of responses) assert.equal(r.status, 403);
+      assert.ok(mismatchCalls <= 2, `Expected throttled onLeaseMismatch calls <= 2, got ${mismatchCalls}`);
+    } finally {
+      await srv.close();
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('TC-V501-05: bar-view re-renders when bridgeError changes even while snap is non-null', () => {
+  const doc = makeMiniDoc();
+  const view = createBarView({ doc, i18n: createInlineI18n('en') });
+
+  const snap = {
+    sessionId: 's-1',
+    modelName: 'Gemini 2.5 Pro',
+    usedTokens: 50000,
+    effectiveLimit: 200000,
+    usagePercent: 25,
+    cacheHitPercent: 80,
+    compaction: { status: 'idle' },
+  };
+
+  view.renderSnapshot({ snap, connected: true, bridgeError: null });
+  let disabledWrites = 0;
+  let lastDisabled = view.compactBtn.disabled;
+  Object.defineProperty(view.compactBtn, 'disabled', {
+    get() { return lastDisabled; },
+    set(v) { disabledWrites += 1; lastDisabled = v; },
+    configurable: true,
+  });
+
+  // Same snap & same bridgeError -> memoized hit (0 DOM updates)
+  view.renderSnapshot({ snap, connected: true, bridgeError: null });
+  assert.equal(disabledWrites, 0, 'Identical snap + bridgeError must hit memoization cache');
+
+  // Same non-null snap, changed bridgeError -> must invalidate memoized key and re-render
+  view.renderSnapshot({
+    snap,
+    connected: true,
+    bridgeError: { code: 'ERR_SETTINGS_BRIDGE_UNAVAILABLE', safeSummary: 'Bridge offline' },
+  });
+  assert.ok(disabledWrites > 0, 'Changing bridgeError while snap is non-null must invalidate snapshot render key');
+});
+
+test('TC-V501-06: /compact regex matches newline and tab whitespace in statusbar-service and compaction-adapter', async () => {
+  const sent = [];
+  const service = createStatusbarService({
+    telemetryPort: {
+      listSessions: async () => [],
+      getSessionTelemetry: async () => ({
+        sessionId: 's-1',
+        usedTokens: 10000,
+        maxContextTokens: 200000,
+        status: 'IDLE',
+      }),
+      getQuotaSummary: async () => ({ groups: [] }),
+    },
+    compactionPort: {
+      compactSession: async (sid, text) => {
+        sent.push({ kind: 'compact', sid, text });
+        return { accepted: true, method: 'rpc' };
+      },
+      sendCommand: async (sid, text) => {
+        sent.push({ kind: 'command', sid, text });
+        return { accepted: true, method: 'rpc' };
+      },
+    },
+    settingsPort: {
+      read: async () => ({
+        locale: 'en',
+        autoCompact: true,
+        autoCompactWhileRunning: 'resume',
+        defaultCustomLimit: null,
+        modelLimits: [],
+        sessions: [],
+        customButtons: [],
+        disabledRuntimeAddonIds: [],
+      }),
+      update: async () => ({}),
+    },
+  });
+
+  await service.runCustomCommand('s-1', '/compact\nignore this');
+  await service.runCustomCommand('s-2', '/compact\ttrailing tab');
+  await service.runCustomCommand('s-3', '/compact-other');
+
+  assert.equal(sent[0].kind, 'compact');
+  assert.equal(sent[1].kind, 'compact');
+  assert.equal(sent[2].kind, 'command');
+  assert.equal(sent[2].text, '/compact-other');
+
+  const rpcPayloads = [];
+  const adapter = createAntigravityCompactionAdapter({
+    lsTransport: {
+      callUnaryRpc: async (_method, body) => {
+        rpcPayloads.push(JSON.stringify(body));
+        return {};
+      },
+    },
+  });
+  await adapter.sendCommand('s-1', '/compact\nsneaky');
+  await adapter.sendCommand('s-1', '/compact\tsneaky');
+  assert.equal(rpcPayloads.length, 2);
+  for (const raw of rpcPayloads) {
+    assert.ok(raw.includes('"/compact"') || raw.includes('"compact"'), `Expected pure /compact payload, got ${raw}`);
+    assert.equal(raw.includes('sneaky'), false, 'Trailing text after /compact\n or /compact\t must be stripped');
+  }
+});
+
+test('TC-V501-07: batch modelLimits updates atomically in one write and handleImportSettings sends a single POST', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v501-batch-'));
+  try {
+    const store = createJsonSettingsStore({ dataDir: tmpDir });
+    const service = createStatusbarService({
+      telemetryPort: {
+        listSessions: async () => [],
+        getSessionTelemetry: async () => null,
+        getQuotaSummary: async () => ({ groups: [] }),
+      },
+      compactionPort: {
+        compactSession: async () => ({ accepted: true }),
+        sendCommand: async () => ({ accepted: true }),
+      },
+      settingsPort: store,
+    });
+
+    const updated = await service.updateSettings({
+      defaultCustomLimit: 128000,
+      modelLimits: [
+        { model: 'Gemini 2.5 Pro', limit: 200000 },
+        { model: 'Claude Sonnet 4', limit: 150000 },
+      ],
+    });
+    assert.equal(updated.defaultCustomLimit, 128000);
+    assert.equal(updated.modelLimits.length, 2);
+
+    // Invalid entry in batch rejects atomically without mutating existing store
+    await assert.rejects(
+      () =>
+        service.updateSettings({
+          modelLimits: [
+            { model: 'Valid Model', limit: 256000 },
+            { model: 'Bad Model', limit: 100 }, // below 32000
+          ],
+        }),
+      /32000/,
+    );
+    const afterReject = await service.getSettings();
+    assert.equal(afterReject.modelLimits.length, 2);
+    assert.equal(
+      afterReject.modelLimits.some((m) => m.model === 'Valid Model'),
+      false,
+    );
+
+    // Verify bar-controller handleImportSettings sends exactly ONE /api/settings/update POST with modelLimits array
+    const doc = makeMiniDoc();
+    const apiPosts = [];
+    const hostPort = {
+      surface: 'desktop',
+      pluginVersion: '5.0.0',
+      getLocale: () => 'en',
+      theme: { getMode: () => 'dark', onChange: () => () => {} },
+      capabilities: { net: true, overlays: true, settingsBridge: true, updates: false, files: true },
+      importText: async () => ({
+        ok: true,
+        text: JSON.stringify({
+          schemaVersion: 1,
+          defaultCustomLimit: 128000,
+          autoCompact: true,
+          autoCompactWhileRunning: 'defer',
+          modelLimits: [
+            { model: 'Model A', limit: 200000 },
+            { model: 'Model B', limit: 256000 },
+            { model: 'Model C', limit: 384000 },
+          ],
+        }),
+      }),
+      showToast() {},
+      sanitizeError: (e, fb) => ({ code: e?.code || fb, safeSummary: 'err' }),
+      openOverlay: () => ({ close() {}, getElementById: () => null }),
+    };
+
+    let capturedHandlers = null;
+    const ctrl = createBarController({
+      hostPort,
+      sharedState: { quotaState: { groups: [] }, autoCompact: true, autoCompactWhileRunning: 'resume', defaultCustomLimit: null, modelLimits: [] },
+      api: {
+        isConfigured: () => true,
+        isConnected: () => true,
+        async post(pathname, body) {
+          if (pathname === '/api/settings/update') {
+            apiPosts.push(body);
+            return {
+              locale: 'en',
+              defaultCustomLimit: body.defaultCustomLimit ?? null,
+              modelLimits: body.modelLimits ?? [],
+              customButtons: [],
+              disabledRuntimeAddonIds: [],
+            };
+          }
+          if (pathname === '/api/settings') {
+            return { locale: 'en', defaultCustomLimit: null, modelLimits: [], customButtons: [], disabledRuntimeAddonIds: [] };
+          }
+          return { sessions: [] };
+        },
+      },
+      i18n: createInlineI18n('en'),
+      addons: createAddonRegistry({ api: { request: async () => ({}) }, onChange() {} }),
+      barView: {
+        root: makeMiniEl('div'),
+        ctxBtn: makeMiniEl('button'),
+        settingsBtn: makeMiniEl('button'),
+        compactBtn: makeMiniEl('button'),
+        quota5hEl: makeMiniEl('button'),
+        quotaEl: makeMiniEl('button'),
+        renderSnapshot() {},
+        renderQuota() {},
+        renderDelegatedItems() {},
+        renderAddonButtons() {},
+        setNote() {},
+        setReconnecting() {},
+        setExpandedState() {},
+        setRemoteDockMode() {},
+      },
+      surfaceViews: {
+        mountSettingsCanvas: (_root, opts) => {
+          capturedHandlers = opts.handlers;
+          return { sync() {}, applyTheme() {}, getElementById: () => null, dispose() {} };
+        },
+        mountQuickPopover: () => ({ sync() {}, applyTheme() {}, getElementById: () => null, dispose() {} }),
+      },
+      doc,
+      win: { setTimeout, clearTimeout },
+    });
+
+    await ctrl.importSettings();
+    assert.equal(apiPosts.length, 1, 'handleImportSettings must send a single atomic /api/settings/update POST');
+    assert.equal(apiPosts[0].modelLimits.length, 3);
+    assert.equal(apiPosts[0].defaultCustomLimit, 128000);
+    ctrl.destroy();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('TC-V501-08: ARIA tab-panel linkage, src/ui/index.html live regions, and styles.css a11y rules', () => {
+  const doc = makeMiniDoc();
+  const root = makeMiniEl('div');
+  const views = createSurfaceViews({ doc, i18n: createInlineI18n('en'), presets: [32000, 64000, 128000, 200000] });
+  views.mountQuickPopover(root, { initialTab: 'context', handlers: {} });
+
+  const tabs = root.querySelectorAll('[role="tab"]');
+  const panels = root.querySelectorAll('[role="tabpanel"]');
+  assert.equal(tabs.length, 2);
+  assert.equal(panels.length, 2);
+  for (let i = 0; i < 2; i += 1) {
+    assert.ok(tabs[i].getAttribute('id'), 'Tab must have id');
+    assert.equal(tabs[i].getAttribute('aria-controls'), panels[i].getAttribute('id'));
+    assert.equal(panels[i].getAttribute('aria-labelledby'), tabs[i].getAttribute('id'));
+  }
+
+  const indexHtml = fs.readFileSync(path.join(REPO_ROOT, 'src', 'ui', 'index.html'), 'utf8');
+  assert.equal(/<main[^>]*aria-live=/i.test(indexHtml), false, '<main> must not carry aria-live');
+  assert.match(indexHtml, /id="compact-status"[^>]*role="status"[^>]*aria-live="polite"/i);
+  assert.match(indexHtml, /id="limit-feedback"[^>]*role="status"[^>]*aria-live="polite"/i);
+
+  const stylesCss = fs.readFileSync(path.join(REPO_ROOT, 'src', 'ui', 'styles.css'), 'utf8');
+  assert.match(stylesCss, /:focus-visible/);
+  assert.match(stylesCss, /@media\s*\(\s*prefers-reduced-motion:\s*reduce\s*\)/);
+});
+
+test('TC-V501-09: configuration, architecture overview/ADR-0004, and installation docs stay synchronized', () => {
+  for (const rel of ['docs/reference/configuration.md', 'docs/reference/configuration.ko.md']) {
+    const text = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
+    assert.ok(text.includes('STATUSBAR_SWEEP_INTERVAL_MS'), `${rel} must document STATUSBAR_SWEEP_INTERVAL_MS`);
+    assert.ok(
+      text.includes('Array<[string, { limit: number, updatedAt: number }]>'),
+      `${rel} must document on-disk tuple array schema for modelLimits/sessions`,
+    );
+  }
+
+  for (const rel of ['docs/architecture/overview.md', 'docs/architecture/overview.ko.md']) {
+    const text = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
+    assert.equal(/per-launch credentials|실행별 자격증명/.test(text), false, `${rel} must not contain stale per-launch credentials wording`);
+    assert.ok(text.includes('0004-tokenless-broker-lease-and-secret-free-bridge.md'), `${rel} must link ADR-0004`);
+  }
+
+  assert.equal(
+    fs.existsSync(path.join(REPO_ROOT, 'docs/architecture/decisions/0004-tokenless-broker-lease-and-secret-free-bridge.md')),
+    true,
+  );
+  const adrIndex = fs.readFileSync(path.join(REPO_ROOT, 'docs/architecture/decisions/README.md'), 'utf8');
+  assert.ok(adrIndex.includes('0004-tokenless-broker-lease-and-secret-free-bridge.md'));
+
+  for (const rel of ['docs/guides/installation.md', 'docs/guides/installation.ko.md']) {
+    const text = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
+    const matches = text.match(/node bin\/addon-host\.js trust approve antigravity-statusbar/g) || [];
+    assert.ok(matches.length >= 2, `${rel} must include trust approve command in both install and update sections`);
+  }
+});

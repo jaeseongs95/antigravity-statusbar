@@ -15,9 +15,10 @@ import path from 'node:path';
 
 import {
   assertNoSymlinkAncestors,
+  assertNoSymlinkAncestorsAsync,
   isUnsafeWindowsOrUncPath,
   isWindowsReservedDeviceSegment,
-} from '../fs-safety.mjs';
+} from '../../shared/fs-safety.mjs';
 
 export const PORT_LEASES_DIRNAME = 'port-leases';
 export const DEFAULT_PLUGIN_ID = 'antigravity-statusbar';
@@ -35,6 +36,15 @@ const MIN_LEASE_TOKEN_LENGTH = 16;
 function lstatSyncOrNull(targetPath, fsApi) {
   try {
     return fsApi.lstatSync(targetPath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+async function lstatAsyncOrNull(targetPath, fspApi) {
+  try {
+    return await fspApi.lstat(targetPath);
   } catch (err) {
     if (err && err.code === 'ENOENT') return null;
     throw err;
@@ -152,8 +162,13 @@ function parseValidatedLeaseDocument(rawText, pluginId, target) {
   const expectedOrigin = `http://127.0.0.1:${port}`;
   if (entry.origin !== expectedOrigin) return null;
 
-  const leaseId = typeof entry.leaseId === 'string' ? entry.leaseId.trim() : '';
-  const leaseToken = typeof entry.leaseToken === 'string' ? entry.leaseToken.trim() : '';
+  const rawLeaseId = typeof entry.leaseId === 'string' ? entry.leaseId : '';
+  const rawLeaseToken = typeof entry.leaseToken === 'string' ? entry.leaseToken : '';
+  if (/[\x00-\x1f\x7f]/.test(rawLeaseId) || /[\x00-\x1f\x7f]/.test(rawLeaseToken)) {
+    return null;
+  }
+  const leaseId = rawLeaseId.trim();
+  const leaseToken = rawLeaseToken.trim();
   if (leaseId.length < MIN_LEASE_ID_LENGTH || leaseToken.length < MIN_LEASE_TOKEN_LENGTH) {
     return null;
   }
@@ -223,6 +238,125 @@ export function statHostPortLeaseFingerprint({
 } = {}) {
   try {
     const resolved = resolveConfinedPortLeaseFile(hostDataDir, pluginId, fsApi);
+    if (!resolved.exists) return null;
+    return `${resolved.mtimeMs}:${resolved.size}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Asynchronous counterpart of `resolveConfinedPortLeaseFile` using `fs.promises`.
+ *
+ * @param {string} hostDataDir
+ * @param {string} [pluginId]
+ * @param {typeof fs.promises} [fspApi]
+ * @returns {Promise<{ exists: false, filePath: string } | { exists: true, filePath: string, mtimeMs: number, size: number }>}
+ */
+export async function resolveConfinedPortLeaseFileAsync(
+  hostDataDir,
+  pluginId = DEFAULT_PLUGIN_ID,
+  fspApi = fs.promises,
+) {
+  if (isUnsafeWindowsOrUncPath(hostDataDir)) {
+    throw new Error('ERR_INVALID_HOST_DATA_DIR');
+  }
+  const safePluginId = validateSafeIdentifier(pluginId, PLUGIN_ID_RE, 'ERR_INVALID_PLUGIN_ID');
+  const fileName = `${safePluginId}.json`;
+
+  const resolvedBase = path.resolve(hostDataDir);
+  if (isUnsafeWindowsOrUncPath(resolvedBase)) {
+    throw new Error('ERR_INVALID_HOST_DATA_DIR');
+  }
+  await assertNoSymlinkAncestorsAsync(resolvedBase, fspApi);
+
+  const baseStat = await lstatAsyncOrNull(resolvedBase, fspApi);
+  if (!baseStat) {
+    return { exists: false, filePath: path.join(resolvedBase, PORT_LEASES_DIRNAME, fileName) };
+  }
+  if (baseStat.isSymbolicLink()) throw new Error('ERR_SYMLINK_FORBIDDEN');
+  if (!baseStat.isDirectory()) throw new Error('ERR_INVALID_HOST_DATA_DIR');
+
+  const realBase = await fspApi.realpath(resolvedBase);
+  if (isUnsafeWindowsOrUncPath(realBase)) throw new Error('ERR_INVALID_HOST_DATA_DIR');
+
+  const leasesDir = path.resolve(realBase, PORT_LEASES_DIRNAME);
+  const dirStat = await lstatAsyncOrNull(leasesDir, fspApi);
+  if (!dirStat) {
+    return { exists: false, filePath: path.join(leasesDir, fileName) };
+  }
+  if (dirStat.isSymbolicLink()) throw new Error('ERR_SYMLINK_FORBIDDEN');
+  if (!dirStat.isDirectory()) throw new Error('ERR_INVALID_PORT_LEASES_DIR');
+
+  const realLeasesDir = await fspApi.realpath(leasesDir);
+  if (isUnsafeWindowsOrUncPath(realLeasesDir) || path.dirname(realLeasesDir) !== realBase) {
+    throw new Error('ERR_PORT_LEASE_ESCAPES_HOST_DATA_DIR');
+  }
+
+  const leaseFilePath = path.resolve(realLeasesDir, fileName);
+  const fileStat = await lstatAsyncOrNull(leaseFilePath, fspApi);
+  if (!fileStat) {
+    return { exists: false, filePath: leaseFilePath };
+  }
+  if (fileStat.isSymbolicLink()) throw new Error('ERR_SYMLINK_FORBIDDEN');
+  if (!fileStat.isFile()) throw new Error('ERR_INVALID_PORT_LEASE_FILE');
+  if (fileStat.size > MAX_LEASE_FILE_BYTES) throw new Error('ERR_PORT_LEASE_FILE_TOO_LARGE');
+
+  const realFile = await fspApi.realpath(leaseFilePath);
+  if (isUnsafeWindowsOrUncPath(realFile) || path.dirname(realFile) !== realLeasesDir) {
+    throw new Error('ERR_PORT_LEASE_ESCAPES_HOST_DATA_DIR');
+  }
+
+  return {
+    exists: true,
+    filePath: realFile,
+    mtimeMs: Number(fileStat.mtimeMs) || 0,
+    size: Number(fileStat.size) || 0,
+  };
+}
+
+/**
+ * Asynchronous counterpart of `readHostPortLease` using `fs.promises`.
+ *
+ * @param {{
+ *   hostDataDir: string,
+ *   pluginId?: string,
+ *   target?: string,
+ *   fspApi?: typeof fs.promises,
+ * }} [opts={}]
+ * @returns {Promise<Readonly<Record<string, unknown>> | null>}
+ */
+export async function readHostPortLeaseAsync({
+  hostDataDir,
+  pluginId = DEFAULT_PLUGIN_ID,
+  target = DEFAULT_LOOPBACK_TARGET,
+  fspApi = fs.promises,
+} = {}) {
+  try {
+    const safeTarget = validateSafeIdentifier(target, TARGET_NAME_RE, 'ERR_INVALID_LOOPBACK_TARGET');
+    const safePluginId = validateSafeIdentifier(pluginId, PLUGIN_ID_RE, 'ERR_INVALID_PLUGIN_ID');
+    const resolved = await resolveConfinedPortLeaseFileAsync(hostDataDir, safePluginId, fspApi);
+    if (!resolved.exists) return null;
+    const rawText = await fspApi.readFile(resolved.filePath, 'utf8');
+    return parseValidatedLeaseDocument(rawText, safePluginId, safeTarget);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Asynchronous counterpart of `statHostPortLeaseFingerprint` using `fs.promises`.
+ *
+ * @param {{ hostDataDir: string, pluginId?: string, fspApi?: typeof fs.promises }} [opts={}]
+ * @returns {Promise<string | null>}
+ */
+export async function statHostPortLeaseFingerprintAsync({
+  hostDataDir,
+  pluginId = DEFAULT_PLUGIN_ID,
+  fspApi = fs.promises,
+} = {}) {
+  try {
+    const resolved = await resolveConfinedPortLeaseFileAsync(hostDataDir, pluginId, fspApi);
     if (!resolved.exists) return null;
     return `${resolved.mtimeMs}:${resolved.size}`;
   } catch {

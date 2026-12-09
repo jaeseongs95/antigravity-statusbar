@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process';
+import { COMPACTION_METHOD } from '../../core/model/enums.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { isUnsafeWindowsOrUncPath } from './fs-safety.mjs';
+import { isUnsafeWindowsOrUncPath } from '../shared/fs-safety.mjs';
 
 const MAX_STDIO_BYTES = 64 * 1024; // 64KB bounded stream drain (F6)
 const DEFAULT_FALLBACK_TIMEOUT_MS = 15_000;
@@ -149,7 +150,7 @@ export function createAntigravityCompactionAdapter({
     if (!isSafeAgentApiSessionId(sessionId) || !isSafeAgentApiMessageArg(messageText)) {
       return Promise.resolve({
         accepted: false,
-        method: 'agentapi',
+        method: COMPACTION_METHOD.AGENTAPI,
         reason: 'Rejected unsafe leading-dash CLI argument for agentapi send-message.',
       });
     }
@@ -175,7 +176,7 @@ export function createAntigravityCompactionAdapter({
         );
       } catch (err) {
         clearTimeout(timer);
-        resolve({ accepted: false, method: 'agentapi', reason: err?.message || 'spawn failed' });
+        resolve({ accepted: false, method: COMPACTION_METHOD.AGENTAPI, reason: err?.message || 'spawn failed' });
         return;
       }
 
@@ -196,7 +197,7 @@ export function createAntigravityCompactionAdapter({
         const timedOut = err?.name === 'AbortError';
         finish({
           accepted: false,
-          method: 'agentapi',
+          method: COMPACTION_METHOD.AGENTAPI,
           ...(timedOut ? { ambiguous: true } : {}),
           reason: timedOut ? 'fallback timed out' : err?.message || 'child error',
         });
@@ -204,12 +205,12 @@ export function createAntigravityCompactionAdapter({
 
       child.on('close', (code) => {
         if (code === 0) {
-          finish({ accepted: true, method: 'agentapi' });
+          finish({ accepted: true, method: COMPACTION_METHOD.AGENTAPI });
         } else {
           const detail = getStderr().trim();
           finish({
             accepted: false,
-            method: 'agentapi',
+            method: COMPACTION_METHOD.AGENTAPI,
             reason: detail || `agentapi exited with code ${code}`,
           });
         }
@@ -252,14 +253,14 @@ export function createAntigravityCompactionAdapter({
           },
           { timeoutMs: COMPACT_RPC_TIMEOUT_MS },
         );
-        return { accepted: true, method: 'rpc' };
+        return { accepted: true, method: COMPACTION_METHOD.RPC };
       } catch (rpcErr) {
         // v3.1.3: Never duplicate /compact via agentapi fallback on an ambiguous timeout;
         // LS may have already accepted and started the 1st compaction.
         if (isAmbiguousTimeoutError(rpcErr)) {
           return {
             accepted: false,
-            method: 'rpc',
+            method: COMPACTION_METHOD.RPC,
             ambiguous: true,
             reason: rpcErr?.message || 'SendUserCascadeMessage timed out.',
           };
@@ -270,7 +271,7 @@ export function createAntigravityCompactionAdapter({
         if (!realExe) {
           return {
             accepted: false,
-            method: 'rpc',
+            method: COMPACTION_METHOD.RPC,
             reason: rpcErr?.message || 'SendUserCascadeMessage failed and no valid agentapi exe configured.',
           };
         }
@@ -281,7 +282,7 @@ export function createAntigravityCompactionAdapter({
         }
         return {
           accepted: false,
-          method: 'agentapi',
+          method: COMPACTION_METHOD.AGENTAPI,
           ...(fallbackResult.ambiguous ? { ambiguous: true } : {}),
           reason: `${rpcErr?.message || 'RPC failed'}; fallback: ${fallbackResult.reason}`,
         };
@@ -290,7 +291,7 @@ export function createAntigravityCompactionAdapter({
 
     async sendCommand(sessionId, commandText) {
       const trimmed = String(commandText || '').trim();
-      if (trimmed === '/compact' || trimmed.startsWith('/compact ')) {
+      if (/^\/compact(?:\s|$)/.test(trimmed)) {
         return this.compactSession(sessionId);
       }
       // SEC-03 (CWE-88): Messages starting with '-' could be parsed as CLI flags by agentapi;
@@ -307,7 +308,7 @@ export function createAntigravityCompactionAdapter({
         if (res.ambiguous) {
           return {
             accepted: false,
-            method: 'agentapi',
+            method: COMPACTION_METHOD.AGENTAPI,
             ambiguous: true,
             reason: res.reason || 'agentapi send-message timed out',
           };
@@ -321,12 +322,12 @@ export function createAntigravityCompactionAdapter({
           items: [{ text: trimmed }],
           ...(cascadeConfig ? { cascadeConfig } : {}),
         });
-        return { accepted: true, method: 'rpc' };
+        return { accepted: true, method: COMPACTION_METHOD.RPC };
       } catch (rpcErr) {
         const rpcReason = rpcErr?.message || 'Failed to send command.';
         return {
           accepted: false,
-          method: canUseAgentApi ? 'agentapi' : 'rpc',
+          method: canUseAgentApi ? COMPACTION_METHOD.AGENTAPI : COMPACTION_METHOD.RPC,
           ...(isAmbiguousTimeoutError(rpcErr) ? { ambiguous: true } : {}),
           reason: agentApiError ? `${agentApiError}; fallback: ${rpcReason}` : rpcReason,
         };

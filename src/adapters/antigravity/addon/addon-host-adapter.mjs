@@ -1,3 +1,5 @@
+import { RENDERER_ENUMS as E } from './enums.mjs';
+
 /**
  * Adapter translating the Antigravity `AddonContextV3` capability handle (`addonHost`)
  * into the segregated `RendererHostPort` abstraction (DIP / LSP).
@@ -52,7 +54,7 @@ export function createAddonHostAdapter(addonHost, slotSpec = 'antigravity-status
   }
 
   const envObj = addonHost.env && typeof addonHost.env === 'object' ? addonHost.env : {};
-  const surface = envObj.surface === 'remote-web' ? 'remote-web' : 'desktop';
+  const surface = envObj.surface === E.HS.REMOTE_WEB ? 'remote-web' : 'desktop';
   const hostVersion =
     typeof envObj.hostVersion === 'string' && envObj.hostVersion.trim()
       ? envObj.hostVersion.trim()
@@ -100,7 +102,7 @@ export function createAddonHostAdapter(addonHost, slotSpec = 'antigravity-status
     surface,
     hostVersion,
     get layoutMode() {
-      return addonHost.env?.layoutMode || 'desktop';
+      return addonHost.env?.layoutMode || E.HS.DESKTOP;
     },
     capabilities,
     slotId: rootSlotId,
@@ -121,7 +123,7 @@ export function createAddonHostAdapter(addonHost, slotSpec = 'antigravity-status
         rootSlotId,
         nextTarget
           ? { container: nextTarget }
-          : surface === 'remote-web'
+          : surface === E.HS.REMOTE_WEB
             ? { fallbackToBody: true }
             : {},
       );

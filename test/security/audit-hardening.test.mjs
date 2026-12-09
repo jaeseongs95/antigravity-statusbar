@@ -43,7 +43,7 @@ import {
   isUnsafeWindowsOrUncPath,
   isWindowsReservedDeviceSegment,
   resolveSafeLocalPath,
-} from '../../src/adapters/antigravity/fs-safety.mjs';
+} from '../../src/adapters/shared/fs-safety.mjs';
 import { createAntigravityTelemetryAdapter } from '../../src/adapters/antigravity/telemetry-mapper.mjs';
 import { createJsonSettingsStore } from '../../src/adapters/storage/json-settings-store.mjs';
 import { validateSessionId } from '../../src/core/model/context-policy.mjs';

@@ -23,7 +23,7 @@ import path from 'node:path';
 import {
   assertNoSymlinkAncestors,
   resolveSafeLocalPath,
-} from '../antigravity/fs-safety.mjs';
+} from '../shared/fs-safety.mjs';
 
 const RETRYABLE_WIN_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
 const SYNC_SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));

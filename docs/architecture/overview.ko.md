@@ -63,6 +63,6 @@ flowchart TB
 
 ## 설계 트레이드오프
 
-- **동적 스크립트 재작성 대신 불변 정적 번들 + `settingsBridge` 채택**: 불변 코드와 실행별 자격증명을 분리해 재시작 전반의 SHA-256 신뢰 핀 무결성을 보장하는 대신, 업그레이드 시 1회 신뢰 승인이 필요합니다. 자세한 내용은 [ADR-0001](decisions/0001-immutable-static-renderer-and-settings-bridge.md)을 참고하세요.
+- **동적 스크립트 재작성 대신 불변 정적 번들 + 무비밀 `settingsBridge` 및 호스트 브로커 리스 채택**: 불변 렌더러 코드와 실행 시점 루프백 탐색 메타데이터(`rejectSecrets: true`)를 분리하고 루프백 인증을 Extenra 호스트 소유 포트 리스 브로커에 위임함으로써, 렌더러나 브리지 파일에 베어러 토큰을 두지 않고도 재시작 전반의 SHA-256 신뢰 핀 무결성을 보장합니다. 대신 업그레이드 시 1회 신뢰 승인과 Extenra `>= 5.0.0` 환경이 필요합니다. 자세한 내용은 [ADR-0001](decisions/0001-immutable-static-renderer-and-settings-bridge.md) 및 [ADR-0004](decisions/0004-tokenless-broker-lease-and-secret-free-bridge.md)를 참고하세요.
 - **사용자 지정 요약 문구 대신 순수 무응답 `/compact` 강제**: 추가 미캐시 응답 턴과 토큰 소모를 원천 제거하는 대신 `/compact` 뒤 사용자 지정 텍스트 첨부를 지원하지 않습니다. 자세한 내용은 [ADR-0002](decisions/0002-pure-silent-compact-without-trailing-prompt.md)를 참고하세요.
 - **공유 전역 객체 대신 호스트 내부 `host.statusbar` 브로커 채택**: 피어 플러그인이 Extenra `ctx.ui.registerStatusItem`을 사용하도록 강제해 공유 렌더러 영역의 권한 격리를 유지하는 대신 레거시 비인증 전역을 제거했습니다. 자세한 내용은 [ADR-0003](decisions/0003-host-brokered-status-items-without-world-globals.md)을 참고하세요.

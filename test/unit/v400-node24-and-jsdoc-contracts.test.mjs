@@ -1296,7 +1296,7 @@ test('TC-V400-04: all 5 ESM CLI/Sidecar entrypoints defer implementation imports
       'src/adapters/antigravity/sidecar-entry.mjs',
       'src/adapters/antigravity/addon/bundle-builder.mjs',
       'src/adapters/antigravity/addon/runtime-publisher.mjs',
-      'src/adapters/antigravity/fs-safety.mjs',
+      'src/adapters/shared/fs-safety.mjs',
       'src/adapters/storage/fs-atomic-lock.mjs',
       'src/adapters/storage/json-settings-store.mjs',
       'src/core/model/context-policy.mjs',

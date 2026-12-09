@@ -1,6 +1,15 @@
 import { DomainError, ERROR_CODES, normalizeLocale } from '../i18n/error-codes.mjs';
 import {
+  AUTO_COMPACT_WHILE_RUNNING_MODE,
+  COMPACTION_METHOD,
+  COMPACTION_STATUS,
+  COMPACTION_TRIGGER,
+  LIMIT_SOURCE,
+  USED_TOKENS_SOURCE,
+} from '../model/enums.mjs';
+import {
   MAX_BUTTON_COMMAND_LEN,
+  MAX_MODEL_LIMITS,
   MAX_SESSION_OVERRIDES,
   PRESET_LIMITS,
   buildAutoResumePrompt,
@@ -101,7 +110,7 @@ export function createStatusbarService({
   assertCompactionPort(compactionPort);
   assertSettingsPort(settingsPort);
 
-  /** @type {Map<string, { attemptToken: string, startedAt: number, acceptedAt: number | null, lastHostCompactingAt: number | null, method: string | null, trigger: 'manual' | 'auto', baselineCompactedStep: number | null, baselineUsedTokens: number | null, baselineStepCount: number | null, baselineErrorStep: number | null, status: 'pending' | 'accepted' }>} */
+  /** @type {Map<string, { attemptToken: string, startedAt: number, acceptedAt: number | null, lastHostCompactingAt: number | null, method: string | null, trigger: COMPACTION_TRIGGER.MANUAL | 'auto', baselineCompactedStep: number | null, baselineUsedTokens: number | null, baselineStepCount: number | null, baselineErrorStep: number | null, status: 'pending' | 'accepted' }>} */
   const compactingSessions = new Map();
   /** @type {Map<string, { cooldownUntil: number, waitingForDrop: boolean, lastTriggeredTokens: number | null, lastTriggeredStep: number | null, lastTriggeredCompactedStep: number | null, failedWhileRunning: boolean }>} */
   const autoCompactState = new Map();
@@ -230,7 +239,7 @@ export function createStatusbarService({
     const preEntry = compactingSessions.get(sessionId);
 
     // Detect post-acceptance compaction completion (F1 & F5) BEFORE TTL pruning so
-    // long compactions (>15s) that just completed still report `status: 'completed'`.
+    // long compactions (>15s) that just completed still report `status: COMPACTION_STATUS.COMPLETED`.
     if (preEntry && preEntry.status === 'accepted' && telemetry && !hostRunning) {
       const currentCompactedStep =
         typeof telemetry.lastCompactedStep === 'number' ? telemetry.lastCompactedStep : null;
@@ -258,7 +267,7 @@ export function createStatusbarService({
         pruneCompactingSessions(now, sessionId, false);
         return {
           inProgress: false,
-          status: 'completed',
+          status: COMPACTION_STATUS.COMPLETED,
           startedAt: preEntry.startedAt,
           method: preEntry.method,
           trigger: preEntry.trigger,
@@ -294,7 +303,7 @@ export function createStatusbarService({
         pruneCompactingSessions(now, sessionId, false);
         return {
           inProgress: false,
-          status: 'failed',
+          status: COMPACTION_STATUS.FAILED,
           startedAt: preEntry.startedAt,
           method: preEntry.method,
           trigger: preEntry.trigger,
@@ -313,13 +322,13 @@ export function createStatusbarService({
           status: 'running',
           startedAt: null,
           method: 'host',
-          trigger: 'manual',
+          trigger: COMPACTION_TRIGGER.MANUAL,
           lastError,
         };
       }
       return {
         inProgress: false,
-        status: 'idle',
+        status: COMPACTION_STATUS.IDLE,
         startedAt: null,
         method: null,
         trigger: null,
@@ -404,7 +413,7 @@ export function createStatusbarService({
       // A-4: Keep autoCompact default consistent with getSettings() (enabled unless explicitly false)
       const autoCompactEnabled = settings.autoCompact !== false;
       const autoCompactWhileRunning =
-        settings.autoCompactWhileRunning === 'defer' ? 'defer' : 'resume';
+        settings.autoCompactWhileRunning === AUTO_COMPACT_WHILE_RUNNING_MODE.DEFER ? AUTO_COMPACT_WHILE_RUNNING_MODE.DEFER : AUTO_COMPACT_WHILE_RUNNING_MODE.RESUME;
       let autoCompactTriggered = false;
       let autoCompactDeferred = false;
       let autoResumeTriggered = false;
@@ -488,7 +497,7 @@ export function createStatusbarService({
           telemetry.usedTokens < resumeEntry.baselineUsedTokens * 0.75 &&
           resumeEntry.baselineUsedTokens - telemetry.usedTokens >= 10_000;
         const compactionDoneNow =
-          compaction.status === 'completed' || resumeStepAdvanced || resumeTokenDropped;
+          compaction.status === COMPACTION_STATUS.COMPLETED || resumeStepAdvanced || resumeTokenDropped;
 
         if (resumeExpired || cancelledOrError || resumeEntry.dispatched) {
           pendingAutoResume.delete(sessionId);
@@ -597,7 +606,7 @@ export function createStatusbarService({
         failedWhileRunning: false,
       };
 
-      const isSyntheticAfterCompaction = telemetry.usedTokensSource === 'after_compaction';
+      const isSyntheticAfterCompaction = telemetry.usedTokensSource === USED_TOKENS_SOURCE.AFTER_COMPACTION;
       const compactionAdvanced =
         currentCompactedStep !== null &&
         (prevAuto.lastTriggeredCompactedStep === null
@@ -661,7 +670,7 @@ export function createStatusbarService({
         }
         const existingErr = lastAutoCompactErrors.get(sessionId);
         if (
-          compaction.status !== 'failed' &&
+          compaction.status !== COMPACTION_STATUS.FAILED &&
           existingErr &&
           (existingErr.code !== AUTO_RESUME_ERROR_CODE || isRunning)
         ) {
@@ -700,7 +709,7 @@ export function createStatusbarService({
         ) {
           if (
             telemetry.hasActiveSubagents === true ||
-            (isRunning && autoCompactWhileRunning === 'defer')
+            (isRunning && autoCompactWhileRunning === AUTO_COMPACT_WHILE_RUNNING_MODE.DEFER)
           ) {
             // Defer auto-compaction cleanly while child subagents are actively running
             // or when autoCompactWhileRunning='defer' is enabled for a RUNNING turn.
@@ -752,7 +761,7 @@ export function createStatusbarService({
             compaction.lastError = null;
             autoCompactTriggered = true;
             // Fire-and-forget guarded auto-compaction for this session
-            this.requestCompaction(sessionId, { trigger: 'auto', resumeAttemptToken })
+            this.requestCompaction(sessionId, { trigger: COMPACTION_TRIGGER.AUTO, resumeAttemptToken })
               .then((res) => {
                 reconcileAutoCompactSkip(sessionId, resumeAttemptToken, triggerRecord, res);
               })
@@ -792,7 +801,7 @@ export function createStatusbarService({
       return {
         sessionId,
         title: telemetry.title ?? '',
-        status: telemetry.status ?? 'unknown',
+        status: telemetry.status ?? COMPACTION_METHOD.UNKNOWN,
         isSubagent: Boolean(telemetry.isSubagent),
         hasActiveSubagents: Boolean(telemetry.hasActiveSubagents),
         modelName: telemetry.modelName ?? null,
@@ -853,7 +862,7 @@ export function createStatusbarService({
         defaultCustomLimit: settings.defaultCustomLimit,
         autoCompact: settings.autoCompact !== false,
         autoCompactWhileRunning:
-          settings.autoCompactWhileRunning === 'defer' ? 'defer' : 'resume',
+          settings.autoCompactWhileRunning === AUTO_COMPACT_WHILE_RUNNING_MODE.DEFER ? AUTO_COMPACT_WHILE_RUNNING_MODE.DEFER : AUTO_COMPACT_WHILE_RUNNING_MODE.RESUME,
         compactPrompt: '',
         customButtons: Array.isArray(settings.customButtons) ? settings.customButtons : [],
         disabledRuntimeAddonIds: Array.isArray(settings.disabledRuntimeAddonIds)
@@ -950,6 +959,31 @@ export function createStatusbarService({
         hasChange = true;
       }
 
+      if (Object.hasOwn(patch, 'modelLimits')) {
+        const rawList = patch.modelLimits;
+        if (!Array.isArray(rawList) || rawList.length > MAX_MODEL_LIMITS) {
+          throw new DomainError(
+            ERROR_CODES.INVALID_SETTINGS_PATCH,
+            400,
+            `modelLimits must be an array of at most ${MAX_MODEL_LIMITS} entries.`,
+          );
+        }
+        normalizedPatch.modelLimits = rawList.map((entry) => {
+          if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+            throw new DomainError(
+              ERROR_CODES.INVALID_SETTINGS_PATCH,
+              400,
+              'Each modelLimits entry must be an object with model and limit.',
+            );
+          }
+          return {
+            model: validateModelName(entry.model),
+            limit: validateCustomLimit(entry.limit),
+          };
+        });
+        hasChange = true;
+      }
+
       if (Object.hasOwn(patch, 'modelLimit')) {
         const ml = patch.modelLimit;
         if (!ml || typeof ml !== 'object' || Array.isArray(ml)) {
@@ -1002,7 +1036,16 @@ export function createStatusbarService({
         (prevSettings?.defaultCustomLimit ?? null) !== (normalizedPatch.defaultCustomLimit ?? null);
 
       let modelLimitChanged = false;
-      if (Object.hasOwn(normalizedPatch, 'modelLimit')) {
+      if (Object.hasOwn(normalizedPatch, 'modelLimits')) {
+        for (const entry of normalizedPatch.modelLimits) {
+          const prevModelLimit = resolveModelCustomLimit(prevSettings?.modelLimits, entry.model);
+          if ((prevModelLimit ?? null) !== (entry.limit ?? null)) {
+            modelLimitChanged = true;
+            break;
+          }
+        }
+      }
+      if (!modelLimitChanged && Object.hasOwn(normalizedPatch, 'modelLimit')) {
         const prevModelLimit = resolveModelCustomLimit(
           prevSettings?.modelLimits,
           normalizedPatch.modelLimit.model,
@@ -1046,7 +1089,7 @@ export function createStatusbarService({
         defaultCustomLimit: updated.defaultCustomLimit,
         autoCompact: updated.autoCompact !== false,
         autoCompactWhileRunning:
-          updated.autoCompactWhileRunning === 'defer' ? 'defer' : 'resume',
+          updated.autoCompactWhileRunning === AUTO_COMPACT_WHILE_RUNNING_MODE.DEFER ? AUTO_COMPACT_WHILE_RUNNING_MODE.DEFER : AUTO_COMPACT_WHILE_RUNNING_MODE.RESUME,
         compactPrompt: '',
         customButtons: Array.isArray(updated.customButtons) ? updated.customButtons : [],
         disabledRuntimeAddonIds: Array.isArray(updated.disabledRuntimeAddonIds)
@@ -1089,7 +1132,7 @@ export function createStatusbarService({
           `Command must be 1-${MAX_BUTTON_COMMAND_LEN} characters.`,
         );
       }
-      if (command === '/compact' || command.startsWith('/compact ')) {
+      if (/^\/compact(?:\s|$)/.test(command)) {
         return this.requestCompaction(sessionId);
       }
       if (typeof compactionPort.sendCommand !== 'function') {
@@ -1111,14 +1154,14 @@ export function createStatusbarService({
         accepted: true,
         sessionId,
         command,
-        method: result.method ?? 'unknown',
+        method: result.method ?? COMPACTION_METHOD.UNKNOWN,
         acceptedAt: clock(),
       };
     },
 
     async requestCompaction(rawSessionId, options = {}) {
       const sessionId = validateSessionId(rawSessionId);
-      const trigger = options?.trigger === 'auto' ? 'auto' : 'manual';
+      const trigger = options?.trigger === COMPACTION_TRIGGER.AUTO ? COMPACTION_TRIGGER.AUTO : COMPACTION_TRIGGER.MANUAL;
       const now = clock();
       pruneCompactingSessions(now);
 
@@ -1174,7 +1217,7 @@ export function createStatusbarService({
               { sessionId, status: 'running' },
             );
           }
-          if (trigger === 'auto') {
+          if (trigger === COMPACTION_TRIGGER.AUTO) {
             const skipResult = evaluateAutoCompactSkip(currentTelemetry);
             if (skipResult) {
               releaseOwnMutex();
@@ -1197,7 +1240,7 @@ export function createStatusbarService({
             typeof currentTelemetry.lastErrorStep === 'number'
               ? currentTelemetry.lastErrorStep
               : null;
-          if (trigger === 'auto') {
+          if (trigger === COMPACTION_TRIGGER.AUTO) {
             syncAutoResumeBaseline(sessionId, options?.resumeAttemptToken, {
               baselineCompactedStep,
               baselineStepCount,
@@ -1236,7 +1279,7 @@ export function createStatusbarService({
             startedAt: now,
             acceptedAt,
             lastHostCompactingAt: null,
-            method: result.method ?? 'unknown',
+            method: result.method ?? COMPACTION_METHOD.UNKNOWN,
             trigger,
             baselineCompactedStep,
             baselineUsedTokens,
@@ -1272,7 +1315,7 @@ export function createStatusbarService({
         return {
           accepted: true,
           sessionId,
-          method: result.method ?? 'unknown',
+          method: result.method ?? COMPACTION_METHOD.UNKNOWN,
           trigger,
           acceptedAt,
         };

@@ -68,9 +68,14 @@ export function createStatusbarApp({
     quotaGroups: doc.getElementById('quota-groups'),
   };
 
+  const UI_ENUMS = Object.freeze({
+    SELECTION_MODE: Object.freeze({ AUTO: 'auto', MANUAL: 'manual' }),
+    COMPACTION_STATUS: Object.freeze({ IDLE: 'idle', COMPACTING: 'compacting', COMPLETED: 'completed', FAILED: 'failed' }),
+  });
+
   const state = {
     locale: 'en',
-    selectionMode: 'auto', // 'auto' | 'manual'
+    selectionMode: UI_ENUMS.SELECTION_MODE.AUTO,
     selectedSessionId: null,
     sessions: [],
     snapshot: null,
@@ -158,7 +163,7 @@ export function createStatusbarApp({
     setTextIfChanged(el.lblSession, t.session);
     setTextIfChanged(
       el.sessionModeBadge,
-      state.selectionMode === 'manual' ? t.modeManual : t.modeAuto,
+      state.selectionMode === UI_ENUMS.SELECTION_MODE.MANUAL ? t.modeManual : t.modeAuto,
     );
     setTextIfChanged(el.lblContext, t.contextWindow);
     setTextIfChanged(el.softLimitBannerText, t.softLimitExceeded);
@@ -214,7 +219,7 @@ export function createStatusbarApp({
         // NB3: Keep sessionModeBadge synchronized even when session list is empty
         setTextIfChanged(
           el.sessionModeBadge,
-          state.selectionMode === 'manual' ? t.modeManual : t.modeAuto,
+          state.selectionMode === UI_ENUMS.SELECTION_MODE.MANUAL ? t.modeManual : t.modeAuto,
         );
         return;
       }
@@ -234,7 +239,7 @@ export function createStatusbarApp({
     }
     setTextIfChanged(
       el.sessionModeBadge,
-      state.selectionMode === 'manual' ? t.modeManual : t.modeAuto,
+      state.selectionMode === UI_ENUMS.SELECTION_MODE.MANUAL ? t.modeManual : t.modeAuto,
     );
   }
 
@@ -294,13 +299,13 @@ export function createStatusbarApp({
     setTextIfChanged(el.btnCompact, isCompacting ? t.compactingBtn : t.compactBtn);
     el.btnCompact.disabled = isCompacting || !state.selectedSessionId;
 
-    if (snap.compaction?.status === 'completed') {
+    if (snap.compaction?.status === UI_ENUMS.COMPACTION_STATUS.COMPLETED) {
       setTextIfChanged(el.compactStatus, t.compactCompleted);
       el.compactStatus.classList.remove('hidden');
     } else if (isCompacting) {
       setTextIfChanged(el.compactStatus, t.compactAccepted);
       el.compactStatus.classList.remove('hidden');
-    } else if (!isCompacting && snap.compaction?.status === 'idle') {
+    } else if (!isCompacting && snap.compaction?.status === UI_ENUMS.COMPACTION_STATUS.IDLE) {
       // F5: Clear stale compact status when session is idle
       setTextIfChanged(el.compactStatus, '');
       el.compactStatus.classList.add('hidden');
@@ -439,7 +444,7 @@ export function createStatusbarApp({
       if (state.burstUntil > Date.now()) {
         if (snap.compaction?.inProgress) {
           state.sawRunningDuringBurst = true;
-        } else if (state.sawRunningDuringBurst || snap.compaction?.status === 'completed') {
+        } else if (state.sawRunningDuringBurst || snap.compaction?.status === UI_ENUMS.COMPACTION_STATUS.COMPLETED) {
           state.burstUntil = 0;
           state.sawRunningDuringBurst = false;
         }
@@ -466,7 +471,7 @@ export function createStatusbarApp({
         state.selectedSessionId = null;
         state.snapshot = null;
         clearTransientFeedback();
-      } else if (state.selectionMode === 'auto') {
+      } else if (state.selectionMode === UI_ENUMS.SELECTION_MODE.AUTO) {
         const newestId = state.sessions[0].sessionId;
         if (state.selectedSessionId !== newestId) {
           state.selectedSessionId = newestId;
@@ -476,7 +481,7 @@ export function createStatusbarApp({
       } else {
         const stillExists = state.sessions.some((s) => s.sessionId === state.selectedSessionId);
         if (!stillExists) {
-          state.selectionMode = 'auto';
+          state.selectionMode = UI_ENUMS.SELECTION_MODE.AUTO;
           state.selectedSessionId = state.sessions[0].sessionId;
           state.snapshot = null;
           clearTransientFeedback();
@@ -537,7 +542,7 @@ export function createStatusbarApp({
       async () => {
         const nextId = el.sessionSelect.value;
         if (!nextId) return;
-        state.selectionMode = 'manual';
+        state.selectionMode = UI_ENUMS.SELECTION_MODE.MANUAL;
         state.selectedSessionId = nextId;
         state.snapshot = null;
         // F5 & NB2: Clear previous session's transient feedback & limit inputs immediately on switch

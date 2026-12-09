@@ -1,3 +1,5 @@
+import { RENDERER_ENUMS as E } from './enums.mjs';
+
 /**
  * Sidecar HTTP API client implementing `StatusbarApiPort` (SRP / DIP).
  *
@@ -32,10 +34,11 @@
 export function createSidecarApiClient({
   baseUrl = null,
   token = null,
-  authMode = 'token',
+  authMode = E.AM.TOKEN,
   netFetchImpl = null,
   fetchImpl,
 } = {}) {
+
   const LOOPBACK_RE = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):([1-9]\d{0,4})\/?$/;
 
   function normUrl(raw) {
@@ -57,14 +60,14 @@ export function createSidecarApiClient({
   }
 
   function normMode(raw) {
-    if (raw === undefined || raw === null || raw === 'token') return 'token';
-    if (raw === 'broker') return 'broker';
+    if (raw === undefined || raw === null || raw === E.AM.TOKEN) return E.AM.TOKEN;
+    if (raw === E.AM.BROKER) return E.AM.BROKER;
     throw new Error('ERR_INVALID_AUTH_MODE');
   }
 
   function brokerReqErr() {
     const e = new Error('ERR_BROKER_NET_FETCH_REQUIRED');
-    e.code = 'ERR_BROKER_NET_FETCH_REQUIRED';
+    e.code = E.RE.BNF;
     return e;
   }
 
@@ -83,10 +86,10 @@ export function createSidecarApiClient({
   const ctrls = new Set();
   let connected = false;
 
-  if (aMode === 'broker' && !doNet) throw brokerReqErr();
-  if ((baseUrl !== null && baseUrl !== undefined) || (aMode === 'token' && token !== null && token !== undefined)) {
+  if (aMode === E.AM.BROKER && !doNet) throw brokerReqErr();
+  if ((baseUrl !== null && baseUrl !== undefined) || (aMode === E.AM.TOKEN && token !== null && token !== undefined)) {
     bUrl = normUrl(baseUrl);
-    sTok = aMode === 'broker' ? null : normTok(token);
+    sTok = aMode === E.AM.BROKER ? null : normTok(token);
   }
 
   function abortAll() {
@@ -98,9 +101,9 @@ export function createSidecarApiClient({
     ctrls.clear();
   }
 
-  function configure({ baseUrl: nextUrl, token: nextTok = null, authMode: nextMode = 'token' } = {}) {
+  function configure({ baseUrl: nextUrl, token: nextTok = null, authMode: nextMode = E.AM.TOKEN } = {}) {
     const m = normMode(nextMode);
-    if (m === 'broker' && !doNet) throw brokerReqErr();
+    if (m === E.AM.BROKER && !doNet) throw brokerReqErr();
     const u = normUrl(nextUrl);
     const tk = m === 'broker' ? null : normTok(nextTok);
     if (u === bUrl && tk === sTok && m === aMode) return false;
@@ -117,13 +120,13 @@ export function createSidecarApiClient({
     abortAll();
     bUrl = '';
     sTok = null;
-    aMode = 'token';
+    aMode = E.AM.TOKEN;
     connected = false;
     return had;
   }
 
   function isConfigured() {
-    return Boolean(bUrl && (aMode === 'broker' ? doNet : sTok));
+    return Boolean(bUrl && (aMode === E.AM.BROKER ? doNet : sTok));
   }
 
   function getBaseUrl() {
@@ -132,9 +135,9 @@ export function createSidecarApiClient({
 
   async function postBroker(url, tk, m, body, signal) {
     const headers = { 'content-type': 'application/json' };
-    if (m !== 'broker' && tk) headers['x-statusbar-token'] = tk;
+    if (m !== E.AM.BROKER && tk) headers['x-statusbar-token'] = tk;
     const resp = await doNet(url, { method: 'POST', headers, body, signal });
-    if (signal?.aborted || resp?.aborted === true || resp?.reason === 'ERR_NET_ABORTED') {
+    if (signal?.aborted || resp?.aborted === true || resp?.reason === E.RE.AB) {
       const e = new Error('aborted');
       e.name = 'AbortError';
       throw e;
@@ -165,10 +168,10 @@ export function createSidecarApiClient({
   }
 
   async function post(pathname, bodyObj, externalSignal) {
-    if (aMode === 'broker' && !doNet) throw brokerReqErr();
-    if (!bUrl || (aMode === 'token' && !sTok)) {
+    if (aMode === E.AM.BROKER && !doNet) throw brokerReqErr();
+    if (!bUrl || (aMode === E.AM.TOKEN && !sTok)) {
       const e = new Error('Sidecar connection is not configured.');
-      e.code = 'ERR_SIDECAR_NOT_CONFIGURED';
+      e.code = E.RE.SC;
       throw e;
     }
     const ctrl = new AbortController();

@@ -6,8 +6,9 @@ import { acquireDirLock, writeFileAtomic } from './fs-atomic-lock.mjs';
 import {
   assertNoSymlinkAncestors,
   resolveSafeLocalPath,
-} from '../antigravity/fs-safety.mjs';
+} from '../shared/fs-safety.mjs';
 import { DEFAULT_LOCALE, DomainError, ERROR_CODES, normalizeLocale } from '../../core/i18n/error-codes.mjs';
+import { AUTO_COMPACT_WHILE_RUNNING_MODE } from '../../core/model/enums.mjs';
 import {
   MAX_CUSTOM_BUTTONS,
   MAX_MODEL_LIMITS,
@@ -37,7 +38,7 @@ function createDefaultState() {
     defaultCustomLimit: null,
     defaultCustomLimitUpdatedAt: 0,
     autoCompact: true,
-    autoCompactWhileRunning: 'resume',
+    autoCompactWhileRunning: AUTO_COMPACT_WHILE_RUNNING_MODE.RESUME,
     compactPrompt: '',
     customButtons: [],
     customButtonsUpdatedAt: 0,
@@ -478,9 +479,9 @@ export function createJsonSettingsStore({
           current.disabledRuntimeAddonIds = validateDisabledAddonIds(patch.disabledRuntimeAddonIds);
         }
 
-        if (Object.hasOwn(patch, 'modelLimit') && patch.modelLimit) {
-          const model = validateModelName(patch.modelLimit.model);
-          const limit = validateCustomLimit(patch.modelLimit.limit);
+        const applyModelLimitEntry = (rawEntry) => {
+          const model = validateModelName(rawEntry.model);
+          const limit = validateCustomLimit(rawEntry.limit);
           const lower = model.toLowerCase();
           let prevUpdatedAt = 0;
           for (const [k, v] of Array.from(current.modelLimits.entries())) {
@@ -493,6 +494,22 @@ export function createJsonSettingsStore({
             const ts = nextTimestamp(prevUpdatedAt);
             current.modelLimits.set(model, { limit, updatedAt: ts });
           }
+        };
+
+        let touchedModelLimits = false;
+        if (Object.hasOwn(patch, 'modelLimits') && Array.isArray(patch.modelLimits)) {
+          for (const entry of patch.modelLimits) {
+            applyModelLimitEntry(entry);
+          }
+          touchedModelLimits = true;
+        }
+
+        if (Object.hasOwn(patch, 'modelLimit') && patch.modelLimit) {
+          applyModelLimitEntry(patch.modelLimit);
+          touchedModelLimits = true;
+        }
+
+        if (touchedModelLimits) {
           current.modelLimits = pruneModelLimits(current.modelLimits, MAX_MODEL_LIMITS);
         }
 

@@ -46,7 +46,7 @@ This guide shows how to install or upgrade `antigravity-statusbar` on Antigravit
 
 ## Built-in updates on Desktop (Extenra `v5.0.0+`)
 
-Once installed on Extenra `v5.0.0+`, you can check for official checksum-verified GitHub Releases (`antigravity-statusbar-v<version>.tar.gz` + `SHA256SUMS.txt`) from **Settings → Statusbar → Updates** or via the `check-updates` command. Because `antigravity-statusbar` is a `trusted` addon, Extenra requires explicit host approval to apply updates: approve and install updates from **Desktop Settings → Addon Manager**, then approve trust when the renderer bundle hash changes and reload Antigravity Desktop.
+Once installed on Extenra `v5.0.0+`, you can check for official checksum-verified GitHub Releases (`antigravity-statusbar-v<version>.tar.gz` + `SHA256SUMS.txt`) from **Settings → Statusbar → Updates** or via the `check-updates` command. Because `antigravity-statusbar` is a `trusted` addon, Extenra requires explicit host approval to apply updates: approve and install updates from **Desktop Settings → Addon Manager**, then run `node bin/addon-host.js trust approve antigravity-statusbar` when the renderer bundle hash changes and reload Antigravity Desktop.
 
 ## Remote Web pairing (optional)
 

@@ -26,7 +26,7 @@ const [
   import('../src/adapters/storage/fs-atomic-lock.mjs'),
   import('../src/adapters/antigravity/addon/bundle-builder.mjs'),
   import('../src/adapters/antigravity/addon/runtime-publisher.mjs'),
-  import('../src/adapters/antigravity/fs-safety.mjs'),
+  import('../src/adapters/shared/fs-safety.mjs'),
 ]);
 
 const PLUGIN_NAME = 'antigravity-statusbar';

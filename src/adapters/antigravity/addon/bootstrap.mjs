@@ -1,3 +1,5 @@
+import { RENDERER_ENUMS as E } from './enums.mjs';
+
 /**
  * AddonManifest.v3 / AddonContextV3 lifecycle bootstrap & host integration coordinator (SRP / DIP).
  *
@@ -117,8 +119,9 @@ export function startAddonStatusbar({
   pollConfig = {},
   hasStaticInitialConnection = false,
 }) {
+
   const isFn = (v) => typeof v === 'function';
-  const isRem = Boolean(hp && hp.surface === 'remote-web');
+  const isRem = Boolean(hp && hp.surface === E.HS.REMOTE_WEB);
   const hasStatInit = hasStaticInitialConnection;
   const NORM_MS = pollConfig.normalPollMs || 1000;
   const BURST_MS = pollConfig.burstPollMs || 400;
@@ -212,7 +215,7 @@ export function startAddonStatusbar({
 
   const sh = {
     autoCompactEnabled: true,
-    autoCompactWhileRunning: 'resume',
+    autoCompactWhileRunning: E.AC.RESUME,
     defaultCustomLimit: null,
     modelLimits: [],
     sessionLimits: new Map(),
@@ -277,7 +280,7 @@ export function startAddonStatusbar({
       track(
         hp.theme.onDidChange((snap) => {
           if (!hasAutoTokens()) applyTheme();
-          if (ctrlRef && isFn(ctrlRef.setTheme)) ctrlRef.setTheme(snap?.mode === 'light' ? 'light' : 'dark');
+          if (ctrlRef && isFn(ctrlRef.setTheme)) ctrlRef.setTheme(snap?.mode === E.TM.LIGHT ? E.TM.LIGHT : E.TM.DARK);
         }),
       );
     } catch {}
@@ -333,7 +336,7 @@ export function startAddonStatusbar({
       }
     }
     if (typeof s.autoCompact === 'boolean') sh.autoCompactEnabled = s.autoCompact;
-    if (s.autoCompactWhileRunning === 'resume' || s.autoCompactWhileRunning === 'defer') {
+    if (s.autoCompactWhileRunning === E.AC.RESUME || s.autoCompactWhileRunning === E.AC.DEFER) {
       sh.autoCompactWhileRunning = s.autoCompactWhileRunning;
     }
     if (s.defaultCustomLimit === null || typeof s.defaultCustomLimit === 'number') {
@@ -388,7 +391,7 @@ export function startAddonStatusbar({
   });
   ctrlRef = controller;
 
-  function cleanErr(inp, fb = 'ERR_SETTINGS_BRIDGE_UNAVAILABLE') {
+  function cleanErr(inp, fb = E.RE.SB) {
     if (isFn(hp.sanitizeError)) {
       try {
         const r = hp.sanitizeError(inp, { fallbackCode: fb });
@@ -439,7 +442,7 @@ export function startAddonStatusbar({
     const c = typeof err.code === 'string' ? err.code : '';
     if (c === 'FORBIDDEN_LEASE' || err.status === 403) return true;
     if (hostOrig && brUrl && hostOrig !== brUrl && hostOrig !== verifiedOrig) return true;
-    return c === 'ERR_NET_REQUEST_FAILED' || c === 'ERR_NET_CONNECTION_REFUSED' || c.startsWith('ERR_NET_LOOPBACK_PORT_NOT_ALLOWED');
+    return c === E.RE.RF || c === E.RE.CR || c.startsWith(E.RE.LP);
   }
 
   function readBridgeSnap(opts) {
@@ -449,7 +452,7 @@ export function startAddonStatusbar({
     } catch (err) {
       if (!disposed) {
         clearConn();
-        setBridgeErr(cleanErr(err, 'ERR_SETTINGS_BRIDGE_UNAVAILABLE'));
+        setBridgeErr(cleanErr(err, E.RE.SB));
       }
     }
   }
@@ -460,9 +463,12 @@ export function startAddonStatusbar({
     }
     if (rotFlight) return rotFlight;
     const prevOrig = hostOrig || brUrl;
+    let settled = false;
     let flight = null;
     flight = (async () => {
       try {
+        await Promise.resolve();
+        if (disposed) return false;
         if (isFn(hp.resolvePort)) {
           const fresh = await resolveOrigin({ triggerPoll: false });
           if (disposed) return false;
@@ -526,10 +532,11 @@ export function startAddonStatusbar({
       } catch {
         return false;
       } finally {
+        settled = true;
         if (rotFlight === flight) rotFlight = null;
       }
     })();
-    rotFlight = flight;
+    if (!settled) rotFlight = flight;
     return flight;
   }
 
@@ -541,8 +548,8 @@ export function startAddonStatusbar({
     if (!useBr && !brTok) return false;
     try {
       const ch = useBr
-        ? api.configure({ baseUrl: effUrl, token: null, authMode: 'broker' })
-        : api.configure({ baseUrl: effUrl, token: brTok, authMode: 'token' });
+        ? api.configure({ baseUrl: effUrl, token: null, authMode: E.AM.BROKER })
+        : api.configure({ baseUrl: effUrl, token: brTok, authMode: E.AM.TOKEN });
       if (ch && triggerPoll && canPoll()) {
         void pollQuotaCfg();
         void pollSnapSess();
@@ -630,7 +637,7 @@ export function startAddonStatusbar({
     if (snap.status !== 'ok' || !data) {
       clearConn();
       if (snap.status !== 'ok' || snap.reason || snap.diagnostic) {
-        setBridgeErr(cleanErr(snap, 'ERR_SETTINGS_BRIDGE_UNAVAILABLE'));
+        setBridgeErr(cleanErr(snap, E.RE.SB));
       } else {
         setBridgeErr(null);
         controller.render();
@@ -641,7 +648,7 @@ export function startAddonStatusbar({
     setBridgeErr(null);
     const nUrl = typeof data.baseUrl === 'string' ? data.baseUrl.trim() : '';
     const nTok = typeof data.token === 'string' ? data.token.trim() : '';
-    if (data.mode === 'active' && nUrl && (nTok || hasBroker()) && isFn(api.configure)) {
+    if (data.mode === E.SB.ACTIVE && nUrl && (nTok || hasBroker()) && isFn(api.configure)) {
       brUrl = nUrl;
       brTok = nTok;
       if (hostOrig && hostOrig === nUrl) rotTries = 0;
@@ -656,7 +663,7 @@ export function startAddonStatusbar({
         applyConn({ triggerPoll });
         if (hasRP && triggerPoll) void resolveOrigin({ triggerPoll: true });
       }
-    } else if (data.mode === 'standby' && !hasStatInit) {
+    } else if (data.mode === E.SB.STANDBY && !hasStatInit) {
       clearConn();
     }
     controller.render();
@@ -1301,7 +1308,7 @@ export function startStandbyStatusbar({
   styleId = 'statusbar-main',
 }) {
   const isFn = (v) => typeof v === 'function';
-  if (hp && hp.surface === 'remote-web') {
+  if (hp && hp.surface === E.HS.REMOTE_WEB) {
     return Object.freeze({
       mountIfFound() {
         return false;

@@ -1,0 +1,71 @@
+/**
+ * Frozen closed-set enumerations for vendor-neutral core domain policies and contracts.
+ *
+ * All closed-set string literals shared across core, storage, adapters, and CLI are centralized
+ * here as immutable `Object.freeze` objects to prevent typo drift and scattered string branching.
+ */
+
+/** @type {Readonly<{ SESSION: 'session', MODEL: 'model', DEFAULT: 'default', HOST: 'host' }>} */
+export const LIMIT_SOURCE = Object.freeze({
+  SESSION: 'session',
+  MODEL: 'model',
+  DEFAULT: 'default',
+  HOST: 'host',
+});
+
+/** @type {Readonly<{ IDLE: 'idle', COMPACTING: 'compacting', COMPLETED: 'completed', FAILED: 'failed' }>} */
+export const COMPACTION_STATUS = Object.freeze({
+  IDLE: 'idle',
+  COMPACTING: 'compacting',
+  COMPLETED: 'completed',
+  FAILED: 'failed',
+});
+
+/** @type {Readonly<{ AUTO: 'auto', MANUAL: 'manual' }>} */
+export const COMPACTION_TRIGGER = Object.freeze({
+  AUTO: 'auto',
+  MANUAL: 'manual',
+});
+
+/** @type {Readonly<{ RESUME: 'resume', DEFER: 'defer' }>} */
+export const AUTO_COMPACT_WHILE_RUNNING_MODE = Object.freeze({
+  RESUME: 'resume',
+  DEFER: 'defer',
+});
+
+/** @type {Readonly<{ AFTER_COMPACTION: 'after_compaction', ESTIMATED: 'estimated', USAGE_FALLBACK: 'usage_fallback', UNAVAILABLE: 'unavailable' }>} */
+export const USED_TOKENS_SOURCE = Object.freeze({
+  AFTER_COMPACTION: 'after_compaction',
+  ESTIMATED: 'estimated',
+  USAGE_FALLBACK: 'usage_fallback',
+  UNAVAILABLE: 'unavailable',
+});
+
+/** @type {Readonly<{ UNKNOWN: 'unknown', NORMAL: 'normal', WARNING: 'warning', CRITICAL: 'critical', EXCEEDED: 'exceeded' }>} */
+export const THRESHOLD_LEVEL = Object.freeze({
+  UNKNOWN: 'unknown',
+  NORMAL: 'normal',
+  WARNING: 'warning',
+  CRITICAL: 'critical',
+  EXCEEDED: 'exceeded',
+});
+
+/** @type {Readonly<{ LEFT: 'left', RIGHT: 'right' }>} */
+export const ADDON_SLOT = Object.freeze({
+  LEFT: 'left',
+  RIGHT: 'right',
+});
+
+/** @type {Readonly<{ PLUGIN: 'plugin', USER: 'user', AGENT: 'agent' }>} */
+export const ADDON_SOURCE = Object.freeze({
+  PLUGIN: 'plugin',
+  USER: 'user',
+  AGENT: 'agent',
+});
+
+/** @type {Readonly<{ RPC: 'rpc', AGENTAPI: 'agentapi', UNKNOWN: 'unknown' }>} */
+export const COMPACTION_METHOD = Object.freeze({
+  RPC: 'rpc',
+  AGENTAPI: 'agentapi',
+  UNKNOWN: 'unknown',
+});

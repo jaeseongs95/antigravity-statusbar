@@ -1,3 +1,5 @@
+import { RENDERER_ENUMS as E } from './enums.mjs';
+
 /**
  * Tier-3 Shadow-DOM Canvas Surface Views for AddonManifest.v3 (SRP / DIP).
  *
@@ -29,6 +31,7 @@
  * }}
  */
 export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = null }) {
+
   const isFn = (v) => typeof v === 'function';
   const call = (fn, ...a) => (isFn(fn) ? fn(...a) : undefined);
   const PRESETS =
@@ -166,9 +169,9 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
   function resolveSourceLabel(snap, tr) {
     if (!snap) return tr.sourceHost;
-    if (snap.limitSource === 'session') return tr.sourceSession;
-    if (snap.limitSource === 'model') return tr.sourceModel;
-    if (snap.limitSource === 'default') return tr.sourceDefault;
+    if (snap.limitSource === E.LS.SESSION) return tr.sourceSession;
+    if (snap.limitSource === E.LS.MODEL) return tr.sourceModel;
+    if (snap.limitSource === E.LS.DEFAULT) return tr.sourceDefault;
     return tr.sourceHost;
   }
 
@@ -397,10 +400,10 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       setHidden(modeGroup, !autoCompact);
       setText(modeLabel, tr.autoCompactRunningModeLabel);
       modeSeg.sync({
-        value: autoCompactWhileRunning === 'defer' ? 'defer' : 'resume',
+        value: autoCompactWhileRunning === E.AC.DEFER ? E.AC.DEFER : E.AC.RESUME,
         options: [
-          { value: 'resume', label: tr.autoCompactModeResume },
-          { value: 'defer', label: tr.autoCompactModeDefer },
+          { value: E.AC.RESUME, label: tr.autoCompactModeResume },
+          { value: E.AC.DEFER, label: tr.autoCompactModeDefer },
         ],
       });
       setText(silentNote, tr.compactSilentNote);
@@ -905,7 +908,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
   function mountQuickPopover(
     containerEl,
-    { initialTab = 'context', themeMode = 'dark', isRemoteWeb = false, handlers = {} } = {},
+    { initialTab = E.PT.CONTEXT, themeMode = E.TM.DARK, isRemoteWeb = false, handlers = {} } = {},
   ) {
     applySurfaceStyle(containerEl);
     clearChildren(containerEl);
@@ -919,16 +922,22 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     attr(tabList, 'role', 'tablist');
     const tabCtxBtn = elId('button', 'agy-tab', 'pop-tab-context', nodeMap);
     tabCtxBtn.type = 'button';
+    attr(tabCtxBtn, 'id', 'agy-pop-tab-context');
     attr(tabCtxBtn, 'role', 'tab');
+    attr(tabCtxBtn, 'aria-controls', 'agy-pop-panel-context');
     const tabSetBtn = elId('button', 'agy-tab', 'pop-tab-settings', nodeMap);
     tabSetBtn.type = 'button';
+    attr(tabSetBtn, 'id', 'agy-pop-tab-settings');
     attr(tabSetBtn, 'role', 'tab');
+    attr(tabSetBtn, 'aria-controls', 'agy-pop-panel-settings');
     appendAll(tabList, tabCtxBtn, tabSetBtn);
     root.appendChild(tabList);
 
     // Tab Panel 1: Context & Session Limit
     const ctxPanel = elId('div', 'agy-tabpanel', 'pop-panel-context', nodeMap);
+    attr(ctxPanel, 'id', 'agy-pop-panel-context');
     attr(ctxPanel, 'role', 'tabpanel');
+    attr(ctxPanel, 'aria-labelledby', 'agy-pop-tab-context');
 
     // Hero Context Telemetry Card
     const heroCard = elId('section', 'agy-card agy-card--compact', 'ctx-hero-card', nodeMap);
@@ -1012,7 +1021,9 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
     // Tab Panel 2: Quick Settings
     const setPanel = elId('div', 'agy-tabpanel', 'pop-panel-settings', nodeMap);
+    attr(setPanel, 'id', 'agy-pop-panel-settings');
     attr(setPanel, 'role', 'tabpanel');
+    attr(setPanel, 'aria-labelledby', 'agy-pop-tab-settings');
 
     const remoteSec = isRemoteWeb ? createRemoteBridgeSection(nodeMap, handlers.onOpenHostBridge) : null;
     if (remoteSec) setPanel.appendChild(remoteSec.el);
@@ -1056,7 +1067,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
     containerEl.appendChild(root);
 
-    let activeTab = initialTab === 'settings' ? 'settings' : 'context';
+    let activeTab = initialTab === E.PT.SETTINGS ? E.PT.SETTINGS : E.PT.CONTEXT;
 
     function applyTabState(focusTab = false) {
       const isCtx = activeTab === 'context';
@@ -1082,23 +1093,23 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
     tabCtxBtn.addEventListener('click', (ev) => {
       if (!isTrustedEvent(ev)) return;
-      switchTab('context', false);
+      switchTab(E.PT.CONTEXT, false);
     });
     tabSetBtn.addEventListener('click', (ev) => {
       if (!isTrustedEvent(ev)) return;
-      switchTab('settings', false);
+      switchTab(E.PT.SETTINGS, false);
     });
     tabList.addEventListener('keydown', (ev) => {
       if (!isTrustedEvent(ev)) return;
       if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') {
         ev.preventDefault?.();
-        switchTab(activeTab === 'context' ? 'settings' : 'context', true);
+        switchTab(activeTab === E.PT.CONTEXT ? E.PT.SETTINGS : E.PT.CONTEXT, true);
       } else if (ev.key === 'Home') {
         ev.preventDefault?.();
-        switchTab('context', true);
+        switchTab(E.PT.CONTEXT, true);
       } else if (ev.key === 'End') {
         ev.preventDefault?.();
-        switchTab('settings', true);
+        switchTab(E.PT.SETTINGS, true);
       }
     });
 
@@ -1163,10 +1174,10 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       setText(limitTitle, tr.limitTitle);
       setText(openFullFromCtxBtn, tr.globalLimitBtn);
       scopeSeg.sync({
-        value: data.scope === 'default' ? 'default' : 'session',
+        value: data.scope === E.LS.DEFAULT ? E.LS.DEFAULT : E.LS.SESSION,
         options: [
-          { value: 'session', label: tr.scopeSession },
-          { value: 'default', label: tr.scopeDefault },
+          { value: E.LS.SESSION, label: tr.scopeSession },
+          { value: E.LS.DEFAULT, label: tr.scopeDefault },
         ],
       });
       presetChips.sync({
@@ -1212,7 +1223,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       rootEl: root,
       update,
       setTab(nextTab) {
-        activeTab = nextTab === 'settings' ? 'settings' : 'context';
+        activeTab = nextTab === E.PT.SETTINGS ? E.PT.SETTINGS : E.PT.CONTEXT;
         applyTabState(false);
       },
       getActiveTab: () => activeTab,
@@ -1229,7 +1240,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
   function mountSettingsCanvas(
     containerEl,
-    { themeMode = 'dark', mode = 'full', isInlineSettings = false, isRemoteWeb = false, handlers = {} } = {},
+    { themeMode = E.TM.DARK, mode = 'full', isInlineSettings = false, isRemoteWeb = false, handlers = {} } = {},
   ) {
     applySurfaceStyle(containerEl);
     clearChildren(containerEl);

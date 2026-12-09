@@ -30,7 +30,7 @@ enforceEntrypointNodeVersion({ label: 'build-renderer', isCli });
 const [{ renderAddonStaticBundle }, { assertNoSymlinkAncestors, resolveSafeLocalPath }] =
   await Promise.all([
     import('../src/adapters/antigravity/addon/bundle-builder.mjs'),
-    import('../src/adapters/antigravity/fs-safety.mjs'),
+    import('../src/adapters/shared/fs-safety.mjs'),
   ]);
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');

@@ -1,3 +1,4 @@
+import { SETTINGS_BRIDGE_MODE } from './enums.mjs';
 /**
  * Confined atomic publishers implementing `RendererPublisherPort` (SRP / DIP / LSP).
  *
@@ -24,9 +25,10 @@ import {
 
 import {
   assertNoSymlinkAncestors,
+  assertNoSymlinkAncestorsAsync,
   isUnsafeWindowsOrUncPath,
   WINDOWS_DOS_DEVICE_RE,
-} from '../fs-safety.mjs';
+} from '../../shared/fs-safety.mjs';
 import { renderAddonRendererBundle, renderAddonStandbyStub } from './bundle-builder.mjs';
 
 export const DEFAULT_RENDERER_ENTRY = 'runtime/statusbar-renderer.js';
@@ -72,6 +74,88 @@ function lstatSyncOrNull(targetPath, fsApi = fs) {
     }
     throw err;
   }
+}
+
+async function lstatAsyncOrNull(targetPath, fspApi = fs.promises) {
+  try {
+    return await fspApi.lstat(targetPath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      return null;
+    }
+    throw err;
+  }
+}
+
+async function resolveConfinedSettingsBridgeTargetAsync(
+  hostDataDir,
+  fileName = DEFAULT_SETTINGS_BRIDGE_FILE,
+  fspApi = fs.promises,
+) {
+  if (isUnsafeWindowsOrUncPath(hostDataDir)) {
+    throw new Error('ERR_INVALID_HOST_DATA_DIR');
+  }
+  if (
+    typeof fileName !== 'string' ||
+    !SETTINGS_FILE_RE.test(fileName) ||
+    fileName.includes('..') ||
+    fileName.includes('/') ||
+    fileName.includes('\\') ||
+    fileName.includes('\0')
+  ) {
+    throw new Error('ERR_INVALID_SETTINGS_BRIDGE_FILE');
+  }
+  const lower = fileName.toLowerCase();
+  if (
+    RESERVED_SETTINGS_FILES.has(lower) ||
+    lower.endsWith('.orig.json') ||
+    WINDOWS_DOS_DEVICE_RE.test(lower)
+  ) {
+    throw new Error('ERR_RESERVED_SETTINGS_BRIDGE_FILE');
+  }
+
+  const resolvedBase = path.resolve(hostDataDir);
+  if (isUnsafeWindowsOrUncPath(resolvedBase)) {
+    throw new Error('ERR_INVALID_HOST_DATA_DIR');
+  }
+  await assertNoSymlinkAncestorsAsync(resolvedBase, fspApi);
+  const baseLstat = await lstatAsyncOrNull(resolvedBase, fspApi);
+  if (baseLstat) {
+    if (baseLstat.isSymbolicLink()) {
+      throw new Error('ERR_SYMLINK_FORBIDDEN');
+    }
+    if (!baseLstat.isDirectory()) {
+      throw new Error('ERR_INVALID_HOST_DATA_DIR');
+    }
+    const realBase = await fspApi.realpath(resolvedBase);
+    if (isUnsafeWindowsOrUncPath(realBase)) {
+      throw new Error('ERR_INVALID_HOST_DATA_DIR');
+    }
+    const targetPath = path.resolve(realBase, fileName);
+    if (path.dirname(targetPath) !== realBase) {
+      throw new Error('ERR_SETTINGS_BRIDGE_ESCAPES_HOST_DATA_DIR');
+    }
+    const targetLstat = await lstatAsyncOrNull(targetPath, fspApi);
+    if (targetLstat) {
+      if (targetLstat.isSymbolicLink()) {
+        throw new Error('ERR_SYMLINK_FORBIDDEN');
+      }
+      if (!targetLstat.isFile()) {
+        throw new Error('ERR_INVALID_SETTINGS_BRIDGE_FILE');
+      }
+      const realTarget = await fspApi.realpath(targetPath);
+      if (isUnsafeWindowsOrUncPath(realTarget) || path.dirname(realTarget) !== realBase) {
+        throw new Error('ERR_SETTINGS_BRIDGE_ESCAPES_HOST_DATA_DIR');
+      }
+    }
+    return targetPath;
+  }
+
+  const targetPath = path.resolve(resolvedBase, fileName);
+  if (path.dirname(targetPath) !== resolvedBase) {
+    throw new Error('ERR_SETTINGS_BRIDGE_ESCAPES_HOST_DATA_DIR');
+  }
+  return targetPath;
 }
 
 /**
@@ -189,7 +273,7 @@ export function createSettingsBridgePublisher({
     return `${JSON.stringify(
       {
         schemaVersion: 1,
-        mode: 'active',
+        mode: SETTINGS_BRIDGE_MODE.ACTIVE,
         baseUrl: baseUrl.trim(),
         instanceId,
         updatedAt: new Date().toISOString(),
@@ -203,7 +287,7 @@ export function createSettingsBridgePublisher({
     return `${JSON.stringify(
       {
         schemaVersion: 1,
-        mode: 'standby',
+        mode: SETTINGS_BRIDGE_MODE.STANDBY,
         baseUrl: null,
         instanceId: null,
         updatedAt: new Date().toISOString(),
@@ -221,7 +305,25 @@ export function createSettingsBridgePublisher({
       return Boolean(
         parsed &&
           typeof parsed === 'object' &&
-          parsed.mode === 'active' &&
+          parsed.mode === SETTINGS_BRIDGE_MODE.ACTIVE &&
+          typeof parsed.instanceId === 'string' &&
+          INSTANCE_ID_RE.test(parsed.instanceId) &&
+          parsed.instanceId !== lastPublishedInstanceId,
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  async function isOwnedByAnotherLiveInstanceAsync(verifiedTarget) {
+    try {
+      const st = await fs.promises.lstat(verifiedTarget);
+      if (!st.isFile() || st.isSymbolicLink() || st.size > 64 * 1024) return false;
+      const parsed = JSON.parse(await fs.promises.readFile(verifiedTarget, 'utf8'));
+      return Boolean(
+        parsed &&
+          typeof parsed === 'object' &&
+          parsed.mode === SETTINGS_BRIDGE_MODE.ACTIVE &&
           typeof parsed.instanceId === 'string' &&
           INSTANCE_ID_RE.test(parsed.instanceId) &&
           parsed.instanceId !== lastPublishedInstanceId,
@@ -244,9 +346,9 @@ export function createSettingsBridgePublisher({
   }
 
   async function writeAtomically(payloadText) {
-    resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
-    fs.mkdirSync(path.resolve(hostDataDir), { recursive: true, mode: 0o700 });
-    const verifiedTarget = resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
+    await resolveConfinedSettingsBridgeTargetAsync(hostDataDir, fileName);
+    await fs.promises.mkdir(path.resolve(hostDataDir), { recursive: true, mode: 0o700 });
+    const verifiedTarget = await resolveConfinedSettingsBridgeTargetAsync(hostDataDir, fileName);
     await writeFileAtomic(verifiedTarget, payloadText, { encoding: 'utf8', mode: 0o600 });
     return verifiedTarget;
   }
@@ -255,7 +357,7 @@ export function createSettingsBridgePublisher({
     const payloadText = buildActivePayload({ baseUrl, instanceId });
     return enqueue(async () => {
       if (tornDown) {
-        return resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
+        return resolveConfinedSettingsBridgeTargetAsync(hostDataDir, fileName);
       }
       const written = await writeAtomically(payloadText);
       lastPublishedInstanceId = instanceId;
@@ -266,8 +368,8 @@ export function createSettingsBridgePublisher({
   async function teardown() {
     tornDown = true;
     return enqueue(async () => {
-      const verifiedTarget = resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
-      if (isOwnedByAnotherLiveInstance(verifiedTarget)) {
+      const verifiedTarget = await resolveConfinedSettingsBridgeTargetAsync(hostDataDir, fileName);
+      if (await isOwnedByAnotherLiveInstanceAsync(verifiedTarget)) {
         return verifiedTarget;
       }
       const written = await writeAtomically(buildStandbyPayload());

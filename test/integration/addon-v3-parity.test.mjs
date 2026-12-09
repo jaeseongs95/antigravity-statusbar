@@ -2196,7 +2196,7 @@ test('TC-V3-PARITY-11 (v3.11.0): ctx.security.redactText, open-host-bridge/copy-
     importBtn.click({ isTrusted: true });
     await flush(40);
     assert.ok(apiUpdates.some((u) => u.defaultCustomLimit === 128000 && u.autoCompactWhileRunning === 'defer'));
-    assert.ok(apiUpdates.some((u) => u.modelLimit?.model === 'Gemini 4 Neon' && u.modelLimit?.limit === 200000));
+    assert.ok(apiUpdates.some((u) => Array.isArray(u.modelLimits) && u.modelLimits.some((m) => m.model === 'Gemini 4 Neon' && m.limit === 200000)));
     assert.ok(snapshotApiCalls > snapshotsBeforeImport, 'Successful settings import must refresh /api/snapshot immediately');
     const postImportPop = app.runtime.openContextPopup(null, 'context');
     assert.ok(

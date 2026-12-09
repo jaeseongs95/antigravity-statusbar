@@ -1,4 +1,11 @@
 import { DomainError, ERROR_CODES } from '../i18n/error-codes.mjs';
+import {
+  ADDON_SLOT,
+  ADDON_SOURCE,
+  AUTO_COMPACT_WHILE_RUNNING_MODE,
+  LIMIT_SOURCE,
+  THRESHOLD_LEVEL,
+} from './enums.mjs';
 
 export const MIN_CUSTOM_LIMIT = 32_000;
 export const MAX_CUSTOM_LIMIT = 980_000;
@@ -115,7 +122,7 @@ export function validateCompactPrompt(rawPrompt) {
  */
 export function normalizeAutoCompactWhileRunning(rawMode) {
   if (rawMode === null || rawMode === undefined || rawMode === '') {
-    return 'resume';
+    return AUTO_COMPACT_WHILE_RUNNING_MODE.RESUME;
   }
   if (typeof rawMode !== 'string') {
     throw new DomainError(
@@ -125,7 +132,10 @@ export function normalizeAutoCompactWhileRunning(rawMode) {
     );
   }
   const normalized = rawMode.trim().toLowerCase();
-  if (normalized === 'resume' || normalized === 'defer') {
+  if (
+    normalized === AUTO_COMPACT_WHILE_RUNNING_MODE.RESUME ||
+    normalized === AUTO_COMPACT_WHILE_RUNNING_MODE.DEFER
+  ) {
     return normalized;
   }
   throw new DomainError(
@@ -186,15 +196,19 @@ export function validateAddonDescriptor(raw) {
   const command = typeof raw.command === 'string' ? raw.command.trim() : '';
   const description =
     typeof raw.description === 'string' ? raw.description.trim().slice(0, 120) : '';
-  const slot = raw.slot === 'left' ? 'left' : 'right';
+  const slot = raw.slot === ADDON_SLOT.LEFT ? ADDON_SLOT.LEFT : ADDON_SLOT.RIGHT;
   const order =
     typeof raw.order === 'number' && Number.isFinite(raw.order)
       ? Math.max(-999, Math.min(999, Math.round(raw.order)))
       : 100;
   const enabled = raw.enabled === undefined ? true : Boolean(raw.enabled);
-  const rawSource = typeof raw.source === 'string' ? raw.source.trim().toLowerCase() : 'agent';
+  const rawSource = typeof raw.source === 'string' ? raw.source.trim().toLowerCase() : ADDON_SOURCE.AGENT;
   const source =
-    rawSource === 'plugin' || rawSource === 'user' || rawSource === 'agent' ? rawSource : 'agent';
+    rawSource === ADDON_SOURCE.PLUGIN ||
+    rawSource === ADDON_SOURCE.USER ||
+    rawSource === ADDON_SOURCE.AGENT
+      ? rawSource
+      : ADDON_SOURCE.AGENT;
 
   if (!label || label.length > MAX_BUTTON_LABEL_LEN) {
     throw new DomainError(
@@ -387,19 +401,19 @@ export function resolveEffectiveLimit({
 
   const customSource =
     typeof sessionCustomLimit === 'number'
-      ? 'session'
+      ? LIMIT_SOURCE.SESSION
       : typeof modelCustomLimit === 'number'
-        ? 'model'
+        ? LIMIT_SOURCE.MODEL
         : typeof defaultCustomLimit === 'number'
-          ? 'default'
-          : 'host';
+          ? LIMIT_SOURCE.DEFAULT
+          : LIMIT_SOURCE.HOST;
 
   const customLimit =
-    customSource === 'session'
+    customSource === LIMIT_SOURCE.SESSION
       ? sessionCustomLimit
-      : customSource === 'model'
+      : customSource === LIMIT_SOURCE.MODEL
         ? modelCustomLimit
-        : customSource === 'default'
+        : customSource === LIMIT_SOURCE.DEFAULT
           ? defaultCustomLimit
           : null;
 
@@ -419,7 +433,7 @@ export function resolveEffectiveLimit({
     effectiveLimit: hostMax,
     hostMaxTokens: hostMax > 0 ? hostMax : null,
     customLimit: null,
-    source: 'host',
+    source: LIMIT_SOURCE.HOST,
     isCustomActive: false,
     isClampedByHost: false,
   };
@@ -446,7 +460,7 @@ export function evaluateContextThreshold({ usedTokens, effectiveLimit }) {
   ) {
     return {
       usagePercent: null,
-      thresholdLevel: 'unknown',
+      thresholdLevel: THRESHOLD_LEVEL.UNKNOWN,
       exceededSoftLimit: false,
     };
   }
@@ -455,13 +469,13 @@ export function evaluateContextThreshold({ usedTokens, effectiveLimit }) {
   const usagePercent = Math.round(rawPercent * 10) / 10;
   const exceededSoftLimit = usedTokens >= effectiveLimit;
 
-  let thresholdLevel = 'normal';
+  let thresholdLevel = THRESHOLD_LEVEL.NORMAL;
   if (exceededSoftLimit) {
-    thresholdLevel = 'exceeded';
+    thresholdLevel = THRESHOLD_LEVEL.EXCEEDED;
   } else if (rawPercent >= 90) {
-    thresholdLevel = 'critical';
+    thresholdLevel = THRESHOLD_LEVEL.CRITICAL;
   } else if (rawPercent >= 80) {
-    thresholdLevel = 'warning';
+    thresholdLevel = THRESHOLD_LEVEL.WARNING;
   }
 
   return {
