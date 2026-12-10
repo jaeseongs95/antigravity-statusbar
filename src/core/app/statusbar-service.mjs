@@ -517,7 +517,7 @@ export function createStatusbarService({
           if (compactionDoneForResume && telemetry.hostCompactionInProgress !== true) {
             const manualUserIntervened =
               telemetry.compactionJustCompleted !== true &&
-              telemetry.usedTokensSource !== 'after_compaction' &&
+              telemetry.usedTokensSource !== USED_TOKENS_SOURCE.AFTER_COMPACTION &&
               currentCompactedStep !== null &&
               typeof telemetry.stepCount === 'number' &&
               telemetry.stepCount >= currentCompactedStep + 3;

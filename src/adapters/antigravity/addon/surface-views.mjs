@@ -194,7 +194,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
           ? ' agy-banner--danger'
           : variant === E.UV.W
             ? ' agy-banner--warn'
-            : variant === 'success'
+            : variant === E.UV.S
               ? ' agy-banner--success'
               : '';
       el.className = `agy-banner${modifier}`;
@@ -304,7 +304,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       if (badgeText) {
         setText(badgeEl, badgeText);
         const mod =
-          badgeVariant === 'success'
+          badgeVariant === E.UV.S
             ? ' agy-pill--success'
             : badgeVariant === E.UV.D
               ? ' agy-pill--danger'
@@ -479,7 +479,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
         }
         ref.item = item;
         setText(ref.labelEl, item.label);
-        setText(ref.sourceEl, item.source || 'plugin');
+        setText(ref.sourceEl, item.source || E.AS.P);
         if (ref.badgeEl) {
           setText(ref.badgeEl, tr.addonLinked);
         }

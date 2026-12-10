@@ -638,7 +638,7 @@ export function createBarController({
           : tr.remoteBridgeStatusConnected,
         variant: 'info',
         badgeText: tr.remoteBridgeBadgeConnected,
-        badgeVariant: 'success',
+        badgeVariant: E.UV.S,
       };
     }
     if (st.connErr) {
@@ -653,7 +653,7 @@ export function createBarController({
       text: tr.connecting,
       variant: 'info',
       badgeText: tr.remoteBridgeBadgeConnected,
-      badgeVariant: 'success',
+      badgeVariant: E.UV.S,
     };
   }
 
@@ -682,7 +682,7 @@ export function createBarController({
       ...persistedSorted.map((b) => ({
         id: b.id,
         label: b.label,
-        source: b.source || 'agent',
+        source: b.source || E.AS.A,
         detail: b.description || b.command,
         enabled: b.enabled !== false,
         runtime: false,
@@ -691,7 +691,7 @@ export function createBarController({
       ...runtimeSorted.map((r) => ({
         id: r.id,
         label: r.label,
-        source: r.source || 'plugin',
+        source: r.source || E.AS.P,
         detail: r.description || r.title || r.id,
         enabled: !addons.isRuntimeDisabled(r.id),
         runtime: true,
@@ -862,7 +862,7 @@ export function createBarController({
     return {
       ...base,
       badgeText: tr.updateBadgeUpToDate,
-      badgeVariant: 'success',
+      badgeVariant: E.UV.S,
       summaryText: fmt(tr.updateSummaryUpToDate, { ver: curVer }),
     };
   }
@@ -1707,7 +1707,7 @@ export function createBarController({
     if (btnEl) btnEl.disabled = true;
     try {
       await api.post('/api/command', { sessionId: sid, command: btnDef.command });
-      showNote(`${btnDef.label}: ${i18n.t().cmdSent}`, 4000, 'success');
+      showNote(`${btnDef.label}: ${i18n.t().cmdSent}`, 4000, E.UV.S);
       if (isFn(onBurstRequested)) onBurstRequested();
     } catch {
       showNote(`${btnDef.label}: ${i18n.t().cmdFail}`, 4000, E.UV.E);
@@ -1982,7 +1982,7 @@ export function createBarController({
     render();
     try {
       await api.post('/api/compact', { sessionId: sid });
-      showNote(i18n.t().compactSent, 4000, 'success');
+      showNote(i18n.t().compactSent, 4000, E.UV.S);
       if (isFn(onBurstRequested)) onBurstRequested();
       void refreshSnapshot();
     } catch (err) {

@@ -177,14 +177,37 @@ test('TC-V501-01: core and addon closed-set enums are frozen, consistent, and in
   }
   assert.equal(Object.isFrozen(ADDON_ENUMS), true);
   assert.equal(Object.isFrozen(RENDERER_ENUMS), true);
+  assert.equal(Object.isFrozen(RENDERER_ENUMS.AS), true);
+  assert.equal(Object.isFrozen(RENDERER_ENUMS.SE), true);
   assert.equal(Object.isFrozen(RENDERER_ENUMS.RE), true);
   assert.equal(RENDERER_ENUMS.AM.BROKER, 'broker');
+  assert.equal(RENDERER_ENUMS.AS.P, ADDON_SOURCE.PLUGIN);
+  assert.equal(RENDERER_ENUMS.AS.U, ADDON_SOURCE.USER);
+  assert.equal(RENDERER_ENUMS.AS.A, ADDON_SOURCE.AGENT);
+  assert.equal(RENDERER_ENUMS.SE.FL, ADDON_ENUMS.SIDECAR_ERROR_CODE.FORBIDDEN_LEASE);
   assert.equal(RENDERER_ENUMS.RE.BNF, 'ERR_BROKER_NET_FETCH_REQUIRED');
 
   const bundle = renderAddonStaticBundle();
   assert.ok(Buffer.byteLength(bundle, 'utf8') < 195_000, 'Static bundle must remain below 195KB');
   assert.equal(bundle.includes('"limits":{'), false, 'Unused serializedCfg.limits must be removed');
   assert.ok(bundle.includes('const E=cfg.e'), 'Static bundle must bind cfg.e for renderer enums');
+
+  const guardedSources = [
+    ['src/core/model/context-policy.mjs', [/\['resume',\s*'defer'\]/]],
+    ['src/core/app/statusbar-service.mjs', [/!==\s*'after_compaction'/]],
+    ['src/adapters/antigravity/addon/bar-view.mjs', [/'data-statusbar-align',\s*'(?:left|right)'/]],
+    ['src/adapters/antigravity/addon/addon-bridge.mjs', [/(?::|\|\|)\s*'(?:plugin|agent)'/]],
+    ['src/adapters/antigravity/addon/api-client.mjs', [/'ERR_BROKER_NET_FETCH_REQUIRED'/]],
+    ['src/adapters/antigravity/addon/bar-controller.mjs', [/badgeVariant:\s*'success'/, /,\s*'success'\)/, /\|\|\s*'(?:plugin|agent)'/]],
+    ['src/adapters/antigravity/addon/bootstrap.mjs', [/'FORBIDDEN_LEASE'/, /'ERR_REMOTE_HOST_NOT_CONNECTED'/, /'ERR_REMOTE_HOST_DISPOSED'/]],
+    ['src/adapters/antigravity/addon/surface-views.mjs', [/===\s*'success'/, /\|\|\s*'plugin'/]],
+  ];
+  for (const [relPath, forbiddenPatterns] of guardedSources) {
+    const content = fs.readFileSync(path.join(REPO_ROOT, relPath), 'utf8');
+    for (const pattern of forbiddenPatterns) {
+      assert.equal(pattern.test(content), false, `${relPath} must reference centralized enums instead of ${pattern}`);
+    }
+  }
 });
 
 test('TC-V501-02: bootstrap recoverLease does not wedge rotFlight when allocatePort throws synchronously', async () => {

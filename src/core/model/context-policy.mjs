@@ -16,7 +16,10 @@ export const MAX_CUSTOM_BUTTONS = 20;
 export const MAX_BUTTON_LABEL_LEN = 24;
 export const MAX_BUTTON_COMMAND_LEN = 500;
 export const MAX_COMPACT_PROMPT_LEN = 1000;
-export const AUTO_COMPACT_WHILE_RUNNING_MODES = Object.freeze(['resume', 'defer']);
+export const AUTO_COMPACT_WHILE_RUNNING_MODES = Object.freeze([
+  AUTO_COMPACT_WHILE_RUNNING_MODE.RESUME,
+  AUTO_COMPACT_WHILE_RUNNING_MODE.DEFER,
+]);
 
 const CUSTOM_BUTTON_ID_PATTERN = /^[A-Za-z0-9_-]{1,48}$/;
 

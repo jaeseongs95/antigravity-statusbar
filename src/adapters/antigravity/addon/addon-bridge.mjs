@@ -102,7 +102,7 @@ export function createAddonRegistry({ api, onChange }) {
       source:
         typeof def.source === 'string' && def.source.trim()
           ? def.source.trim().slice(0, 32)
-          : 'plugin',
+          : E.AS.P,
       onClick: def.onClick,
       ownerToken,
     });
@@ -240,7 +240,7 @@ export function createAddonRegistry({ api, onChange }) {
       ...customButtons.map((b) => ({
         id: b.id,
         label: b.label,
-        source: b.source || 'agent',
+        source: b.source || E.AS.A,
         enabled: b.enabled !== false,
         runtime: false,
         delegated: false,
@@ -248,7 +248,7 @@ export function createAddonRegistry({ api, onChange }) {
       ...Array.from(runtimeButtons.values()).map((r) => ({
         id: r.id,
         label: r.label,
-        source: r.source || 'plugin',
+        source: r.source || E.AS.P,
         enabled: !disabledRuntimeAddonIds.has(r.id),
         runtime: true,
         delegated: false,

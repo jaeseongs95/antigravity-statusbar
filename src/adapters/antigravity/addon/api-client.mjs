@@ -66,7 +66,7 @@ export function createSidecarApiClient({
   }
 
   function brokerReqErr() {
-    const e = new Error('ERR_BROKER_NET_FETCH_REQUIRED');
+    const e = new Error(E.RE.BNF);
     e.code = E.RE.BNF;
     return e;
   }

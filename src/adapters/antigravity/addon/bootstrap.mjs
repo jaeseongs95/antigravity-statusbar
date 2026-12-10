@@ -440,7 +440,7 @@ export function startAddonStatusbar({
   function isLeaseErr(err) {
     if (!err || typeof err !== 'object') return false;
     const c = typeof err.code === 'string' ? err.code : '';
-    if (c === 'FORBIDDEN_LEASE' || err.status === 403) return true;
+    if (c === E.SE.FL || err.status === 403) return true;
     if (hostOrig && brUrl && hostOrig !== brUrl && hostOrig !== verifiedOrig) return true;
     return c === E.RE.RF || c === E.RE.CR || c.startsWith(E.RE.LP);
   }
@@ -560,7 +560,7 @@ export function startAddonStatusbar({
     }
   }
 
-  const isRemDisc = (r) => r === 'ERR_REMOTE_HOST_NOT_CONNECTED' || r === 'ERR_REMOTE_HOST_DISPOSED';
+  const isRemDisc = (r) => r === E.RE.NC || r === E.RE.DP;
 
   function onRemDisc() {
     if (disposed || !isRem) return;

@@ -50,7 +50,7 @@ export function createBarView({ doc, i18n }) {
   const leftEl = el('div', 'agy-inline-left');
 
   const leftDelegatedContainer = el('div', 'agy-inline-delegated-btns');
-  leftDelegatedContainer.setAttribute('data-statusbar-align', 'left');
+  leftDelegatedContainer.setAttribute('data-statusbar-align', E.SL.L);
 
   const modelEl = el('span', 'agy-inline-model-pill');
   modelEl.style.display = 'none';
@@ -99,7 +99,7 @@ export function createBarView({ doc, i18n }) {
   const noteEl = el('span', 'agy-inline-status-note');
 
   const rightDelegatedContainer = el('div', 'agy-inline-delegated-btns');
-  rightDelegatedContainer.setAttribute('data-statusbar-align', 'right');
+  rightDelegatedContainer.setAttribute('data-statusbar-align', E.SL.R);
 
   const customBtnsContainer = el('div', 'agy-inline-custom-btns');
 
