@@ -22,11 +22,13 @@ const [
   { renderAddonRendererBundle },
   { DEFAULT_RENDERER_ENTRY, resolveConfinedRendererTarget },
   { assertNoSymlinkAncestors, resolveSafeLocalPath },
+  { INSTALL_MODE },
 ] = await Promise.all([
   import('../src/adapters/storage/fs-atomic-lock.mjs'),
   import('../src/adapters/antigravity/addon/bundle-builder.mjs'),
   import('../src/adapters/antigravity/addon/runtime-publisher.mjs'),
   import('../src/adapters/shared/fs-safety.mjs'),
+  import('../src/core/model/enums.mjs'),
 ]);
 
 const PLUGIN_NAME = 'antigravity-statusbar';
@@ -509,7 +511,7 @@ export async function installPlugin({
       return {
         installed: true,
         dryRun: false,
-        mode: 'atomic-rename',
+        mode: INSTALL_MODE.ATOMIC_RENAME,
         destDir: safeDestDir,
         entries: plannedFiles,
       };
@@ -566,7 +568,7 @@ export async function installPlugin({
       return {
         installed: true,
         dryRun: false,
-        mode: 'in-place-fallback',
+        mode: INSTALL_MODE.IN_PLACE_FALLBACK,
         destDir: safeDestDir,
         entries: plannedFiles,
       };

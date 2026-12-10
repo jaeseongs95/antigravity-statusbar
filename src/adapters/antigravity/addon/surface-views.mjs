@@ -181,7 +181,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     el.appendChild(textEl);
     setHidden(el, true);
 
-    function sync({ text = '', variant = 'info' } = {}) {
+    function sync({ text = '', variant = E.UV.I } = {}) {
       const hasText = Boolean(text);
       setHidden(el, !hasText);
       if (!hasText) return;
@@ -1201,7 +1201,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
           badgeText: data.remoteBridgeBadgeText || '',
           badgeVariant: data.remoteBridgeBadgeVariant || '',
           statusText: data.remoteBridgeStatusText || '',
-          statusVariant: data.remoteBridgeStatusVariant || 'info',
+          statusVariant: data.remoteBridgeStatusVariant || E.UV.I,
         });
       }
       setText(globalQuickTitle, tr.globalModalTitle);
@@ -1240,13 +1240,13 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
   function mountSettingsCanvas(
     containerEl,
-    { themeMode = E.TM.DARK, mode = 'full', isInlineSettings = false, isRemoteWeb = false, handlers = {} } = {},
+    { themeMode = E.TM.DARK, mode = E.CM.F, isInlineSettings = false, isRemoteWeb = false, handlers = {} } = {},
   ) {
     applySurfaceStyle(containerEl);
     clearChildren(containerEl);
 
     const nodeMap = new Map();
-    const isGlobalOnly = mode === 'global-only';
+    const isGlobalOnly = mode === E.CM.G;
     const root = createEl('div', 'agy-surface agy-surface--settings');
     applyTheme(containerEl, root, themeMode);
 
@@ -1337,7 +1337,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
           badgeText: data.remoteBridgeBadgeText || '',
           badgeVariant: data.remoteBridgeBadgeVariant || '',
           statusText: data.remoteBridgeStatusText || '',
-          statusVariant: data.remoteBridgeStatusVariant || 'info',
+          statusVariant: data.remoteBridgeStatusVariant || E.UV.I,
         });
       }
       if (compactSec) {

@@ -211,7 +211,7 @@ export function createStatusbarService({
         if (observedHostRunning) {
           entry.lastHostCompactingAt = now;
         } else if (
-          entry.status === 'accepted' &&
+          entry.status === COMPACTION_STATUS.ACCEPTED &&
           now - (entry.acceptedAt ?? entry.startedAt) >= compactCooldownMs
         ) {
           entry.lastHostCompactingAt = null;
@@ -223,7 +223,7 @@ export function createStatusbarService({
           now - entry.lastHostCompactingAt < HOST_COMPACT_MAX_LOCK_MS);
       const ttl = hasActiveHostLease ? HOST_COMPACT_MAX_LOCK_MS : compactCooldownMs;
       const baseTs = entry.acceptedAt ?? entry.startedAt;
-      if (entry.status === 'accepted' && now - baseTs >= ttl) {
+      if (entry.status === COMPACTION_STATUS.ACCEPTED && now - baseTs >= ttl) {
         compactingSessions.delete(sid);
       }
     }
@@ -240,7 +240,7 @@ export function createStatusbarService({
 
     // Detect post-acceptance compaction completion (F1 & F5) BEFORE TTL pruning so
     // long compactions (>15s) that just completed still report `status: COMPACTION_STATUS.COMPLETED`.
-    if (preEntry && preEntry.status === 'accepted' && telemetry && !hostRunning) {
+    if (preEntry && preEntry.status === COMPACTION_STATUS.ACCEPTED && telemetry && !hostRunning) {
       const currentCompactedStep =
         typeof telemetry.lastCompactedStep === 'number' ? telemetry.lastCompactedStep : null;
       const stepAdvanced =
@@ -1285,7 +1285,7 @@ export function createStatusbarService({
             baselineUsedTokens,
             baselineStepCount,
             baselineErrorStep,
-            status: 'accepted',
+            status: COMPACTION_STATUS.ACCEPTED,
           });
         }
 

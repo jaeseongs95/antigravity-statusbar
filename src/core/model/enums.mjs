@@ -13,10 +13,11 @@ export const LIMIT_SOURCE = Object.freeze({
   HOST: 'host',
 });
 
-/** @type {Readonly<{ IDLE: 'idle', PENDING: 'pending', RUNNING: 'running', COMPACTING: 'compacting', COMPLETED: 'completed', FAILED: 'failed' }>} */
+/** @type {Readonly<{ IDLE: 'idle', PENDING: 'pending', ACCEPTED: 'accepted', RUNNING: 'running', COMPACTING: 'compacting', COMPLETED: 'completed', FAILED: 'failed' }>} */
 export const COMPACTION_STATUS = Object.freeze({
   IDLE: 'idle',
   PENDING: 'pending',
+  ACCEPTED: 'accepted',
   RUNNING: 'running',
   COMPACTING: 'compacting',
   COMPLETED: 'completed',
@@ -71,4 +72,20 @@ export const COMPACTION_METHOD = Object.freeze({
   AGENTAPI: 'agentapi',
   HOST: 'host',
   UNKNOWN: 'unknown',
+});
+
+/** @type {Readonly<{ LIST: 'list', ADD: 'add', UPSERT: 'upsert', TOGGLE: 'toggle', REMOVE: 'remove', DELETE: 'delete' }>} */
+export const CLI_ACTION = Object.freeze({
+  LIST: 'list',
+  ADD: 'add',
+  UPSERT: 'upsert',
+  TOGGLE: 'toggle',
+  REMOVE: 'remove',
+  DELETE: 'delete',
+});
+
+/** @type {Readonly<{ ATOMIC_RENAME: 'atomic-rename', IN_PLACE_FALLBACK: 'in-place-fallback' }>} */
+export const INSTALL_MODE = Object.freeze({
+  ATOMIC_RENAME: 'atomic-rename',
+  IN_PLACE_FALLBACK: 'in-place-fallback',
 });

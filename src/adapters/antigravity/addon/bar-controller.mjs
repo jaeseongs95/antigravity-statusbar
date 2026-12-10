@@ -137,10 +137,10 @@ export function createBarController({
   };
 
   const HOST_APPROVAL_UPDATE_REASONS = new Set([
-    'ERR_TRUSTED_PLUGIN_REQUIRES_HOST_APPROVAL',
-    'ERR_AUTO_UPDATE_DISABLED_BY_POLICY',
-    'ERR_SELF_UPDATE_POLICY_DISABLED',
-    'ERR_UPDATE_PERMISSION_EXPANSION_REQUIRES_USER',
+    E.UE.H,
+    E.UE.P,
+    E.UE.S,
+    E.UE.E,
   ]);
 
   function isHostApprovalRequiredVersion(ver) {
@@ -153,8 +153,8 @@ export function createBarController({
   }
 
   function resolveUpdateFailureMessage(tr, reason) {
-    if (reason === 'ERR_UPDATE_REQUEST_RATE_LIMITED') return tr.updateSummaryRateLimited;
-    if (reason === 'ERR_UPDATE_USER_GESTURE_REQUIRED') return tr.updateSummaryUserGesture;
+    if (reason === E.UE.R) return tr.updateSummaryRateLimited;
+    if (reason === E.UE.G) return tr.updateSummaryUserGesture;
     return null;
   }
 
@@ -234,7 +234,7 @@ export function createBarController({
     }
   }
 
-  function emitToast(message, variant = 'info', durationMs = 3500, action = null) {
+  function emitToast(message, variant = E.UV.I, durationMs = 3500, action = null) {
     const safeMsg = redactUiText(message);
     if (!safeMsg || st.disposed) return false;
     if (hp && isFn(hp.showToast)) {
@@ -626,7 +626,7 @@ export function createBarController({
     if (!isApiConfigured()) {
       return {
         text: tr.remoteBridgeStatusStandby,
-        variant: 'info',
+        variant: E.UV.I,
         badgeText: tr.remoteBridgeBadgeStandby,
         badgeVariant: E.UV.W,
       };
@@ -636,7 +636,7 @@ export function createBarController({
         text: bridgeState.baseUrl
           ? fmt(tr.remoteBridgeStatusConnectedWithHost, { url: bridgeState.baseUrl })
           : tr.remoteBridgeStatusConnected,
-        variant: 'info',
+        variant: E.UV.I,
         badgeText: tr.remoteBridgeBadgeConnected,
         badgeVariant: E.UV.S,
       };
@@ -651,7 +651,7 @@ export function createBarController({
     }
     return {
       text: tr.connecting,
-      variant: 'info',
+      variant: E.UV.I,
       badgeText: tr.remoteBridgeBadgeConnected,
       badgeVariant: E.UV.S,
     };
@@ -785,7 +785,7 @@ export function createBarController({
     };
     if (!hasUpdatesApi) return base;
 
-    if (!u.supported || u.reason === 'ERR_UPDATE_DESKTOP_ONLY') {
+    if (!u.supported || u.reason === E.UE.D) {
       return {
         ...base,
         supported: false,
@@ -841,7 +841,7 @@ export function createBarController({
         return {
           ...base,
           badgeText: fmt(tr.updateBadgeAvailable, { ver: u.latestVersion }),
-          badgeVariant: 'accent',
+          badgeVariant: E.UV.A,
           summaryText: fmt(tr.updateSummaryHostApproval, {
             ver: u.latestVersion,
           }),
@@ -851,7 +851,7 @@ export function createBarController({
       return {
         ...base,
         badgeText: fmt(tr.updateBadgeAvailable, { ver: u.latestVersion }),
-        badgeVariant: 'accent',
+        badgeVariant: E.UV.A,
         summaryText: fmt(tr.updateSummaryAvailable, {
           cur: curVer,
           latest: u.latestVersion,
@@ -894,12 +894,12 @@ export function createBarController({
       applyUpdateStatusPayload(res);
       if (notify) {
         const tr = i18n.t();
-        if (res && (res.supported === false || res.reason === 'ERR_UPDATE_DESKTOP_ONLY')) {
+        if (res && (res.supported === false || res.reason === E.UE.D)) {
           setSf(tr.updateSummaryDesktopOnly, true);
         } else if (!res || res.ok === false) {
           setSf(
             fmt(tr.updateSummaryError, {
-              reason: (res && res.reason) || 'ERR_UPDATE_CHECK_FAILED',
+              reason: (res && res.reason) || E.UE.C,
             }),
             true,
           );
@@ -921,7 +921,7 @@ export function createBarController({
       return res;
     } catch (err) {
       if (!st.disposed && notify) {
-        const reason = err?.message || 'ERR_UPDATE_CHECK_FAILED';
+        const reason = err?.message || E.UE.C;
         st.updateState.ok = false;
         st.updateState.reason = reason;
         setSf(fmt(i18n.t().updateSummaryError, { reason }), true);
@@ -944,9 +944,9 @@ export function createBarController({
       const res = await hp.requestPluginUpdate();
       if (st.disposed) return null;
       const tr = i18n.t();
-      if (res && (res.supported === false || res.reason === 'ERR_UPDATE_DESKTOP_ONLY')) {
+      if (res && (res.supported === false || res.reason === E.UE.D)) {
         st.updateState.supported = false;
-        st.updateState.reason = 'ERR_UPDATE_DESKTOP_ONLY';
+        st.updateState.reason = E.UE.D;
         setSf(tr.updateSummaryDesktopOnly, true);
         return res;
       }
@@ -972,7 +972,7 @@ export function createBarController({
         );
         return res;
       }
-      const failReason = (res && res.reason) || 'ERR_PLUGIN_UPDATE_FAILED';
+      const failReason = (res && res.reason) || E.UE.A;
       if ((res && res.requiresHostApproval === true) || HOST_APPROVAL_UPDATE_REASONS.has(failReason)) {
         st.updateState.requiresHostApproval = true;
         st.updateState.ok = true;
@@ -995,7 +995,7 @@ export function createBarController({
       return res;
     } catch (err) {
       if (!st.disposed) {
-        const reason = err?.message || 'ERR_PLUGIN_UPDATE_FAILED';
+        const reason = err?.message || E.UE.A;
         st.updateState.ok = false;
         st.updateState.reason = reason;
         setSf(fmt(i18n.t().updateApplyFailed, { reason }), true);
@@ -1602,7 +1602,7 @@ export function createBarController({
     }
     const view = surfaceViews.mountSettingsCanvas(handle.bodyEl, {
       themeMode: st.themeMode,
-      mode: 'global-only',
+      mode: E.CM.G,
       handlers: buildGlobalLimitHandlers(),
     });
     const initModalData = buildSurfaceData();
@@ -1640,11 +1640,11 @@ export function createBarController({
         syncModDraft(true);
         if (!canvasRoot || !surfaceViews) return;
         const isInlineSettings = Boolean(
-          overlayHandle && overlayHandle.surfaceMode === 'inline-settings',
+          overlayHandle && overlayHandle.surfaceMode === E.CM.I,
         );
         const view = surfaceViews.mountSettingsCanvas(canvasRoot, {
           themeMode: st.themeMode,
-          mode: 'full',
+          mode: E.CM.F,
           isInlineSettings,
           isRemoteWeb,
           handlers: {
@@ -1987,7 +1987,7 @@ export function createBarController({
       void refreshSnapshot();
     } catch (err) {
       showNote(
-        err?.code === 'COMPACTION_IN_PROGRESS' ? i18n.t().compactInProgress : i18n.t().compactFail,
+        err?.code === E.SE.CIP ? i18n.t().compactInProgress : i18n.t().compactFail,
         4000,
         E.UV.E,
       );

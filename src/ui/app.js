@@ -73,6 +73,7 @@ export function createStatusbarApp({
     COMPACTION_STATUS: Object.freeze({ IDLE: 'idle', COMPACTING: 'compacting', COMPLETED: 'completed', FAILED: 'failed' }),
     LIMIT_SOURCE: Object.freeze({ SESSION: 'session', MODEL: 'model', DEFAULT: 'default', HOST: 'host' }),
     THRESHOLD_LEVEL: Object.freeze({ NORMAL: 'normal', WARNING: 'warning', CRITICAL: 'critical', EXCEEDED: 'exceeded', UNKNOWN: 'unknown' }),
+    ERROR_CODE: Object.freeze({ COMPACTION_IN_PROGRESS: 'COMPACTION_IN_PROGRESS' }),
   });
 
   const state = {
@@ -700,7 +701,7 @@ export function createStatusbarApp({
         } catch (err) {
           // F5: Guard against session switch on async failure so target session error never contaminates another session
           if (state.disposed || state.selectedSessionId !== targetSessionId) return;
-          const msg = err?.code === 'COMPACTION_IN_PROGRESS' ? t.compactInProgress : t.compactFailed;
+          const msg = err?.code === UI_ENUMS.ERROR_CODE.COMPACTION_IN_PROGRESS ? t.compactInProgress : t.compactFailed;
           setTextIfChanged(el.compactStatus, msg);
           el.compactStatus.classList.remove('hidden');
           el.btnCompact.disabled = false;

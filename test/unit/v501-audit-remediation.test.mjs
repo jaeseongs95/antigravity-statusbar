@@ -10,9 +10,11 @@ import {
   ADDON_SLOT,
   ADDON_SOURCE,
   AUTO_COMPACT_WHILE_RUNNING_MODE,
+  CLI_ACTION,
   COMPACTION_METHOD,
   COMPACTION_STATUS,
   COMPACTION_TRIGGER,
+  INSTALL_MODE,
   LIMIT_SOURCE,
   THRESHOLD_LEVEL,
   USED_TOKENS_SOURCE,
@@ -170,21 +172,33 @@ test('TC-V501-01: core and addon closed-set enums are frozen, consistent, and in
     ADDON_SLOT,
     ADDON_SOURCE,
     COMPACTION_METHOD,
+    CLI_ACTION,
+    INSTALL_MODE,
   ];
   for (const group of coreGroups) {
     assert.equal(Object.isFrozen(group), true);
     assert.ok(Object.keys(group).length >= 2);
   }
+  assert.equal(COMPACTION_STATUS.ACCEPTED, 'accepted');
   assert.equal(Object.isFrozen(ADDON_ENUMS), true);
   assert.equal(Object.isFrozen(RENDERER_ENUMS), true);
-  assert.equal(Object.isFrozen(RENDERER_ENUMS.AS), true);
-  assert.equal(Object.isFrozen(RENDERER_ENUMS.SE), true);
-  assert.equal(Object.isFrozen(RENDERER_ENUMS.RE), true);
+  for (const nested of Object.values(RENDERER_ENUMS)) {
+    assert.equal(Object.isFrozen(nested), true);
+  }
   assert.equal(RENDERER_ENUMS.AM.BROKER, 'broker');
   assert.equal(RENDERER_ENUMS.AS.P, ADDON_SOURCE.PLUGIN);
   assert.equal(RENDERER_ENUMS.AS.U, ADDON_SOURCE.USER);
   assert.equal(RENDERER_ENUMS.AS.A, ADDON_SOURCE.AGENT);
   assert.equal(RENDERER_ENUMS.SE.FL, ADDON_ENUMS.SIDECAR_ERROR_CODE.FORBIDDEN_LEASE);
+  assert.equal(RENDERER_ENUMS.SE.CIP, 'COMPACTION_IN_PROGRESS');
+  assert.equal(RENDERER_ENUMS.UV.I, 'info');
+  assert.equal(RENDERER_ENUMS.UV.A, 'accent');
+  assert.equal(RENDERER_ENUMS.BS.M, 'missing');
+  assert.equal(RENDERER_ENUMS.BS.PI, 'packed-initial');
+  assert.equal(RENDERER_ENUMS.CM.F, 'full');
+  assert.equal(RENDERER_ENUMS.CM.G, 'global-only');
+  assert.equal(RENDERER_ENUMS.CM.I, 'inline-settings');
+  assert.equal(RENDERER_ENUMS.UE.D, 'ERR_UPDATE_DESKTOP_ONLY');
   assert.equal(RENDERER_ENUMS.RE.BNF, 'ERR_BROKER_NET_FETCH_REQUIRED');
 
   const bundle = renderAddonStaticBundle();
@@ -194,13 +208,42 @@ test('TC-V501-01: core and addon closed-set enums are frozen, consistent, and in
 
   const guardedSources = [
     ['src/core/model/context-policy.mjs', [/\['resume',\s*'defer'\]/]],
-    ['src/core/app/statusbar-service.mjs', [/!==\s*'after_compaction'/]],
+    ['src/core/app/statusbar-service.mjs', [/!==\s*'after_compaction'/, /===\s*'accepted'/, /status:\s*'accepted'/]],
     ['src/adapters/antigravity/addon/bar-view.mjs', [/'data-statusbar-align',\s*'(?:left|right)'/]],
     ['src/adapters/antigravity/addon/addon-bridge.mjs', [/(?::|\|\|)\s*'(?:plugin|agent)'/]],
     ['src/adapters/antigravity/addon/api-client.mjs', [/'ERR_BROKER_NET_FETCH_REQUIRED'/]],
-    ['src/adapters/antigravity/addon/bar-controller.mjs', [/badgeVariant:\s*'success'/, /,\s*'success'\)/, /\|\|\s*'(?:plugin|agent)'/]],
-    ['src/adapters/antigravity/addon/bootstrap.mjs', [/'FORBIDDEN_LEASE'/, /'ERR_REMOTE_HOST_NOT_CONNECTED'/, /'ERR_REMOTE_HOST_DISPOSED'/]],
-    ['src/adapters/antigravity/addon/surface-views.mjs', [/===\s*'success'/, /\|\|\s*'plugin'/]],
+    ['src/adapters/antigravity/addon/bar-controller.mjs', [
+      /badgeVariant:\s*'(?:success|accent)'/,
+      /variant:\s*'info'/,
+      /variant\s*=\s*'info'/,
+      /,\s*'success'\)/,
+      /\|\|\s*'(?:plugin|agent)'/,
+      /'ERR_UPDATE_DESKTOP_ONLY'/,
+      /'ERR_UPDATE_REQUEST_RATE_LIMITED'/,
+      /'ERR_UPDATE_USER_GESTURE_REQUIRED'/,
+      /'ERR_UPDATE_CHECK_FAILED'/,
+      /'ERR_PLUGIN_UPDATE_FAILED'/,
+      /'COMPACTION_IN_PROGRESS'/,
+      /mode:\s*'(?:global-only|full)'/,
+      /surfaceMode\s*===\s*'inline-settings'/,
+    ]],
+    ['src/adapters/antigravity/addon/bootstrap.mjs', [
+      /'FORBIDDEN_LEASE'/,
+      /'ERR_REMOTE_HOST_NOT_CONNECTED'/,
+      /'ERR_REMOTE_HOST_DISPOSED'/,
+      /'packed-initial'/,
+      /status\s*===\s*'missing'/,
+    ]],
+    ['src/adapters/antigravity/addon/surface-views.mjs', [
+      /===\s*'success'/,
+      /\|\|\s*'(?:plugin|info)'/,
+      /variant\s*=\s*'info'/,
+      /mode\s*=\s*'full'/,
+      /mode\s*===\s*'global-only'/,
+    ]],
+    ['src/ui/app.js', [/err\?\.code\s*===\s*'COMPACTION_IN_PROGRESS'/]],
+    ['scripts/statusbar-addon.mjs', [/action\s*(?:===|:)\s*'(?:list|add|upsert|toggle|remove|delete)'/, /argv\[0\]\s*\|\|\s*'list'/]],
+    ['scripts/install-plugin.mjs', [/mode:\s*'(?:atomic-rename|in-place-fallback)'/]],
   ];
   for (const [relPath, forbiddenPatterns] of guardedSources) {
     const content = fs.readFileSync(path.join(REPO_ROOT, relPath), 'utf8');

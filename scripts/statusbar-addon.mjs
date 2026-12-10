@@ -52,8 +52,8 @@ const VALUE_FLAGS = new Set([
 ]);
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
-function parseCliArgs(argv) {
-  const action = argv[0] || 'list';
+function parseCliArgs(argv, defaultAction) {
+  const action = argv[0] || defaultAction;
   const flags = Object.create(null);
   for (let i = 1; i < argv.length; i += 1) {
     const token = argv[i];
@@ -118,23 +118,23 @@ function resolveDefaultDataDir(explicitDir, env = process.env) {
  */
 export async function runAddonCli(argv, { env = process.env, nodeVersion } = {}) {
   assertSupportedNodeVersion(nodeVersion);
-  const { ADDON_SLOT, ADDON_SOURCE } = await import('../src/core/model/enums.mjs');
-  const { action, flags } = parseCliArgs(argv);
+  const { ADDON_SLOT, ADDON_SOURCE, CLI_ACTION } = await import('../src/core/model/enums.mjs');
+  const { action, flags } = parseCliArgs(argv, CLI_ACTION.LIST);
   const dataDir = resolveDefaultDataDir(flags['data-dir'], env);
   const store = createJsonSettingsStore({ dataDir });
 
-  if (action === 'list') {
+  if (action === CLI_ACTION.LIST) {
     const current = await store.read();
     return {
       ok: true,
-      action: 'list',
+      action: CLI_ACTION.LIST,
       dataDir,
       addons: current.customButtons,
       disabledRuntimeAddonIds: current.disabledRuntimeAddonIds,
     };
   }
 
-  if (action === 'add' || action === 'upsert') {
+  if (action === CLI_ACTION.ADD || action === CLI_ACTION.UPSERT) {
     const descriptor = validateAddonDescriptor({
       id: flags.id,
       label: flags.label,
@@ -146,10 +146,10 @@ export async function runAddonCli(argv, { env = process.env, nodeVersion } = {})
       source: typeof flags.source === 'string' ? flags.source : ADDON_SOURCE.AGENT,
     });
     const updated = await store.update({ addonUpsert: descriptor });
-    return { ok: true, action: 'upsert', addon: descriptor, addons: updated.customButtons };
+    return { ok: true, action: CLI_ACTION.UPSERT, addon: descriptor, addons: updated.customButtons };
   }
 
-  if (action === 'toggle') {
+  if (action === CLI_ACTION.TOGGLE) {
     const id = validateAddonId(flags.id);
     const enabled = parseStrictEnabled(flags.enabled, null);
     const isRuntime = Boolean(flags.runtime);
@@ -159,20 +159,20 @@ export async function runAddonCli(argv, { env = process.env, nodeVersion } = {})
     if (isRuntime) {
       return {
         ok: true,
-        action: 'toggle',
+        action: CLI_ACTION.TOGGLE,
         id,
         enabled,
         runtime: true,
         disabledRuntimeAddonIds: updated.disabledRuntimeAddonIds,
       };
     }
-    return { ok: true, action: 'toggle', id, enabled, runtime: false, addons: updated.customButtons };
+    return { ok: true, action: CLI_ACTION.TOGGLE, id, enabled, runtime: false, addons: updated.customButtons };
   }
 
-  if (action === 'remove' || action === 'delete') {
+  if (action === CLI_ACTION.REMOVE || action === CLI_ACTION.DELETE) {
     const id = validateAddonId(flags.id);
     const updated = await store.update({ addonRemove: { id } });
-    return { ok: true, action: 'remove', id, addons: updated.customButtons };
+    return { ok: true, action: CLI_ACTION.REMOVE, id, addons: updated.customButtons };
   }
 
   throw new Error(`Unknown action "${action}". Expected list, add, toggle, or remove.`);

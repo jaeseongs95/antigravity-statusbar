@@ -5,6 +5,7 @@
  * direct Node unit imports and the bundled renderer share identical immutable enum objects.
  */
 
+import { ERROR_CODES } from '../../../core/i18n/error-codes.mjs';
 import {
   ADDON_SLOT,
   ADDON_SOURCE,
@@ -45,19 +46,34 @@ export const THEME_MODE = Object.freeze({
   LIGHT: 'light',
 });
 
-/** @type {Readonly<{ OK: 'ok', ERROR: 'error' }>} */
+/** @type {Readonly<{ OK: 'ok', ERROR: 'error', MISSING: 'missing' }>} */
 export const BRIDGE_STATUS = Object.freeze({
   OK: 'ok',
   ERROR: 'error',
+  MISSING: 'missing',
 });
 
-/** @type {Readonly<{ DANGER: 'danger', WARNING: 'warning', WARN: 'warn', ERROR: 'error', SUCCESS: 'success' }>} */
+/** @type {Readonly<{ PACKED_INITIAL: 'packed-initial' }>} */
+export const BRIDGE_PERSISTENCE = Object.freeze({
+  PACKED_INITIAL: 'packed-initial',
+});
+
+/** @type {Readonly<{ DANGER: 'danger', WARNING: 'warning', WARN: 'warn', ERROR: 'error', SUCCESS: 'success', INFO: 'info', ACCENT: 'accent' }>} */
 export const UI_VARIANT = Object.freeze({
   DANGER: 'danger',
   WARNING: 'warning',
   WARN: 'warn',
   ERROR: 'error',
   SUCCESS: 'success',
+  INFO: 'info',
+  ACCENT: 'accent',
+});
+
+/** @type {Readonly<{ FULL: 'full', GLOBAL_ONLY: 'global-only', INLINE_SETTINGS: 'inline-settings' }>} */
+export const SETTINGS_CANVAS_MODE = Object.freeze({
+  FULL: 'full',
+  GLOBAL_ONLY: 'global-only',
+  INLINE_SETTINGS: 'inline-settings',
 });
 
 /** @type {Readonly<{ POPUP: 'popup', SETTINGS: 'settings' }>} */
@@ -95,6 +111,19 @@ export const REMOTE_ERROR_CODE = Object.freeze({
   SETTINGS_BRIDGE_UNAVAILABLE: 'ERR_SETTINGS_BRIDGE_UNAVAILABLE',
 });
 
+/** @type {Readonly<Record<string, string>>} */
+export const UPDATE_ERROR_CODE = Object.freeze({
+  DESKTOP_ONLY: 'ERR_UPDATE_DESKTOP_ONLY',
+  RATE_LIMITED: 'ERR_UPDATE_REQUEST_RATE_LIMITED',
+  USER_GESTURE_REQUIRED: 'ERR_UPDATE_USER_GESTURE_REQUIRED',
+  CHECK_FAILED: 'ERR_UPDATE_CHECK_FAILED',
+  APPLY_FAILED: 'ERR_PLUGIN_UPDATE_FAILED',
+  TRUSTED_REQUIRES_HOST_APPROVAL: 'ERR_TRUSTED_PLUGIN_REQUIRES_HOST_APPROVAL',
+  AUTO_UPDATE_DISABLED_BY_POLICY: 'ERR_AUTO_UPDATE_DISABLED_BY_POLICY',
+  SELF_UPDATE_POLICY_DISABLED: 'ERR_SELF_UPDATE_POLICY_DISABLED',
+  PERMISSION_EXPANSION_REQUIRES_USER: 'ERR_UPDATE_PERMISSION_EXPANSION_REQUIRES_USER',
+});
+
 /** @type {Readonly<Record<string, Readonly<Record<string, string>>>>} */
 export const ADDON_ENUMS = Object.freeze({
   LIMIT_SOURCE,
@@ -110,10 +139,13 @@ export const ADDON_ENUMS = Object.freeze({
   POPUP_TAB,
   THEME_MODE,
   BRIDGE_STATUS,
+  BRIDGE_PERSISTENCE,
   UI_VARIANT,
+  SETTINGS_CANVAS_MODE,
   FEEDBACK_TARGET,
   SIDECAR_ERROR_CODE,
   REMOTE_ERROR_CODE,
+  UPDATE_ERROR_CODE,
 });
 
 /** @type {Readonly<Record<string, Readonly<Record<string, string>>>>} */
@@ -128,10 +160,22 @@ export const RENDERER_ENUMS = Object.freeze({
   TM: THEME_MODE,
   SL: Object.freeze({ L: ADDON_SLOT.LEFT, R: ADDON_SLOT.RIGHT }),
   AS: Object.freeze({ P: ADDON_SOURCE.PLUGIN, U: ADDON_SOURCE.USER, A: ADDON_SOURCE.AGENT }),
-  SE: Object.freeze({ FL: SIDECAR_ERROR_CODE.FORBIDDEN_LEASE }),
-  BS: Object.freeze({ OK: BRIDGE_STATUS.OK, ERR: BRIDGE_STATUS.ERROR }),
-  UV: Object.freeze({ D: UI_VARIANT.DANGER, W: UI_VARIANT.WARNING, WN: UI_VARIANT.WARN, E: UI_VARIANT.ERROR, S: UI_VARIANT.SUCCESS }),
+  SE: Object.freeze({ FL: SIDECAR_ERROR_CODE.FORBIDDEN_LEASE, CIP: ERROR_CODES.COMPACTION_IN_PROGRESS }),
+  BS: Object.freeze({ OK: BRIDGE_STATUS.OK, ERR: BRIDGE_STATUS.ERROR, M: BRIDGE_STATUS.MISSING, PI: BRIDGE_PERSISTENCE.PACKED_INITIAL }),
+  UV: Object.freeze({ D: UI_VARIANT.DANGER, W: UI_VARIANT.WARNING, WN: UI_VARIANT.WARN, E: UI_VARIANT.ERROR, S: UI_VARIANT.SUCCESS, I: UI_VARIANT.INFO, A: UI_VARIANT.ACCENT }),
+  CM: Object.freeze({ F: SETTINGS_CANVAS_MODE.FULL, G: SETTINGS_CANVAS_MODE.GLOBAL_ONLY, I: SETTINGS_CANVAS_MODE.INLINE_SETTINGS }),
   FT: Object.freeze({ P: FEEDBACK_TARGET.POPUP, S: FEEDBACK_TARGET.SETTINGS }),
+  UE: Object.freeze({
+    D: UPDATE_ERROR_CODE.DESKTOP_ONLY,
+    R: UPDATE_ERROR_CODE.RATE_LIMITED,
+    G: UPDATE_ERROR_CODE.USER_GESTURE_REQUIRED,
+    C: UPDATE_ERROR_CODE.CHECK_FAILED,
+    A: UPDATE_ERROR_CODE.APPLY_FAILED,
+    H: UPDATE_ERROR_CODE.TRUSTED_REQUIRES_HOST_APPROVAL,
+    P: UPDATE_ERROR_CODE.AUTO_UPDATE_DISABLED_BY_POLICY,
+    S: UPDATE_ERROR_CODE.SELF_UPDATE_POLICY_DISABLED,
+    E: UPDATE_ERROR_CODE.PERMISSION_EXPANSION_REQUIRES_USER,
+  }),
   RE: Object.freeze({
     BNF: REMOTE_ERROR_CODE.BROKER_NET_FETCH_REQUIRED,
     AB: REMOTE_ERROR_CODE.NET_ABORTED,

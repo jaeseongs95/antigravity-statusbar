@@ -626,9 +626,9 @@ export function startAddonStatusbar({
 
   function applyBridgeSnap(snap, { triggerPoll = true } = {}) {
     if (disposed || !snap || typeof snap !== 'object') return;
-    if (isRem && snap.persistence === 'packed-initial') return;
+    if (isRem && snap.persistence === E.BS.PI) return;
     const data = snap.data && typeof snap.data === 'object' ? snap.data : null;
-    if (snap.status === 'missing') {
+    if (snap.status === E.BS.M) {
       setBridgeErr(null);
       clearConn();
       controller.render();
