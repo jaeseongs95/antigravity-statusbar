@@ -93,5 +93,5 @@ node ~/.gemini/config/plugins/antigravity-statusbar/scripts/statusbar-addon.mjs 
 | `STORAGE_LOCK_TIMEOUT` | 다른 프로세스가 재시도 시간 이상 설정 잠금을 점유했습니다. | 동시 실행 중인 CLI 명령이 끝난 뒤 재시도하고, Sidecar 프로세스가 없을 때만 잔여 `.lock` 디렉터리를 정리합니다. |
 | `SESSION_MISMATCH` | 텔레메트리 응답의 세션 ID가 요청한 세션 ID와 일치하지 않습니다. | 대상 대화 탭을 다시 클릭해 활성 `data-cascade-id`를 갱신합니다. |
 | 할당량 수치가 즉시 갱신되지 않음 | 초기화 시각 전 단기 캐시에서 응답이 반환되었습니다. | 상태바의 5시간 또는 주간 할당량 영역을 클릭해 강제 갱신(`{ forceRefresh: true }`)을 실행합니다. |
-| `ERR_NET_UNAVAILABLE` | 호스트 컨텍스트가 `ctx.net.fetch`(`localLoopback`) 권한을 부여하지 않았습니다. | Extenra에 `addon-manifest.v3.json`을 재등록하고 신뢰 핀을 승인합니다. |
+| `ERR_NET_UNAVAILABLE` | 호스트 컨텍스트가 `ctx.net.fetch`(`localLoopback`) 권한을 부여하지 않았습니다. | Extenra에 `addon-manifest.v4.json`을 재등록하고 신뢰 핀을 승인합니다. |
 | `ERR_UNSUPPORTED_NODE_VERSION` | 현재 Node.js 런타임 버전이 `24.0.0` 미만입니다. | Node.js를 v24 LTS 이상으로 업그레이드한 뒤 Antigravity 데스크톱을 재시작하거나 CLI 명령을 다시 실행합니다. |

@@ -15,7 +15,7 @@ The Sidecar listens exclusively on `127.0.0.1:<boundPort>`.
   - `Host`: Exact bound loopback host (`127.0.0.1:<port>`, `localhost:<port>`, or `[::1]:<port>`).
   - `Content-Type`: `application/json`.
   - **Authentication (mutually exclusive by caller path)**:
-    - **Extenra `v5.0.0+` host-brokered calls (primary, tokenless)**: `X-Addon-Host-Broker: 1` together with the host-injected lease headers (`X-Addon-Host-Plugin`, `X-Addon-Host-Port-Target`, `X-Addon-Host-Lease-Id`, `X-Addon-Host-Lease-Token`). Evaluated fail-closed before token validation; missing, revoked, or mismatched leases return `403 FORBIDDEN_LEASE` without sending `X-Statusbar-Token`.
+    - **Extenra `v6.0.0+` host-brokered calls (primary, tokenless)**: `X-Addon-Host-Broker: 1` together with the host-injected lease headers (`X-Addon-Host-Plugin`, `X-Addon-Host-Port-Target`, `X-Addon-Host-Lease-Id`, `X-Addon-Host-Lease-Token`). Evaluated fail-closed before token validation; missing, revoked, or mismatched leases return `403 FORBIDDEN_LEASE` without sending `X-Statusbar-Token`.
     - **Standalone / non-broker local API calls**: `X-Statusbar-Token` carrying the active 256-bit Sidecar token (constant-time SHA-256 verification; missing or invalid returns `401 UNAUTHORIZED`).
 - **Body limit**: Maximum `16 KB` JSON payload (`413` on overflow).
 

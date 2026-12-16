@@ -7,7 +7,7 @@
 ## 사전 요구사항
 
 - Node.js `24.0.0` 이상
-- Antigravity 데스크톱에 설치된 [Extenra](https://github.com/jaeseongs95/extenra) `5.0.0` 이상
+- Antigravity 데스크톱에 설치된 [Extenra](https://github.com/jaeseongs95/extenra) `6.0.0` 이상
 - Antigravity 플러그인 디렉터리(기본값 `~/.gemini/config/plugins`) 쓰기 권한
 
 ## 데스크톱 설치 또는 업그레이드
@@ -33,20 +33,20 @@
    npm run install-plugin
    ```
 
-   설치기는 기존 `data/settings.json`을 보존하고 자격증명이 없는 결정론적 `runtime/statusbar-renderer.js`를 생성합니다. 사용자 지정 설치 경로 옵션은 [CLI 레퍼런스](../reference/cli.ko.md)를 참고하세요.
+   설치기는 기존 `data/settings.json`을 보존하고 자격증명이 없는 결정론적 모듈형 `runtime/renderer/` 번들을 생성합니다(구버전 `addon-manifest.v2.json`, `addon-manifest.v3.json`, `runtime/statusbar-renderer.js`도 자동 정리합니다). 사용자 지정 설치 경로 옵션은 [CLI 레퍼런스](../reference/cli.ko.md)를 참고하세요.
 
-4. Extenra 설치 디렉터리에서 매니페스트를 등록하고 SHA-256 신뢰 핀을 승인합니다.
+4. Extenra 설치 디렉터리에서 매니페스트를 등록하고 Merkle SHA-256 신뢰 핀을 승인합니다.
 
    ```bash
-   node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v3.json
+   node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v4.json
    node bin/addon-host.js trust approve antigravity-statusbar
    ```
 
 5. Antigravity 데스크톱을 재시작하고 **Plugins Manager**에서 **Antigravity Statusbar**가 활성화되어 있는지 확인합니다.
 
-## 데스크톱 내장 업데이트 (Extenra `v5.0.0+`)
+## 데스크톱 내장 업데이트 (Extenra `v6.0.0+`)
 
-Extenra `v5.0.0+` 환경에 설치된 경우 **설정 → 상태바 → 업데이트** 카드나 `check-updates` 명령으로 체크섬 검증 GitHub 릴리즈(`antigravity-statusbar-v<version>.tar.gz` + `SHA256SUMS.txt`)를 확인할 수 있습니다. `antigravity-statusbar`는 `trusted` 애드온이므로 Extenra에서 호스트의 명시적 승인이 필요하며, **데스크톱 설정 → 애드온 관리**에서 업데이트를 승인·설치한 뒤 렌더러 번들 해시가 변경된 경우 `node bin/addon-host.js trust approve antigravity-statusbar` 실행 후 Antigravity 데스크톱을 다시 로드합니다.
+Extenra `v6.0.0+` 환경에 설치된 경우 **설정 → 상태바 → 업데이트** 카드나 `check-updates` 명령으로 체크섬 검증 GitHub 릴리즈(`antigravity-statusbar-v<version>.tar.gz` + `SHA256SUMS.txt`)를 확인할 수 있습니다. `antigravity-statusbar`는 `trusted` 애드온이므로 Extenra에서 호스트의 명시적 승인이 필요하며, **데스크톱 설정 → 애드온 관리**에서 업데이트를 승인·설치한 뒤 렌더러 번들 해시가 변경된 경우 `node bin/addon-host.js trust approve antigravity-statusbar` 실행 후 Antigravity 데스크톱을 다시 로드합니다.
 
 ## 원격 웹 페어링 (선택)
 
@@ -74,7 +74,7 @@ Extenra `v5.0.0+` 환경에 설치된 경우 **설정 → 상태바 → 업데�
 2. Extenra가 설치된 매니페스트를 검증하고 활성 애드온으로 인식하는지 확인합니다.
 
    ```bash
-   node bin/addon-host.js --validate ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v3.json
+   node bin/addon-host.js --validate ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v4.json
    node bin/addon-host.js --status
    ```
 

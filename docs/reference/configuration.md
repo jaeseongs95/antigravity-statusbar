@@ -2,17 +2,17 @@
 
 [한국어](configuration.ko.md) · [Documentation Index](../guide.md)
 
-This document is the single source of truth for environment variables, `settings.json` schema, limit constraints, and `addon-manifest.v3.json` configuration in `antigravity-statusbar`.
+This document is the single source of truth for environment variables, `settings.json` schema, limit constraints, and `addon-manifest.v4.json` configuration in `antigravity-statusbar`.
 
 ## Environment variables
 
 | Variable | Default | Constraints | Description |
 | --- | --- | --- | --- |
 | `ANTIGRAVITY_PLUGIN_DATA_DIR` | `~/.gemini/config/plugins/antigravity-statusbar/data` | Non-empty path without null bytes | Directory storing `settings.json` and its lock files. |
-| `ANTIGRAVITY_ADDON_HOST_DATA_DIR` | `~/.gemini/antigravity` | Non-symlink directory | Host data directory where `settingsBridge` publishes `antigravity-statusbar-runtime.json` and Extenra `v5.0.0+` writes host-owned port leases (`port-leases/antigravity-statusbar.json`). |
+| `ANTIGRAVITY_ADDON_HOST_DATA_DIR` | `~/.gemini/antigravity` | Non-symlink directory | Host data directory where `settingsBridge` publishes `antigravity-statusbar-runtime.json` and Extenra `v6.0.0+` writes host-owned port leases (`port-leases/antigravity-statusbar.json`). |
 | `ANTIGRAVITY_PLUGINS_DIR` | `~/.gemini/config/plugins` | Non-symlink directory | Base plugins root used by `scripts/install-plugin.mjs` when `--target` is omitted. |
 | `ANTIGRAVITY_SIDECAR_UI_TOKEN` | Ephemeral 64-char random hex | Minimum `16` chars if set | Optional Sidecar API bearer token; unset generates a per-process 256-bit token. |
-| `STATUSBAR_SIDECAR_PORT` | Host-allocated lease (fallback `18910`) | Integer `1024`–`65535` or `'0'` | Explicit loopback port override on `127.0.0.1`. When unset, the Sidecar binds the Extenra `v5.0.0+` host-allocated lease port for `antigravity-sidecar` (re-binding automatically if the host rotates the lease, and falling back to `18910` / `'0'` when no lease is present yet). |
+| `STATUSBAR_SIDECAR_PORT` | Host-allocated lease (fallback `18910`) | Integer `1024`–`65535` or `'0'` | Explicit loopback port override on `127.0.0.1`. When unset, the Sidecar binds the Extenra `v6.0.0+` host-allocated lease port for `antigravity-sidecar` (re-binding automatically if the host rotates the lease, and falling back to `18910` / `'0'` when no lease is present yet). |
 | `STATUSBAR_LEASE_SYNC_INTERVAL_MS` | `1000` | Integer `>= 200` | Interval in milliseconds for checking host-owned port lease updates when `STATUSBAR_SIDECAR_PORT` is unset. |
 | `STATUSBAR_SWEEP_INTERVAL_MS` | `5000` | Integer `>= 1000` | Interval in milliseconds for the background auto-compaction sweep loop across active sessions. |
 | `ANTIGRAVITY_LS_ADDRESS` | Auto-discovered | Loopback only | Explicit Antigravity Language Server address. |
@@ -51,16 +51,18 @@ Internal serialization metadata keys persisted on disk for schema versioning and
 | `MAX_MODEL_LIMITS` | `64` | Maximum stored per-model global limits. |
 | `MAX_CUSTOM_BUTTONS` | `20` | Maximum persisted custom buttons. |
 
-## `addon-manifest.v3.json` declarations
+## `addon-manifest.v4.json` declarations
 
 | Field | Value | Purpose |
 | --- | --- | --- |
-| `schemaVersion` / `apiVersion` | `3` / `3` | Extenra `AddonManifest.v3` API-First contract. |
-| `trustLevel` | `"trusted"` | Requires human SHA-256 trust pin approval of `runtime/statusbar-renderer.js`. |
+| `schemaVersion` / `apiVersion` | `4` / `3` | Extenra `AddonManifest.v4` modular API-First contract. |
+| `trustLevel` | `"trusted"` | Requires human Merkle SHA-256 trust pin approval of `runtime/renderer/` (`trust-policy.json` `schemaVersion: 2`). |
+| `entry.rendererBundle` | `{ "rootDir": "runtime/renderer", "entryFile": "index.js", "format": "cjs" }` | Multi-file CommonJS + frozen JSON renderer module bundle. |
+| `integrity.rendererBundleSha256` | 64-char hex Merkle digest | Domain-separated (`extenra-renderer-bundle-v1`) Merkle SHA-256 synchronized by `npm run build:renderer`. |
 | `compatibility.surfaces` | `["desktop", "remote-web"]` | Runs on both Antigravity Desktop and Remote Web. |
-| `compatibility.minHostVersion` | `"5.0.0"` | Minimum required Extenra version. |
+| `compatibility.minHostVersion` | `"6.0.0"` | Minimum required Extenra version. |
 | `permissions.services.provide` | `[{ "name": "host.statusbar", "allowedCallers": [] }]` | Provides `host.statusbar` strictly to Extenra's internal status item registry. |
 | `permissions.net.localLoopback` | `["antigravity-sidecar"]` | Grants host-brokered `ctx.net.fetch` loopback access and host-owned `ctx.net.resolvePort` lease discovery. |
 | `settingsBridge` | `{ "fileName": "antigravity-statusbar-runtime.json", "maxBytes": 16384, "rejectSecrets": true }` | Host-managed secret-free file bridge delivering active loopback URL and non-secret `instanceId` on Desktop. |
-| `update` | `{ "github": "jaeseongs95/antigravity-statusbar", "checksumAsset": "SHA256SUMS.txt", "channel": "stable" }` | Extenra `v5.0.0+` GitHub release update metadata verified against `SHA256SUMS.txt`. |
+| `update` | `{ "github": "jaeseongs95/antigravity-statusbar", "checksumAsset": "SHA256SUMS.txt", "channel": "stable" }` | Extenra `v6.0.0+` GitHub release update metadata verified against `SHA256SUMS.txt`. |
 | `uiSlots[0]` | `slot: "status-bar", exclusive: true, shadow: true` | Isolated Shadow DOM inline statusbar slot. |

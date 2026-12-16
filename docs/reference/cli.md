@@ -6,7 +6,7 @@ This reference documents the exact commands, flags, defaults, and exit codes for
 
 ## `scripts/install-plugin.mjs`
 
-Installs `antigravity-statusbar` into the Antigravity plugins directory while preserving `data/` and generating the deterministic `runtime/statusbar-renderer.js` bundle.
+Installs `antigravity-statusbar` into the Antigravity plugins directory while preserving `data/`, emitting the deterministic modular `runtime/renderer/` bundle, and removing legacy `addon-manifest.v2.json`, `addon-manifest.v3.json`, and `runtime/statusbar-renderer.js` files.
 
 ```bash
 node scripts/install-plugin.mjs [--target <dir>] [--dry-run]
@@ -26,27 +26,27 @@ node scripts/install-plugin.mjs [--target <dir>] [--dry-run]
 
 ## `scripts/build-renderer.mjs`
 
-Generates or verifies the deterministic, credential-free `AddonManifest.v3` static renderer bundle.
+Generates or verifies the deterministic, credential-free `AddonManifest.v4` modular renderer bundle (`runtime/renderer/`) and synchronizes `addon-manifest.v4.json` `integrity.rendererBundleSha256`.
 
 ```bash
-node scripts/build-renderer.mjs [--out <path>] [--check]
+node scripts/build-renderer.mjs [--out <dir>] [--check]
 ```
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--out <path>` | path | `runtime/statusbar-renderer.js` | Output file path; rejects values starting with `-` or containing null bytes. |
-| `--check` | boolean | `false` | Verifies deterministic output and prints byte length and SHA-256 digest without writing to disk. |
+| `--out <dir>` | path | `runtime/renderer` | Output directory path; rejects values starting with `-`, null bytes, unsafe Windows/UNC paths, or symlink/junction ancestors. |
+| `--check` | boolean | `false` | Verifies deterministic output, on-disk file parity, and `addon-manifest.v4.json` Merkle SHA-256 without writing to disk. |
 
 ### Exit codes
 
 | Code | Meaning |
 | :---: | --- |
-| `0` | Bundle built or verified; JSON metadata (`ok`, `check`, `outPath`, `bytes`, `sha256`) written to `stdout`. |
-| `1` | Invalid flag, non-deterministic output (`ERR_NON_DETERMINISTIC_RENDERER_BUNDLE`), or write failure. |
+| `0` | Bundle built or verified; JSON metadata (`ok`, `check`, `outDir`, `fileCount`, `bytes`, `sha256`, `rendererBundleSha256`, `files`) written to `stdout`. |
+| `1` | Invalid flag, non-deterministic output (`ERR_NON_DETERMINISTIC_RENDERER_BUNDLE`), out-of-sync disk/manifest drift (`ERR_RENDERER_BUNDLE_OUT_OF_SYNC` / `ERR_RENDERER_BUNDLE_SHA256_MISMATCH`), or write failure. |
 
 ## `scripts/pack-release.mjs`
 
-Packages the cross-OS deterministic release archive (`antigravity-statusbar-v<version>.tar.gz`) and its SHA-256 checksum manifest (`SHA256SUMS.txt`) for Extenra `v5.0.0+` integrity-verified updates.
+Packages the cross-OS deterministic release archive (`antigravity-statusbar-v<version>.tar.gz`) and its SHA-256 checksum manifest (`SHA256SUMS.txt`) for Extenra `v6.0.0+` integrity-verified updates.
 
 ```bash
 node scripts/pack-release.mjs [--out-dir <dir>] [--check]
@@ -108,7 +108,7 @@ node scripts/statusbar-addon.mjs <action> [flags]
 | Script | Command | Purpose |
 | --- | --- | --- |
 | `npm start` | `node sidecars/statusbar/main.mjs` | Starts the headless local Sidecar directly. |
-| `npm run build:renderer` | `node scripts/build-renderer.mjs` | Rebuilds `runtime/statusbar-renderer.js`. |
+| `npm run build:renderer` | `node scripts/build-renderer.mjs` | Rebuilds the modular `runtime/renderer/` bundle and syncs `addon-manifest.v4.json` Merkle SHA-256. |
 | `npm run pack:release` | `node scripts/pack-release.mjs` | Builds the deterministic release `.tar.gz` archive and `SHA256SUMS.txt`. |
 | `npm run install-plugin` | `node scripts/install-plugin.mjs` | Installs the plugin into the default plugins directory. |
 | `npm test` | `node --test ...` | Runs static, unit, integration, security, and browser E2E suites. |

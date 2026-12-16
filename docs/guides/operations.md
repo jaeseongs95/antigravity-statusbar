@@ -93,5 +93,5 @@ Verify that the JSON output returns `"ok": true` and lists the expected `addons`
 | `STORAGE_LOCK_TIMEOUT` | Another process held the settings lock file beyond the retry window. | Wait for concurrent CLI commands to finish and retry; remove stale `.lock` directories only after confirming no Sidecar process is running. |
 | `SESSION_MISMATCH` | Telemetry response did not match the requested conversation ID. | Switch focus back to the target conversation tab so the statusbar refreshes the active `data-cascade-id`. |
 | Quota percentage appears stale | Quota response was served from the short-term cache before reset time elapsed. | Click the 5-hour or weekly quota indicator on the statusbar to trigger an immediate `{ forceRefresh: true }` refresh. |
-| `ERR_NET_UNAVAILABLE` | The host context did not grant `ctx.net.fetch` (`localLoopback`). | Re-register `addon-manifest.v3.json` in Extenra and approve the plugin trust pin. |
+| `ERR_NET_UNAVAILABLE` | The host context did not grant `ctx.net.fetch` (`localLoopback`). | Re-register `addon-manifest.v4.json` in Extenra and approve the plugin trust pin. |
 | `ERR_UNSUPPORTED_NODE_VERSION` | The active Node.js runtime is older than `24.0.0`. | Upgrade Node.js to v24 LTS or newer and restart Antigravity Desktop or re-run the CLI command. |

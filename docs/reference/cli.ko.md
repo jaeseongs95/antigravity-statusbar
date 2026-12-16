@@ -6,7 +6,7 @@
 
 ## `scripts/install-plugin.mjs`
 
-기존 `data/` 설정 디렉터리를 보존하고 결정론적 `runtime/statusbar-renderer.js` 번들을 생성하면서 Antigravity 플러그인 디렉터리에 설치합니다.
+기존 `data/` 설정 디렉터리를 보존하고 결정론적 모듈형 `runtime/renderer/` 번들을 생성하며 구버전 `addon-manifest.v2.json`, `addon-manifest.v3.json`, `runtime/statusbar-renderer.js`를 정리하면서 Antigravity 플러그인 디렉터리에 설치합니다.
 
 ```bash
 node scripts/install-plugin.mjs [--target <dir>] [--dry-run]
@@ -26,27 +26,27 @@ node scripts/install-plugin.mjs [--target <dir>] [--dry-run]
 
 ## `scripts/build-renderer.mjs`
 
-결정론적이고 자격증명이 없는 `AddonManifest.v3` 정적 렌더러 번들을 생성하거나 검증합니다.
+결정론적이고 자격증명이 없는 `AddonManifest.v4` 모듈형 렌더러 번들(`runtime/renderer/`)을 생성하거나 검증하고 `addon-manifest.v4.json`의 `integrity.rendererBundleSha256`을 동기화합니다.
 
 ```bash
-node scripts/build-renderer.mjs [--out <path>] [--check]
+node scripts/build-renderer.mjs [--out <dir>] [--check]
 ```
 
 | 플래그 | 자료형 | 기본값 | 설명 |
 | --- | --- | --- | --- |
-| `--out <path>` | path | `runtime/statusbar-renderer.js` | 출력 파일 경로 (`-` 시작 경로 및 널 바이트 거부). |
-| `--check` | boolean | `false` | 파일을 쓰지 않고 결정론적 출력 여부, 바이트 크기 및 SHA-256 해시를 검증합니다. |
+| `--out <dir>` | path | `runtime/renderer` | 출력 디렉터리 경로 (`-` 시작 경로, 널 바이트, 비안전 Windows/UNC 경로 및 심볼릭링크·정션 조상 거부). |
+| `--check` | boolean | `false` | 파일을 쓰지 않고 결정론적 출력 여부, 디스크 파일 일치 및 `addon-manifest.v4.json` Merkle SHA-256을 검증합니다. |
 
 ### 종료 코드
 
 | 코드 | 의미 |
 | :---: | --- |
-| `0` | 번들 생성 또는 검증 성공; `stdout`으로 JSON 메타데이터(`ok`, `check`, `outPath`, `bytes`, `sha256`) 출력. |
-| `1` | 잘못된 플래그, 비결정론적 출력(`ERR_NON_DETERMINISTIC_RENDERER_BUNDLE`) 또는 파일 쓰기 오류. |
+| `0` | 번들 생성 또는 검증 성공; `stdout`으로 JSON 메타데이터(`ok`, `check`, `outDir`, `fileCount`, `bytes`, `sha256`, `rendererBundleSha256`, `files`) 출력. |
+| `1` | 잘못된 플래그, 비결정론적 출력(`ERR_NON_DETERMINISTIC_RENDERER_BUNDLE`), 디스크/매니페스트 불일치(`ERR_RENDERER_BUNDLE_OUT_OF_SYNC` / `ERR_RENDERER_BUNDLE_SHA256_MISMATCH`) 또는 파일 쓰기 오류. |
 
 ## `scripts/pack-release.mjs`
 
-Extenra `v5.0.0+` 무결성 검증 업데이트용 크로스 OS 결정론적 릴리즈 아카이브(`antigravity-statusbar-v<version>.tar.gz`)와 체크섬 파일(`SHA256SUMS.txt`)을 생성하거나 검증합니다.
+Extenra `v6.0.0+` 무결성 검증 업데이트용 크로스 OS 결정론적 릴리즈 아카이브(`antigravity-statusbar-v<version>.tar.gz`)와 체크섬 파일(`SHA256SUMS.txt`)을 생성하거나 검증합니다.
 
 ```bash
 node scripts/pack-release.mjs [--out-dir <dir>] [--check]
@@ -108,7 +108,7 @@ node scripts/statusbar-addon.mjs <action> [flags]
 | 스크립트 | 실행 명령 | 용도 |
 | --- | --- | --- |
 | `npm start` | `node sidecars/statusbar/main.mjs` | 헤드리스 로컬 Sidecar를 직접 실행합니다. |
-| `npm run build:renderer` | `node scripts/build-renderer.mjs` | `runtime/statusbar-renderer.js`를 다시 빌드합니다. |
+| `npm run build:renderer` | `node scripts/build-renderer.mjs` | 모듈형 `runtime/renderer/` 번들을 다시 빌드하고 `addon-manifest.v4.json` Merkle SHA-256을 동기화합니다. |
 | `npm run pack:release` | `node scripts/pack-release.mjs` | 결정론적 릴리즈 `.tar.gz` 아카이브와 `SHA256SUMS.txt`를 생성합니다. |
 | `npm run install-plugin` | `node scripts/install-plugin.mjs` | 기본 플러그인 디렉터리에 플러그인을 설치합니다. |
 | `npm test` | `node --test ...` | 정적·단위·통합·보안·실브라우저 E2E 테스트 전체를 실행합니다. |

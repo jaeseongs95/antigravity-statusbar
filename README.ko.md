@@ -22,13 +22,13 @@ flowchart LR
 - **로컬 시각 기반 5시간·주간 한도**: 5시간 잔여 한도와 로컬 `HH:mm` 초기화 시각, 주간 한도 툴팁을 표시하며 초기화 경과·포커스·클릭 시 자동 갱신합니다.
 - **4단계 소프트 컨텍스트 한도 (`32K`–`980K`)**: 전역 호스트 엔진 플래그를 변경하지 않고 `현재 세션 > 모델별 전역 > 일괄 전역 > 호스트 기본값` 우선순위로 한도를 적용합니다.
 - **서브에이전트 보호 자동 압축 및 무응답 `/compact`**: 서브에이전트 세션을 자동 압축에서 제외하고 자식 서브에이전트 실행 중에는 부모 세션 자동 압축을 지연하며, `resume`·`defer` 모드와 추가 응답 턴 없는 순수 `/compact`를 지원합니다.
-- **3-Tier Extenra `AddonManifest.v3` UI 및 내장 업데이트 상태**: 호스트 설정 헤더 `[ 한국어 | EN ]` 언어 전환과 연동되는 통합 설정 페이지, Shadow DOM 컨텍스트 상세 팝오버, 전역 한도 모달, Extenra `ctx.updates` 업데이트 확인·호스트 승인 안내 및 `host.statusbar` 피어 플러그인 상태 항목을 제공합니다.
+- **3-Tier Extenra `AddonManifest.v4` UI 및 내장 업데이트 상태**: Merkle SHA-256 무결성이 검증되는 모듈형 CommonJS + 불변 JSON 번들(`runtime/renderer/`), 호스트 설정 헤더 `[ 한국어 | EN ]` 언어 전환과 연동되는 통합 설정 페이지, Shadow DOM 컨텍스트 상세 팝오버, 전역 한도 모달, Extenra `ctx.updates` 업데이트 확인·호스트 승인 안내 및 `host.statusbar` 피어 플러그인 상태 항목을 제공합니다.
 
 ## 사전 요구사항
 
 - **운영체제**: Windows, macOS 또는 Linux
 - **런타임**: Node.js `24.0.0` 이상
-- **호스트**: Antigravity 데스크톱에 설치된 [Extenra](https://github.com/jaeseongs95/extenra) `5.0.0` 이상
+- **호스트**: Antigravity 데스크톱에 설치된 [Extenra](https://github.com/jaeseongs95/extenra) `6.0.0` 이상
 
 ## 설치
 
@@ -53,7 +53,7 @@ npm run install-plugin
 1. Extenra 설치 디렉터리에서 매니페스트를 등록하고 SHA-256 신뢰 핀을 승인합니다.
 
    ```bash
-   node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v3.json
+   node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v4.json
    node bin/addon-host.js trust approve antigravity-statusbar
    ```
 
@@ -74,14 +74,14 @@ npm run install-plugin
 | --- | :---: | --- | --- |
 | `ANTIGRAVITY_PLUGIN_DATA_DIR` | 아니오 | `~/.gemini/config/plugins/antigravity-statusbar/data` | `settings.json` 저장 경로 |
 | `ANTIGRAVITY_ADDON_HOST_DATA_DIR` | 아니오 | `~/.gemini/antigravity` | `settingsBridge` 런타임 메타데이터용 호스트 데이터 경로 |
-| `STATUSBAR_SIDECAR_PORT` | 아니오 | 호스트 할당 리스 (폴백 `18910`) | 루프백 포트 명시 재정의(`1024`–`65535`, `0` 지정 시 OS 임시 포트); 미지정 시 Extenra `v5.0.0+` 호스트 할당 리스 사용 |
+| `STATUSBAR_SIDECAR_PORT` | 아니오 | 호스트 할당 리스 (폴백 `18910`) | 루프백 포트 명시 재정의(`1024`–`65535`, `0` 지정 시 OS 임시 포트); 미지정 시 Extenra `v6.0.0+` 호스트 할당 리스 사용 |
 
 모든 환경변수, `settings.json` 스키마 및 한도 범위는 [설정 레퍼런스](docs/reference/configuration.ko.md)에서 확인하세요.
 
 ## 보안 모델
 
 - **호스트 바이너리 무변조**: 호스트 바이너리 패치나 전역 엔진 플래그 수정 없이 공식 Antigravity 네이티브 플러그인과 로컬 헤드리스 Sidecar로 동작합니다.
-- **SHA-256 신뢰 핀 및 무비밀 브리지**: 설치되는 `runtime/statusbar-renderer.js` 번들은 결정론적이고 자격증명이 포함되지 않습니다. 실행 시점 루프백 탐색 메타데이터(`baseUrl` 및 비비밀 `instanceId`)만 `rejectSecrets: true`가 적용된 `settingsBridge`에 원자적(`0o600`)으로 기록되고 종료 시 `standby`로 초기화됩니다.
+- **Merkle SHA-256 신뢰 핀 및 무비밀 브리지**: 설치되는 모듈형 `runtime/renderer/` 번들은 결정론적이고 자격증명이 포함되지 않으며 `integrity.rendererBundleSha256`(`extenra-renderer-bundle-v1`)으로 봉인됩니다. 실행 시점 루프백 탐색 메타데이터(`baseUrl` 및 비비밀 `instanceId`)만 `rejectSecrets: true`가 적용된 `settingsBridge`에 원자적(`0o600`)으로 기록되고 종료 시 `standby`로 초기화됩니다.
 - **호스트 중계 기반 엄격 격리**: Sidecar API는 `127.0.0.1` 전용으로 바인딩되며 `POST` 전용·정확한 루프백 `Host` 검증·Extenra 브로커 경로의 호스트 리스 인증(`403 FORBIDDEN_LEASE`, 단독 로컬 호출은 256비트 토큰 검증) 및 Extenra `ctx.net.fetch` 브로커를 통해서만 통신합니다. 피어 플러그인은 `ctx.ui.registerStatusItem(...)`으로만 연동됩니다.
 
 자세한 신뢰 경계는 [아키텍처 및 신뢰 경계](docs/architecture/overview.ko.md)를, 취약점 제보 및 지원 버전 정책은 [보안 정책](SECURITY.ko.md)을 참고하세요.

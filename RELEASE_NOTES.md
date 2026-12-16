@@ -1,3 +1,99 @@
+# v6.0.0 (2026-12-16)
+
+Major release migrating `antigravity-statusbar` to **Extenra `v6.0.0+`** (`AddonManifest.v4`, verified against Extenra `v6.0.1`), replacing single-file static renderer packaging with a deterministic 12-file modular CommonJS + frozen JSON bundle sealed by Merkle SHA-256, tightening cross-module static safety and host policy alignment, and completing closed-set enumeration centralization across the codebase.
+
+## Highlights
+- **Modular `AddonManifest.v4` Renderer Bundle (`runtime/renderer/`)**: Replaces monolithic single-file `runtime/statusbar-renderer.js` packaging with 12 deterministic CommonJS and frozen JSON modules (`index.js`, `ports.js`, `addon-host-adapter.js`, `i18n.js`, `api-client.js`, `addon-bridge.js`, `bar-view.js`, `surface-views.js`, `bar-controller.js`, `bootstrap.js`, `config.json`, `enums.json`) sealed by Extenra's domain-separated Merkle SHA-256 (`extenra-renderer-bundle-v1`) in `integrity.rendererBundleSha256`.
+- **Cross-Module AST Safety & Extenra `v6.0.1` Parity**: Hardens renderer timer callbacks, DOM element/attribute handling, and module graph boundaries so the full 12-file bundle passes `@extenra/sdk` `ag-addon check` and `createTestHost().mountPluginDir()` across both Desktop and Remote Web surfaces with zero violations.
+- **Fail-Closed Builder, Packager & Installer**: `scripts/build-renderer.mjs` auto-synchronizes `addon-manifest.v4.json` Merkle digests and verifies on-disk/manifest parity (`--no-sync-manifest`, `--check`); `scripts/pack-release.mjs` validates `schemaVersion: 4`, `entry.rendererBundle`, and Merkle integrity fail-closed; `scripts/install-plugin.mjs` deploys the modular directory and cleans up legacy `v2`/`v3` artifacts.
+- **Complete Enumeration Centralization & Documentation Alignment**: Centralizes remaining closed-set locale, quota window, feedback target, session sentinel, and Sidecar API path literals into frozen enums, removes artificial legacy single-file bundle byte limits in favor of Extenra `v6.0.0` modular budgets, and adds [ADR-0005](https://github.com/jaeseongs95/antigravity-statusbar/blob/v6.0.0/docs/architecture/decisions/0005-modular-renderer-bundle-addon-manifest-v4.md) alongside synchronized English and Korean documentation.
+
+## Upgrading & Breaking Changes
+- **Minimum Host Version Raised to Extenra `6.0.0` (Extenra `v6.0.1+` Recommended)**: Upgrade Extenra Desktop to `v6.0.1` or later (`node bin/addon-host.js --upgrade`) and rebuild connected Remote Web bundles before upgrading `antigravity-statusbar` (Node.js `>= 24.0.0` remains required). Extenra `5.x` and earlier are no longer supported.
+- **New `addon-manifest.v4.json` & Trust Pin Re-Approval (`trust-policy.json` `schemaVersion: 2`)**: After running `npm run install-plugin` (which preserves `data/settings.json` and automatically removes obsolete `addon-manifest.v2.json`, `addon-manifest.v3.json`, and `runtime/statusbar-renderer.js`), register the v4 manifest and approve the Merkle SHA-256 trust pin once:
+  ```bash
+  node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v4.json
+  node bin/addon-host.js trust approve antigravity-statusbar
+  ```
+- **Supported Security Line Updated**: Security updates now cover the `6.0.x` line; versions `< 6.0.0` are unsupported (see [SECURITY.md](https://github.com/jaeseongs95/antigravity-statusbar/blob/v6.0.0/SECURITY.md)).
+
+## What's Changed
+
+### Security
+- Adopted `AddonManifest.v4` (`schemaVersion: 4`, `apiVersion: 3`) with domain-separated Merkle SHA-256 verification (`integrity.rendererBundleSha256`) and strict fail-closed validation across renderer build, release archive packaging, and plugin installation.
+- Expanded `settingsBridge` reserved host filename protections to match all 14 Extenra `v6.0.0+` reserved host files, and unified sync/async confinement helpers across the runtime publisher and Sidecar static asset resolver.
+- Hardened renderer DOM element creation, attribute writes, timer scheduling, and option structures for strict cross-module static verification and shared-world isolation.
+
+### Added
+- Added `addon-manifest.v4.json`, deterministic modular CJS + JSON bundle generation (`renderAddonRendererBundleFiles`, `computeRendererBundleSha256`), and `ctx.net.canFetch` forwarding in the renderer host adapter and port assertions.
+- Added `--no-sync-manifest` and on-disk/manifest Merkle drift verification to `scripts/build-renderer.mjs`.
+- Added Desktop and Remote Web `createTestHost().mountPluginDir()` and `@extenra/sdk` `ag-addon check` parity coverage, plus [ADR-0005](https://github.com/jaeseongs95/antigravity-statusbar/blob/v6.0.0/docs/architecture/decisions/0005-modular-renderer-bundle-addon-manifest-v4.md).
+
+### Changed
+- Centralized remaining closed-set string literals (locales, quota windows, feedback targets, remote session sentinels, and Sidecar `/api/*` routes) into frozen enumeration objects across core, adapters, UI, and renderer modules.
+- Replaced legacy single-file byte-cap assertions with Extenra `v6.0.0` modular bundle file-count, per-file, and total size budgets.
+- Updated `package.json`, `package-lock.json`, `plugin.json`, `SECURITY.md` / `SECURITY.ko.md`, `README.md` / `README.ko.md`, `skills/statusbar-addon/SKILL.md`, all English/Korean docs, and GitHub Actions CI (`@extenra/sdk` pinned to Extenra `v6.0.1`).
+
+### Removed
+- Removed obsolete `addon-manifest.v3.json` and single-file `runtime/statusbar-renderer.js` production build output.
+
+## Compatibility & Verification
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 24.0.0`, Extenra `>= 6.0.0` (`v6.0.1+` recommended)
+- **Manifest Contract**: `AddonManifest.v4` (`schemaVersion: 4`, `apiVersion: 3`)
+- **Modular Renderer Bundle Merkle SHA-256**: `14385c7553d00b84cf0cf0660a1f0a2629910127fc0bba1724d85930bd40ecfb` (12 files)
+- **Release Assets**: `antigravity-statusbar-v6.0.0.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v5.0.1...v6.0.0
+
+---
+
+# v6.0.0 (2026-12-16)
+
+`antigravity-statusbar`를 **Extenra `v6.0.0+`**(`AddonManifest.v4`, Extenra `v6.0.1` 기준 검증)로 전면 전환하는 메이저 릴리즈입니다. 단일 파일 정적 렌더러 패키징을 Merkle SHA-256으로 봉인된 결정론적 12개 파일 모듈형 CommonJS + 불변 JSON 번들(`runtime/renderer/`)로 교체하고, 교차 모듈 정적 안전성·호스트 정책 정렬·폐쇄 집합 열거형 전수 중앙화를 완료했습니다.
+
+## 핵심 변경사항
+- **`AddonManifest.v4` 모듈형 렌더러 번들 (`runtime/renderer/`) 전환**: 단일 `runtime/statusbar-renderer.js`를 12개 결정론적 CommonJS·불변 JSON 모듈(`index.js`, `ports.js`, `addon-host-adapter.js`, `i18n.js`, `api-client.js`, `addon-bridge.js`, `bar-view.js`, `surface-views.js`, `bar-controller.js`, `bootstrap.js`, `config.json`, `enums.json`)로 분리하고 Extenra 도메인 분리 Merkle SHA-256(`extenra-renderer-bundle-v1`)을 `integrity.rendererBundleSha256`에 봉인합니다.
+- **교차 모듈 AST 안전성 및 Extenra `v6.0.1` 호환성 검증**: 렌더러 타이머 콜백, DOM 요소·속성 처리 및 모듈 그래프 경계를 강화해 12개 모듈 전체가 `@extenra/sdk` `ag-addon check`와 데스크톱·원격 웹 양쪽 `createTestHost().mountPluginDir()`를 위반 0건으로 통과합니다.
+- **Fail-Closed 빌더·패키저·설치기 고도화**: `scripts/build-renderer.mjs`가 `addon-manifest.v4.json`의 Merkle 해시를 자동 동기화하고 디스크·매니페스트 불일치를 차단(`--no-sync-manifest`, `--check`)하며, `scripts/pack-release.mjs`가 `schemaVersion: 4`·`entry.rendererBundle`·Merkle 무결성을 검증하고, `scripts/install-plugin.mjs`가 모듈형 번들 배포 및 구 `v2`/`v3` 잔여 파일 정리를 수행합니다.
+- **열거형 전수 중앙화 및 문서 전면 동기화**: 잔여 로케일·할당량 구간·피드백 대상·원격 세션 식별자·Sidecar `/api/*` 경로 리터럴을 동결 열거형으로 중앙화하고, 인위적 단일 파일 크기 제한을 Extenra `v6.0.0` 모듈형 예산 기준으로 교체했으며, [ADR-0005](https://github.com/jaeseongs95/antigravity-statusbar/blob/v6.0.0/docs/architecture/decisions/0005-modular-renderer-bundle-addon-manifest-v4.md)와 한영 문서를 전면 동기화했습니다.
+
+## 업그레이드 안내 및 호환성 변경
+- **최소 호스트 버전 상향 (Extenra `6.0.0` 이상, `v6.0.1+` 권장)**: 업그레이드 전에 데스크톱 Extenra를 `v6.0.1` 이상으로 업그레이드하고(`node bin/addon-host.js --upgrade`) 연결된 원격 웹 번들을 다시 빌드하세요(Node.js `24.0.0` 이상 유지). Extenra `5.x` 이하 버전은 더 이상 지원되지 않습니다.
+- **`addon-manifest.v4.json` 등록 및 신뢰 핀 1회 재승인 (`trust-policy.json` `schemaVersion: 2`)**: `npm run install-plugin` 실행(기존 `data/settings.json` 보존, 구 `addon-manifest.v2.json`·`addon-manifest.v3.json`·`runtime/statusbar-renderer.js` 자동 정리) 후 v4 매니페스트 등록 및 Merkle SHA-256 신뢰 승인을 1회 수행하세요.
+  ```bash
+  node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v4.json
+  node bin/addon-host.js trust approve antigravity-statusbar
+  ```
+- **보안 지원 버전 갱신**: 보안 업데이트는 `6.0.x` 라인을 대상으로 제공되며 `< 6.0.0` 버전은 지원이 종료되었습니다([SECURITY.ko.md](https://github.com/jaeseongs95/antigravity-statusbar/blob/v6.0.0/SECURITY.ko.md)).
+
+## 변경 상세
+
+### 보안 강화
+- 도메인 분리 Merkle SHA-256 검증(`integrity.rendererBundleSha256`)이 적용된 `AddonManifest.v4`(`schemaVersion: 4`, `apiVersion: 3`)를 채택하고, 번들 빌드·릴리즈 아카이브 패키징·플러그인 설치 전 구간에 Fail-Closed 무결성 검증을 적용했습니다.
+- `settingsBridge` 예약 호스트 파일명 보호 목록을 Extenra `v6.0.0+` 예약 파일 14종 전체로 확장하고, 런타임 게시기와 Sidecar 정적 자산 경로 검증의 동기·비동기 격리 헬퍼를 통합했습니다.
+- 엄격한 교차 모듈 정적 검증과 공유 월드 격리를 충족하도록 렌더러 DOM 요소 생성, 속성 설정, 타이머 스케줄링 및 옵션 구조를 강화했습니다.
+
+### 신규 기능
+- `addon-manifest.v4.json`, 결정론적 모듈형 CommonJS + JSON 번들 생성기(`renderAddonRendererBundleFiles`, `computeRendererBundleSha256`), 렌더러 호스트 어댑터 및 포트 계약의 `ctx.net.canFetch` 전달을 추가했습니다.
+- `scripts/build-renderer.mjs`에 `--no-sync-manifest` 플래그와 디스크·매니페스트 Merkle 드리프트 검증을 추가했습니다.
+- 데스크톱·원격 웹 `createTestHost().mountPluginDir()` 및 `@extenra/sdk` `ag-addon check` 패리티 테스트와 [ADR-0005](https://github.com/jaeseongs95/antigravity-statusbar/blob/v6.0.0/docs/architecture/decisions/0005-modular-renderer-bundle-addon-manifest-v4.md)를 추가했습니다.
+
+### 개선 및 변경
+- 핵심·어댑터·UI·렌더러 전반의 잔여 폐쇄 집합 문자열(로케일, 할당량 구간, 피드백 대상, 원격 세션 센티넬, Sidecar `/api/*` 경로)을 `Object.freeze` 열거형으로 중앙화했습니다.
+- 구 단일 파일 바이트 상한 단언을 Extenra `v6.0.0` 모듈형 번들 파일 수·파일당·전체 크기 예산 검증으로 교체했습니다.
+- `package.json`, `package-lock.json`, `plugin.json`, `SECURITY.md` / `SECURITY.ko.md`, `README.md` / `README.ko.md`, `skills/statusbar-addon/SKILL.md`, 전체 한영 문서 및 GitHub Actions CI(`@extenra/sdk` Extenra `v6.0.1` 고정)를 동기화했습니다.
+
+### 제거
+- 구 `addon-manifest.v3.json` 및 단일 파일 프로덕션 산출물 `runtime/statusbar-renderer.js`를 제거했습니다.
+
+## 호환성 및 배포 정보
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 24.0.0`, Extenra `>= 6.0.0` (`v6.0.1+` 권장)
+- **매니페스트 규격**: `AddonManifest.v4` (`schemaVersion: 4`, `apiVersion: 3`)
+- **모듈형 렌더러 번들 Merkle SHA-256**: `14385c7553d00b84cf0cf0660a1f0a2629910127fc0bba1724d85930bd40ecfb` (12파일)
+- **릴리즈 자산**: `antigravity-statusbar-v6.0.0.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 이력**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v5.0.1...v6.0.0
+
+---
+
 # v5.0.1 (2026-12-10)
 
 Patch release hardening Desktop lease recovery, asynchronous Sidecar/Publisher I/O, atomic settings import, frozen domain/renderer enumerations, UI accessibility, and bilingual architecture/configuration documentation for **Extenra `v5.0.0+`**.
