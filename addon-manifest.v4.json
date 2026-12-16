@@ -1,10 +1,10 @@
 {
-  "$schema": "https://github.com/jaeseongs95/extenra/schemas/addon-manifest.v3.schema.json",
-  "schemaVersion": 3,
+  "$schema": "https://github.com/jaeseongs95/extenra/schemas/addon-manifest.v4.schema.json",
+  "schemaVersion": 4,
   "apiVersion": 3,
   "pluginId": "antigravity-statusbar",
   "displayName": "Antigravity Statusbar",
-  "version": "5.0.1",
+  "version": "6.0.0",
   "trustLevel": "trusted",
   "compatibility": {
     "surfaces": [
@@ -16,14 +16,21 @@
       "antigravity-desktop",
       "antigravity-remote-web"
     ],
-    "minHostVersion": "5.0.0"
+    "minHostVersion": "6.0.0"
   },
   "capabilities": [
     "renderer"
   ],
   "entry": {
-    "rendererScript": "runtime/statusbar-renderer.js",
+    "rendererBundle": {
+      "rootDir": "runtime/renderer",
+      "entryFile": "index.js",
+      "format": "cjs"
+    },
     "mainHookScript": null
+  },
+  "integrity": {
+    "rendererBundleSha256": "14385c7553d00b84cf0cf0660a1f0a2629910127fc0bba1724d85930bd40ecfb"
   },
   "permissions": {
     "ui": {

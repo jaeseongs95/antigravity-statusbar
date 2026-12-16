@@ -285,7 +285,7 @@ export function createAddonRegistry({ api, onChange }) {
     if (!targetId) return false;
     const isRuntime = runtimeButtons.has(targetId);
     try {
-      const updated = await api.post('/api/addons/toggle', {
+      const updated = await api.post(E.AP.ADDONS_TOGGLE, {
         id: targetId,
         enabled: Boolean(enabled),
         runtime: isRuntime,

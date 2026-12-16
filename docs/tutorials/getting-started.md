@@ -8,7 +8,7 @@ In this tutorial, you install `antigravity-statusbar`, register and approve it i
 
 - Windows, macOS, or Linux
 - Node.js `>= 24.0.0`
-- Antigravity Desktop with [Extenra](https://github.com/jaeseongs95/extenra) `>= 5.0.0` installed
+- Antigravity Desktop with [Extenra](https://github.com/jaeseongs95/extenra) `>= 6.0.0` installed
 
 ## Step 1: Install the plugin
 
@@ -38,7 +38,7 @@ On Windows while Antigravity is running, `mode` prints `"in-place-fallback"` and
 From your Extenra directory, register the installed manifest and pin its SHA-256 hash:
 
 ```bash
-node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v3.json
+node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v4.json
 node bin/addon-host.js trust approve antigravity-statusbar
 ```
 
@@ -63,7 +63,7 @@ Run the read-only Extenra status check:
 node bin/addon-host.js --status
 ```
 
-Confirm that `activeAddons` includes `"pluginId": "antigravity-statusbar"` and `approvedTrustPins` contains a matching `rendererSha256` entry.
+Confirm that `activeAddons` includes `"pluginId": "antigravity-statusbar"` and `approvedTrustPins` contains a matching `rendererBundleSha256` entry.
 
 ## Next steps
 

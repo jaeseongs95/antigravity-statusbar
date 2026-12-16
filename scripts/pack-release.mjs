@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Deterministic release archive (.tar.gz) & SHA256SUMS.txt packager for Extenra v4.0.0+.
+ * Deterministic release archive (.tar.gz) & SHA256SUMS.txt packager for Extenra v6.0.0+.
  *
  * Produces:
  *   - `<outDir>/antigravity-statusbar-v<version>.tar.gz`
@@ -10,7 +10,8 @@
  * - Zero external dependencies (pure Node.js POSIX USTAR + PAX tar.gz encoder).
  * - Fixed mtime=0, uid/gid=0, sorted POSIX paths -> bit-for-bit reproducible across OSes.
  * - Direct `lstat` without `existsSync` precheck; refuses symlinks, UNC/device paths, and escapes.
- * - Embeds freshly built deterministic `runtime/statusbar-renderer.js` directly in the archive.
+ * - Embeds freshly built deterministic modular `runtime/renderer/*` bundle and verifies
+ *   exact `integrity.rendererBundleSha256` Merkle digest parity with `addon-manifest.v4.json`.
  *
  * Usage:
  *   node scripts/pack-release.mjs [--out-dir <dir>] [--check]
@@ -37,7 +38,13 @@ const isCli = isCliEntrypoint(fileURLToPath(import.meta.url), process.argv[1], {
 enforceEntrypointNodeVersion({ label: 'pack-release', isCli });
 
 const [
-  { renderAddonStaticBundle },
+  {
+    RENDERER_BUNDLE_ENTRY_FILE,
+    RENDERER_BUNDLE_FORMAT,
+    RENDERER_BUNDLE_ROOT_DIR,
+    computeRendererBundleSha256,
+    renderAddonRendererBundleFiles,
+  },
   { assertNoSymlinkAncestors, resolveSafeLocalPath, WINDOWS_DOS_DEVICE_RE },
 ] = await Promise.all([
   import('../src/adapters/antigravity/addon/bundle-builder.mjs'),
@@ -52,7 +59,7 @@ const SAFE_ARCHIVE_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
 const WINDOWS_RESERVED_RE = WINDOWS_DOS_DEVICE_RE;
 
 const RELEASE_ENTRIES = Object.freeze([
-  'addon-manifest.v3.json',
+  'addon-manifest.v4.json',
   'plugin.json',
   'package.json',
   'package-lock.json',
@@ -348,7 +355,7 @@ export async function packRelease({
 
   const pkg = await readSafeRepoJsonFile(safeRepoRoot, 'package.json');
   const pluginMeta = await readSafeRepoJsonFile(safeRepoRoot, 'plugin.json');
-  const manifest = await readSafeRepoJsonFile(safeRepoRoot, 'addon-manifest.v3.json');
+  const manifest = await readSafeRepoJsonFile(safeRepoRoot, 'addon-manifest.v4.json');
 
   const version = String(manifest.version || '').trim();
   if (!isStrictSemver(version)) {
@@ -362,23 +369,51 @@ export async function packRelease({
   if (manifest.pluginId !== PLUGIN_ID) {
     throw new Error(`ERR_INVALID_PLUGIN_ID: ${manifest.pluginId}`);
   }
+  if (manifest.schemaVersion !== 4) {
+    throw new Error(`ERR_INVALID_MANIFEST_SCHEMA_VERSION: ${String(manifest.schemaVersion)}`);
+  }
 
   const files = [];
   for (const entryRel of RELEASE_ENTRIES) {
     await collectFilesFromEntry(safeRepoRoot, entryRel, files);
   }
 
-  const rendererBundle = String(renderAddonStaticBundle() || '').replace(/\r\n/g, '\n');
-  const rawRendererRel =
-    manifest.entry && Object.hasOwn(manifest.entry, 'rendererScript') && manifest.entry.rendererScript != null
-      ? manifest.entry.rendererScript
-      : 'runtime/statusbar-renderer.js';
-  const rendererRel = assertSafeArchiveRelPath(rawRendererRel, 'ERR_INVALID_RENDERER_SCRIPT');
-  assertWithinRoot(safeRepoRoot, path.resolve(safeRepoRoot, rendererRel));
-  files.push({
-    relPath: rendererRel,
-    data: Buffer.from(rendererBundle, 'utf8'),
-  });
+  const bundleSpec = manifest.entry && typeof manifest.entry === 'object' ? manifest.entry.rendererBundle : null;
+  if (!bundleSpec || typeof bundleSpec !== 'object') {
+    throw new Error('ERR_INVALID_RENDERER_BUNDLE: missing entry.rendererBundle object');
+  }
+  if (typeof bundleSpec.rootDir !== 'string' || !bundleSpec.rootDir.trim()) {
+    throw new Error('ERR_INVALID_RENDERER_BUNDLE_ROOT: missing or non-string rootDir');
+  }
+  if (typeof bundleSpec.entryFile !== 'string' || !bundleSpec.entryFile.trim()) {
+    throw new Error('ERR_INVALID_RENDERER_BUNDLE_ENTRY: missing or non-string entryFile');
+  }
+  const bundleFormat = Object.hasOwn(bundleSpec, 'format') ? bundleSpec.format : RENDERER_BUNDLE_FORMAT;
+  if (bundleFormat !== RENDERER_BUNDLE_FORMAT) {
+    throw new Error(`ERR_INVALID_RENDERER_BUNDLE_FORMAT: ${String(bundleFormat)}`);
+  }
+  const bundleRootRel = assertSafeArchiveRelPath(bundleSpec.rootDir, 'ERR_INVALID_RENDERER_BUNDLE_ROOT');
+  const bundleEntryRel = assertSafeArchiveRelPath(bundleSpec.entryFile, 'ERR_INVALID_RENDERER_BUNDLE_ENTRY');
+  const bundleFiles = renderAddonRendererBundleFiles();
+  const computedBundleSha = computeRendererBundleSha256(bundleFiles, bundleFormat, bundleEntryRel);
+  if (manifest.integrity && Object.hasOwn(manifest.integrity, 'rendererBundleSha256')) {
+    if (
+      typeof manifest.integrity.rendererBundleSha256 !== 'string' ||
+      manifest.integrity.rendererBundleSha256 !== computedBundleSha
+    ) {
+      throw new Error(
+        `ERR_RENDERER_BUNDLE_SHA256_MISMATCH: manifest=${String(manifest.integrity.rendererBundleSha256)}, built=${computedBundleSha}`,
+      );
+    }
+  }
+  for (const [relKey, content] of bundleFiles.entries()) {
+    const fileRel = assertSafeArchiveRelPath(`${bundleRootRel}/${relKey}`, 'ERR_INVALID_RENDERER_BUNDLE_FILE');
+    assertWithinRoot(safeRepoRoot, path.resolve(safeRepoRoot, fileRel));
+    files.push({
+      relPath: fileRel,
+      data: Buffer.from(String(content).replace(/\r\n/g, '\n'), 'utf8'),
+    });
+  }
   assertNoArchivePathCollisions(files.map((f) => f.relPath));
 
   const archivePrefix = `${PLUGIN_ID}-v${version}`;
@@ -440,6 +475,8 @@ export async function packRelease({
     check,
     version,
     fileCount: prefixedEntries.length,
+    rendererBundleFileCount: bundleFiles.size,
+    rendererBundleSha256: computedBundleSha,
     archiveName,
     archivePath,
     archiveBytes: archiveBuffer.length,

@@ -5,6 +5,7 @@ import {
   COMPACTION_STATUS,
   COMPACTION_TRIGGER,
   LIMIT_SOURCE,
+  LOCALE,
   USED_TOKENS_SOURCE,
 } from '../model/enums.mjs';
 import {
@@ -747,7 +748,7 @@ export function createStatusbarService({
                   typeof telemetry.stepCount === 'number' ? telemetry.stepCount : null,
                 compactionDoneAt: null,
                 compactionDoneStepCount: null,
-                locale: settings.locale || 'ko',
+                locale: settings.locale || LOCALE.KO,
                 dispatched: false,
               });
               while (pendingAutoResume.size > MAX_SESSION_OVERRIDES) {

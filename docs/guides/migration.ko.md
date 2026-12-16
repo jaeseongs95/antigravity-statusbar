@@ -2,15 +2,31 @@
 
 [English](migration.md) · [문서 목차](../guide.ko.md)
 
-이 가이드는 제거된 `window.statusbarAddons` 전역에서 피어 플러그인을 이전하는 방법과 구버전 v2·v3 이전 설치를 최신 `AddonManifest.v3` 플러그인으로 업그레이드하는 절차를 안내합니다.
+이 가이드는 `v6.0.0`(`AddonManifest.v4` 모듈형 렌더러 번들)으로 업그레이드하는 절차, 제거된 `window.statusbarAddons` 전역에서 피어 플러그인을 이전하는 방법, 구버전 v2·v3 설치에서 업그레이드하는 절차를 안내합니다.
 
 ## 사전 요구사항
 
 - Node.js `24.0.0` 이상
-- [Extenra](https://github.com/jaeseongs95/extenra) `5.0.0` 이상
-- `antigravity-statusbar` `5.0.0` 이상 (피어 `window.statusbarAddons` 전역은 `v3.5.2`에서 제거됨)
+- [Extenra](https://github.com/jaeseongs95/extenra) `6.0.0` 이상
+- `antigravity-statusbar` `6.0.0` 이상 (피어 `window.statusbarAddons` 전역은 `v3.5.2`에서 제거됨)
 
-## `v3.x` / `v4.x`에서 `v5.0.0`으로 업그레이드하기
+## `v5.x`에서 `v6.0.0`으로 업그레이드하기
+
+`v6.0.0`은 **Extenra `6.0.0` 이상**에 맞춰 모듈형 `AddonManifest.v4` 계약(`schemaVersion: 4`, `apiVersion: 3`, `entry.rendererBundle = { rootDir: "runtime/renderer", entryFile: "index.js", format: "cjs" }`, Merkle SHA-256 `integrity.rendererBundleSha256`)을 채택하며, 단일 파일 `runtime/statusbar-renderer.js` 패키징을 대체합니다.
+
+1. 실행 환경의 Node.js 버전이 `24.0.0` 이상인지 확인합니다(`node -v`).
+2. 데스크톱 Extenra 호스트를 `v6.0.0` 이상으로 업그레이드합니다(`node bin/addon-host.js --upgrade`). Extenra `v6.0.0`은 `AddonManifest.v4` 전용 런타임이며 `trust-policy.json`을 `schemaVersion: 2`로 전환합니다.
+3. `npm run install-plugin`으로 `antigravity-statusbar` `v6.0.0`을 설치합니다. 설치기는 기존 `data/settings.json`을 보존하고 12개 파일의 모듈형 `runtime/renderer/` 번들을 생성하며 구 `addon-manifest.v2.json`, `addon-manifest.v3.json`, `runtime/statusbar-renderer.js`를 자동 정리합니다.
+4. `addon-manifest.v4.json`을 등록하고 새 Merkle SHA-256 신뢰 핀을 1회 승인합니다.
+
+   ```bash
+   node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v4.json
+   node bin/addon-host.js trust approve antigravity-statusbar
+   ```
+
+5. Antigravity 데스크톱을 재시작하고 원격 웹 사용 시 원격 웹 번들을 다시 빌드합니다(`node bin/addon-host.js --build-remote --out-dir ~/.gemini/antigravity/remote-dist`). 기존 `data/settings.json` 설정과 커스텀 버튼은 별도 마이그레이션 없이 그대로 유지됩니다.
+
+## `v3.x` / `v4.x`에서 업그레이드하기 (이전 `v5.0.0` 기준 참고)
 
 `v5.0.0`은 Node.js **`24.0.0` 이상**을 요구하며, **Extenra `5.0.0` 이상**(`AddonManifest.v3` 단일 런타임, `settingsBridge.rejectSecrets: true` 기본 거부, 무토큰 호스트 리스 브로커 인증, `permissions.services.provide` 무조건 강제, `ctx.security.sanitizeError` 기반 구조화 오류 진단)과 `compatibility.minHostVersion`을 정렬했습니다.
 
@@ -28,7 +44,7 @@
 
 `v3.5.2`부터 `antigravity-statusbar`는 `window.statusbarAddons` 전역을 제공하지 않습니다. 피어 플러그인은 Extenra의 권한 검증 기반 상태 항목 API를 사용해야 합니다.
 
-1. 피어 플러그인의 `addon-manifest.v3.json`에 `statusItems: true`를 선언합니다.
+1. 피어 플러그인의 `addon-manifest.v4.json`에 `statusItems: true`를 선언합니다.
 
    ```json
    {
@@ -73,11 +89,11 @@
    node bin/addon-host.js --unregister antigravity-statusbar
    ```
 
-2. `npm run install-plugin`을 실행해 외부 런타임 의존성이 없는 최신 플러그인을 설치합니다. 설치기는 `~/.gemini/config/plugins/antigravity-statusbar/data/settings.json`을 보존하고 업그레이드 시 구 `addon-manifest.v2.json`을 자동 정리합니다.
-3. 새 `addon-manifest.v3.json`을 등록하고 신뢰 핀을 승인합니다.
+2. `npm run install-plugin`을 실행해 외부 런타임 의존성이 없는 최신 플러그인을 설치합니다. 설치기는 `~/.gemini/config/plugins/antigravity-statusbar/data/settings.json`을 보존하고 업그레이드 시 구 `addon-manifest.v2.json`, `addon-manifest.v3.json`, `runtime/statusbar-renderer.js`를 자동 정리합니다.
+3. 새 `addon-manifest.v4.json`을 등록하고 신뢰 핀을 승인합니다.
 
    ```bash
-   node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v3.json
+   node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v4.json
    node bin/addon-host.js trust approve antigravity-statusbar
    ```
 

@@ -13,6 +13,15 @@
  * @property {(sessionId: string, signal?: AbortSignal) => Promise<Record<string, unknown>>} requestCompaction
  */
 
+export const UI_API_PATH = Object.freeze({
+  SESSIONS: '/api/sessions',
+  SNAPSHOT: '/api/snapshot',
+  QUOTA: '/api/quota',
+  SETTINGS_GET: '/api/settings/get',
+  SETTINGS_UPDATE: '/api/settings/update',
+  COMPACT: '/api/compact',
+});
+
 /**
  * Creates a vendor-neutral UI bridge client bound to `globalObj.__STATUSBAR_HOST_BRIDGE__`.
  *
@@ -35,27 +44,27 @@ export function createHostBridgeClient(globalObj = globalThis) {
     },
 
     listSessions(signal) {
-      return getBridge().request('/api/sessions', {}, signal);
+      return getBridge().request(UI_API_PATH.SESSIONS, {}, signal);
     },
 
     getSessionSnapshot(sessionId, signal) {
-      return getBridge().request('/api/snapshot', { sessionId }, signal);
+      return getBridge().request(UI_API_PATH.SNAPSHOT, { sessionId }, signal);
     },
 
     getQuotaSummary(signal) {
-      return getBridge().request('/api/quota', {}, signal);
+      return getBridge().request(UI_API_PATH.QUOTA, {}, signal);
     },
 
     getSettings(signal) {
-      return getBridge().request('/api/settings/get', {}, signal);
+      return getBridge().request(UI_API_PATH.SETTINGS_GET, {}, signal);
     },
 
     updateSettings(patch, signal) {
-      return getBridge().request('/api/settings/update', patch, signal);
+      return getBridge().request(UI_API_PATH.SETTINGS_UPDATE, patch, signal);
     },
 
     requestCompaction(sessionId, signal) {
-      return getBridge().request('/api/compact', { sessionId }, signal);
+      return getBridge().request(UI_API_PATH.COMPACT, { sessionId }, signal);
     },
   };
 }

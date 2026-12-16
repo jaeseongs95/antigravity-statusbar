@@ -47,18 +47,27 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     'agy-bd-bar--c5',
   ];
 
+  function createSafeElement(tag) {
+    if (tag === 'button') return doc.createElement('button');
+    if (tag === 'span') return doc.createElement('span');
+    if (tag === 'input') return doc.createElement('input');
+    if (tag === 'section') return doc.createElement('section');
+    if (tag === 'h2') return doc.createElement('h2');
+    if (tag === 'h3') return doc.createElement('h3');
+    if (tag === 'p') return doc.createElement('p');
+    return doc.createElement('div');
+  }
+
   function createEl(tag, className = '', text = '') {
-    const el = doc.createElement(tag);
+    const el = createSafeElement(tag);
     if (className) el.className = className;
     if (text) el.textContent = text;
     return el;
   }
 
-  const attr = (el, k, v) => el.setAttribute(k, v);
-
   function setNodeId(el, nodeId, nodeMap) {
     if (!el || !nodeId) return el;
-    attr(el, 'data-ag-node-id', nodeId);
+    el.setAttribute('data-ag-node-id', nodeId);
     if (nodeMap) nodeMap.set(nodeId, el);
     return el;
   }
@@ -97,7 +106,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     if (!el) return;
     const next = Boolean(hidden);
     if (next) {
-      attr(el, 'hidden', 'true');
+      el.setAttribute('hidden', 'true');
       el.hidden = true;
     } else {
       if (isFn(el.removeAttribute)) {
@@ -186,9 +195,9 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       setHidden(el, !hasText);
       if (!hasText) return;
       setText(textEl, text);
-      attr(el, 'data-variant', variant);
-      attr(el, 'role', variant === E.UV.D || variant === E.UV.W ? 'alert' : 'status');
-      attr(el, 'aria-live', variant === E.UV.D ? 'assertive' : 'polite');
+      el.setAttribute('data-variant', variant);
+      el.setAttribute('role', variant === E.UV.D || variant === E.UV.W ? 'alert' : 'status');
+      el.setAttribute('aria-live', variant === E.UV.D ? 'assertive' : 'polite');
       const modifier =
         variant === E.UV.D
           ? ' agy-banner--danger'
@@ -205,7 +214,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
   function createSegmentedControl({ nodeId, nodeMap, fullWidth = false, onSelect }) {
     const el = elId('div', fullWidth ? 'agy-seg agy-seg--full' : 'agy-seg', nodeId, nodeMap);
-    attr(el, 'role', 'group');
+    el.setAttribute('role', 'group');
     const buttons = new Map();
 
     function ensureOptions(options) {
@@ -217,13 +226,13 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
         }
         return;
       }
-      attr(el, 'data-opt-key', nextKey);
+      el.setAttribute('data-opt-key', nextKey);
       clearChildren(el);
       buttons.clear();
       for (const opt of options) {
         const btn = createBtn('agy-seg-btn', null, null, () => !btn.disabled && call(onSelect, opt.value), opt.label);
-        attr(btn, 'data-ag-segment-value', opt.value);
-        attr(btn, 'aria-pressed', 'false');
+        btn.setAttribute('data-ag-segment-value', opt.value);
+        btn.setAttribute('aria-pressed', 'false');
         buttons.set(opt.value, btn);
         el.appendChild(btn);
       }
@@ -233,7 +242,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       ensureOptions(options);
       const active = String(value ?? '');
       for (const [optVal, btn] of buttons.entries()) {
-        attr(btn, 'aria-pressed', optVal === active ? 'true' : 'false');
+        btn.setAttribute('aria-pressed', optVal === active ? 'true' : 'false');
         btn.disabled = Boolean(disabled);
       }
     }
@@ -247,8 +256,8 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
     const addChip = (val, label) => {
       const btn = createBtn('agy-chip', null, null, () => call(onPick, val), label);
-      attr(btn, 'data-preset-value', val);
-      attr(btn, 'aria-pressed', 'false');
+      btn.setAttribute('data-preset-value', val);
+      btn.setAttribute('aria-pressed', 'false');
       chipMap.set(val, btn);
       el.appendChild(btn);
     };
@@ -262,7 +271,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       if (defBtn) {
         setText(defBtn, tr.defaultPresetChip);
         defBtn.title = tr.hostDefault;
-        attr(defBtn, 'aria-pressed', activeStr === '' ? 'true' : 'false');
+        defBtn.setAttribute('aria-pressed', activeStr === '' ? 'true' : 'false');
       }
       for (const p of PRESETS) {
         const strVal = String(p);
@@ -273,7 +282,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
         btn.title = overMax
           ? `${p.toLocaleString()} (${i18n.formatTemplate(tr.overModelMax, { max: i18n.formatTokens(maxTokens) })})`
           : p.toLocaleString();
-        attr(btn, 'aria-pressed', activeStr === strVal ? 'true' : 'false');
+        btn.setAttribute('aria-pressed', activeStr === strVal ? 'true' : 'false');
       }
     }
 
@@ -365,8 +374,8 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     const toggleLabel = createEl('span', 'agy-switch-label');
     const toggleBtn = elId('button', 'agy-switch', 'set-autocompact-toggle', nodeMap);
     toggleBtn.type = 'button';
-    attr(toggleBtn, 'role', 'switch');
-    attr(toggleBtn, 'aria-checked', 'true');
+    toggleBtn.setAttribute('role', 'switch');
+    toggleBtn.setAttribute('aria-checked', 'true');
     const thumb = createEl('span', 'agy-switch-thumb');
     toggleBtn.appendChild(thumb);
     toggleBtn.addEventListener('click', (ev) => {
@@ -395,8 +404,8 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       const tr = i18n.t();
       setText(titleEl, tr.compactionSettingsTitle);
       setText(toggleLabel, tr.autoCompactLabel);
-      attr(toggleBtn, 'aria-label', tr.autoCompactLabel);
-      attr(toggleBtn, 'aria-checked', autoCompact ? 'true' : 'false');
+      toggleBtn.setAttribute('aria-label', tr.autoCompactLabel);
+      toggleBtn.setAttribute('aria-checked', autoCompact ? 'true' : 'false');
       setHidden(modeGroup, !autoCompact);
       setText(modeLabel, tr.autoCompactRunningModeLabel);
       modeSeg.sync({
@@ -688,7 +697,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     const defaultForm = createEl('div', 'agy-inline-form');
     const defaultInput = elId('input', 'agy-input', 'gm-default-input', nodeMap);
     defaultInput.type = 'text';
-    attr(defaultInput, 'inputmode', 'numeric');
+    defaultInput.setAttribute('inputmode', 'numeric');
     defaultInput.addEventListener('input', () => {
       call(onDefaultInput, defaultInput.value);
     });
@@ -731,7 +740,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     const modelLimitForm = createEl('div', 'agy-inline-form');
     const modelLimitInput = elId('input', 'agy-input', 'gm-model-limit-input', nodeMap);
     modelLimitInput.type = 'text';
-    attr(modelLimitInput, 'inputmode', 'numeric');
+    modelLimitInput.setAttribute('inputmode', 'numeric');
     modelLimitInput.addEventListener('input', () => {
       call(onModelLimitInput, modelLimitInput.value);
     });
@@ -796,7 +805,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       }
       defaultChips.sync({ activeValue: data.defaultPreset || '', maxTokens: 0 });
       defaultInput.placeholder = tr.limitPlaceholder;
-      attr(defaultInput, 'aria-label', tr.globalDefaultCardTitle);
+      defaultInput.setAttribute('aria-label', tr.globalDefaultCardTitle);
       syncInputValue(defaultInput, data.defaultLimitInput || '');
       setText(defaultApplyBtn, tr.apply);
       setText(defaultResetBtn, tr.reset);
@@ -806,11 +815,11 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       setText(useCurrentBtn, tr.useCurrentModel);
       useCurrentBtn.disabled = !Boolean(data.currentModelName && String(data.currentModelName).trim());
       modelNameInput.placeholder = tr.modelNamePlaceholder;
-      attr(modelNameInput, 'aria-label', tr.model);
+      modelNameInput.setAttribute('aria-label', tr.model);
       syncInputValue(modelNameInput, data.modelNameInput || '');
       modelChips.sync({ activeValue: data.modelPreset || '', maxTokens: 0 });
       modelLimitInput.placeholder = tr.limitPlaceholder;
-      attr(modelLimitInput, 'aria-label', tr.limitTitle);
+      modelLimitInput.setAttribute('aria-label', tr.limitTitle);
       syncInputValue(modelLimitInput, data.modelLimitInput || '');
       setText(modelSaveBtn, tr.save);
 
@@ -875,10 +884,10 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
   function applyTheme(containerEl, root, mode) {
     const normalized = mode === E.TM.LIGHT ? E.TM.LIGHT : E.TM.DARK;
-    attr(root, 'data-agy-theme', normalized);
+    root.setAttribute('data-agy-theme', normalized);
     const parent = containerEl && containerEl.parentElement;
     if (parent && isFn(parent.setAttribute)) {
-      attr(parent, 'data-agy-theme', normalized);
+      parent.setAttribute('data-agy-theme', normalized);
     }
   }
 
@@ -919,25 +928,25 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
     // 2-Tab Navigation Bar
     const tabList = elId('div', 'agy-tabs', 'pop-tabs', nodeMap);
-    attr(tabList, 'role', 'tablist');
+    tabList.setAttribute('role', 'tablist');
     const tabCtxBtn = elId('button', 'agy-tab', 'pop-tab-context', nodeMap);
     tabCtxBtn.type = 'button';
-    attr(tabCtxBtn, 'id', 'agy-pop-tab-context');
-    attr(tabCtxBtn, 'role', 'tab');
-    attr(tabCtxBtn, 'aria-controls', 'agy-pop-panel-context');
+    tabCtxBtn.setAttribute('id', 'agy-pop-tab-context');
+    tabCtxBtn.setAttribute('role', 'tab');
+    tabCtxBtn.setAttribute('aria-controls', 'agy-pop-panel-context');
     const tabSetBtn = elId('button', 'agy-tab', 'pop-tab-settings', nodeMap);
     tabSetBtn.type = 'button';
-    attr(tabSetBtn, 'id', 'agy-pop-tab-settings');
-    attr(tabSetBtn, 'role', 'tab');
-    attr(tabSetBtn, 'aria-controls', 'agy-pop-panel-settings');
+    tabSetBtn.setAttribute('id', 'agy-pop-tab-settings');
+    tabSetBtn.setAttribute('role', 'tab');
+    tabSetBtn.setAttribute('aria-controls', 'agy-pop-panel-settings');
     appendAll(tabList, tabCtxBtn, tabSetBtn);
     root.appendChild(tabList);
 
     // Tab Panel 1: Context & Session Limit
     const ctxPanel = elId('div', 'agy-tabpanel', 'pop-panel-context', nodeMap);
-    attr(ctxPanel, 'id', 'agy-pop-panel-context');
-    attr(ctxPanel, 'role', 'tabpanel');
-    attr(ctxPanel, 'aria-labelledby', 'agy-pop-tab-context');
+    ctxPanel.setAttribute('id', 'agy-pop-panel-context');
+    ctxPanel.setAttribute('role', 'tabpanel');
+    ctxPanel.setAttribute('aria-labelledby', 'agy-pop-tab-context');
 
     // Hero Context Telemetry Card
     const heroCard = elId('section', 'agy-card agy-card--compact', 'ctx-hero-card', nodeMap);
@@ -1002,7 +1011,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     const limitForm = createEl('div', 'agy-inline-form');
     const customInput = elId('input', 'agy-input', 'ctx-custom-input', nodeMap);
     customInput.type = 'text';
-    attr(customInput, 'inputmode', 'numeric');
+    customInput.setAttribute('inputmode', 'numeric');
     customInput.addEventListener('input', () => {
       call(handlers.onCustomLimitInput, customInput.value);
     });
@@ -1021,9 +1030,9 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
     // Tab Panel 2: Quick Settings
     const setPanel = elId('div', 'agy-tabpanel', 'pop-panel-settings', nodeMap);
-    attr(setPanel, 'id', 'agy-pop-panel-settings');
-    attr(setPanel, 'role', 'tabpanel');
-    attr(setPanel, 'aria-labelledby', 'agy-pop-tab-settings');
+    setPanel.setAttribute('id', 'agy-pop-panel-settings');
+    setPanel.setAttribute('role', 'tabpanel');
+    setPanel.setAttribute('aria-labelledby', 'agy-pop-tab-settings');
 
     const remoteSec = isRemoteWeb ? createRemoteBridgeSection(nodeMap, handlers.onOpenHostBridge) : null;
     if (remoteSec) setPanel.appendChild(remoteSec.el);
@@ -1071,9 +1080,9 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
     function applyTabState(focusTab = false) {
       const isCtx = activeTab === E.PT.CONTEXT;
-      attr(tabCtxBtn, 'aria-selected', isCtx ? 'true' : 'false');
+      tabCtxBtn.setAttribute('aria-selected', isCtx ? 'true' : 'false');
       tabCtxBtn.tabIndex = isCtx ? 0 : -1;
-      attr(tabSetBtn, 'aria-selected', isCtx ? 'false' : 'true');
+      tabSetBtn.setAttribute('aria-selected', isCtx ? 'false' : 'true');
       tabSetBtn.tabIndex = isCtx ? -1 : 0;
       setHidden(ctxPanel, !isCtx);
       setHidden(setPanel, isCtx);
@@ -1127,7 +1136,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
         const runtimeText = i18n.formatTemplate(tr.runtimeModelLabel, { model: runtimeName });
         setText(modelRuntimeBadge, runtimeText);
         setHidden(modelRuntimeBadge, false);
-        attr(modelBadge, 'title', runtimeText);
+        modelBadge.setAttribute('title', runtimeText);
       } else {
         setText(modelRuntimeBadge, '');
         setHidden(modelRuntimeBadge, true);
@@ -1185,7 +1194,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
         maxTokens: typeof data.snap?.maxContextTokens === 'number' ? data.snap.maxContextTokens : 0,
       });
       customInput.placeholder = tr.limitPlaceholder;
-      attr(customInput, 'aria-label', tr.limitTitle);
+      customInput.setAttribute('aria-label', tr.limitTitle);
       syncInputValue(customInput, data.customLimit || '');
       setText(applyBtn, tr.apply);
       ctxFeedback.sync({

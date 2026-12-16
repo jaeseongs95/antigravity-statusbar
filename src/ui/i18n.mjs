@@ -53,9 +53,14 @@ for (const row of RAW_UI_STRINGS.split('\n')) {
   uiKo[k] = koVal;
 }
 
+export const UI_LOCALE = Object.freeze({
+  EN: 'en',
+  KO: 'ko',
+});
+
 export const UI_STRINGS = Object.freeze({
-  en: Object.freeze(uiEn),
-  ko: Object.freeze(uiKo),
+  [UI_LOCALE.EN]: Object.freeze(uiEn),
+  [UI_LOCALE.KO]: Object.freeze(uiKo),
 });
 
 /**
@@ -63,7 +68,7 @@ export const UI_STRINGS = Object.freeze({
  * @returns {typeof UI_STRINGS.en}
  */
 export function getStrings(locale) {
-  return locale === 'ko' ? UI_STRINGS.ko : UI_STRINGS.en;
+  return locale === UI_LOCALE.KO ? UI_STRINGS[UI_LOCALE.KO] : UI_STRINGS[UI_LOCALE.EN];
 }
 
 /**

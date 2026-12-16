@@ -182,7 +182,7 @@ export function createBarController({
   st.themeMode = resolveInitialThemeMode();
 
   const scheduleTimeout = (fn, ms) =>
-    isFn(hp?.setTimeout) ? hp.setTimeout(fn, ms) : setTimeout(fn, ms);
+    isFn(hp?.setTimeout) ? hp.setTimeout(() => fn(), ms) : setTimeout(() => fn(), ms);
   const cancelTimeout = (id) => {
     if (id === null || id === undefined) return;
     if (isFn(hp?.clearTimeout)) {
@@ -239,10 +239,15 @@ export function createBarController({
     if (!safeMsg || st.disposed) return false;
     if (hp && isFn(hp.showToast)) {
       try {
-        const payload = { message: safeMsg, variant, durationMs };
-        if (action && action.label && isFn(action.onClick)) {
-          payload.action = { label: redactUiText(action.label), onClick: action.onClick };
-        }
+        const hasAction = Boolean(action && action.label && isFn(action.onClick));
+        const payload = hasAction
+          ? {
+              message: safeMsg,
+              variant,
+              durationMs,
+              action: { label: redactUiText(action.label), onClick: action.onClick },
+            }
+          : { message: safeMsg, variant, durationMs };
         hp.showToast(payload);
         return true;
       } catch {}
@@ -269,11 +274,22 @@ export function createBarController({
     }
   }
 
+  function getFeedbackTimer(kind) {
+    if (kind === E.FT.M) return st.modFt;
+    if (kind === E.FT.S) return st.setFt;
+    return st.popFt;
+  }
+
+  function setFeedbackTimer(kind, timerId) {
+    if (kind === E.FT.M) st.modFt = timerId;
+    else if (kind === E.FT.S) st.setFt = timerId;
+    else st.popFt = timerId;
+  }
+
   function setDraftFeedback(kind, text, isErr = false, action = null) {
     const safeText = redactUiText(text);
-    const isModal = kind === 'modal';
+    const isModal = kind === E.FT.M;
     const isSettings = kind === E.FT.S;
-    const timerKey = isModal ? 'modFt' : isSettings ? 'setFt' : 'popFt';
     const draft = isModal ? st.modalDraft : isSettings ? st.settingsDraft : st.popupDraft;
     const ms = isModal ? 4000 : 3500;
     const sync = () => {
@@ -283,28 +299,32 @@ export function createBarController({
         patchPopup();
       } else patchPopup();
     };
-    if (st[timerKey]) {
-      cancelTimeout(st[timerKey]);
-      st[timerKey] = null;
+    const prevTimer = getFeedbackTimer(kind);
+    if (prevTimer) {
+      cancelTimeout(prevTimer);
+      setFeedbackTimer(kind, null);
     }
     draft.feedback = safeText;
     draft.feedbackIsErr = Boolean(isErr);
     if (safeText) {
       emitToast(safeText, isErr ? E.UV.E : E.UV.S, ms, action);
-      st[timerKey] = scheduleTimeout(() => {
-        st[timerKey] = null;
-        if (!st.disposed) {
-          draft.feedback = '';
-          draft.feedbackIsErr = false;
-          sync();
-        }
-      }, ms);
+      setFeedbackTimer(
+        kind,
+        scheduleTimeout(() => {
+          setFeedbackTimer(kind, null);
+          if (!st.disposed) {
+            draft.feedback = '';
+            draft.feedbackIsErr = false;
+            sync();
+          }
+        }, ms),
+      );
     }
     sync();
   }
 
   const setPf = (text, isErr = false, action = null) => setDraftFeedback(E.FT.P, text, isErr, action);
-  const setMf = (text, isErr = false, action = null) => setDraftFeedback('modal', text, isErr, action);
+  const setMf = (text, isErr = false, action = null) => setDraftFeedback(E.FT.M, text, isErr, action);
   const setSf = (text, isErr = false, action = null) => setDraftFeedback(E.FT.S, text, isErr, action);
 
   function isConversationViewTestId(tid) {
@@ -324,7 +344,7 @@ export function createBarController({
   function readCascadeId(el) {
     if (!el || !isFn(el.getAttribute)) return '';
     const raw = String(el.getAttribute('data-cascade-id') || '').trim();
-    return raw && raw !== 'remote-session' ? raw : '';
+    return raw && raw !== E.SS.RS ? raw : '';
   }
 
   function isSubView(el) {
@@ -384,7 +404,7 @@ export function createBarController({
     let cur = el;
     while (cur && cur.nodeType === 1) {
       if (isFn(cur.getAttribute)) {
-        if (String(cur.getAttribute('data-cascade-id') || '').trim() === 'remote-session') {
+        if (String(cur.getAttribute('data-cascade-id') || '').trim() === E.SS.RS) {
           return true;
         }
       }
@@ -1073,9 +1093,9 @@ export function createBarController({
         for (const b of buckets) {
           if (typeof b?.remainingPercent !== 'number') continue;
           const w = String(b.window || '').trim().toLowerCase();
-          if (w === '5h' || w.includes('5h') || w.includes('5-hour') || w.includes('five hour') || w.includes('5 hour')) {
+          if (w === E.QW.H5 || w.includes(E.QW.H5) || w.includes('5-hour') || w.includes('five hour') || w.includes('5 hour')) {
             min5h = min5h === null ? b.remainingPercent : Math.min(min5h, b.remainingPercent);
-          } else if (w === 'weekly' || w.includes('week') || w === '7d') {
+          } else if (w === E.QW.W || w.includes('week') || w === E.QW.D7) {
             minWk = minWk === null ? b.remainingPercent : Math.min(minWk, b.remainingPercent);
           }
         }
@@ -1196,7 +1216,7 @@ export function createBarController({
       return false;
     }
     try {
-      const latest = await api.post('/api/settings/update', patch);
+      const latest = await api.post(E.AP.SETTINGS_UPDATE, patch);
       if (latest) {
         if (isFn(onSettingsChanged)) onSettingsChanged(latest);
         await finSetMut({ resetModalDefault: true });
@@ -1277,14 +1297,14 @@ export function createBarController({
     barView.setExpandedState({ open: false, activeTab: E.PT.CONTEXT });
   }
 
-  function syncOverlaySurface(handle, view, patchKeyProp, title, shouldReposition = false) {
+  function syncOverlaySurface(handle, view, getKey, setKey, title, shouldReposition = false) {
     if (!view || st.disposed) return;
     try {
       const data = buildSurfaceData();
       const keyObj = title ? { loc: i18n.getLocale(), title, data } : { loc: i18n.getLocale(), data };
       const patchKey = JSON.stringify(keyObj);
-      if (patchKey === st[patchKeyProp]) return;
-      st[patchKeyProp] = patchKey;
+      if (patchKey === getKey()) return;
+      setKey(patchKey);
       view.update(data);
       if (title && handle && isFn(handle.setTitle)) handle.setTitle(title);
       if (shouldReposition && handle && isFn(handle.reposition)) handle.reposition();
@@ -1293,13 +1313,30 @@ export function createBarController({
 
   function patchPopup() {
     if (!st.popH) return;
-    syncOverlaySurface(st.popH, st.popV, 'popKey', i18n.t().settingsTitle, true);
+    syncOverlaySurface(
+      st.popH,
+      st.popV,
+      () => st.popKey,
+      (k) => {
+        st.popKey = k;
+      },
+      i18n.t().settingsTitle,
+      true,
+    );
   }
 
   function patchModal() {
     if (st.disposed) return;
     if (st.modH) {
-      syncOverlaySurface(st.modH, st.modV, 'modKey', i18n.t().globalModalTitle);
+      syncOverlaySurface(
+        st.modH,
+        st.modV,
+        () => st.modKey,
+        (k) => {
+          st.modKey = k;
+        },
+        i18n.t().globalModalTitle,
+      );
     }
     if (st.setOpen && st.setV) {
       patchSettings();
@@ -1308,7 +1345,15 @@ export function createBarController({
 
   function patchSettings() {
     if (!st.setOpen) return;
-    syncOverlaySurface(null, st.setV, 'setKey', '');
+    syncOverlaySurface(
+      null,
+      st.setV,
+      () => st.setKey,
+      (k) => {
+        st.setKey = k;
+      },
+      '',
+    );
   }
 
   function setTheme(mode) {
@@ -1319,13 +1364,7 @@ export function createBarController({
     if (st.setV) st.setV.setTheme(normalized);
   }
 
-  function closeOverlaySlot(handleKey, viewKey, patchKeyProp) {
-    const handle = st[handleKey];
-    if (!handle) return false;
-    const view = st[viewKey];
-    st[handleKey] = null;
-    st[viewKey] = null;
-    st[patchKeyProp] = '';
+  function disposeOverlayHandleAndView(handle, view) {
     if (view) {
       try {
         view.dispose();
@@ -1334,17 +1373,27 @@ export function createBarController({
     try {
       handle.close();
     } catch {}
-    return true;
   }
 
   function closeContextPopup() {
-    if (closeOverlaySlot('popH', 'popV', 'popKey')) {
-      syncBar();
-    }
+    const handle = st.popH;
+    if (!handle) return;
+    const view = st.popV;
+    st.popH = null;
+    st.popV = null;
+    st.popKey = '';
+    disposeOverlayHandleAndView(handle, view);
+    syncBar();
   }
 
   function closeGlobalModal() {
-    closeOverlaySlot('modH', 'modV', 'modKey');
+    const handle = st.modH;
+    if (!handle) return;
+    const view = st.modV;
+    st.modH = null;
+    st.modV = null;
+    st.modKey = '';
+    disposeOverlayHandleAndView(handle, view);
   }
 
   function buildSharedSettingsHandlers() {
@@ -1706,7 +1755,7 @@ export function createBarController({
     if (!sid || !btnDef?.command) return;
     if (btnEl) btnEl.disabled = true;
     try {
-      await api.post('/api/command', { sessionId: sid, command: btnDef.command });
+      await api.post(E.AP.COMMAND, { sessionId: sid, command: btnDef.command });
       showNote(`${btnDef.label}: ${i18n.t().cmdSent}`, 4000, E.UV.S);
       if (isFn(onBurstRequested)) onBurstRequested();
     } catch {
@@ -1718,7 +1767,7 @@ export function createBarController({
 
   async function handleToggleAddon(id, enabled, isRuntime) {
     try {
-      const updated = await api.post('/api/addons/toggle', { id, enabled, runtime: isRuntime });
+      const updated = await api.post(E.AP.ADDONS_TOGGLE, { id, enabled, runtime: isRuntime });
       addons.applyPersistedSettings(updated);
       setSf(i18n.t().applied, false);
       render();
@@ -1759,7 +1808,7 @@ export function createBarController({
       if (!confirmed || st.disposed) return;
     }
     try {
-      const updated = await api.post('/api/addons/remove', { id });
+      const updated = await api.post(E.AP.ADDONS_REMOVE, { id });
       addons.applyPersistedSettings(updated);
       setSf(i18n.t().applied, false);
       render();
@@ -1920,7 +1969,7 @@ export function createBarController({
         const payload = composerModel
           ? { sessionId: sid, selectedModelName: composerModel }
           : { sessionId: sid };
-        const snap = await api.post('/api/snapshot', payload, st.abortCtrl.signal);
+        const snap = await api.post(E.AP.SNAPSHOT, payload, st.abortCtrl.signal);
         if (st.disposed || reqEpoch !== st.epoch) return;
         if (getSessionId() !== sid) return;
         if (snap && typeof snap.sessionId === 'string' && snap.sessionId && snap.sessionId !== sid) {
@@ -1981,7 +2030,7 @@ export function createBarController({
     barView.compactBtn.disabled = true;
     render();
     try {
-      await api.post('/api/compact', { sessionId: sid });
+      await api.post(E.AP.COMPACT, { sessionId: sid });
       showNote(i18n.t().compactSent, 4000, E.UV.S);
       if (isFn(onBurstRequested)) onBurstRequested();
       void refreshSnapshot();
@@ -2025,7 +2074,7 @@ export function createBarController({
         ? { defaultCustomLimit: limitVal }
         : { sessionLimit: { sessionId: sid, limit: limitVal } };
     try {
-      const updated = await api.post('/api/settings/update', payload);
+      const updated = await api.post(E.AP.SETTINGS_UPDATE, payload);
       if (isFn(onSettingsChanged)) onSettingsChanged(updated);
       await finSetMut();
       const hostMax = st.snapshot?.maxContextTokens || 0;
@@ -2063,7 +2112,7 @@ export function createBarController({
     }
     const limitVal = parsedLimit.value;
     try {
-      const updated = await api.post('/api/settings/update', { defaultCustomLimit: limitVal });
+      const updated = await api.post(E.AP.SETTINGS_UPDATE, { defaultCustomLimit: limitVal });
       if (isFn(onSettingsChanged)) onSettingsChanged(updated);
       await finSetMut({ resetModalDefault: true });
       const sessionOverrideVal = getSavedLimitForScope(E.LS.SESSION);
@@ -2100,7 +2149,7 @@ export function createBarController({
       limitVal = parsedLimit.value;
     }
     try {
-      const updated = await api.post('/api/settings/update', {
+      const updated = await api.post(E.AP.SETTINGS_UPDATE, {
         modelLimit: { model, limit: limitVal },
       });
       if (isFn(onSettingsChanged)) onSettingsChanged(updated);
@@ -2124,7 +2173,7 @@ export function createBarController({
       return;
     }
     try {
-      const updated = await api.post('/api/settings/update', {
+      const updated = await api.post(E.AP.SETTINGS_UPDATE, {
         sessionLimit: { sessionId: sid, limit: null },
       });
       if (isFn(onSettingsChanged)) onSettingsChanged(updated);
@@ -2141,7 +2190,7 @@ export function createBarController({
     sh.autoCompactEnabled = next;
     render();
     try {
-      const updated = await api.post('/api/settings/update', { autoCompact: next });
+      const updated = await api.post(E.AP.SETTINGS_UPDATE, { autoCompact: next });
       if (isFn(onSettingsChanged)) onSettingsChanged(updated);
       setSf(i18n.t().applied, false);
     } catch (err) {
@@ -2158,7 +2207,7 @@ export function createBarController({
     sh.autoCompactWhileRunning = next;
     render();
     try {
-      const updated = await api.post('/api/settings/update', { autoCompactWhileRunning: next });
+      const updated = await api.post(E.AP.SETTINGS_UPDATE, { autoCompactWhileRunning: next });
       if (st.snapshot && typeof st.snapshot === 'object') {
         st.snapshot.autoCompactWhileRunning = next;
       }

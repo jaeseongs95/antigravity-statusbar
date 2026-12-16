@@ -19,8 +19,8 @@ enforceEntrypointNodeVersion({ label: 'install-plugin', isCli: isMain });
 
 const [
   { writeFileAtomic },
-  { renderAddonRendererBundle },
-  { DEFAULT_RENDERER_ENTRY, resolveConfinedRendererTarget },
+  { RENDERER_BUNDLE_ROOT_DIR, renderAddonRendererBundleFiles },
+  { resolveConfinedRendererTarget },
   { assertNoSymlinkAncestors, resolveSafeLocalPath },
   { INSTALL_MODE },
 ] = await Promise.all([
@@ -34,7 +34,7 @@ const [
 const PLUGIN_NAME = 'antigravity-statusbar';
 const INCLUDE_ENTRIES = [
   'plugin.json',
-  'addon-manifest.v3.json',
+  'addon-manifest.v4.json',
   'package.json',
   'package-lock.json',
   'sidecars',
@@ -449,7 +449,7 @@ export async function installPlugin({
     plannedFiles.push(rel);
   }
 
-  if (!plannedFiles.includes('plugin.json') && !plannedFiles.includes('addon-manifest.v3.json')) {
+  if (!plannedFiles.includes('plugin.json') && !plannedFiles.includes('addon-manifest.v4.json')) {
     throw new Error(`Source repository is missing plugin manifest: ${safeRepoRoot}`);
   }
 
@@ -479,15 +479,18 @@ export async function installPlugin({
       await copySafe(path.join(safeRepoRoot, rel), path.join(stagingDir, rel));
     }
 
-    // Write deterministic, immutable, credential-free AddonManifest.v3 static renderer bundle
-    // inside confined runtime/ so `trustLevel: "trusted"` SHA-256 pinning never drifts at runtime.
-    const staticRendererBundle = renderAddonRendererBundle();
-    const stagedRendererPath = path.join(stagingDir, DEFAULT_RENDERER_ENTRY);
-    await fs.mkdir(path.dirname(stagedRendererPath), { recursive: true });
-    await fs.writeFile(stagedRendererPath, staticRendererBundle, {
-      encoding: 'utf8',
-      mode: 0o600,
-    });
+    // Write deterministic, immutable, credential-free AddonManifest.v4 modular renderer bundle
+    // inside confined runtime/renderer/ so `trustLevel: "trusted"` Merkle SHA-256 pinning never drifts.
+    const staticBundleFiles = renderAddonRendererBundleFiles();
+    const stagedBundleDir = path.join(stagingDir, ...RENDERER_BUNDLE_ROOT_DIR.split('/'));
+    await fs.mkdir(stagedBundleDir, { recursive: true });
+    for (const [relKey, content] of staticBundleFiles.entries()) {
+      const stagedFile = path.join(stagedBundleDir, ...relKey.split('/'));
+      await fs.writeFile(stagedFile, content, {
+        encoding: 'utf8',
+        mode: 0o600,
+      });
+    }
 
     // Re-verify destination directory immediately before preserving data/ and swapping (TOCTOU)
     assertNoSymlinkAncestors(parentDir);
@@ -544,27 +547,50 @@ export async function installPlugin({
       for (const rel of plannedFiles) {
         await copySafe(path.join(safeRepoRoot, rel), path.join(safeDestDir, rel));
       }
-      // Remove obsolete legacy v2 manifest when upgrading in-place on Windows
+      // Remove obsolete legacy manifests & monolithic renderer script when upgrading in-place on Windows
       await fs.rm(path.join(safeDestDir, 'addon-manifest.v2.json'), { force: true }).catch(() => {});
-      // v3.2.0 (trusted): Always atomically write the deterministic static credential-free
-      // renderer bundle on install/upgrade after verifying target is not a symlink or non-file.
-      const fallbackRendererPath = resolveConfinedRendererTarget(safeDestDir, DEFAULT_RENDERER_ENTRY);
-      try {
-        const rStat = await fs.lstat(fallbackRendererPath);
-        if (rStat.isSymbolicLink()) {
-          throw new Error(`Refusing to overwrite symlink renderer: ${fallbackRendererPath}`);
+      await fs.rm(path.join(safeDestDir, 'addon-manifest.v3.json'), { force: true }).catch(() => {});
+      await fs.rm(path.join(safeDestDir, 'runtime', 'statusbar-renderer.js'), { force: true }).catch(() => {});
+      // v6.0.0 (AddonManifest.v4 trusted): Atomically write every file of the deterministic modular
+      // renderer bundle into confined runtime/renderer/ after verifying targets are non-symlink regular files.
+      const fallbackBundleDir = resolveConfinedRendererTarget(safeDestDir, RENDERER_BUNDLE_ROOT_DIR);
+      await assertSafeDirectoryTarget(
+        fallbackBundleDir,
+        'Refusing to overwrite non-directory renderer bundle',
+      );
+      await fs.mkdir(fallbackBundleDir, { recursive: true });
+      const existingFallbackEntries = await fs.readdir(fallbackBundleDir);
+      for (const existingName of existingFallbackEntries) {
+        if (!staticBundleFiles.has(existingName)) {
+          const staleFile = resolveConfinedRendererTarget(
+            safeDestDir,
+            `${RENDERER_BUNDLE_ROOT_DIR}/${existingName}`,
+          );
+          await assertNotSymlinkIfExists(staleFile, 'Refusing to remove symlink renderer entry');
+          await fs.rm(staleFile, { recursive: true, force: true });
         }
-        if (typeof rStat.isFile === 'function' && !rStat.isFile()) {
-          throw new Error(`Refusing to overwrite non-file renderer: ${fallbackRendererPath}`);
-        }
-      } catch (rErr) {
-        if (rErr?.code !== 'ENOENT') throw rErr;
       }
-      await fs.mkdir(path.dirname(fallbackRendererPath), { recursive: true });
-      await writeFileAtomic(fallbackRendererPath, staticRendererBundle, {
-        encoding: 'utf8',
-        mode: 0o600,
-      });
+      for (const [relKey, content] of staticBundleFiles.entries()) {
+        const fallbackFilePath = resolveConfinedRendererTarget(
+          safeDestDir,
+          `${RENDERER_BUNDLE_ROOT_DIR}/${relKey}`,
+        );
+        try {
+          const rStat = await fs.lstat(fallbackFilePath);
+          if (rStat.isSymbolicLink()) {
+            throw new Error(`Refusing to overwrite symlink renderer: ${fallbackFilePath}`);
+          }
+          if (typeof rStat.isFile === 'function' && !rStat.isFile()) {
+            throw new Error(`Refusing to overwrite non-file renderer: ${fallbackFilePath}`);
+          }
+        } catch (rErr) {
+          if (rErr?.code !== 'ENOENT') throw rErr;
+        }
+        await writeFileAtomic(fallbackFilePath, content, {
+          encoding: 'utf8',
+          mode: 0o600,
+        });
+      }
       return {
         installed: true,
         dryRun: false,

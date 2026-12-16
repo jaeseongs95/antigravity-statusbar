@@ -1157,7 +1157,7 @@ test('TC-SEC-10: pack-release confinement (outDir/repoRoot ancestors, checksumAs
       await fs.writeFile(path.join(repoDir, 'plugin.json'), '{"version":"1.0.0"}\n', 'utf8');
       if (manifestObj !== null) {
         await fs.writeFile(
-          path.join(repoDir, 'addon-manifest.v3.json'),
+          path.join(repoDir, 'addon-manifest.v4.json'),
           `${JSON.stringify(manifestObj, null, 2)}\n`,
           'utf8',
         );
@@ -1176,7 +1176,7 @@ test('TC-SEC-10: pack-release confinement (outDir/repoRoot ancestors, checksumAs
     );
 
     const symManifestRepo = await makeMockRepo('sym-manifest-repo', null);
-    await fs.symlink(outsideDir, path.join(symManifestRepo, 'addon-manifest.v3.json'), linkType);
+    await fs.symlink(outsideDir, path.join(symManifestRepo, 'addon-manifest.v4.json'), linkType);
     await assert.rejects(
       () => packRelease({ repoRoot: symManifestRepo, outDir: safeOut, check: true }),
       /ERR_SYMLINK_FORBIDDEN/,
@@ -1202,9 +1202,10 @@ test('TC-SEC-10: pack-release confinement (outDir/repoRoot ancestors, checksumAs
       123,
     ]) {
       const repo = await makeMockRepo(`bad-checksum-${Math.random().toString(36).slice(2, 8)}`, {
+        schemaVersion: 4,
         pluginId: 'antigravity-statusbar',
         version: '1.0.0',
-        entry: { rendererScript: 'runtime/statusbar-renderer.js' },
+        entry: { rendererBundle: { rootDir: 'runtime/renderer', entryFile: 'index.js', format: 'cjs' } },
         update: { checksumAsset: badChecksum },
       });
       await assert.rejects(
@@ -1214,40 +1215,98 @@ test('TC-SEC-10: pack-release confinement (outDir/repoRoot ancestors, checksumAs
       );
     }
 
-    // 3c. manifest.entry.rendererScript TarSlip / backslash / colon / reserved / duplicate must fail closed
-    for (const badRenderer of [
-      '../../evil.js',
+    // 3c. manifest.entry.rendererBundle TarSlip / backslash / colon / reserved / invalid format / Merkle mismatch / collision must fail closed
+    for (const badRoot of [
+      '../../evil',
       '/etc/passwd',
-      'C:/evil.js',
-      'runtime\\evil.js',
-      'runtime/CON.js',
-      'runtime/a:b.js',
-      'runtime//evil.js',
-      'runtime/./evil.js',
+      'C:/evil',
+      'runtime\\evil',
+      'runtime/CON',
+      'runtime/a:b',
+      'runtime//evil',
+      'runtime/./evil',
       'runtime/trailing.',
       '',
       42,
     ]) {
-      const repo = await makeMockRepo(`bad-renderer-${Math.random().toString(36).slice(2, 8)}`, {
+      const repo = await makeMockRepo(`bad-bundle-root-${Math.random().toString(36).slice(2, 8)}`, {
+        schemaVersion: 4,
         pluginId: 'antigravity-statusbar',
         version: '1.0.0',
-        entry: { rendererScript: badRenderer },
+        entry: { rendererBundle: { rootDir: badRoot, entryFile: 'index.js', format: 'cjs' } },
       });
       await assert.rejects(
         () => packRelease({ repoRoot: repo, outDir: safeOut, check: true }),
-        /ERR_INVALID_RENDERER_SCRIPT/,
-        `Must reject unsafe rendererScript: ${String(badRenderer)}`,
+        /ERR_INVALID_RENDERER_BUNDLE_ROOT/,
+        `Must reject unsafe rendererBundle.rootDir: ${String(badRoot)}`,
       );
     }
 
-    const dupRendererRepo = await makeMockRepo('dup-renderer-repo', {
+    const badSchemaRepo = await makeMockRepo('bad-schema-ver', {
+      schemaVersion: 3,
       pluginId: 'antigravity-statusbar',
       version: '1.0.0',
-      entry: { rendererScript: 'package.json' },
+      entry: { rendererBundle: { rootDir: 'runtime/renderer', entryFile: 'index.js', format: 'cjs' } },
+    });
+    await assert.rejects(
+      () => packRelease({ repoRoot: badSchemaRepo, outDir: safeOut, check: true }),
+      /ERR_INVALID_MANIFEST_SCHEMA_VERSION/,
+    );
+
+    const missingBundleRepo = await makeMockRepo('missing-bundle-spec', {
+      schemaVersion: 4,
+      pluginId: 'antigravity-statusbar',
+      version: '1.0.0',
+      entry: {},
+    });
+    await assert.rejects(
+      () => packRelease({ repoRoot: missingBundleRepo, outDir: safeOut, check: true }),
+      /ERR_INVALID_RENDERER_BUNDLE/,
+    );
+
+    const badEntryRepo = await makeMockRepo('bad-bundle-entry', {
+      schemaVersion: 4,
+      pluginId: 'antigravity-statusbar',
+      version: '1.0.0',
+      entry: { rendererBundle: { rootDir: 'runtime/renderer', entryFile: '', format: 'cjs' } },
+    });
+    await assert.rejects(
+      () => packRelease({ repoRoot: badEntryRepo, outDir: safeOut, check: true }),
+      /ERR_INVALID_RENDERER_BUNDLE_ENTRY/,
+    );
+
+    const badFormatRepo = await makeMockRepo('bad-bundle-format', {
+      schemaVersion: 4,
+      pluginId: 'antigravity-statusbar',
+      version: '1.0.0',
+      entry: { rendererBundle: { rootDir: 'runtime/renderer', entryFile: 'index.js', format: 'esm' } },
+    });
+    await assert.rejects(
+      () => packRelease({ repoRoot: badFormatRepo, outDir: safeOut, check: true }),
+      /ERR_INVALID_RENDERER_BUNDLE_FORMAT/,
+    );
+
+    const badShaRepo = await makeMockRepo('bad-bundle-sha', {
+      schemaVersion: 4,
+      pluginId: 'antigravity-statusbar',
+      version: '1.0.0',
+      entry: { rendererBundle: { rootDir: 'runtime/renderer', entryFile: 'index.js', format: 'cjs' } },
+      integrity: { rendererBundleSha256: '0'.repeat(64) },
+    });
+    await assert.rejects(
+      () => packRelease({ repoRoot: badShaRepo, outDir: safeOut, check: true }),
+      /ERR_RENDERER_BUNDLE_SHA256_MISMATCH/,
+    );
+
+    const dupRendererRepo = await makeMockRepo('dup-renderer-repo', {
+      schemaVersion: 4,
+      pluginId: 'antigravity-statusbar',
+      version: '1.0.0',
+      entry: { rendererBundle: { rootDir: 'package.json', entryFile: 'index.js', format: 'cjs' } },
     });
     await assert.rejects(
       () => packRelease({ repoRoot: dupRendererRepo, outDir: safeOut, check: true }),
-      /ERR_DUPLICATE_ARCHIVE_ENTRY/,
+      /ERR_ARCHIVE_PATH_COLLISION|ERR_DUPLICATE_ARCHIVE_ENTRY/,
     );
 
     // Direct createDeterministicTarGz defense-in-depth against TarSlip entries
@@ -1269,13 +1328,13 @@ test('TC-SEC-10: pack-release confinement (outDir/repoRoot ancestors, checksumAs
     assert.equal(archiveBytes.readUInt32LE(4), 0, 'GZIP header MTIME must be pinned to 0');
     assert.equal(archiveBytes[9], 0x03, 'GZIP header OS byte must be pinned to 0x03 (Unix) for cross-OS determinism');
     const tarBytes = zlib.gunzipSync(archiveBytes);
-    assert.ok(tarBytes.toString('utf8').includes(`antigravity-statusbar-v${packRes.version}/addon-manifest.v3.json`));
-    assert.ok(tarBytes.toString('utf8').includes(`antigravity-statusbar-v${packRes.version}/runtime/statusbar-renderer.js`));
+    assert.ok(tarBytes.toString('utf8').includes(`antigravity-statusbar-v${packRes.version}/addon-manifest.v4.json`));
+    assert.ok(tarBytes.toString('utf8').includes(`antigravity-statusbar-v${packRes.version}/runtime/renderer/index.js`));
 
     // 5. Documentation, security policy, JSDoc, and RELEASE_NOTES hygiene regression checks
-    const manifestJson = JSON.parse(await fs.readFile(path.join(REPO_ROOT, 'addon-manifest.v3.json'), 'utf8'));
+    const manifestJson = JSON.parse(await fs.readFile(path.join(REPO_ROOT, 'addon-manifest.v4.json'), 'utf8'));
     const minHost = manifestJson.compatibility.minHostVersion;
-    assert.equal(minHost, '5.0.0');
+    assert.equal(minHost, '6.0.0');
 
     const docsRequiringMinHost = [
       'README.md',
@@ -1298,8 +1357,8 @@ test('TC-SEC-10: pack-release confinement (outDir/repoRoot ancestors, checksumAs
 
     for (const relSec of ['SECURITY.md', 'SECURITY.ko.md']) {
       const content = await fs.readFile(path.join(REPO_ROOT, relSec), 'utf8');
-      assert.ok(content.includes('5.0.x'), `${relSec} must list 5.0.x as supported`);
-      assert.ok(content.includes('< 5.0.0'), `${relSec} must list < 5.0.0 as unsupported`);
+      assert.ok(content.includes('6.0.x'), `${relSec} must list 6.0.x as supported`);
+      assert.ok(content.includes('< 6.0.0'), `${relSec} must list < 6.0.0 as unsupported`);
       assert.ok(!content.includes('3.11.x'), `${relSec} must not retain stale 3.11.x supported line`);
     }
 
@@ -1410,22 +1469,22 @@ test('TC-SEC-11: install-plugin & build-renderer ancestor/leaf symlink confineme
       'installPlugin in-place fallback must NOT write into a TOCTOU-swapped junction destination',
     );
 
-    // 2. buildStaticRenderer: outPath ancestor & leaf junction/symlink must fail closed with ZERO writes outside
+    // 2. buildStaticRenderer: outDir ancestor & leaf junction/symlink must fail closed with ZERO writes outside
     const buildAncestorJunction = path.join(realTmpDir, 'build-ancestor-junction');
     await fs.symlink(outsideDir, buildAncestorJunction, linkType);
-    const nestedOutUnderJunction = path.join(buildAncestorJunction, 'runtime', 'statusbar-renderer.js');
+    const nestedOutUnderJunction = path.join(buildAncestorJunction, 'runtime', 'renderer');
     await assert.rejects(
-      () => buildStaticRenderer({ outPath: nestedOutUnderJunction, check: true }),
+      () => buildStaticRenderer({ outDir: nestedOutUnderJunction, check: true }),
       /ERR_SYMLINK_FORBIDDEN/,
     );
     await assert.rejects(
-      () => buildStaticRenderer({ outPath: nestedOutUnderJunction, check: false }),
+      () => buildStaticRenderer({ outDir: nestedOutUnderJunction, check: false }),
       /ERR_SYMLINK_FORBIDDEN/,
     );
-    const leafJunctionOut = path.join(realTmpDir, 'leaf-renderer-junction.js');
+    const leafJunctionOut = path.join(realTmpDir, 'leaf-renderer-junction');
     await fs.symlink(outsideDir, leafJunctionOut, linkType);
     await assert.rejects(
-      () => buildStaticRenderer({ outPath: leafJunctionOut, check: false }),
+      () => buildStaticRenderer({ outDir: leafJunctionOut, check: false }),
       /ERR_SYMLINK_FORBIDDEN/,
     );
     assert.deepEqual(
@@ -1445,11 +1504,12 @@ test('TC-SEC-11: install-plugin & build-renderer ancestor/leaf symlink confineme
       await fs.writeFile(path.join(colRepo, 'package.json'), '{"version":"1.0.0"}\n', 'utf8');
       await fs.writeFile(path.join(colRepo, 'plugin.json'), '{"version":"1.0.0"}\n', 'utf8');
       await fs.writeFile(
-        path.join(colRepo, 'addon-manifest.v3.json'),
+        path.join(colRepo, 'addon-manifest.v4.json'),
         `${JSON.stringify({
+          schemaVersion: 4,
           pluginId: 'antigravity-statusbar',
           version: '1.0.0',
-          entry: { rendererScript: 'runtime/statusbar-renderer.js' },
+          entry: { rendererBundle: { rootDir: 'runtime/renderer', entryFile: 'index.js', format: 'cjs' } },
           update: { checksumAsset: collidingName },
         })}\n`,
         'utf8',
@@ -1467,11 +1527,12 @@ test('TC-SEC-11: install-plugin & build-renderer ancestor/leaf symlink confineme
       await fs.writeFile(path.join(dotRepo, 'package.json'), '{"version":"1.0.0"}\n', 'utf8');
       await fs.writeFile(path.join(dotRepo, 'plugin.json'), '{"version":"1.0.0"}\n', 'utf8');
       await fs.writeFile(
-        path.join(dotRepo, 'addon-manifest.v3.json'),
+        path.join(dotRepo, 'addon-manifest.v4.json'),
         `${JSON.stringify({
+          schemaVersion: 4,
           pluginId: 'antigravity-statusbar',
           version: '1.0.0',
-          entry: { rendererScript: 'runtime/statusbar-renderer.js' },
+          entry: { rendererBundle: { rootDir: 'runtime/renderer', entryFile: 'index.js', format: 'cjs' } },
           update: { checksumAsset: trailingDotName },
         })}\n`,
         'utf8',
@@ -1485,7 +1546,7 @@ test('TC-SEC-11: install-plugin & build-renderer ancestor/leaf symlink confineme
 
     // 4. scripts/build-renderer.mjs header comment Extenra version parity
     const buildRendererSrc = await fs.readFile(path.join(REPO_ROOT, 'scripts/build-renderer.mjs'), 'utf8');
-    assert.ok(buildRendererSrc.includes('>= 5.0.0'), 'scripts/build-renderer.mjs must document Extenra >= 5.0.0');
+    assert.ok(buildRendererSrc.includes('>= 6.0.0'), 'scripts/build-renderer.mjs must document Extenra >= 6.0.0');
     assert.ok(!buildRendererSrc.includes('3.3.2'), 'scripts/build-renderer.mjs must not retain stale Extenra 3.3.2');
 
     // 5. docs/reference/configuration*.md autoCompact default matches runtime store default (true)
@@ -1515,13 +1576,13 @@ test('TC-SEC-12 (v3.9.0): NTFS ADS colon rejection, trailing-space DOS device by
     assert.equal(isUnsafeWindowsOrUncPath('/tmp/output.js:evil'), true);
     assert.equal(isUnsafeWindowsOrUncPath('C:\\Users\\dev\\statusbar-renderer.js'), false);
 
-    const adsOutPath = path.join(realTmpDir, 'ads-base.js:evilstream');
+    const adsOutPath = path.join(realTmpDir, 'ads-base:evilstream');
     await assert.rejects(
-      () => buildStaticRenderer({ outPath: adsOutPath, check: false }),
-      /--out requires a valid output file path/,
+      () => buildStaticRenderer({ outDir: adsOutPath, check: false }),
+      /--out requires a valid output directory path/,
       'buildStaticRenderer must block NTFS ADS colon paths before writing',
     );
-    assert.equal(fsSync.existsSync(path.join(realTmpDir, 'ads-base.js')), false);
+    assert.equal(fsSync.existsSync(path.join(realTmpDir, 'ads-base')), false);
 
     // 2. Intermediate segment trailing-space/dot Windows DOS device bypass rejected without false positives
     for (const badPath of [
@@ -1545,28 +1606,29 @@ test('TC-SEC-12 (v3.9.0): NTFS ADS colon rejection, trailing-space DOS device by
       assert.equal(isUnsafeWindowsOrUncPath(okPath), false, `Must not false-positive on safe path: ${okPath}`);
     }
 
-    // 3. packRelease case-insensitive rendererScript duplicate collision check (Windows/macOS safety)
+    // 3. packRelease case-insensitive rendererBundle.rootDir collision check (Windows/macOS safety)
     const packOut = path.join(realTmpDir, 'pack-out');
-    for (const dupRenderer of ['PACKAGE.JSON', 'license', 'Addon-Manifest.V3.JSON']) {
+    for (const dupRoot of ['PACKAGE.JSON', 'license', 'Addon-Manifest.V4.JSON']) {
       const dupRepo = path.join(realTmpDir, `dup-repo-${Math.random().toString(36).slice(2, 8)}`);
       await fs.mkdir(dupRepo, { recursive: true });
       await fs.writeFile(path.join(dupRepo, 'package.json'), '{"version":"1.0.0"}\n', 'utf8');
       await fs.writeFile(path.join(dupRepo, 'plugin.json'), '{"version":"1.0.0"}\n', 'utf8');
       await fs.writeFile(path.join(dupRepo, 'LICENSE'), 'MIT\n', 'utf8');
       await fs.writeFile(
-        path.join(dupRepo, 'addon-manifest.v3.json'),
+        path.join(dupRepo, 'addon-manifest.v4.json'),
         `${JSON.stringify({
+          schemaVersion: 4,
           pluginId: 'antigravity-statusbar',
           version: '1.0.0',
-          entry: { rendererScript: dupRenderer },
+          entry: { rendererBundle: { rootDir: dupRoot, entryFile: 'index.js', format: 'cjs' } },
           update: { checksumAsset: 'SHA256SUMS.txt' },
         })}\n`,
         'utf8',
       );
       await assert.rejects(
         () => packRelease({ repoRoot: dupRepo, outDir: packOut, check: true }),
-        /ERR_DUPLICATE_ARCHIVE_ENTRY/,
-        `packRelease must reject case-insensitive rendererScript collision: ${dupRenderer}`,
+        /ERR_ARCHIVE_PATH_COLLISION|ERR_DUPLICATE_ARCHIVE_ENTRY/,
+        `packRelease must reject case-insensitive rendererBundle collision: ${dupRoot}`,
       );
     }
 
@@ -1616,7 +1678,7 @@ test('TC-SEC-12 (v3.9.0): NTFS ADS colon rejection, trailing-space DOS device by
       path.join(REPO_ROOT, 'src/adapters/antigravity/addon/bundle-builder.mjs'),
       'utf8',
     );
-    assert.ok(bundleBuilderSrc.includes('>= 5.0.0'), 'bundle-builder.mjs must document Extenra >= 5.0.0');
+    assert.ok(bundleBuilderSrc.includes('>= 6.0.0'), 'bundle-builder.mjs must document Extenra >= 6.0.0');
     assert.ok(!bundleBuilderSrc.includes('3.3.2'), 'bundle-builder.mjs must not retain stale Extenra 3.3.2');
 
     // Extenra v3.9.5 fs-safety parity: trailing-dot/space & colon-stream DOS devices, normalized UNC, and hop cap

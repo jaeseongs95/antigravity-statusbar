@@ -1,17 +1,21 @@
 /**
- * Deterministic renderer script assembler & direct ESM setup entrypoint for AddonManifest.v3 (SRP).
+ * Deterministic modular CommonJS renderer bundle builder & direct ESM setup entrypoint for AddonManifest.v4 (SRP).
  *
  * Composes the SOLID DIP factory modules into:
  * 1. `setupStatusbarV3(ctx, opts)` — direct ESM entrypoint for `@extenra/sdk` parity tests.
- * 2. `renderAddonRendererBundle(opts)` — deterministic self-contained script body executed by
- *    Extenra (`>= 5.0.0`) in Isolated World 998 (`(function(addonHost){ ... })(ctx)`).
+ * 2. `renderAddonRendererBundleFiles(opts)` — deterministic multi-file CommonJS + frozen JSON bundle
+ *    (`runtime/renderer/`) verified by Extenra (`>= 6.0.0`) with Merkle SHA-256 (`integrity.rendererBundleSha256`),
+ *    cross-module AST static analysis (`analyzeModuleGraph`), and isolated `runStagedModuleBundle()` execution
+ *    across Desktop (Electron World 998) and Remote Web surfaces.
  *
  * Security Invariants:
  * - Zero manual popover/modal slots (only `antigravity-statusbar.root` for the Tier-3 inline bar).
  * - Branches strictly on `ctx.env.surface` (NEVER raw `hostProfileId`).
  * - Validates loopback-only `baseUrl` and >= 16-char `token` when explicitly provided for tests.
- * - Seals both `addonHost` and `token` strictly inside closure scope (never on `window` or DOM).
+ * - Seals both `ctx` and any test `token` strictly inside closure scope (never on `window` or DOM).
  */
+
+import crypto from 'node:crypto';
 
 import { createAddonRegistry } from './addon-bridge.mjs';
 import { createAddonHostAdapter } from './addon-host-adapter.mjs';
@@ -49,6 +53,9 @@ export const ADDON_SLOT_ID = 'antigravity-statusbar.root';
 export const ADDON_SLOT_IDS = Object.freeze({
   root: ADDON_SLOT_ID,
 });
+export const RENDERER_BUNDLE_ROOT_DIR = 'runtime/renderer';
+export const RENDERER_BUNDLE_ENTRY_FILE = 'index.js';
+export const RENDERER_BUNDLE_FORMAT = 'cjs';
 
 function serializeSafeJson(val) {
   return JSON.stringify(val)
@@ -426,7 +433,7 @@ export function setupStatusbarV3(
       fetchImpl,
     }),
   );
-  const i18n = createInlineI18n('ko');
+  const i18n = createInlineI18n(RENDERER_ENUMS.LOC.KO);
   let runtimeRef = null;
   const addons = assertAddonRegistryPort(
     createAddonRegistry({
@@ -461,32 +468,231 @@ export function setupStatusbarV3(
   });
 }
 
+function validateExplicitBundleCreds(opts, label) {
+  const hasExplicitCreds =
+    opts &&
+    typeof opts === 'object' &&
+    (opts.baseUrl !== undefined || opts.token !== undefined);
+  if (!hasExplicitCreds) return null;
+  const { baseUrl, token } = opts;
+  if (!isValidLoopbackBaseUrl(baseUrl)) {
+    throw new Error(`Invalid loopback baseUrl for ${label}.`);
+  }
+  if (typeof token !== 'string' || token.trim().length < MIN_TOKEN_LENGTH || /[\x00-\x1f\x7f]/.test(token)) {
+    throw new Error(`Invalid token for ${label}.`);
+  }
+  return { baseUrl, token: token.trim() };
+}
+
+function buildCjsModuleSource(headerLines, bodyParts, exportNames) {
+  const compactedBody = compactJsSource(bodyParts.join('\n\n'));
+  const lines = [
+    "'use strict';",
+    ...headerLines,
+    compactedBody,
+    `module.exports = { ${exportNames.join(', ')} };`,
+    '',
+  ];
+  return lines.join('\n');
+}
+
 /**
- * Builds the deterministic AddonManifest.v3 renderer script body.
+ * Computes the Extenra v6.0.0 domain-separated Merkle SHA-256 digest (`extenra-renderer-bundle-v1`)
+ * over a map or plain record of modular CommonJS renderer bundle files.
  *
- * Default (`renderAddonRendererBundle()` with no arguments) emits a 100% static, immutable,
- * credential-free bundle suitable for SHA-256 trust pinning and Remote Web static packing.
+ * @param {Map<string, string | Buffer> | Record<string, string | Buffer>} files
+ * @param {string} [format='cjs']
+ * @param {string} [entryKey='index.js']
+ * @returns {string}
+ */
+export function computeRendererBundleSha256(
+  files,
+  format = RENDERER_BUNDLE_FORMAT,
+  entryKey = RENDERER_BUNDLE_ENTRY_FILE,
+) {
+  const entries =
+    files instanceof Map ? Array.from(files.entries()) : Object.entries(files || {});
+  entries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const hasher = crypto.createHash('sha256');
+  hasher.update('extenra-renderer-bundle-v1\n', 'utf8');
+  hasher.update(`format:${String(format || RENDERER_BUNDLE_FORMAT)}\n`, 'utf8');
+  hasher.update(`entry:${String(entryKey || RENDERER_BUNDLE_ENTRY_FILE)}\n`, 'utf8');
+  for (let i = 0; i < entries.length; i += 1) {
+    const [posixKey, value] = entries[i];
+    const buf = Buffer.isBuffer(value) ? value : Buffer.from(String(value), 'utf8');
+    const fileSha = crypto.hash('sha256', buf, 'hex');
+    hasher.update(posixKey, 'utf8');
+    hasher.update('\0', 'utf8');
+    hasher.update(fileSha, 'utf8');
+    hasher.update('\n', 'utf8');
+  }
+  return hasher.digest('hex');
+}
+
+/**
+ * Emits the deterministic `AddonManifest.v4` multi-file CommonJS + frozen JSON renderer bundle
+ * (`runtime/renderer/`) consumed by Extenra `>= 6.0.0` (`entry.rendererBundle`).
+ *
+ * Default (`renderAddonRendererBundleFiles()` with no arguments) emits 100% static, immutable,
+ * credential-free modules suitable for Merkle SHA-256 trust pinning and Remote Web packing.
+ *
+ * @param {{ baseUrl?: string, token?: string }} [opts]
+ * @returns {Map<string, string>} Deterministically sorted map of POSIX relative paths to UTF-8 LF contents.
+ */
+export function renderAddonRendererBundleFiles(opts = {}) {
+  const initialConnection = validateExplicitBundleCreds(opts, 'AddonManifest.v4 renderer bundle');
+
+  const cfgPayload = {
+    ...(initialConnection ? { baseUrl: initialConnection.baseUrl, token: initialConnection.token } : {}),
+    slotIds: ADDON_SLOT_IDS,
+    styleId: STATUSBAR_STYLE_ID,
+    styles: compactCssText(STATUSBAR_STYLES),
+    overlayStyles: compactCssText(OVERLAY_SURFACE_STYLES),
+  };
+
+  const indexSource = [
+    '// Auto-generated by antigravity-statusbar (AddonManifest.v4 modular CJS renderer entry)',
+    "'use strict';",
+    "const E = require('./enums.json');",
+    "const cfg = require('./config.json');",
+    "const { createAddonHostAdapter } = require('./addon-host-adapter.js');",
+    "const { createInlineI18n } = require('./i18n.js');",
+    "const { createSidecarApiClient } = require('./api-client.js');",
+    "const { createAddonRegistry } = require('./addon-bridge.js');",
+    "const { createBarView } = require('./bar-view.js');",
+    "const { createSurfaceViews } = require('./surface-views.js');",
+    "const { createBarController } = require('./bar-controller.js');",
+    "const { assertRendererHostPort, assertStatusbarApiPort, assertAddonRegistryPort } = require('./ports.js');",
+    "const { startAddonStatusbar } = require('./bootstrap.js');",
+    'function setup(ctx) {',
+    '  const hostPort = assertRendererHostPort(createAddonHostAdapter(ctx, cfg.slotIds));',
+    '  const resolvedDoc =',
+    "    typeof document !== 'undefined'",
+    '      ? document',
+    '      : (typeof hostPort.queryAnchor === "function" &&',
+    "          (hostPort.queryAnchor('conversation-view')?.ownerDocument ||",
+    "            hostPort.queryAnchor('active-composer')?.ownerDocument ||",
+    "            hostPort.queryAnchor('status-bar')?.ownerDocument)) ||",
+    '        null;',
+    '  if (!resolvedDoc) return;',
+    "  const resolvedWin = typeof window !== 'undefined' ? window : null;",
+    '  const isRemoteWeb = hostPort.surface === E.HS.REMOTE_WEB;',
+    '  const hasStaticInitialConnection = Boolean(!isRemoteWeb && cfg.baseUrl && cfg.token);',
+    "  const netFetchImpl = typeof hostPort.netFetch === 'function' ? hostPort.netFetch : null;",
+    '  const api = assertStatusbarApiPort(',
+    '    createSidecarApiClient({',
+    '      baseUrl: hasStaticInitialConnection ? cfg.baseUrl : null,',
+    '      token: hasStaticInitialConnection ? cfg.token : null,',
+    '      netFetchImpl,',
+    '      fetchImpl: null,',
+    '    }),',
+    '  );',
+    '  const i18n = createInlineI18n(E.LOC.KO);',
+    '  let runtimeRef = null;',
+    '  const addons = assertAddonRegistryPort(',
+    '    createAddonRegistry({',
+    '      api,',
+    '      onChange() {',
+    "        if (runtimeRef && typeof runtimeRef.render === 'function') runtimeRef.render();",
+    '      },',
+    '    }),',
+    '  );',
+    '  runtimeRef = startAddonStatusbar({',
+    '    hostPort,',
+    '    api,',
+    '    i18n,',
+    '    addons,',
+    '    createBarViewFn: createBarView,',
+    '    createSurfaceViewsFn: createSurfaceViews,',
+    '    createBarControllerFn: createBarController,',
+    '    doc: resolvedDoc,',
+    '    win: resolvedWin,',
+    '    cssText: cfg.styles,',
+    '    overlayCssText: cfg.overlayStyles,',
+    '    styleId: cfg.styleId,',
+    '    hasStaticInitialConnection,',
+    '  });',
+    '  return runtimeRef;',
+    '}',
+    'module.exports = setup;',
+    '',
+  ].join('\n');
+
+  const rawEntries = [
+    [
+      'addon-bridge.js',
+      buildCjsModuleSource(["const E = require('./enums.json');"], [createAddonRegistry.toString()], ['createAddonRegistry']),
+    ],
+    [
+      'addon-host-adapter.js',
+      buildCjsModuleSource(
+        ["const E = require('./enums.json');"],
+        [createAddonHostAdapter.toString()],
+        ['createAddonHostAdapter'],
+      ),
+    ],
+    [
+      'api-client.js',
+      buildCjsModuleSource(
+        ["const E = require('./enums.json');"],
+        [createSidecarApiClient.toString()],
+        ['createSidecarApiClient'],
+      ),
+    ],
+    [
+      'bar-controller.js',
+      buildCjsModuleSource(["const E = require('./enums.json');"], [createBarController.toString()], ['createBarController']),
+    ],
+    [
+      'bar-view.js',
+      buildCjsModuleSource(["const E = require('./enums.json');"], [createBarView.toString()], ['createBarView']),
+    ],
+    [
+      'bootstrap.js',
+      buildCjsModuleSource(
+        ["const E = require('./enums.json');"],
+        [createBodyMutationObserver.toString(), startAddonStatusbar.toString()],
+        ['createBodyMutationObserver', 'startAddonStatusbar'],
+      ),
+    ],
+    ['config.json', `${JSON.stringify(cfgPayload, null, 2)}\n`],
+    ['enums.json', `${JSON.stringify(RENDERER_ENUMS, null, 2)}\n`],
+    [
+      'i18n.js',
+      buildCjsModuleSource(["const E = require('./enums.json');"], [createInlineI18n.toString()], ['createInlineI18n']),
+    ],
+    ['index.js', indexSource],
+    [
+      'ports.js',
+      buildCjsModuleSource(
+        [],
+        [assertRendererHostPort.toString(), assertStatusbarApiPort.toString(), assertAddonRegistryPort.toString()],
+        ['assertRendererHostPort', 'assertStatusbarApiPort', 'assertAddonRegistryPort'],
+      ),
+    ],
+    [
+      'surface-views.js',
+      buildCjsModuleSource(["const E = require('./enums.json');"], [createSurfaceViews.toString()], ['createSurfaceViews']),
+    ],
+  ];
+  rawEntries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+
+  const out = new Map();
+  for (const [key, src] of rawEntries) {
+    out.set(key, String(src).replace(/\r\n/g, '\n'));
+  }
+  return out;
+}
+
+/**
+ * @deprecated Retained only for legacy single-file contract tests.
+ * Production builds emit the modular `AddonManifest.v4` bundle via `renderAddonRendererBundleFiles()`.
  *
  * @param {{ baseUrl?: string, token?: string }} [opts]
  * @returns {string}
  */
 export function renderAddonRendererBundle(opts = {}) {
-  const hasExplicitCreds =
-    opts &&
-    typeof opts === 'object' &&
-    (opts.baseUrl !== undefined || opts.token !== undefined);
-
-  let initialConnection = null;
-  if (hasExplicitCreds) {
-    const { baseUrl, token } = opts;
-    if (!isValidLoopbackBaseUrl(baseUrl)) {
-      throw new Error('Invalid loopback baseUrl for AddonManifest.v3 renderer bundle.');
-    }
-    if (typeof token !== 'string' || token.trim().length < MIN_TOKEN_LENGTH || /[\x00-\x1f\x7f]/.test(token)) {
-      throw new Error('Invalid token for AddonManifest.v3 renderer bundle.');
-    }
-    initialConnection = { baseUrl, token: token.trim() };
-  }
+  const initialConnection = validateExplicitBundleCreds(opts, 'AddonManifest.v4 renderer bundle');
 
   const serializedCfg = serializeSafeJson({
     ...(initialConnection ? { baseUrl: initialConnection.baseUrl, token: initialConnection.token } : {}),
@@ -521,7 +727,7 @@ export function renderAddonRendererBundle(opts = {}) {
       '    netFetchImpl,',
       '    fetchImpl: null,',
       '  });',
-      "  const i18n = createInlineI18n('ko');",
+      '  const i18n = createInlineI18n(E.LOC.KO);',
       '  let runtimeRef = null;',
       '  const addons = createAddonRegistry({',
       '    api,',
@@ -550,7 +756,7 @@ export function renderAddonRendererBundle(opts = {}) {
   );
 
   return [
-    '// Auto-generated by antigravity-statusbar (AddonManifest.v3 API-First static trusted renderer bundle)',
+    '// Auto-generated by antigravity-statusbar (legacy single-file renderer bundle)',
     "'use strict';",
     body,
     '',
@@ -596,7 +802,7 @@ export function renderAddonStandbyStub() {
     `  ${createBodyMutationObserver.toString()}`,
     `  ${startStandbyStatusbar.toString()}`,
     '  const hostPort = assertRendererHostPort(createAddonHostAdapter(hostHandle, cfg.slotIds));',
-    "  const i18n = createInlineI18n('ko');",
+    '  const i18n = createInlineI18n(E.LOC.KO);',
     '  startStandbyStatusbar({',
     '    hostPort,',
     '    i18n,',

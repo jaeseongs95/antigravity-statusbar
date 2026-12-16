@@ -1,8 +1,8 @@
 /**
- * Segregated SOLID port contracts (ISP / DIP) for AddonManifest.v3 statusbar modules.
+ * Segregated SOLID port contracts (ISP / DIP) for AddonManifest.v4 statusbar modules.
  *
  * Each assertion function is self-contained (zero outer closures) so it can be imported
- * directly in Node unit tests and deterministically assembled into the renderer bundle.
+ * directly in Node unit tests and emitted into the modular CommonJS renderer bundle.
  */
 
 /**
@@ -53,6 +53,7 @@ export function assertRendererHostPort(port) {
     'isElementInsideIgnored',
     'redactText',
     'sanitizeError',
+    'canFetch',
     'netFetch',
     'resolvePort',
     'allocatePort',

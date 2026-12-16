@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 /**
- * Deterministic static renderer bundle builder for AddonManifest.v3.
+ * Deterministic modular CommonJS renderer bundle builder for AddonManifest.v4.
  *
- * Emits the credential-free `runtime/statusbar-renderer.js` expected by
- * Extenra (`>= 5.0.0`) (`--build-addon-userscript` and Desktop trusted SHA-256 pinning).
+ * Emits the credential-free modular `runtime/renderer/` directory tree expected by
+ * Extenra (`>= 6.0.0`) (`entry.rendererBundle`, `integrity.rendererBundleSha256`,
+ * cross-module AST verification, and Desktop/Remote Web execution).
  *
  * Usage:
- *   node scripts/build-renderer.mjs [--out <path>] [--check]
+ *   node scripts/build-renderer.mjs [--out <dir> | --out-dir <dir>] [--manifest <path>] [--check]
  */
 
-import crypto from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -27,97 +27,255 @@ const isCli = isCliEntrypoint(fileURLToPath(import.meta.url), process.argv[1], {
 });
 enforceEntrypointNodeVersion({ label: 'build-renderer', isCli });
 
-const [{ renderAddonStaticBundle }, { assertNoSymlinkAncestors, resolveSafeLocalPath }] =
-  await Promise.all([
-    import('../src/adapters/antigravity/addon/bundle-builder.mjs'),
-    import('../src/adapters/shared/fs-safety.mjs'),
-  ]);
+const [
+  {
+    RENDERER_BUNDLE_ENTRY_FILE,
+    RENDERER_BUNDLE_FORMAT,
+    RENDERER_BUNDLE_ROOT_DIR,
+    computeRendererBundleSha256,
+    renderAddonRendererBundleFiles,
+  },
+  { writeFileAtomic },
+  { assertNoSymlinkAncestors, resolveSafeLocalPath },
+] = await Promise.all([
+  import('../src/adapters/antigravity/addon/bundle-builder.mjs'),
+  import('../src/adapters/storage/fs-atomic-lock.mjs'),
+  import('../src/adapters/shared/fs-safety.mjs'),
+]);
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DEFAULT_OUT_PATH = path.join(REPO_ROOT, 'runtime', 'statusbar-renderer.js');
+const DEFAULT_OUT_DIR = path.join(REPO_ROOT, ...RENDERER_BUNDLE_ROOT_DIR.split('/'));
+const DEFAULT_MANIFEST_PATH = path.join(REPO_ROOT, 'addon-manifest.v4.json');
 
-function toLf(text) {
-  return String(text || '').replace(/\r\n/g, '\n');
+function assertWithinDir(rootDir, targetPath) {
+  const rel = path.relative(path.resolve(rootDir), path.resolve(targetPath));
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw new Error(`ERR_RENDERER_BUNDLE_PATH_ESCAPE: ${targetPath}`);
+  }
 }
 
-/**
- * Computes the lowercase hex SHA-256 digest of a UTF-8 string using Node 24 `crypto.hash`.
- *
- * @param {string} text
- * @returns {string}
- */
-function sha256Hex(text) {
-  return crypto.hash('sha256', text, 'hex');
+async function lstatOrNull(targetPath) {
+  try {
+    return await fs.lstat(targetPath, { bigint: true });
+  } catch (err) {
+    if (err?.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+async function assertSafeExistingBundleDir(outDir) {
+  const existing = await lstatOrNull(outDir);
+  if (!existing) return null;
+  if (existing.isSymbolicLink() || !existing.isDirectory()) {
+    throw new Error(`ERR_OUT_PATH_NOT_DIRECTORY: ${outDir}`);
+  }
+  return existing;
+}
+
+async function listExistingBundleFiles(outDir) {
+  const entries = await fs.readdir(outDir, { withFileTypes: true });
+  const files = new Map();
+  for (const ent of entries) {
+    const full = path.join(outDir, ent.name);
+    assertWithinDir(outDir, full);
+    const st = await fs.lstat(full, { bigint: true });
+    if (st.isSymbolicLink() || !st.isFile() || st.nlink > 1n) {
+      throw new Error(`ERR_UNSAFE_BUNDLE_ENTRY: ${ent.name}`);
+    }
+    files.set(ent.name, await fs.readFile(full, 'utf8'));
+  }
+  return files;
 }
 
 /**
  * Parses CLI flags for `scripts/build-renderer.mjs`.
  *
  * @param {string[]} argv
- * @returns {{ outPath: string, check: boolean }}
+ * @returns {{ outDir: string, outPath: string, manifestPath: string | null, check: boolean }}
  */
 export function parseBuildArgs(argv) {
-  let outPath = DEFAULT_OUT_PATH;
+  let outDir = DEFAULT_OUT_DIR;
+  let explicitOut = false;
+  let manifestPath = DEFAULT_MANIFEST_PATH;
+  let explicitManifest = false;
+  let noSyncManifest = false;
   let check = false;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--check') {
       check = true;
-    } else if (arg === '--out') {
+    } else if (arg === '--no-sync-manifest') {
+      noSyncManifest = true;
+    } else if (arg === '--out' || arg === '--out-dir') {
       const next = argv[i + 1];
       if (!next || next.startsWith('-')) {
-        throw new Error('--out requires a valid output file path.');
+        throw new Error(`${arg} requires a valid output directory path.`);
       }
-      outPath = resolveSafeLocalPath(next, '--out requires a valid output file path.');
+      outDir = resolveSafeLocalPath(next, `${arg} requires a valid output directory path.`);
+      explicitOut = true;
+      i += 1;
+    } else if (arg === '--manifest') {
+      const next = argv[i + 1];
+      if (!next || next.startsWith('-')) {
+        throw new Error('--manifest requires a valid manifest file path.');
+      }
+      manifestPath = resolveSafeLocalPath(next, '--manifest requires a valid manifest file path.');
+      explicitManifest = true;
       i += 1;
     }
   }
-  return { outPath, check };
+  if (noSyncManifest || (explicitOut && !explicitManifest)) {
+    manifestPath = null;
+  }
+  return { outDir, outPath: outDir, manifestPath, check };
+}
+
+async function readSafeManifest(manifestPath) {
+  const safeManifestPath = resolveSafeLocalPath(manifestPath, '--manifest requires a valid manifest file path.');
+  assertNoSymlinkAncestors(safeManifestPath);
+  const st = await lstatOrNull(safeManifestPath);
+  if (!st || st.isSymbolicLink() || !st.isFile()) {
+    throw new Error(`ERR_INVALID_MANIFEST_FILE: ${safeManifestPath}`);
+  }
+  return {
+    safeManifestPath,
+    manifest: JSON.parse(await fs.readFile(safeManifestPath, 'utf8')),
+  };
 }
 
 /**
- * Builds or verifies the deterministic static `AddonManifest.v3` renderer bundle.
+ * Builds or verifies the deterministic modular `AddonManifest.v4` CommonJS renderer bundle.
  *
- * @param {{ outPath?: string, check?: boolean, nodeVersion?: string }} [options]
- * @returns {Promise<{ ok: boolean, check: boolean, outPath: string, bytes: number, sha256: string }>}
+ * @param {{ outDir?: string, outPath?: string, manifestPath?: string | null, check?: boolean, nodeVersion?: string }} [options]
+ * @returns {Promise<{
+ *   ok: boolean,
+ *   check: boolean,
+ *   outDir: string,
+ *   outPath: string,
+ *   entryFile: string,
+ *   fileCount: number,
+ *   bytes: number,
+ *   sha256: string,
+ *   rendererBundleSha256: string,
+ *   files: string[],
+ * }>}
  */
 export async function buildStaticRenderer({
-  outPath = DEFAULT_OUT_PATH,
+  outDir,
+  outPath,
+  manifestPath,
   check = false,
   nodeVersion,
 } = {}) {
   assertSupportedNodeVersion(nodeVersion);
-  const safeOutPath = resolveSafeLocalPath(outPath, '--out requires a valid output file path.');
-  assertNoSymlinkAncestors(safeOutPath);
-  try {
-    const existingOut = await fs.lstat(safeOutPath);
-    if (!existingOut.isFile()) {
-      throw new Error(`ERR_OUT_PATH_NOT_FILE: ${safeOutPath}`);
-    }
-  } catch (err) {
-    if (err?.code !== 'ENOENT') throw err;
-  }
-  const first = toLf(renderAddonStaticBundle());
-  const second = toLf(renderAddonStaticBundle());
-  const shaFirst = sha256Hex(first);
-  const shaSecond = sha256Hex(second);
-  if (first !== second || shaFirst !== shaSecond) {
+  const rawOut = outDir ?? outPath ?? DEFAULT_OUT_DIR;
+  const safeOutDir = resolveSafeLocalPath(rawOut, '--out requires a valid output directory path.');
+  const isDefaultOut = path.resolve(safeOutDir) === path.resolve(DEFAULT_OUT_DIR);
+  const effectiveManifestPath =
+    manifestPath === undefined ? (isDefaultOut ? DEFAULT_MANIFEST_PATH : null) : manifestPath;
+
+  assertNoSymlinkAncestors(safeOutDir);
+  const existingDir = await assertSafeExistingBundleDir(safeOutDir);
+
+  const firstFiles = renderAddonRendererBundleFiles();
+  const secondFiles = renderAddonRendererBundleFiles();
+  const shaFirst = computeRendererBundleSha256(firstFiles, RENDERER_BUNDLE_FORMAT, RENDERER_BUNDLE_ENTRY_FILE);
+  const shaSecond = computeRendererBundleSha256(secondFiles, RENDERER_BUNDLE_FORMAT, RENDERER_BUNDLE_ENTRY_FILE);
+
+  if (shaFirst !== shaSecond || firstFiles.size !== secondFiles.size) {
     throw new Error('ERR_NON_DETERMINISTIC_RENDERER_BUNDLE');
   }
-  const result = {
-    ok: true,
-    check,
-    outPath: safeOutPath,
-    bytes: Buffer.byteLength(first, 'utf8'),
-    sha256: shaFirst,
-  };
-  if (check) {
-    return result;
+  let totalBytes = 0;
+  const fileNames = [];
+  for (const [key, content] of firstFiles.entries()) {
+    if (secondFiles.get(key) !== content) {
+      throw new Error('ERR_NON_DETERMINISTIC_RENDERER_BUNDLE');
+    }
+    totalBytes += Buffer.byteLength(content, 'utf8');
+    fileNames.push(key);
   }
-  await fs.mkdir(path.dirname(safeOutPath), { recursive: true });
-  assertNoSymlinkAncestors(safeOutPath);
-  await fs.writeFile(safeOutPath, first, 'utf8');
-  return result;
+
+  if (check) {
+    if (isDefaultOut || existingDir) {
+      if (!existingDir) {
+        throw new Error(`ERR_RENDERER_BUNDLE_MISSING: ${safeOutDir}`);
+      }
+      const onDisk = await listExistingBundleFiles(safeOutDir);
+      if (onDisk.size !== firstFiles.size) {
+        throw new Error(`ERR_RENDERER_BUNDLE_OUT_OF_SYNC: expected ${firstFiles.size} files, found ${onDisk.size}`);
+      }
+      for (const [key, expectedContent] of firstFiles.entries()) {
+        if (onDisk.get(key) !== expectedContent) {
+          throw new Error(`ERR_RENDERER_BUNDLE_OUT_OF_SYNC: mismatch in ${key}`);
+        }
+      }
+    }
+    if (effectiveManifestPath) {
+      const { manifest } = await readSafeManifest(effectiveManifestPath);
+      if (manifest.integrity?.rendererBundleSha256 !== shaFirst) {
+        throw new Error(
+          `ERR_MANIFEST_INTEGRITY_DRIFT: expected ${shaFirst}, got ${String(manifest.integrity?.rendererBundleSha256)}`,
+        );
+      }
+    }
+    return {
+      ok: true,
+      check: true,
+      outDir: safeOutDir,
+      outPath: safeOutDir,
+      entryFile: RENDERER_BUNDLE_ENTRY_FILE,
+      fileCount: fileNames.length,
+      bytes: totalBytes,
+      sha256: shaFirst,
+      rendererBundleSha256: shaFirst,
+      files: fileNames,
+    };
+  }
+
+  await fs.mkdir(safeOutDir, { recursive: true });
+  assertNoSymlinkAncestors(safeOutDir);
+  await assertSafeExistingBundleDir(safeOutDir);
+
+  const existingFiles = await listExistingBundleFiles(safeOutDir);
+  for (const staleName of existingFiles.keys()) {
+    if (!firstFiles.has(staleName)) {
+      const stalePath = path.join(safeOutDir, staleName);
+      assertWithinDir(safeOutDir, stalePath);
+      await fs.unlink(stalePath);
+    }
+  }
+
+  for (const [key, content] of firstFiles.entries()) {
+    const targetPath = path.join(safeOutDir, ...key.split('/'));
+    assertWithinDir(safeOutDir, targetPath);
+    await writeFileAtomic(targetPath, content, { encoding: 'utf8', mode: 0o644 });
+  }
+
+  if (effectiveManifestPath) {
+    const { safeManifestPath, manifest } = await readSafeManifest(effectiveManifestPath);
+    const nextManifest = {
+      ...manifest,
+      integrity: {
+        ...(manifest.integrity && typeof manifest.integrity === 'object' ? manifest.integrity : {}),
+        rendererBundleSha256: shaFirst,
+      },
+    };
+    const nextText = `${JSON.stringify(nextManifest, null, 2)}\n`;
+    await writeFileAtomic(safeManifestPath, nextText, { encoding: 'utf8', mode: 0o644 });
+  }
+
+  return {
+    ok: true,
+    check: false,
+    outDir: safeOutDir,
+    outPath: safeOutDir,
+    entryFile: RENDERER_BUNDLE_ENTRY_FILE,
+    fileCount: fileNames.length,
+    bytes: totalBytes,
+    sha256: shaFirst,
+    rendererBundleSha256: shaFirst,
+    files: fileNames,
+  };
 }
 
 if (isCli) {

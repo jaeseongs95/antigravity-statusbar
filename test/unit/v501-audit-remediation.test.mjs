@@ -16,6 +16,8 @@ import {
   COMPACTION_TRIGGER,
   INSTALL_MODE,
   LIMIT_SOURCE,
+  LOCALE,
+  QUOTA_WINDOW,
   THRESHOLD_LEVEL,
   USED_TOKENS_SOURCE,
 } from '../../src/core/model/enums.mjs';
@@ -26,7 +28,10 @@ import { createAntigravityCompactionAdapter } from '../../src/adapters/antigravi
 import { createSidecarServer, startSidecar } from '../../src/adapters/antigravity/sidecar-entry.mjs';
 import {
   readHostPortLeaseAsync,
+  resolveConfinedPortLeaseFileAsync,
+  statHostPortLeaseFingerprintAsync,
 } from '../../src/adapters/antigravity/addon/port-lease-reader.mjs';
+import { buildStaticRenderer } from '../../scripts/build-renderer.mjs';
 import { createSettingsBridgePublisher, createSidecarInstanceId } from '../../src/adapters/antigravity/addon/runtime-publisher.mjs';
 import { ADDON_ENUMS, RENDERER_ENUMS } from '../../src/adapters/antigravity/addon/enums.mjs';
 import { createBarView } from '../../src/adapters/antigravity/addon/bar-view.mjs';
@@ -34,7 +39,7 @@ import { createAddonRegistry } from '../../src/adapters/antigravity/addon/addon-
 import { createBarController } from '../../src/adapters/antigravity/addon/bar-controller.mjs';
 import { createInlineI18n } from '../../src/adapters/antigravity/addon/i18n.mjs';
 import { createSurfaceViews } from '../../src/adapters/antigravity/addon/surface-views.mjs';
-import { renderAddonStaticBundle } from '../../src/adapters/antigravity/addon/bundle-builder.mjs';
+import { renderAddonRendererBundleFiles } from '../../src/adapters/antigravity/addon/bundle-builder.mjs';
 import { startAddonStatusbar } from '../../src/adapters/antigravity/addon/bootstrap.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -174,6 +179,8 @@ test('TC-V501-01: core and addon closed-set enums are frozen, consistent, and in
     COMPACTION_METHOD,
     CLI_ACTION,
     INSTALL_MODE,
+    LOCALE,
+    QUOTA_WINDOW,
   ];
   for (const group of coreGroups) {
     assert.equal(Object.isFrozen(group), true);
@@ -200,19 +207,35 @@ test('TC-V501-01: core and addon closed-set enums are frozen, consistent, and in
   assert.equal(RENDERER_ENUMS.CM.I, 'inline-settings');
   assert.equal(RENDERER_ENUMS.UE.D, 'ERR_UPDATE_DESKTOP_ONLY');
   assert.equal(RENDERER_ENUMS.RE.BNF, 'ERR_BROKER_NET_FETCH_REQUIRED');
+  assert.equal(RENDERER_ENUMS.FT.M, 'modal');
+  assert.equal(RENDERER_ENUMS.LOC.EN, 'en');
+  assert.equal(RENDERER_ENUMS.LOC.KO, 'ko');
+  assert.equal(RENDERER_ENUMS.QW.H5, '5h');
+  assert.equal(RENDERER_ENUMS.QW.W, 'weekly');
+  assert.equal(RENDERER_ENUMS.QW.D7, '7d');
+  assert.equal(RENDERER_ENUMS.QW.O, 'other');
+  assert.equal(RENDERER_ENUMS.SS.RS, 'remote-session');
+  assert.equal(RENDERER_ENUMS.AP.SNAPSHOT, '/api/snapshot');
 
-  const bundle = renderAddonStaticBundle();
-  assert.ok(Buffer.byteLength(bundle, 'utf8') < 195_000, 'Static bundle must remain below 195KB');
-  assert.equal(bundle.includes('"limits":{'), false, 'Unused serializedCfg.limits must be removed');
-  assert.ok(bundle.includes('const E=cfg.e'), 'Static bundle must bind cfg.e for renderer enums');
+  const bundleFiles = renderAddonRendererBundleFiles();
+  const enumsJson = JSON.parse(bundleFiles.get('enums.json'));
+  const configJson = JSON.parse(bundleFiles.get('config.json'));
+  assert.equal(configJson.limits, undefined, 'Unused config.limits must be removed');
+  assert.equal(enumsJson.FT.M, 'modal', 'Modular enums.json must include FEEDBACK_TARGET.MODAL');
+  assert.equal(enumsJson.AP.SETTINGS_UPDATE, '/api/settings/update', 'Modular enums.json must include SIDECAR_API_PATH');
+  assert.ok(bundleFiles.get('index.js').includes("require('./enums.json')"), 'Modular entry must require frozen enums.json');
 
   const guardedSources = [
     ['src/core/model/context-policy.mjs', [/\['resume',\s*'defer'\]/]],
     ['src/core/app/statusbar-service.mjs', [/!==\s*'after_compaction'/, /===\s*'accepted'/, /status:\s*'accepted'/]],
-    ['src/adapters/antigravity/addon/bar-view.mjs', [/'data-statusbar-align',\s*'(?:left|right)'/]],
-    ['src/adapters/antigravity/addon/addon-bridge.mjs', [/(?::|\|\|)\s*'(?:plugin|agent)'/]],
+    ['src/adapters/antigravity/addon/bar-view.mjs', [/'data-statusbar-align',\s*'(?:left|right)'/, /===\s*'(?:5h|weekly|7d|other)'/]],
+    ['src/adapters/antigravity/addon/addon-bridge.mjs', [/(?::|\|\|)\s*'(?:plugin|agent)'/, /'\/api\/addons\/toggle'/]],
     ['src/adapters/antigravity/addon/api-client.mjs', [/'ERR_BROKER_NET_FETCH_REQUIRED'/]],
     ['src/adapters/antigravity/addon/bar-controller.mjs', [
+      /kind\s*===\s*'modal'/,
+      /setDraftFeedback\('modal'/,
+      /'remote-session'/,
+      /'\/api\/(?:snapshot|compact|command|settings\/update|addons\/toggle|addons\/remove)'/,
       /badgeVariant:\s*'(?:success|accent)'/,
       /variant:\s*'info'/,
       /variant\s*=\s*'info'/,
@@ -867,5 +890,107 @@ test('TC-V501-09: configuration, architecture overview/ADR-0004, and installatio
     const text = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
     const matches = text.match(/node bin\/addon-host\.js trust approve antigravity-statusbar/g) || [];
     assert.ok(matches.length >= 2, `${rel} must include trust approve command in both install and update sections`);
+  }
+});
+
+test('TC-V600-01: async fs confinement, port-lease async boundaries, batch modelLimits validation, and build-renderer fail-closed checks', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v600-bounds-'));
+  try {
+    const realTmp = fs.realpathSync(tmpDir);
+
+    // 1. assertNoSymlinkAncestorsAsync depth cap, ENOTDIR intermediate file, EACCES propagation, and ENOENT short-circuit
+    const deepPath = `/${Array.from({ length: 260 }, (_, i) => `d${i}`).join('/')}`;
+    await assert.rejects(
+      () => assertNoSymlinkAncestorsAsync(deepPath, { lstat: async () => ({ isSymbolicLink: () => false }) }, 'linux'),
+      /ERR_PATH_TOO_DEEP/,
+    );
+    const interFile = path.join(realTmp, 'not-a-dir');
+    fs.writeFileSync(interFile, 'x', 'utf8');
+    await assert.rejects(
+      () => assertNoSymlinkAncestorsAsync(path.join(interFile, 'child')),
+      /ERR_NOT_A_DIRECTORY/,
+    );
+    await assert.rejects(
+      () =>
+        assertNoSymlinkAncestorsAsync('/a/b', {
+          lstat: async () => {
+            const err = new Error('denied');
+            err.code = 'EACCES';
+            throw err;
+          },
+        }, 'linux'),
+      /denied/,
+    );
+    await assert.doesNotReject(() => assertNoSymlinkAncestorsAsync(path.join(realTmp, 'nonexistent', 'nested')));
+
+    // 2. resolveConfinedPortLeaseFileAsync, readHostPortLeaseAsync & statHostPortLeaseFingerprintAsync boundaries
+    await assert.rejects(() => resolveConfinedPortLeaseFileAsync('\\\\evil\\share'), /ERR_INVALID_HOST_DATA_DIR/);
+    const missingBase = path.join(realTmp, 'missing-host-data');
+    assert.equal((await resolveConfinedPortLeaseFileAsync(missingBase)).exists, false);
+    assert.equal(await statHostPortLeaseFingerprintAsync({ hostDataDir: missingBase }), null);
+    assert.equal(await statHostPortLeaseFingerprintAsync({ hostDataDir: '\\\\evil\\share' }), null);
+    assert.equal(await readHostPortLeaseAsync({ hostDataDir: '\\\\evil\\share' }), null);
+
+    // Realpath escape on port-leases directory or lease file must fail closed
+    const escapeHostDir = path.join(realTmp, 'escape-host');
+    const escapeLeasesDir = path.join(escapeHostDir, 'port-leases');
+    fs.mkdirSync(escapeLeasesDir, { recursive: true });
+    const escapeLeaseFile = path.join(escapeLeasesDir, 'antigravity-statusbar.json');
+    fs.writeFileSync(escapeLeaseFile, '{}', 'utf8');
+    await assert.rejects(
+      () =>
+        resolveConfinedPortLeaseFileAsync(escapeHostDir, 'antigravity-statusbar', {
+          ...fs.promises,
+          realpath: async (p) => (p.endsWith('port-leases') ? path.join(realTmp, 'outside-dir') : fs.promises.realpath(p)),
+        }),
+      /ERR_PORT_LEASE_ESCAPES_HOST_DATA_DIR/,
+    );
+    await assert.rejects(
+      () =>
+        resolveConfinedPortLeaseFileAsync(escapeHostDir, 'antigravity-statusbar', {
+          ...fs.promises,
+          realpath: async (p) => (p.endsWith('antigravity-statusbar.json') ? path.join(realTmp, 'outside.json') : fs.promises.realpath(p)),
+        }),
+      /ERR_PORT_LEASE_ESCAPES_HOST_DATA_DIR/,
+    );
+
+    // 3. statusbar-service batch modelLimits rejects non-array, oversized list, and non-object/array entries
+    const store = createJsonSettingsStore({ dataDir: path.join(realTmp, 'svc-data') });
+    const service = createStatusbarService({
+      telemetryPort: {
+        listSessions: async () => [],
+        getSessionTelemetry: async () => null,
+        getQuotaSummary: async () => ({ available: false, groups: [] }),
+      },
+      compactionPort: {
+        compactSession: async () => ({ accepted: true }),
+        dispatchCommand: async () => ({ accepted: true }),
+      },
+      settingsPort: store,
+    });
+    await assert.rejects(() => service.updateSettings({ modelLimits: 'not-an-array' }), /must be an array/i);
+    await assert.rejects(
+      () =>
+        service.updateSettings({
+          modelLimits: Array.from({ length: 65 }, (_, i) => ({ model: `M${i}`, limit: 128000 })),
+        }),
+      /at most 64/i,
+    );
+    await assert.rejects(() => service.updateSettings({ modelLimits: [null] }), /must be an object/i);
+    await assert.rejects(() => service.updateSettings({ modelLimits: [['M', 128000]] }), /must be an object/i);
+
+    // 4. buildStaticRenderer rejects file-at-outDir and missing manifestPath
+    await assert.rejects(() => buildStaticRenderer({ outDir: interFile, check: true }), /ERR_OUT_PATH_NOT_DIRECTORY/);
+    await assert.rejects(
+      () =>
+        buildStaticRenderer({
+          outDir: path.join(realTmp, 'fresh-out'),
+          manifestPath: path.join(realTmp, 'missing-manifest.json'),
+          check: true,
+        }),
+      /ERR_INVALID_MANIFEST_FILE/,
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

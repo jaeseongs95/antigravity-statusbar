@@ -5,7 +5,7 @@ description: "Attach, enable/disable, remove, or list buttons on the Antigravity
 
 # Statusbar Add-on Standard Interface (`StatusbarAddon.v1`)
 
-When the user asks you to attach, toggle, or remove a button on the Antigravity Statusbar, **never** hand-edit `runtime/statusbar-renderer.js` or core UI files. Use the standard `StatusbarAddon.v1` interface below. Every attached add-on is automatically bridged into the Statusbar Settings (`⚙` → **연결된 애드온 / Attached Add-ons**) where the user can toggle it ON/OFF or remove it at any time.
+When the user asks you to attach, toggle, or remove a button on the Antigravity Statusbar, **never** hand-edit `runtime/renderer/*` or core UI files. Use the standard `StatusbarAddon.v1` interface below. Every attached add-on is automatically bridged into the Statusbar Settings (`⚙` → **연결된 애드온 / Attached Add-ons**) where the user can toggle it ON/OFF or remove it at any time.
 
 ## 1. Agent CLI (Persistent Command Add-ons)
 
@@ -45,9 +45,9 @@ Run from the installed plugin directory (`~/.gemini/config/plugins/antigravity-s
 | `enabled` | `boolean` | Optional (default `true`) |
 | `source` | `string` | `'agent' \| 'plugin' \| 'user'` (default `'agent'`) |
 
-## 2. Extenra `AddonManifest.v3` Well-Known Service (`host.statusbar`) — Recommended for Peer Plugins
+## 2. Extenra `AddonManifest.v4` Well-Known Service (`host.statusbar`) — Recommended for Peer Plugins
 
-Peer `AddonManifest.v3` plugins running under [Extenra](https://github.com/jaeseongs95/extenra) (`>= 5.0.0`) should declare `"statusItems": true` in `permissions.ui` and call `ctx.ui.registerStatusItem(...)`. Extenra automatically delegates those items to `antigravity-statusbar`'s `host.statusbar` well-known service (`registerItem` / `updateItem` / `removeItem`, `allowedCallers: []`, `visibility: 'host-only'`) across both Desktop and Remote Web:
+Peer `AddonManifest.v4` plugins running under [Extenra](https://github.com/jaeseongs95/extenra) (`>= 6.0.0`) should declare `"statusItems": true` in `permissions.ui` and call `ctx.ui.registerStatusItem(...)`. Extenra automatically delegates those items to `antigravity-statusbar`'s `host.statusbar` well-known service (`registerItem` / `updateItem` / `removeItem`, `allowedCallers: []`, `visibility: 'host-only'`) across both Desktop and Remote Web:
 
 ```js
 const item = ctx.ui.registerStatusItem({

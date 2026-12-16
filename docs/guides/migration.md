@@ -2,15 +2,31 @@
 
 [한국어](migration.ko.md) · [Documentation Index](../guide.md)
 
-This guide explains how to migrate peer plugins off the removed `window.statusbarAddons` global and how to upgrade legacy pre-v3 or v2 installations to the current `AddonManifest.v3` plugin.
+This guide explains how to upgrade to `v6.0.0` (`AddonManifest.v4` modular renderer bundle), migrate peer plugins off the removed `window.statusbarAddons` global, and upgrade legacy pre-v3 or v2/v3 installations.
 
 ## Prerequisites
 
 - Node.js `>= 24.0.0`
-- [Extenra](https://github.com/jaeseongs95/extenra) `>= 5.0.0`
-- `antigravity-statusbar` `>= 5.0.0` (peer `window.statusbarAddons` was removed in `v3.5.2`)
+- [Extenra](https://github.com/jaeseongs95/extenra) `>= 6.0.0`
+- `antigravity-statusbar` `>= 6.0.0` (peer `window.statusbarAddons` was removed in `v3.5.2`)
 
-## Upgrade from `v3.x` / `v4.x` to `v5.0.0`
+## Upgrade from `v5.x` to `v6.0.0`
+
+`v6.0.0` aligns with **Extenra `>= 6.0.0`**, adopting the modular `AddonManifest.v4` contract (`schemaVersion: 4`, `apiVersion: 3`, `entry.rendererBundle = { rootDir: "runtime/renderer", entryFile: "index.js", format: "cjs" }`, and Merkle SHA-256 `integrity.rendererBundleSha256`) and replacing single-file `runtime/statusbar-renderer.js` packaging:
+
+1. Verify your Node.js runtime is `24.0.0` or newer (`node -v`).
+2. Upgrade your desktop Extenra host to `v6.0.0` or later (`node bin/addon-host.js --upgrade`). Extenra `v6.0.0` enforces `AddonManifest.v4` exclusively and upgrades `trust-policy.json` to `schemaVersion: 2`.
+3. Install `antigravity-statusbar` `v6.0.0` with `npm run install-plugin`. The installer preserves `data/settings.json`, emits the 12-file modular `runtime/renderer/` bundle, and automatically cleans up legacy `addon-manifest.v2.json`, `addon-manifest.v3.json`, and `runtime/statusbar-renderer.js`.
+4. Register `addon-manifest.v4.json` and approve the new Merkle SHA-256 trust pin once:
+
+   ```bash
+   node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v4.json
+   node bin/addon-host.js trust approve antigravity-statusbar
+   ```
+
+5. Restart Antigravity Desktop and, if using Remote Web, rebuild the Remote Web bundle (`node bin/addon-host.js --build-remote --out-dir ~/.gemini/antigravity/remote-dist`). Existing `data/settings.json` settings and custom buttons require no migration.
+
+## Upgrade from `v3.x` / `v4.x` (historical `v5.0.0` baseline)
 
 `v5.0.0` requires Node.js **`>= 24.0.0`** and aligns `compatibility.minHostVersion` with **Extenra `>= 5.0.0`** (`AddonManifest.v3`-only runtime, default-deny `settingsBridge.rejectSecrets: true`, tokenless host-brokered lease authentication, unconditional `permissions.services.provide` enforcement, and direct structured diagnostics via `ctx.security.sanitizeError`):
 
@@ -28,7 +44,7 @@ This guide explains how to migrate peer plugins off the removed `window.statusba
 
 As of `v3.5.2`, `antigravity-statusbar` no longer defines `window.statusbarAddons`. Peer plugins must use Extenra's capability-gated status item API.
 
-1. Declare `statusItems: true` in your peer plugin's `addon-manifest.v3.json`:
+1. Declare `statusItems: true` in your peer plugin's `addon-manifest.v4.json`:
 
    ```json
    {
@@ -73,11 +89,11 @@ For the complete `host.statusbar` delegation schema and limits, see [API Referen
    node bin/addon-host.js --unregister antigravity-statusbar
    ```
 
-2. Install the current zero-dependency plugin using `npm run install-plugin`. The installer preserves `~/.gemini/config/plugins/antigravity-statusbar/data/settings.json` and deletes obsolete `addon-manifest.v2.json` files during upgrade.
-3. Register `addon-manifest.v3.json` and approve the trust pin:
+2. Install the current zero-dependency plugin using `npm run install-plugin`. The installer preserves `~/.gemini/config/plugins/antigravity-statusbar/data/settings.json` and deletes obsolete `addon-manifest.v2.json`, `addon-manifest.v3.json`, and `runtime/statusbar-renderer.js` files during upgrade.
+3. Register `addon-manifest.v4.json` and approve the trust pin:
 
    ```bash
-   node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v3.json
+   node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v4.json
    node bin/addon-host.js trust approve antigravity-statusbar
    ```
 

@@ -89,3 +89,17 @@ export const INSTALL_MODE = Object.freeze({
   ATOMIC_RENAME: 'atomic-rename',
   IN_PLACE_FALLBACK: 'in-place-fallback',
 });
+
+/** @type {Readonly<{ EN: 'en', KO: 'ko' }>} */
+export const LOCALE = Object.freeze({
+  EN: 'en',
+  KO: 'ko',
+});
+
+/** @type {Readonly<{ FIVE_HOUR: '5h', WEEKLY: 'weekly', SEVEN_DAY: '7d', OTHER: 'other' }>} */
+export const QUOTA_WINDOW = Object.freeze({
+  FIVE_HOUR: '5h',
+  WEEKLY: 'weekly',
+  SEVEN_DAY: '7d',
+  OTHER: 'other',
+});

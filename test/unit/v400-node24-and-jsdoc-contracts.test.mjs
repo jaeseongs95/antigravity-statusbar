@@ -909,27 +909,31 @@ test('TC-V400-03: metadata, CI pins, docs, security policy, and runtime JSDoc co
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
   const lock = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package-lock.json'), 'utf8'));
   const plugin = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'plugin.json'), 'utf8'));
-  const manifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'addon-manifest.v3.json'), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'addon-manifest.v4.json'), 'utf8'));
 
-  assert.equal(pkg.version, '5.0.1');
+  assert.equal(pkg.version, '6.0.0');
   assert.equal(pkg.engines.node, '>=24.0.0');
   assert.equal(lock.version, pkg.version);
   assert.equal(lock.packages[''].version, pkg.version);
   assert.equal(lock.packages[''].engines.node, '>=24.0.0');
   assert.equal(plugin.version, pkg.version);
   assert.equal(manifest.version, pkg.version);
-  assert.equal(manifest.compatibility.minHostVersion, '5.0.0');
+  assert.equal(manifest.schemaVersion, 4);
+  assert.equal(manifest.compatibility.minHostVersion, '6.0.0');
   assert.equal(manifest.settingsBridge.rejectSecrets, true);
 
-  // CI workflow pins Node 24, 40-char commit SHAs, Extenra v5.0.0, and @extenra/sdk ag-addon check
+  // CI workflow pins Node 24, 40-char commit SHAs, Extenra v6.0.1, and @extenra/sdk ag-addon check
   const ciYml = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8');
   assert.match(ciYml, /node:\s*\['24'\]/, 'ci.yml must run matrix on Node 24');
   assert.doesNotMatch(ciYml, /node:\s*\['(?:18|20|22)'\]/, 'ci.yml must not retain legacy Node matrix');
-  assert.match(ciYml, /cf5ad056472f429139abf709a83a8021748298b4/, 'ci.yml must pin Extenra v5.0.0 commit SHA');
-  assert.doesNotMatch(ciYml, /9d20f95bde39e03356ac9de1e0a9296a0f4aa191/, 'ci.yml must not retain stale Extenra v4.0.0 SHA');
+  assert.match(ciYml, /10842a10cba5e2a33b1b8fde147fe561f3c4cf2b/, 'ci.yml must pin Extenra v6.0.1 commit SHA');
+  assert.doesNotMatch(ciYml, /826c9baedd7983e8d3d482f1af27b3b2331a732d/, 'ci.yml must not retain stale Extenra v6.0.0 SHA');
+  assert.doesNotMatch(ciYml, /cf5ad056472f429139abf709a83a8021748298b4/, 'ci.yml must not retain stale Extenra v5.0.0 SHA');
+  assert.match(ciYml, /node scripts\/build-renderer\.mjs --no-sync-manifest/, 'ci.yml must build modular renderer without mutating manifest');
+  assert.match(ciYml, /node scripts\/build-renderer\.mjs --check/, 'ci.yml must verify modular renderer & manifest Merkle SHA-256');
   assert.match(ciYml, /node \.\.\/extenra\/packages\/sdk\/bin\/ag-addon\.js check/, 'ci.yml must run @extenra/sdk ag-addon check');
 
-  // Primary EN/KO docs require Node.js 24.0.0+ and Extenra 5.0.0+
+  // Primary EN/KO docs require Node.js 24.0.0+ and Extenra 6.0.0+
   for (const rel of [
     'README.md',
     'README.ko.md',
@@ -942,7 +946,7 @@ test('TC-V400-03: metadata, CI pins, docs, security policy, and runtime JSDoc co
   ]) {
     const doc = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
     assert.match(doc, /24\.0\.0/, `${rel} must document Node.js 24.0.0+ requirement`);
-    assert.match(doc, /5\.0\.0/, `${rel} must document Extenra 5.0.0+ requirement`);
+    assert.match(doc, /6\.0\.0/, `${rel} must document Extenra 6.0.0+ requirement`);
     assert.doesNotMatch(doc, /Node\.js\s*`?(?:>=\s*)?20\.0\.0`?/i, `${rel} must not retain stale Node 20 prerequisite`);
     assert.doesNotMatch(doc, /3\.9\.5/, `${rel} must not retain stale Extenra 3.9.5 prerequisite`);
   }
@@ -955,8 +959,8 @@ test('TC-V400-03: metadata, CI pins, docs, security policy, and runtime JSDoc co
 
   for (const rel of ['SECURITY.md', 'SECURITY.ko.md']) {
     const sec = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
-    assert.match(sec, /`5\.0\.x`/, `${rel} must list 5.0.x as supported`);
-    assert.match(sec, /`< 5\.0\.0`/, `${rel} must list < 5.0.0 as unsupported`);
+    assert.match(sec, /`6\.0\.x`/, `${rel} must list 6.0.x as supported`);
+    assert.match(sec, /`< 6\.0\.0`/, `${rel} must list < 6.0.0 as unsupported`);
   }
 
   // 1) Every exported function across all 36+ production modules must satisfy full JSDoc contract parity:

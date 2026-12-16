@@ -8,7 +8,7 @@
 
 - Windows, macOS 또는 Linux
 - Node.js `24.0.0` 이상
-- [Extenra](https://github.com/jaeseongs95/extenra) `5.0.0` 이상이 설치된 Antigravity 데스크톱
+- [Extenra](https://github.com/jaeseongs95/extenra) `6.0.0` 이상이 설치된 Antigravity 데스크톱
 
 ## 1단계: 플러그인 설치
 
@@ -38,7 +38,7 @@ Windows에서 Antigravity가 실행 중인 동안 설치하면 `mode`가 `"in-pl
 Extenra 설치 디렉터리에서 설치된 매니페스트를 등록하고 SHA-256 해시를 승인합니다.
 
 ```bash
-node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v3.json
+node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v4.json
 node bin/addon-host.js trust approve antigravity-statusbar
 ```
 
@@ -63,7 +63,7 @@ node bin/addon-host.js trust approve antigravity-statusbar
 node bin/addon-host.js --status
 ```
 
-출력 JSON의 `activeAddons`에 `"pluginId": "antigravity-statusbar"`가 있고 `approvedTrustPins`에 일치하는 `rendererSha256` 항목이 존재하는지 확인합니다.
+출력 JSON의 `activeAddons`에 `"pluginId": "antigravity-statusbar"`가 있고 `approvedTrustPins`에 일치하는 `rendererBundleSha256` 항목이 존재하는지 확인합니다.
 
 ## 다음 단계
 

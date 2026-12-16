@@ -2,12 +2,12 @@ import { SETTINGS_BRIDGE_MODE } from './enums.mjs';
 /**
  * Confined atomic publishers implementing `RendererPublisherPort` (SRP / DIP / LSP).
  *
- * v5.0.0 (`trustLevel: "trusted"`, `settingsBridge.rejectSecrets: true` default-deny):
+ * v6.0.0 (`AddonManifest.v4`, `trustLevel: "trusted"`, `settingsBridge.rejectSecrets: true` default-deny):
  * - `createSettingsBridgePublisher` publishes secret-free Desktop Sidecar runtime discovery metadata
  *   (`{ schemaVersion, mode, baseUrl, instanceId, updatedAt }`) strictly inside host-owned
  *   `HOST_DATA_DIR/<fileName>` (default `antigravity-statusbar-runtime.json`) so the signed
- *   `runtime/statusbar-renderer.js` stays 100% static and immutable (SHA-256 pinned) with ZERO plaintext tokens.
- * - Rejects reserved host filenames, path traversal, separators, null bytes, and symlinks.
+ *   modular `runtime/renderer/` bundle stays 100% static and immutable (Merkle SHA-256 pinned) with ZERO plaintext tokens.
+ * - Rejects all 14 Extenra v6.0.0 reserved host filenames, path traversal, separators, null bytes, and symlinks.
  * - Uses zero-dependency atomic writes (`0o600`) and resets back to `mode: "standby"` on
  *   `teardown()` / `teardownSync()` using non-secret `instanceId` ownership checks.
  *
@@ -31,7 +31,9 @@ import {
 } from '../../shared/fs-safety.mjs';
 import { renderAddonRendererBundle, renderAddonStandbyStub } from './bundle-builder.mjs';
 
-export const DEFAULT_RENDERER_ENTRY = 'runtime/statusbar-renderer.js';
+export const DEFAULT_RENDERER_BUNDLE_ROOT = 'runtime/renderer';
+export const DEFAULT_RENDERER_BUNDLE_ENTRY = 'index.js';
+export const DEFAULT_RENDERER_ENTRY = 'runtime/renderer/index.js';
 export const DEFAULT_SETTINGS_BRIDGE_FILE = 'antigravity-statusbar-runtime.json';
 
 const SETTINGS_FILE_RE = /^[a-z0-9][a-z0-9._-]{1,63}\.json$/;
@@ -39,11 +41,19 @@ const LOOPBACK_URL_RE = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):([1-9]\d{0
 const INSTANCE_ID_RE = /^sb-[1-9]\d{0,9}-[a-f0-9]{8}$/;
 const RESERVED_SETTINGS_FILES = new Set([
   'trust-policy.json',
+  'trusted-sources.json',
+  'plugin-sources.json',
+  'update-state.json',
+  'remote-bridge.json',
+  'remote-preferences.json',
+  'host-preferences.json',
+  'secrets-vault.json',
+  'port-allocations.json',
+  'host-cli.json',
   'config.json',
   'index.json',
   'build-manifest.json',
   'package.json',
-  'remote-preferences.json',
 ]);
 
 /**
@@ -87,11 +97,7 @@ async function lstatAsyncOrNull(targetPath, fspApi = fs.promises) {
   }
 }
 
-async function resolveConfinedSettingsBridgeTargetAsync(
-  hostDataDir,
-  fileName = DEFAULT_SETTINGS_BRIDGE_FILE,
-  fspApi = fs.promises,
-) {
+function validateSettingsBridgeInputs(hostDataDir, fileName) {
   if (isUnsafeWindowsOrUncPath(hostDataDir)) {
     throw new Error('ERR_INVALID_HOST_DATA_DIR');
   }
@@ -113,49 +119,68 @@ async function resolveConfinedSettingsBridgeTargetAsync(
   ) {
     throw new Error('ERR_RESERVED_SETTINGS_BRIDGE_FILE');
   }
-
   const resolvedBase = path.resolve(hostDataDir);
   if (isUnsafeWindowsOrUncPath(resolvedBase)) {
     throw new Error('ERR_INVALID_HOST_DATA_DIR');
   }
-  await assertNoSymlinkAncestorsAsync(resolvedBase, fspApi);
-  const baseLstat = await lstatAsyncOrNull(resolvedBase, fspApi);
-  if (baseLstat) {
-    if (baseLstat.isSymbolicLink()) {
-      throw new Error('ERR_SYMLINK_FORBIDDEN');
-    }
-    if (!baseLstat.isDirectory()) {
-      throw new Error('ERR_INVALID_HOST_DATA_DIR');
-    }
-    const realBase = await fspApi.realpath(resolvedBase);
-    if (isUnsafeWindowsOrUncPath(realBase)) {
-      throw new Error('ERR_INVALID_HOST_DATA_DIR');
-    }
-    const targetPath = path.resolve(realBase, fileName);
-    if (path.dirname(targetPath) !== realBase) {
-      throw new Error('ERR_SETTINGS_BRIDGE_ESCAPES_HOST_DATA_DIR');
-    }
-    const targetLstat = await lstatAsyncOrNull(targetPath, fspApi);
-    if (targetLstat) {
-      if (targetLstat.isSymbolicLink()) {
-        throw new Error('ERR_SYMLINK_FORBIDDEN');
-      }
-      if (!targetLstat.isFile()) {
-        throw new Error('ERR_INVALID_SETTINGS_BRIDGE_FILE');
-      }
-      const realTarget = await fspApi.realpath(targetPath);
-      if (isUnsafeWindowsOrUncPath(realTarget) || path.dirname(realTarget) !== realBase) {
-        throw new Error('ERR_SETTINGS_BRIDGE_ESCAPES_HOST_DATA_DIR');
-      }
-    }
-    return targetPath;
-  }
+  return resolvedBase;
+}
 
-  const targetPath = path.resolve(resolvedBase, fileName);
-  if (path.dirname(targetPath) !== resolvedBase) {
+function assertSafeBridgeBaseStat(baseLstat) {
+  if (baseLstat.isSymbolicLink()) {
+    throw new Error('ERR_SYMLINK_FORBIDDEN');
+  }
+  if (!baseLstat.isDirectory()) {
+    throw new Error('ERR_INVALID_HOST_DATA_DIR');
+  }
+}
+
+function resolveConfinedChildFile(baseDir, fileName) {
+  if (isUnsafeWindowsOrUncPath(baseDir)) {
+    throw new Error('ERR_INVALID_HOST_DATA_DIR');
+  }
+  const targetPath = path.resolve(baseDir, fileName);
+  if (path.dirname(targetPath) !== baseDir) {
     throw new Error('ERR_SETTINGS_BRIDGE_ESCAPES_HOST_DATA_DIR');
   }
   return targetPath;
+}
+
+function assertSafeBridgeTargetStat(targetLstat) {
+  if (targetLstat.isSymbolicLink()) {
+    throw new Error('ERR_SYMLINK_FORBIDDEN');
+  }
+  if (!targetLstat.isFile()) {
+    throw new Error('ERR_INVALID_SETTINGS_BRIDGE_FILE');
+  }
+}
+
+function assertSafeBridgeTargetRealpath(realTarget, realBase) {
+  if (isUnsafeWindowsOrUncPath(realTarget) || path.dirname(realTarget) !== realBase) {
+    throw new Error('ERR_SETTINGS_BRIDGE_ESCAPES_HOST_DATA_DIR');
+  }
+}
+
+async function resolveConfinedSettingsBridgeTargetAsync(
+  hostDataDir,
+  fileName = DEFAULT_SETTINGS_BRIDGE_FILE,
+  fspApi = fs.promises,
+) {
+  const resolvedBase = validateSettingsBridgeInputs(hostDataDir, fileName);
+  await assertNoSymlinkAncestorsAsync(resolvedBase, fspApi);
+  const baseLstat = await lstatAsyncOrNull(resolvedBase, fspApi);
+  if (baseLstat) {
+    assertSafeBridgeBaseStat(baseLstat);
+    const realBase = await fspApi.realpath(resolvedBase);
+    const targetPath = resolveConfinedChildFile(realBase, fileName);
+    const targetLstat = await lstatAsyncOrNull(targetPath, fspApi);
+    if (targetLstat) {
+      assertSafeBridgeTargetStat(targetLstat);
+      assertSafeBridgeTargetRealpath(await fspApi.realpath(targetPath), realBase);
+    }
+    return targetPath;
+  }
+  return resolveConfinedChildFile(resolvedBase, fileName);
 }
 
 /**
@@ -172,70 +197,21 @@ export function resolveConfinedSettingsBridgeTarget(
   fileName = DEFAULT_SETTINGS_BRIDGE_FILE,
   fsApi = fs,
 ) {
-  if (isUnsafeWindowsOrUncPath(hostDataDir)) {
-    throw new Error('ERR_INVALID_HOST_DATA_DIR');
-  }
-  if (
-    typeof fileName !== 'string' ||
-    !SETTINGS_FILE_RE.test(fileName) ||
-    fileName.includes('..') ||
-    fileName.includes('/') ||
-    fileName.includes('\\') ||
-    fileName.includes('\0')
-  ) {
-    throw new Error('ERR_INVALID_SETTINGS_BRIDGE_FILE');
-  }
-  const lower = fileName.toLowerCase();
-  if (
-    RESERVED_SETTINGS_FILES.has(lower) ||
-    lower.endsWith('.orig.json') ||
-    WINDOWS_DOS_DEVICE_RE.test(lower)
-  ) {
-    throw new Error('ERR_RESERVED_SETTINGS_BRIDGE_FILE');
-  }
-
-  const resolvedBase = path.resolve(hostDataDir);
-  if (isUnsafeWindowsOrUncPath(resolvedBase)) {
-    throw new Error('ERR_INVALID_HOST_DATA_DIR');
-  }
+  const resolvedBase = validateSettingsBridgeInputs(hostDataDir, fileName);
   assertNoSymlinkAncestors(resolvedBase, fsApi);
   const baseLstat = lstatSyncOrNull(resolvedBase, fsApi);
   if (baseLstat) {
-    if (baseLstat.isSymbolicLink()) {
-      throw new Error('ERR_SYMLINK_FORBIDDEN');
-    }
-    if (!baseLstat.isDirectory()) {
-      throw new Error('ERR_INVALID_HOST_DATA_DIR');
-    }
+    assertSafeBridgeBaseStat(baseLstat);
     const realBase = fsApi.realpathSync(resolvedBase);
-    if (isUnsafeWindowsOrUncPath(realBase)) {
-      throw new Error('ERR_INVALID_HOST_DATA_DIR');
-    }
-    const targetPath = path.resolve(realBase, fileName);
-    if (path.dirname(targetPath) !== realBase) {
-      throw new Error('ERR_SETTINGS_BRIDGE_ESCAPES_HOST_DATA_DIR');
-    }
+    const targetPath = resolveConfinedChildFile(realBase, fileName);
     const targetLstat = lstatSyncOrNull(targetPath, fsApi);
     if (targetLstat) {
-      if (targetLstat.isSymbolicLink()) {
-        throw new Error('ERR_SYMLINK_FORBIDDEN');
-      }
-      if (!targetLstat.isFile()) {
-        throw new Error('ERR_INVALID_SETTINGS_BRIDGE_FILE');
-      }
-      const realTarget = fsApi.realpathSync(targetPath);
-      if (isUnsafeWindowsOrUncPath(realTarget) || path.dirname(realTarget) !== realBase) {
-        throw new Error('ERR_SETTINGS_BRIDGE_ESCAPES_HOST_DATA_DIR');
-      }
+      assertSafeBridgeTargetStat(targetLstat);
+      assertSafeBridgeTargetRealpath(fsApi.realpathSync(targetPath), realBase);
     }
     return targetPath;
   }
-
-  const targetPath = path.resolve(resolvedBase, fileName);
-  if (path.dirname(targetPath) !== resolvedBase) {
-    throw new Error('ERR_SETTINGS_BRIDGE_ESCAPES_HOST_DATA_DIR');
-  }
-  return targetPath;
+  return resolveConfinedChildFile(resolvedBase, fileName);
 }
 
 /**

@@ -22,13 +22,13 @@ flowchart LR
 - **Localized 5-Hour & Weekly Quota**: Shows remaining 5-hour quota with local `HH:mm` reset time and weekly quota tooltips, refreshing automatically on reset expiry, focus, or click.
 - **4-Tier Soft Context Limits (`32K`–`980K`)**: Resolves limits in priority order (`Session > Model > Global Default > Host Default`) without mutating global host engine flags.
 - **Subagent-Safe Auto-Compaction & Silent `/compact`**: Excludes subagent sessions from auto-compaction, defers parent auto-compaction while child subagents run, supports `resume` and `defer` running-turn modes, and sends pure `/compact` without extra chat reply turns.
-- **3-Tier Extenra `AddonManifest.v3` UI & Built-in Update Status**: Integrates native Settings (with host header `[ 한국어 | EN ]` language switch), Shadow DOM Context Details popover, Global Limits modal, Extenra `ctx.updates` update checks & host-approval guidance, and peer plugin status items via `host.statusbar`.
+- **3-Tier Extenra `AddonManifest.v4` UI & Built-in Update Status**: Ships as a modular CommonJS + frozen JSON bundle (`runtime/renderer/`) with Merkle SHA-256 verification, native Settings (with host header `[ 한국어 | EN ]` language switch), Shadow DOM Context Details popover, Global Limits modal, Extenra `ctx.updates` update checks & host-approval guidance, and peer plugin status items via `host.statusbar`.
 
 ## Prerequisites
 
 - **OS**: Windows, macOS, or Linux
 - **Runtime**: Node.js `>= 24.0.0`
-- **Host**: [Extenra](https://github.com/jaeseongs95/extenra) `>= 5.0.0` installed on Antigravity Desktop
+- **Host**: [Extenra](https://github.com/jaeseongs95/extenra) `>= 6.0.0` installed on Antigravity Desktop
 
 ## Installation
 
@@ -53,7 +53,7 @@ Expected output:
 1. Register the installed manifest and approve its SHA-256 trust pin from your Extenra directory:
 
    ```bash
-   node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v3.json
+   node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v4.json
    node bin/addon-host.js trust approve antigravity-statusbar
    ```
 
@@ -74,14 +74,14 @@ For Remote Web usage and full setup verification, see [Getting Started](docs/tut
 | --- | :---: | --- | --- |
 | `ANTIGRAVITY_PLUGIN_DATA_DIR` | No | `~/.gemini/config/plugins/antigravity-statusbar/data` | Directory storing `settings.json` |
 | `ANTIGRAVITY_ADDON_HOST_DATA_DIR` | No | `~/.gemini/antigravity` | Host data directory for `settingsBridge` runtime metadata |
-| `STATUSBAR_SIDECAR_PORT` | No | Host-allocated lease (fallback `18910`) | Explicit loopback port override (`1024`–`65535`, or `0` for OS-assigned ephemeral); unset binds Extenra `v5.0.0+` host-allocated lease |
+| `STATUSBAR_SIDECAR_PORT` | No | Host-allocated lease (fallback `18910`) | Explicit loopback port override (`1024`–`65535`, or `0` for OS-assigned ephemeral); unset binds Extenra `v6.0.0+` host-allocated lease |
 
 See [Configuration Reference](docs/reference/configuration.md) for all environment variables, `settings.json` fields, and limits.
 
 ## Security Model
 
 - **Zero Host Binary Patching**: Runs strictly as an official Antigravity native plugin and local headless Sidecar without modifying host binaries or global engine flags.
-- **SHA-256 Trust Pinning & Zero-Secret Bridge**: The installed `runtime/statusbar-renderer.js` bundle is deterministic and credential-free. Per-launch loopback discovery metadata (`baseUrl` and non-secret `instanceId`) is published atomically (`0o600`) to `settingsBridge` with `rejectSecrets: true` and reset to `standby` on exit.
+- **Merkle SHA-256 Trust Pinning & Zero-Secret Bridge**: The installed modular `runtime/renderer/` bundle is deterministic, credential-free, and sealed by `integrity.rendererBundleSha256` (`extenra-renderer-bundle-v1`). Per-launch loopback discovery metadata (`baseUrl` and non-secret `instanceId`) is published atomically (`0o600`) to `settingsBridge` with `rejectSecrets: true` and reset to `standby` on exit.
 - **Strict Host-Brokered Boundaries**: All Sidecar API calls bind exclusively to `127.0.0.1`, require `POST` with exact loopback `Host` validation, enforce fail-closed host-owned lease authentication (`403 FORBIDDEN_LEASE`) for Extenra brokered calls (and 256-bit token auth for standalone local calls), and route through Extenra's `ctx.net.fetch` broker. Peer plugins integrate exclusively via `ctx.ui.registerStatusItem(...)`.
 
 See [Architecture & Trust Boundaries](docs/architecture/overview.md) for full details, and [SECURITY.md](SECURITY.md) for vulnerability reporting and supported versions.

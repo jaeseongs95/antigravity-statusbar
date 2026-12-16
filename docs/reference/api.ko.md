@@ -15,7 +15,7 @@ Sidecar는 오직 `127.0.0.1:<boundPort>`에만 바인딩됩니다.
   - `Host`: 정확히 바인딩된 루프백 호스트(`127.0.0.1:<port>`, `localhost:<port>` 또는 `[::1]:<port>`).
   - `Content-Type`: `application/json`.
   - **인증 (호출 경로별 상호 배타적 적용)**:
-    - **Extenra `v5.0.0+` 호스트 브로커 경유 요청 (1차 주 인증, 무토큰)**: `X-Addon-Host-Broker: 1` 및 호스트가 주입한 리스 헤더 4종(`X-Addon-Host-Plugin`, `X-Addon-Host-Port-Target`, `X-Addon-Host-Lease-Id`, `X-Addon-Host-Lease-Token`). 토큰 검증 이전에 Fail-Closed로 우선 평가되며, 리스 누락·회수·불일치 시 `X-Statusbar-Token` 없이 즉시 `403 FORBIDDEN_LEASE`를 반환합니다.
+    - **Extenra `v6.0.0+` 호스트 브로커 경유 요청 (1차 주 인증, 무토큰)**: `X-Addon-Host-Broker: 1` 및 호스트가 주입한 리스 헤더 4종(`X-Addon-Host-Plugin`, `X-Addon-Host-Port-Target`, `X-Addon-Host-Lease-Id`, `X-Addon-Host-Lease-Token`). 토큰 검증 이전에 Fail-Closed로 우선 평가되며, 리스 누락·회수·불일치 시 `X-Statusbar-Token` 없이 즉시 `403 FORBIDDEN_LEASE`를 반환합니다.
     - **단독 실행 / 비-브로커 로컬 API 요청**: 활성 256비트 Sidecar 토큰을 담은 `X-Statusbar-Token` 헤더(상수 시간 SHA-256 비교 검증; 누락 또는 불일치 시 `401 UNAUTHORIZED`).
 - **요청 본문 상한**: JSON 페이로드 최대 `16 KB` (초과 시 `413` 반환).
 

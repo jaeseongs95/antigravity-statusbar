@@ -1,7 +1,7 @@
 import { RENDERER_ENUMS as E } from './enums.mjs';
 
 /**
- * AddonManifest.v3 / AddonContextV3 lifecycle bootstrap & host integration coordinator (SRP / DIP).
+ * AddonManifest.v4 / AddonContextV3 lifecycle bootstrap & host integration coordinator (SRP / DIP).
  *
  * API-First Architecture:
  * - Branches strictly on `hostPort.surface === 'remote-web'` (NEVER raw `hostProfileId`).
@@ -82,7 +82,7 @@ export function createBodyMutationObserver(
 }
 
 /**
- * Starts the active `AddonManifest.v3` statusbar lifecycle, wiring host services, commands,
+ * Starts the active `AddonManifest.v4` statusbar lifecycle, wiring host services, commands,
  * settings pages, theme sync, polling, and deterministic disposal.
  *
  * @param {{
@@ -167,11 +167,11 @@ export function startAddonStatusbar({
   let lastRotAt = 0;
   const rotWaits = new Set();
 
-  const setT = (fn, ms) => (isFn(hp.setTimeout) ? hp.setTimeout(fn, ms) : setTimeout(fn, ms));
+  const setT = (fn, ms) => (isFn(hp.setTimeout) ? hp.setTimeout(() => fn(), ms) : setTimeout(() => fn(), ms));
   const clrT = (id) => {
     if (id !== null && id !== undefined) (isFn(hp.clearTimeout) ? hp.clearTimeout : clearTimeout)(id);
   };
-  const setI = (fn, ms) => (isFn(hp.setInterval) ? hp.setInterval(fn, ms) : setInterval(fn, ms));
+  const setI = (fn, ms) => (isFn(hp.setInterval) ? hp.setInterval(() => fn(), ms) : setInterval(() => fn(), ms));
   const clrI = (id) => {
     if (id !== null && id !== undefined) (isFn(hp.clearInterval) ? hp.clearInterval : clearInterval)(id);
   };
@@ -242,8 +242,8 @@ export function startAddonStatusbar({
 
   function normLoc(raw) {
     const l = String(raw || '').trim().toLowerCase();
-    if (l === 'en' || l.startsWith('en-')) return 'en';
-    if (l === 'ko' || l.startsWith('ko-')) return 'ko';
+    if (l === E.LOC.EN || l.startsWith(`${E.LOC.EN}-`)) return E.LOC.EN;
+    if (l === E.LOC.KO || l.startsWith(`${E.LOC.KO}-`)) return E.LOC.KO;
     return null;
   }
 
@@ -322,12 +322,12 @@ export function startAddonStatusbar({
 
   function applyCfg(s, { fromUser = false } = {}) {
     if (!s || typeof s !== 'object') return;
-    if (s.locale === 'ko' || s.locale === 'en') {
+    if (s.locale === E.LOC.KO || s.locale === E.LOC.EN) {
       if (locAuth) {
         const hl = i18n.getLocale();
         if (!fromUser && s.locale !== hl && syncedLoc !== hl && canPoll()) {
           syncedLoc = hl;
-          api.post('/api/settings/update', { locale: hl }, hp.lifecycleSignal || undefined).catch(() => {
+          api.post(E.AP.SETTINGS_UPDATE, { locale: hl }, hp.lifecycleSignal || undefined).catch(() => {
             if (syncedLoc === hl) syncedLoc = null;
           });
         }
@@ -475,7 +475,7 @@ export function startAddonStatusbar({
           if (fresh && fresh !== prevOrig) {
             if (!canPoll()) return true;
             try {
-              const s = await api.post('/api/settings/get', {}, hp.lifecycleSignal || undefined);
+              const s = await api.post(E.AP.SETTINGS_GET, {}, hp.lifecycleSignal || undefined);
               if (disposed) return false;
               verifiedOrig = fresh;
               rotTries = 0;
@@ -515,7 +515,7 @@ export function startAddonStatusbar({
           if (disposed) return false;
           if (!canPoll()) return Boolean(nextO);
           try {
-            const s = await api.post('/api/settings/get', {}, hp.lifecycleSignal || undefined);
+            const s = await api.post(E.AP.SETTINGS_GET, {}, hp.lifecycleSignal || undefined);
             if (disposed) return false;
             if (hostOrig) verifiedOrig = hostOrig;
             rotTries = 0;
@@ -700,7 +700,7 @@ export function startAddonStatusbar({
   function readCid(el) {
     if (!el || !isFn(el.getAttribute)) return '';
     const raw = String(el.getAttribute('data-cascade-id') || '').trim();
-    return raw && raw !== 'remote-session' ? raw : '';
+    return raw && raw !== E.SS.RS ? raw : '';
   }
 
   function isConvEl(el) {
@@ -760,8 +760,7 @@ export function startAddonStatusbar({
 
     function walk(node, inV) {
       if (!node || !node.childNodes) return;
-      for (let i = 0; i < node.childNodes.length; i += 1) {
-        const ch = node.childNodes[i];
+      for (const ch of Array.from(node.childNodes)) {
         if (!ch || ch.nodeType !== 1 || isOwnNode(ch) || isIgnNode(ch) || isNavEl(ch) || isHiddenEl(ch)) continue;
         const chV = isConvEl(ch);
         if (chV && inV) continue;
@@ -936,7 +935,7 @@ export function startAddonStatusbar({
     qFlight = true;
     lastQAt = Date.now();
     try {
-      sh.quotaState = await api.post('/api/quota', forceRefresh ? { forceRefresh: true } : {}, hp.lifecycleSignal || undefined);
+      sh.quotaState = await api.post(E.AP.QUOTA, forceRefresh ? { forceRefresh: true } : {}, hp.lifecycleSignal || undefined);
       if (hostOrig) verifiedOrig = hostOrig;
       rotTries = 0;
     } catch (err) {
@@ -968,7 +967,7 @@ export function startAddonStatusbar({
     const sessP = needSess
       ? ((lastSessAt = now),
         api
-          .post('/api/sessions', {}, hp.lifecycleSignal || undefined)
+          .post(E.AP.SESSIONS, {}, hp.lifecycleSignal || undefined)
           .then((res) => {
             if (Array.isArray(res?.sessions) && res.sessions.length > 0) {
               const pref = res.sessions.find((s) => s?.sessionId && !s.isSubagent) || res.sessions[0];
@@ -995,7 +994,7 @@ export function startAddonStatusbar({
   async function pollQuotaCfg() {
     if (disposed || !canPoll()) return;
     try {
-      const s = await api.post('/api/settings/get', {}, hp.lifecycleSignal || undefined);
+      const s = await api.post(E.AP.SETTINGS_GET, {}, hp.lifecycleSignal || undefined);
       if (hostOrig) verifiedOrig = hostOrig;
       rotTries = 0;
       applyCfg(s);
@@ -1112,8 +1111,8 @@ export function startAddonStatusbar({
     if (m.type !== 'childList') return false;
     for (const list of [m.addedNodes, m.removedNodes]) {
       if (!list) continue;
-      for (let i = 0; i < list.length; i += 1) {
-        if (isStructNode(list[i])) return true;
+      for (const item of Array.from(list)) {
+        if (isStructNode(item)) return true;
       }
     }
     return false;
@@ -1197,7 +1196,7 @@ export function startAddonStatusbar({
           i18n.setLocale(n);
           controller.render();
           if (canPoll()) {
-            api.post('/api/settings/update', { locale: n }, hp.lifecycleSignal || undefined).catch(() => {
+            api.post(E.AP.SETTINGS_UPDATE, { locale: n }, hp.lifecycleSignal || undefined).catch(() => {
               if (syncedLoc === n) syncedLoc = null;
             });
           }
@@ -1331,8 +1330,8 @@ export function startStandbyStatusbar({
             ? hp.hostI18n.getLocale()
             : '';
       const hostLoc = String(rawHostLoc || '').trim().toLowerCase();
-      if (hostLoc === 'en' || hostLoc.startsWith('en-')) i18n.setLocale('en');
-      else if (hostLoc === 'ko' || hostLoc.startsWith('ko-')) i18n.setLocale('ko');
+      if (hostLoc === E.LOC.EN || hostLoc.startsWith(`${E.LOC.EN}-`)) i18n.setLocale(E.LOC.EN);
+      else if (hostLoc === E.LOC.KO || hostLoc.startsWith(`${E.LOC.KO}-`)) i18n.setLocale(E.LOC.KO);
     } catch {}
   }
 
@@ -1385,8 +1384,8 @@ export function startStandbyStatusbar({
       const unsub = hp.hostI18n.onDidChange((nextLocale) => {
         if (disposed) return;
         const lower = String(nextLocale || '').trim().toLowerCase();
-        if (lower === 'en' || lower.startsWith('en-')) i18n.setLocale('en');
-        else if (lower === 'ko' || lower.startsWith('ko-')) i18n.setLocale('ko');
+        if (lower === E.LOC.EN || lower.startsWith(`${E.LOC.EN}-`)) i18n.setLocale(E.LOC.EN);
+        else if (lower === E.LOC.KO || lower.startsWith(`${E.LOC.KO}-`)) i18n.setLocale(E.LOC.KO);
         else return;
         msgEl.textContent = i18n.t().standby;
         reloadBtn.textContent = i18n.t().reloadNow;
