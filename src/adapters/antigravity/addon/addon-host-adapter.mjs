@@ -4,15 +4,15 @@ import { RENDERER_ENUMS as E } from './enums.mjs';
  * Adapter translating the Antigravity `AddonContextV3` capability handle (`addonHost`)
  * into the segregated `RendererHostPort` abstraction (DIP / LSP).
  *
- * AddonManifest.v3 / AddonContextV3 API-First Contract:
+ * AddonManifest.v4 / AddonContextV3 API-First Contract:
  * - Branches strictly on `ctx.env.surface`, `ctx.env.layoutMode`, and `ctx.env.capabilities`
  *   (NEVER inspects raw `hostProfileId`).
  * - Mounts the Tier-3 inline statusbar canvas via `ctx.ui.mountCanvas(slotId, opts)` and
  *   unmounts via `ctx.dom.unmountSlot(slotId)`.
  * - Delegates all popups, modals, settings pages, commands, toasts, storage, services,
- *   networking (`ctx.net.fetch`), theme tokens, and AbortSignal lifecycle directly to `ctx`.
+ *   networking (`ctx.net.fetch`, `ctx.net.canFetch`), theme tokens, and AbortSignal lifecycle directly to `ctx`.
  * - Exposes `ctx.env.capabilities.hasStructuredDiagnostics` and `ctx.security.sanitizeError`
- *   when provided by Extenra (`>= 5.0.0`) for Fail-Closed structured diagnostics.
+ *   provided by Extenra (`>= 6.0.0`) for Fail-Closed structured diagnostics.
  * - Never exposes `addonHost` on `window` or DOM and never creates raw `<style>` tags.
  *
  * @param {Record<string, unknown>} addonHost - Extenra `AddonContextV3` capability handle.
@@ -98,7 +98,7 @@ export function createAddonHostAdapter(addonHost, slotSpec = 'antigravity-status
         ? addonHost.meta.version.trim()
         : '',
     apiVersion: 3,
-    schemaVersion: 3,
+    schemaVersion: 4,
     surface,
     hostVersion,
     get layoutMode() {
@@ -195,6 +195,7 @@ export function createAddonHostAdapter(addonHost, slotSpec = 'antigravity-status
     'registerSettingsPage',
   ]);
   bindOpt(addonHost.net, [
+    'canFetch',
     ['fetch', 'netFetch'],
     'resolvePort',
     'allocatePort',

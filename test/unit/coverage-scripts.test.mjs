@@ -28,48 +28,56 @@ async function createMinimalInstallRepo(rootDir) {
 test('COV-SCRIPTS-01: scripts/build-renderer.mjs args, check/write modes, and CLI output', async () => {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ag-sb-build-'));
   try {
-    const outFile = path.join(tmpDir, 'nested', 'statusbar-renderer.js');
-    assert.deepEqual(parseBuildArgs(['--check', '--out', outFile]), {
-      outPath: path.resolve(outFile),
+    const outDir = path.join(tmpDir, 'nested', 'renderer');
+    assert.deepEqual(parseBuildArgs(['--check', '--out', outDir]), {
+      outDir: path.resolve(outDir),
+      outPath: path.resolve(outDir),
+      manifestPath: null,
       check: true,
     });
-    assert.throws(() => parseBuildArgs(['--out']), /requires a valid output file path/);
-    assert.throws(() => parseBuildArgs(['--out', '--check']), /requires a valid output file path/);
-    assert.throws(() => parseBuildArgs(['--out', 'bad\0path.js']), /requires a valid output file path/);
+    assert.throws(() => parseBuildArgs(['--out']), /requires a valid output directory path/);
+    assert.throws(() => parseBuildArgs(['--out', '--check']), /requires a valid output directory path/);
+    assert.throws(() => parseBuildArgs(['--out', 'bad\0path']), /requires a valid output directory path/);
     for (const unsafeOut of [
-      '\\\\attacker\\share\\renderer.js',
-      '\\/attacker/share/renderer.js',
-      '\\\\?\\C:\\temp\\renderer.js',
-      'C:relative\\renderer.js',
-      'runtime/CON.js',
+      '\\\\attacker\\share\\renderer',
+      '\\/attacker/share/renderer',
+      '\\\\?\\C:\\temp\\renderer',
+      'C:relative\\renderer',
+      'runtime/CON',
     ]) {
-      assert.throws(() => parseBuildArgs(['--out', unsafeOut]), /requires a valid output file path/);
+      assert.throws(() => parseBuildArgs(['--out', unsafeOut]), /requires a valid output directory path/);
       await assert.rejects(
-        () => buildStaticRenderer({ outPath: unsafeOut, check: true }),
-        /requires a valid output file path/,
+        () => buildStaticRenderer({ outDir: unsafeOut, check: true }),
+        /requires a valid output directory path/,
       );
     }
 
-    const checkRes = await buildStaticRenderer({ outPath: outFile, check: true });
+    const checkRes = await buildStaticRenderer({ outDir, check: true });
     assert.equal(checkRes.ok, true);
     assert.equal(checkRes.check, true);
+    assert.equal(checkRes.fileCount, 12);
     assert.ok(checkRes.bytes > 1000);
     assert.match(checkRes.sha256, /^[0-9a-f]{64}$/);
 
-    const writeRes = await buildStaticRenderer({ outPath: outFile, check: false });
+    const writeRes = await buildStaticRenderer({ outDir, check: false });
     assert.equal(writeRes.ok, true);
     assert.equal(writeRes.check, false);
     assert.equal(writeRes.sha256, checkRes.sha256);
-    const written = await fs.readFile(outFile, 'utf8');
-    assert.equal(Buffer.byteLength(written, 'utf8'), writeRes.bytes);
+    assert.equal(writeRes.fileCount, 12);
+    let sumBytes = 0;
+    for (const fileName of writeRes.files) {
+      const content = await fs.readFile(path.join(outDir, fileName), 'utf8');
+      sumBytes += Buffer.byteLength(content, 'utf8');
+    }
+    assert.equal(sumBytes, writeRes.bytes);
 
-    // Existing directory or symlink/junction at outPath must be rejected in BOTH check & write modes
-    const dirAsOut = path.join(tmpDir, 'dir-as-out');
-    await fs.mkdir(dirAsOut, { recursive: true });
+    // Existing regular file or symlink/junction at outDir must be rejected in BOTH check & write modes
+    const fileAsOut = path.join(tmpDir, 'file-as-out');
+    await fs.writeFile(fileAsOut, 'not-a-dir', 'utf8');
     for (const checkMode of [true, false]) {
       await assert.rejects(
-        () => buildStaticRenderer({ outPath: dirAsOut, check: checkMode }),
-        /ERR_OUT_PATH_NOT_FILE/,
+        () => buildStaticRenderer({ outDir: fileAsOut, check: checkMode }),
+        /ERR_OUT_PATH_NOT_DIRECTORY/,
       );
     }
     const symOutTarget = path.join(tmpDir, 'sym-out-target');
@@ -78,7 +86,7 @@ test('COV-SCRIPTS-01: scripts/build-renderer.mjs args, check/write modes, and CL
     await fs.symlink(symOutTarget, symOutPath, process.platform === 'win32' ? 'junction' : 'dir');
     for (const checkMode of [true, false]) {
       await assert.rejects(
-        () => buildStaticRenderer({ outPath: symOutPath, check: checkMode }),
+        () => buildStaticRenderer({ outDir: symOutPath, check: checkMode }),
         /ERR_SYMLINK_FORBIDDEN/,
       );
     }
@@ -633,9 +641,9 @@ test('COV-SCRIPTS-02: scripts/install-plugin.mjs parseArgs, resolveInstallWorkPa
     }
     assert.equal(await fs.readFile(regularDestFile, 'utf8'), sentinelBytes);
 
-    // 4j-7. in-place-fallback rejects non-file renderer target (directory at runtime/statusbar-renderer.js)
+    // 4j-7. in-place-fallback rejects non-file renderer entry (directory at runtime/renderer/index.js)
     const dirRendererDest = path.join(tmpDir, 'dest-dir-renderer-fallback');
-    await fs.mkdir(path.join(dirRendererDest, 'runtime', 'statusbar-renderer.js'), { recursive: true });
+    await fs.mkdir(path.join(dirRendererDest, 'runtime', 'renderer', 'index.js'), { recursive: true });
     await assert.rejects(
       () =>
         installPlugin({
@@ -845,8 +853,8 @@ test('COV-SCRIPTS-04: scripts/pack-release.mjs determinism, PAX long paths, CLI 
     await fs.writeFile(path.join(badRepo, 'package.json'), '{"version":"not-semver"}\n', 'utf8');
     await fs.writeFile(path.join(badRepo, 'plugin.json'), '{"version":"not-semver"}\n', 'utf8');
     await fs.writeFile(
-      path.join(badRepo, 'addon-manifest.v3.json'),
-      '{"pluginId":"antigravity-statusbar","version":"not-semver"}\n',
+      path.join(badRepo, 'addon-manifest.v4.json'),
+      '{"schemaVersion":4,"pluginId":"antigravity-statusbar","version":"not-semver"}\n',
       'utf8',
     );
     await assert.rejects(() => packRelease({ repoRoot: badRepo, outDir, check: true }), /ERR_INVALID_RELEASE_VERSION/);
@@ -854,8 +862,8 @@ test('COV-SCRIPTS-04: scripts/pack-release.mjs determinism, PAX long paths, CLI 
     await fs.writeFile(path.join(badRepo, 'package.json'), '{"version":"4.0.2-01"}\n', 'utf8');
     await fs.writeFile(path.join(badRepo, 'plugin.json'), '{"version":"4.0.2-01"}\n', 'utf8');
     await fs.writeFile(
-      path.join(badRepo, 'addon-manifest.v3.json'),
-      '{"pluginId":"antigravity-statusbar","version":"4.0.2-01"}\n',
+      path.join(badRepo, 'addon-manifest.v4.json'),
+      '{"schemaVersion":4,"pluginId":"antigravity-statusbar","version":"4.0.2-01"}\n',
       'utf8',
     );
     await assert.rejects(() => packRelease({ repoRoot: badRepo, outDir, check: true }), /ERR_INVALID_RELEASE_VERSION/);
@@ -890,16 +898,16 @@ test('COV-SCRIPTS-04: scripts/pack-release.mjs determinism, PAX long paths, CLI 
     await fs.writeFile(path.join(badRepo, 'package.json'), '{"version":"1.0.0"}\n', 'utf8');
     await fs.writeFile(path.join(badRepo, 'plugin.json'), '{"version":"2.0.0"}\n', 'utf8');
     await fs.writeFile(
-      path.join(badRepo, 'addon-manifest.v3.json'),
-      '{"pluginId":"antigravity-statusbar","version":"1.0.0"}\n',
+      path.join(badRepo, 'addon-manifest.v4.json'),
+      '{"schemaVersion":4,"pluginId":"antigravity-statusbar","version":"1.0.0"}\n',
       'utf8',
     );
     await assert.rejects(() => packRelease({ repoRoot: badRepo, outDir, check: true }), /ERR_VERSION_MISMATCH/);
 
     await fs.writeFile(path.join(badRepo, 'plugin.json'), '{"version":"1.0.0"}\n', 'utf8');
     await fs.writeFile(
-      path.join(badRepo, 'addon-manifest.v3.json'),
-      '{"pluginId":"other-plugin","version":"1.0.0"}\n',
+      path.join(badRepo, 'addon-manifest.v4.json'),
+      '{"schemaVersion":4,"pluginId":"other-plugin","version":"1.0.0"}\n',
       'utf8',
     );
     await assert.rejects(() => packRelease({ repoRoot: badRepo, outDir, check: true }), /ERR_INVALID_PLUGIN_ID/);
@@ -913,8 +921,8 @@ test('COV-SCRIPTS-04: scripts/pack-release.mjs determinism, PAX long paths, CLI 
     await fs.writeFile(path.join(symRepo, 'package.json'), '{"version":"1.0.0"}\n', 'utf8');
     await fs.writeFile(path.join(symRepo, 'plugin.json'), '{"version":"1.0.0"}\n', 'utf8');
     await fs.writeFile(
-      path.join(symRepo, 'addon-manifest.v3.json'),
-      '{"pluginId":"antigravity-statusbar","version":"1.0.0"}\n',
+      path.join(symRepo, 'addon-manifest.v4.json'),
+      '{"schemaVersion":4,"pluginId":"antigravity-statusbar","version":"1.0.0"}\n',
       'utf8',
     );
     await fs.symlink(

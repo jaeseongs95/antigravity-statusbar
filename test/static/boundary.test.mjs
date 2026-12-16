@@ -162,38 +162,44 @@ test('json-settings-store.mjs has zero direct process.env reads (F10)', () => {
   assert.equal(/process\.env/.test(content), false, 'json-settings-store.mjs must inject dataDir');
 });
 
-test('plugin.json, sidecars/statusbar/sidecar.json, and addon-manifest.v3.json declare official v3 schemas', () => {
+test('plugin.json, sidecars/statusbar/sidecar.json, and addon-manifest.v4.json declare official v4 schemas', () => {
   const pluginManifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'plugin.json'), 'utf8'));
   const sidecarManifest = JSON.parse(
     fs.readFileSync(path.join(REPO_ROOT, 'sidecars', 'statusbar', 'sidecar.json'), 'utf8'),
   );
   const addonManifest = JSON.parse(
-    fs.readFileSync(path.join(REPO_ROOT, 'addon-manifest.v3.json'), 'utf8'),
+    fs.readFileSync(path.join(REPO_ROOT, 'addon-manifest.v4.json'), 'utf8'),
   );
+  assert.equal(fs.existsSync(path.join(REPO_ROOT, 'addon-manifest.v3.json')), false, 'Legacy v3 manifest must be removed');
   assert.equal(pluginManifest.name, 'antigravity-statusbar');
-  assert.equal(pluginManifest.version, '5.0.1');
+  assert.equal(pluginManifest.version, '6.0.0');
   assert.equal(sidecarManifest.has_web_ui, false);
   assert.equal(sidecarManifest.ui_config, undefined);
 
   assert.equal(
     addonManifest.$schema,
-    'https://github.com/jaeseongs95/extenra/schemas/addon-manifest.v3.schema.json',
+    'https://github.com/jaeseongs95/extenra/schemas/addon-manifest.v4.schema.json',
   );
-  assert.equal(addonManifest.schemaVersion, 3);
+  assert.equal(addonManifest.schemaVersion, 4);
   assert.equal(addonManifest.apiVersion, 3);
   assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-  assert.equal(addonManifest.version, '5.0.1');
+  assert.equal(addonManifest.version, '6.0.0');
   assert.equal(addonManifest.trustLevel, 'trusted');
   assert.deepEqual(addonManifest.compatibility?.surfaces, ['desktop', 'remote-web']);
-  assert.equal(addonManifest.compatibility?.minHostVersion, '5.0.0');
+  assert.equal(addonManifest.compatibility?.minHostVersion, '6.0.0');
   assert.deepEqual(addonManifest.update, {
     github: 'jaeseongs95/antigravity-statusbar',
     checksumAsset: 'SHA256SUMS.txt',
     channel: 'stable',
   });
   assert.deepEqual(addonManifest.capabilities, ['renderer']);
-  assert.equal(addonManifest.entry?.rendererScript, 'runtime/statusbar-renderer.js');
+  assert.deepEqual(addonManifest.entry?.rendererBundle, {
+    rootDir: 'runtime/renderer',
+    entryFile: 'index.js',
+    format: 'cjs',
+  });
   assert.equal(addonManifest.entry?.mainHookScript, null);
+  assert.match(addonManifest.integrity?.rendererBundleSha256 || '', /^[a-f0-9]{64}$/);
   assert.deepEqual(addonManifest.permissions, {
     ui: {
       toasts: true,

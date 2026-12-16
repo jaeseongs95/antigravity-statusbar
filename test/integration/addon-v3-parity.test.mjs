@@ -1,15 +1,19 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 import { setupStatusbarV3 } from '../../src/adapters/antigravity/addon/bundle-builder.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const MANIFEST_PATH = path.join(REPO_ROOT, 'addon-manifest.v3.json');
+const MANIFEST_PATH = path.join(REPO_ROOT, 'addon-manifest.v4.json');
 const TEST_TOKEN = 'v3-parity-sdk-secret-token-32-ok';
 
 function loadAddonsSdk() {
@@ -254,14 +258,14 @@ test('TC-V3-PARITY-01 (Desktop): @extenra/sdk createTestHost({ surface: "desktop
 
     // 2. Well-known `host.statusbar` delegation accepts another plugin's `ctx.ui.registerStatusItem()`
     const peerManifest = {
-      schemaVersion: 3,
+      schemaVersion: 4,
       apiVersion: 3,
       pluginId: 'peer-translator',
       displayName: 'Peer Translator',
       version: '1.0.0',
       trustLevel: 'restricted',
       capabilities: ['renderer'],
-      entry: { rendererScript: 'index.js', mainHookScript: null },
+      entry: { rendererBundle: { rootDir: 'src', entryFile: 'index.js', format: 'cjs' }, mainHookScript: null },
       permissions: { ui: { statusItems: true } },
     };
     let peerClickPayload = null;
@@ -558,14 +562,14 @@ test('TC-V3-PARITY-02 (Remote Web, Host Bridge Disconnected): @extenra/sdk v3.1.
 
     // 3. host.statusbar delegation still works on Remote Web while offline
     const peerManifest = {
-      schemaVersion: 3,
+      schemaVersion: 4,
       apiVersion: 3,
       pluginId: 'remote-peer-offline',
       displayName: 'Remote Peer Offline',
       version: '1.0.0',
       trustLevel: 'restricted',
       capabilities: ['renderer'],
-      entry: { rendererScript: 'index.js', mainHookScript: null },
+      entry: { rendererBundle: { rootDir: 'src', entryFile: 'index.js', format: 'cjs' }, mainHookScript: null },
       permissions: { ui: { statusItems: true } },
     };
     await host.mountPlugin(peerManifest, (peerCtx) => {
@@ -988,35 +992,43 @@ test('TC-V3-PARITY-05 (Extenra v3.7.0 ctx.updates): Desktop & Remote Web update 
     const pluginDir = path.join(pluginsRoot, 'antigravity-statusbar');
     const extracted = extractTarGzSafe(archiveBuf, pluginDir);
     assert.ok(extracted.fileCount >= 20);
-    assert.equal(fs.existsSync(path.join(pluginDir, 'addon-manifest.v3.json')), true);
+    assert.equal(fs.existsSync(path.join(pluginDir, 'addon-manifest.v4.json')), true);
     assert.equal(fs.existsSync(path.join(pluginDir, 'package.json')), true);
-    assert.equal(fs.existsSync(path.join(pluginDir, 'runtime', 'statusbar-renderer.js')), true);
+    assert.equal(fs.existsSync(path.join(pluginDir, 'runtime', 'renderer', 'index.js')), true);
+    assert.equal(fs.existsSync(path.join(pluginDir, 'runtime', 'renderer', 'enums.json')), true);
+    assert.equal(fs.existsSync(path.join(pluginDir, 'runtime', 'renderer', 'config.json')), true);
 
     const extractedManifest = JSON.parse(
-      fs.readFileSync(path.join(pluginDir, 'addon-manifest.v3.json'), 'utf8'),
+      fs.readFileSync(path.join(pluginDir, 'addon-manifest.v4.json'), 'utf8'),
     );
     const manifestValidation = validateAddonManifest(extractedManifest, {
       pluginsRootDir: pluginsRoot,
       checkFilesExist: true,
-      hostVersion: '5.0.0',
+      hostVersion: '6.0.0',
       strictTrustPolicy: true,
       fsPort: createNodeFileSystemPort(),
     });
     assert.equal(manifestValidation.ok, true, `Manifest validation failed: ${JSON.stringify(manifestValidation.errors)}`);
 
-    // 4. Extenra v5.0.0 @extenra/sdk unified bundled Acorn 8.19 AST sink analyzer must report zero violations
+    // 4. Extenra v6.0.0 Merkle renderer bundle snapshot & bundled Acorn 8.19 AST sink analyzer must report zero violations
+    const { snapshotRendererBundleInMemory } = req(
+      path.join(extenraRoot, 'src', 'runtime', 'shared', 'renderer-bundle-snapshot.js'),
+    );
+    const snap = snapshotRendererBundleInMemory(pluginDir, extractedManifest.entry.rendererBundle);
+    assert.equal(snap.fileCount, 12);
+    assert.equal(snap.bundleSha256, extractedManifest.integrity.rendererBundleSha256);
+    assert.equal(snap.bundleSha256, packed.rendererBundleSha256);
     assert.equal(
       fs.existsSync(path.join(extenraRoot, 'packages', 'sdk', 'dist', 'acorn.cjs')),
       true,
-      'Extenra v5.0.0 @extenra/sdk must ship standalone bundled Acorn parser',
+      'Extenra v6.0.0 @extenra/sdk must ship standalone bundled Acorn parser',
     );
     const sdkCli = req(path.join(extenraRoot, 'packages', 'sdk', 'bin', 'ag-addon.js'));
-    const extractedBundleSrc = fs.readFileSync(
-      path.join(pluginDir, 'runtime', 'statusbar-renderer.js'),
-      'utf8',
-    );
-    const astScan = sdkCli.scanUnsafeSinksAst(extractedBundleSrc);
-    assert.deepEqual(astScan, { ok: true, violations: [] });
+    for (const [relKey, meta] of snap.files.entries()) {
+      if (!relKey.endsWith('.js')) continue;
+      const astScan = sdkCli.scanUnsafeSinksAst(meta.buf.toString('utf8'));
+      assert.deepEqual(astScan, { ok: true, violations: [] }, `Unexpected AST sink violation in ${relKey}`);
+    }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -1322,7 +1334,7 @@ test('TC-V3-PARITY-07 (Extenra v3.9.0): Host-Owned Loopback Port Allocation rout
   }
 });
 
-test('TC-V3-PARITY-08 (Extenra v5.0.0): enforces minHostVersion 5.0.0, AddonManifest.v3-only schema, frozen port descriptors, and ERR_REMOTE_HOST_DISPOSED offline fail-closed', async (t) => {
+test('TC-V3-PARITY-08 (Extenra v6.0.0): enforces minHostVersion 6.0.0, AddonManifest.v4-only schema, frozen port descriptors, and ERR_REMOTE_HOST_DISPOSED offline fail-closed', async (t) => {
   const sdk = loadAddonsSdk();
   if (!sdk || typeof sdk.createTestHost !== 'function') {
     if (process.env.REQUIRE_ADDONS_SDK === '1') {
@@ -1337,36 +1349,26 @@ test('TC-V3-PARITY-08 (Extenra v5.0.0): enforces minHostVersion 5.0.0, AddonMani
   const extenraRoot = path.resolve(REPO_ROOT, '..', 'extenra');
   const { validateAddonManifest } = req(path.join(extenraRoot, 'src', 'core', 'manifest-validator.js'));
 
-  // 1. minHostVersion 5.0.0 gate rejects 3.9.5 / 4.0.0 / 4.1.0 and accepts 5.0.0; schemaVersion !== 3 rejected
-  const reject395 = validateAddonManifest(manifest, {
+  // 1. minHostVersion 6.0.0 gate rejects 3.9.5 / 4.0.0 / 5.0.0 / 5.0.1 and accepts 6.0.0; schemaVersion !== 4 rejected
+  for (const oldVer of ['3.9.5', '4.0.0', '4.1.0', '5.0.0', '5.0.1']) {
+    const res = validateAddonManifest(manifest, {
+      checkFilesExist: false,
+      hostVersion: oldVer,
+      strictTrustPolicy: false,
+    });
+    assert.equal(res.ok, false, `Manifest must reject Extenra ${oldVer}`);
+  }
+  const accept600 = validateAddonManifest(manifest, {
     checkFilesExist: false,
-    hostVersion: '3.9.5',
+    hostVersion: '6.0.0',
     strictTrustPolicy: false,
   });
-  const reject400 = validateAddonManifest(manifest, {
-    checkFilesExist: false,
-    hostVersion: '4.0.0',
-    strictTrustPolicy: false,
-  });
-  const reject410 = validateAddonManifest(manifest, {
-    checkFilesExist: false,
-    hostVersion: '4.1.0',
-    strictTrustPolicy: false,
-  });
-  const accept500 = validateAddonManifest(manifest, {
-    checkFilesExist: false,
-    hostVersion: '5.0.0',
-    strictTrustPolicy: false,
-  });
-  const rejectV2 = validateAddonManifest(
-    { ...manifest, schemaVersion: 2 },
-    { checkFilesExist: false, hostVersion: '5.0.0', strictTrustPolicy: false },
+  const rejectV3 = validateAddonManifest(
+    { ...manifest, schemaVersion: 3 },
+    { checkFilesExist: false, hostVersion: '6.0.0', strictTrustPolicy: false },
   );
-  assert.equal(reject395.ok, false, 'Manifest must reject Extenra 3.9.5');
-  assert.equal(reject400.ok, false, 'Manifest must reject Extenra 4.0.0');
-  assert.equal(reject410.ok, false, 'Manifest must reject Extenra 4.1.0');
-  assert.equal(accept500.ok, true, `Manifest must accept Extenra 5.0.0: ${JSON.stringify(accept500.errors)}`);
-  assert.equal(rejectV2.ok, false, 'Extenra v5.0.0 must reject legacy schemaVersion 2 fail-closed');
+  assert.equal(accept600.ok, true, `Manifest must accept Extenra 6.0.0: ${JSON.stringify(accept600.errors)}`);
+  assert.equal(rejectV3.ok, false, 'Extenra v6.0.0 must reject legacy schemaVersion 3 fail-closed');
 
   // 2. Extenra v3.9.2 frozen port descriptors + ERR_REMOTE_HOST_DISPOSED during snapshot polling
   let simulateDisposed = false;
@@ -3241,7 +3243,7 @@ test('TC-V3-PARITY-16 (Extenra v5.0.0): settingsBridge default-deny rejectSecret
 
     host = sdk.createTestHost({
       surface: 'desktop',
-      hostVersion: '5.0.0',
+      hostVersion: '6.0.0',
       viewport: { width: 1280, height: 800 },
       locale: 'ko',
       themeMode: 'dark',
@@ -3454,5 +3456,126 @@ test('TC-V3-PARITY-16 (Extenra v5.0.0): settingsBridge default-deny rejectSecret
     blocker.closeAllConnections?.();
     await new Promise((resolve) => blocker.close(resolve));
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('TC-V6-PARITY-01 (Extenra v6.0.0): createTestHost().mountPluginDir() loads modular runtime/renderer/ bundle across Desktop and Remote Web with Merkle SHA-256 parity', async (t) => {
+  const sdk = loadAddonsSdk();
+  if (!sdk || typeof sdk.createTestHost !== 'function') {
+    if (process.env.REQUIRE_ADDONS_SDK === '1') {
+      assert.fail('REQUIRE_ADDONS_SDK=1 set, but @extenra/sdk could not be loaded');
+    }
+    t.skip('@extenra/sdk sibling repo is not present on this CI runner');
+    return;
+  }
+
+  const manifestOnDisk = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+
+  for (const surface of ['desktop', 'remote-web']) {
+    const netCalls = [];
+    const host = sdk.createTestHost({
+      surface,
+      hostVersion: '6.0.1',
+      viewport: { width: 1280, height: 800 },
+      locale: 'ko',
+      themeMode: 'dark',
+      remoteBridgeConnected: surface === 'remote-web',
+      uiAnchors: {
+        'conversation-view': ['[data-testid="conversation-view"]'],
+        'active-composer': ['[data-testid="agent-input-box"]'],
+      },
+      initialPortAllocations: {
+        'antigravity-statusbar': {
+          'antigravity-sidecar': 43222,
+        },
+      },
+      initialSettings: {
+        'antigravity-statusbar': {
+          status: 'ok',
+          data: {
+            mode: 'active',
+            baseUrl: 'http://127.0.0.1:43222',
+            instanceId: 'sb-6000-11223344',
+          },
+        },
+      },
+      netHandler: (_pluginId, url, init) => {
+        const pathname = new URL(url).pathname;
+        netCalls.push({ url, pathname, hasToken: Boolean(init?.headers?.['x-statusbar-token']) });
+        if (pathname === '/api/settings/get') {
+          return { ok: true, status: 200, bodyText: JSON.stringify({ locale: 'ko', autoCompact: false }) };
+        }
+        if (pathname === '/api/quota') {
+          return { ok: true, status: 200, bodyText: JSON.stringify({ available: true, stale: false, groups: [] }) };
+        }
+        if (pathname === '/api/sessions') {
+          return { ok: true, status: 200, bodyText: JSON.stringify({ sessions: [{ sessionId: `sess-v6-${surface}` }] }) };
+        }
+        if (pathname === '/api/snapshot') {
+          return {
+            ok: true,
+            status: 200,
+            bodyText: JSON.stringify({
+              sessionId: `sess-v6-${surface}`,
+              usedTokens: 64000,
+              effectiveLimit: 200000,
+              maxContextTokens: 512000,
+              usagePercent: 32,
+              cacheHitPercent: 85,
+              modelName: 'Gemini 4 Neon (High)',
+              stepCount: 6,
+              limitSource: 'default',
+              compaction: { inProgress: false, lastError: null },
+              tokenBreakdown: [],
+            }),
+          };
+        }
+        return { ok: true, status: 200, bodyText: JSON.stringify({ ok: true }) };
+      },
+    });
+
+    appendConversationInputBox(host.doc, `sess-v6-${surface}`);
+    try {
+      const mounted = await host.mountPluginDir(REPO_ROOT);
+      assert.equal(mounted.ok, true);
+      assert.equal(mounted.pluginId, 'antigravity-statusbar');
+      assert.equal(mounted.entryKey, 'index.js');
+      assert.equal(mounted.fileCount, 12);
+      assert.equal(mounted.manifest.schemaVersion, 4);
+      assert.equal(
+        mounted.rendererBundleSha256,
+        manifestOnDisk.integrity.rendererBundleSha256,
+        `mountPluginDir(${surface}) Merkle SHA-256 must match addon-manifest.v4.json`,
+      );
+      await flush(50);
+      assert.ok(
+        netCalls.some((c) => c.pathname === '/api/snapshot' && c.hasToken === false),
+        `Mounted modular v4 bundle on ${surface} must poll /api/snapshot via tokenless broker`,
+      );
+      const settingsPages = host.getSettingsPages();
+      assert.ok(
+        settingsPages.some((p) => p.pluginId === 'antigravity-statusbar'),
+        `Mounted modular v4 bundle on ${surface} must register Tier-1 settings page`,
+      );
+    } finally {
+      host.disposePlugin('antigravity-statusbar');
+    }
+  }
+
+  // Verify full cross-module AST & AddonManifest.v4 check via @extenra/sdk v6.0.1 CLI
+  const agAddonBin = path.resolve(REPO_ROOT, '..', 'extenra', 'packages', 'sdk', 'bin', 'ag-addon.js');
+  if (fs.existsSync(agAddonBin)) {
+    const { stdout } = await execFileAsync(process.execPath, [agAddonBin, 'check'], {
+      cwd: REPO_ROOT,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    const checkResult = JSON.parse(stdout);
+    assert.equal(checkResult.ok, true);
+    assert.equal(checkResult.pluginId, 'antigravity-statusbar');
+    assert.equal(checkResult.schemaVersion, 4);
+    assert.equal(checkResult.manifestFileName, 'addon-manifest.v4.json');
+    assert.equal(checkResult.rendererBundleFileCount, 12);
+    assert.equal(checkResult.rendererBundleSha256, manifestOnDisk.integrity.rendererBundleSha256);
+    assert.deepEqual(checkResult.errors, []);
   }
 });

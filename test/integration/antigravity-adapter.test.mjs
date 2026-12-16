@@ -918,14 +918,14 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
     const preserved = await fs.readFile(path.join(dataDir, 'settings.json'), 'utf8');
     assert.equal(preserved, '{"locale":"ko"}');
     const manifest = JSON.parse(await fs.readFile(path.join(destDir, 'plugin.json'), 'utf8'));
-    assert.equal(manifest.version, '5.0.1');
+    assert.equal(manifest.version, '6.0.0');
     const addonManifest = JSON.parse(
-      await fs.readFile(path.join(destDir, 'addon-manifest.v3.json'), 'utf8'),
+      await fs.readFile(path.join(destDir, 'addon-manifest.v4.json'), 'utf8'),
     );
-    assert.equal(addonManifest.schemaVersion, 3);
+    assert.equal(addonManifest.schemaVersion, 4);
     assert.equal(addonManifest.apiVersion, 3);
     assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-    assert.equal(addonManifest.version, '5.0.1');
+    assert.equal(addonManifest.version, '6.0.0');
     assert.equal(addonManifest.trustLevel, 'trusted');
     assert.deepEqual(addonManifest.compatibility.surfaces, ['desktop', 'remote-web']);
     assert.deepEqual(addonManifest.compatibility.hostProfiles, [
@@ -933,7 +933,7 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
       'antigravity-remote-web',
     ]);
     assert.equal(addonManifest.compatibility.excludeHostProfiles, undefined);
-    assert.equal(addonManifest.compatibility.minHostVersion, '5.0.0');
+    assert.equal(addonManifest.compatibility.minHostVersion, '6.0.0');
     assert.deepEqual(addonManifest.permissions.net, {
       localLoopback: ['antigravity-sidecar'],
     });
@@ -948,9 +948,13 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
     });
     assert.equal(addonManifest.uiSlots.length, 1);
     assert.equal(addonManifest.uiSlots[0].anchor, 'status-bar');
-    assert.equal(addonManifest.entry.rendererScript, 'runtime/statusbar-renderer.js');
+    assert.deepEqual(addonManifest.entry.rendererBundle, {
+      rootDir: 'runtime/renderer',
+      entryFile: 'index.js',
+      format: 'cjs',
+    });
 
-    const installedRendererPath = path.join(destDir, 'runtime', 'statusbar-renderer.js');
+    const installedRendererPath = path.join(destDir, 'runtime', 'renderer', 'index.js');
     const installedSource = await fs.readFile(installedRendererPath, 'utf8');
     assert.ok(installedSource.includes('startAddonStatusbar'));
     assert.equal(installedSource.includes('installed-dest-token-32-chars-ok'), false);

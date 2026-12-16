@@ -28,9 +28,9 @@ import {
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const TEST_TOKEN = 'addon-unit-test-token-32-chars-ok';
 
-test('TC-ADDON-01: addon-manifest.v3.json conforms strictly to AddonManifest.v3 least-privilege schema', async () => {
+test('TC-ADDON-01: addon-manifest.v4.json conforms strictly to AddonManifest.v4 least-privilege modular schema', async () => {
   const manifest = JSON.parse(
-    await fs.readFile(path.join(REPO_ROOT, 'addon-manifest.v3.json'), 'utf8'),
+    await fs.readFile(path.join(REPO_ROOT, 'addon-manifest.v4.json'), 'utf8'),
   );
 
   const allowedTopKeys = new Set([
@@ -58,12 +58,12 @@ test('TC-ADDON-01: addon-manifest.v3.json conforms strictly to AddonManifest.v3 
     assert.ok(allowedTopKeys.has(key), `Unexpected manifest top-level property: ${key}`);
   }
 
-  assert.equal(manifest.schemaVersion, 3);
+  assert.equal(manifest.schemaVersion, 4);
   assert.equal(manifest.apiVersion, 3);
   assert.equal(manifest.pluginId, 'antigravity-statusbar');
   assert.equal(manifest.displayName, 'Antigravity Statusbar');
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
-  assert.equal(manifest.version, '5.0.1');
+  assert.equal(manifest.version, '6.0.0');
   assert.equal(manifest.trustLevel, 'trusted');
   assert.deepEqual(manifest.settingsBridge, {
     fileName: DEFAULT_SETTINGS_BRIDGE_FILE,
@@ -95,13 +95,18 @@ test('TC-ADDON-01: addon-manifest.v3.json conforms strictly to AddonManifest.v3 
     surfaces: ['desktop', 'remote-web'],
     hostProfile: 'antigravity-desktop',
     hostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
-    minHostVersion: '5.0.0',
+    minHostVersion: '6.0.0',
   });
   assert.deepEqual(manifest.capabilities, ['renderer']);
   assert.deepEqual(manifest.entry, {
-    rendererScript: 'runtime/statusbar-renderer.js',
+    rendererBundle: {
+      rootDir: 'runtime/renderer',
+      entryFile: 'index.js',
+      format: 'cjs',
+    },
     mainHookScript: null,
   });
+  assert.match(manifest.integrity?.rendererBundleSha256 || '', /^[a-f0-9]{64}$/);
   assert.deepEqual(manifest.uiSlots, [
     {
       slot: 'status-bar',
@@ -289,6 +294,10 @@ test('TC-ADDON-03: addon-host-adapter.mjs adapts AddonContextV3 (surface/capabil
       },
     },
     net: {
+      canFetch(url, opts) {
+        calls.push(['canFetch', url, opts?.target ?? null]);
+        return { allowed: true, reason: null };
+      },
       async fetch(url, init) {
         calls.push(['netFetch', url, init.method]);
         return { ok: true, status: 200, bodyText: '{"ok":true}' };
@@ -412,6 +421,10 @@ test('TC-ADDON-03: addon-host-adapter.mjs adapts AddonContextV3 (surface/capabil
   port.openModal({ title: 'Limits' });
   const cmdReg = port.registerCommand('open-settings', { label: 'Settings', run() {} });
   port.registerSettingsPage({ id: 'settings', schema: { type: 'stack' } });
+  assert.deepEqual(port.canFetch('http://127.0.0.1:18910/api/quota', { target: 'antigravity-sidecar' }), {
+    allowed: true,
+    reason: null,
+  });
   port.netFetch('http://127.0.0.1:18910/api/quota', { method: 'POST' });
   port.onDispose(() => {});
   cmdReg.dispose();
@@ -430,6 +443,7 @@ test('TC-ADDON-03: addon-host-adapter.mjs adapts AddonContextV3 (surface/capabil
     ['openModal', 'Limits'],
     ['registerCommand', 'open-settings', 'Settings'],
     ['registerSettingsPage', 'settings'],
+    ['canFetch', 'http://127.0.0.1:18910/api/quota', 'antigravity-sidecar'],
     ['netFetch', 'http://127.0.0.1:18910/api/quota', 'POST'],
     ['onDispose', 'function'],
     ['disposeCommand', 'open-settings'],
@@ -457,8 +471,19 @@ test('TC-ADDON-04: runtime-publisher.mjs enforces confinement for both settingsB
     );
     for (const reserved of [
       'trust-policy.json',
-      'config.json',
+      'trusted-sources.json',
+      'plugin-sources.json',
+      'update-state.json',
+      'remote-bridge.json',
       'remote-preferences.json',
+      'host-preferences.json',
+      'secrets-vault.json',
+      'port-allocations.json',
+      'host-cli.json',
+      'config.json',
+      'index.json',
+      'build-manifest.json',
+      'package.json',
       'foo.orig.json',
       'nul.json',
     ]) {
@@ -741,30 +766,85 @@ test('TC-ADDON-05: i18n.mjs, api-client.mjs (ctx.net.fetch + fetchImpl), and add
   leftHandle.dispose();
 });
 
-test('TC-ADDON-13 (v3.0.0): build-renderer.mjs emits deterministic credential-free v3 runtime/statusbar-renderer.js', async () => {
-  assert.throws(() => parseBuildArgs(['--out']), /valid output file path/);
-  const parsed = parseBuildArgs(['--check', '--out', 'runtime/test-out.js']);
+test('TC-ADDON-13 (v6.0.0): build-renderer.mjs emits deterministic credential-free AddonManifest.v4 modular runtime/renderer/ bundle', async () => {
+  assert.throws(() => parseBuildArgs(['--out']), /valid output directory path/);
+  assert.throws(() => parseBuildArgs(['--manifest']), /valid manifest file path/);
+  const parsed = parseBuildArgs(['--check', '--out', 'runtime/test-out']);
   assert.equal(parsed.check, true);
-  assert.ok(parsed.outPath.endsWith(path.join('runtime', 'test-out.js')));
+  assert.equal(parsed.manifestPath, null);
+  assert.ok(parsed.outDir.endsWith(path.join('runtime', 'test-out')));
+  const noSyncParsed = parseBuildArgs(['--no-sync-manifest']);
+  assert.equal(noSyncParsed.manifestPath, null);
 
   const checkRes = await buildStaticRenderer({ check: true });
   assert.equal(checkRes.ok, true);
   assert.match(checkRes.sha256, /^[a-f0-9]{64}$/);
+  assert.equal(checkRes.rendererBundleSha256, checkRes.sha256);
+  assert.equal(checkRes.fileCount, 12);
   assert.ok(checkRes.bytes > 1000);
 
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'statusbar-build-renderer-'));
   try {
-    const outFile = path.join(tmpDir, 'runtime', 'statusbar-renderer.js');
-    const writeRes = await buildStaticRenderer({ outPath: outFile, check: false });
+    const outDir = path.join(tmpDir, 'runtime', 'renderer');
+    const writeRes = await buildStaticRenderer({ outDir, check: false });
     assert.equal(writeRes.sha256, checkRes.sha256);
-    const content = await fs.readFile(outFile, 'utf8');
-    assert.equal(content.includes('\r\n'), false);
-    assert.equal(/http:\/\/127\.0\.0\.1:\d+/.test(content), false);
-    assert.ok(content.includes('host.statusbar'), 'v3 bundle must provide host.statusbar service');
-    assert.ok(content.includes('registerSettingsPage'), 'v3 bundle must register Tier-1 settings page');
-    assert.ok(content.includes('registerCommand'), 'v3 bundle must register Tier-1 commands');
-    assert.equal(/hostProfileId/.test(content), false, 'v3 bundle must not inspect raw hostProfileId');
-    assert.equal(/GM_xmlhttpRequest/.test(content), false, 'v3 bundle must not probe GM_xmlhttpRequest directly');
+    assert.equal(writeRes.fileCount, 12);
+    const indexContent = await fs.readFile(path.join(outDir, 'index.js'), 'utf8');
+    const bootstrapContent = await fs.readFile(path.join(outDir, 'bootstrap.js'), 'utf8');
+    const outFiles = (await fs.readdir(outDir)).sort();
+    assert.equal(outFiles.length, 12);
+    const allContents = await Promise.all(
+      outFiles.map((fileName) => fs.readFile(path.join(outDir, fileName), 'utf8')),
+    );
+    const allContent = allContents.join('\n');
+    assert.equal(allContent.includes('\r\n'), false);
+    assert.equal(/http:\/\/127\.0\.0\.1:\d+/.test(allContent), false);
+    assert.ok(indexContent.includes('module.exports = setup;'), 'v4 bundle entry must export setup function');
+    assert.ok(bootstrapContent.includes('host.statusbar'), 'v4 bundle must provide host.statusbar service');
+    assert.ok(allContent.includes('registerSettingsPage'), 'v4 bundle must register Tier-1 settings page');
+    assert.ok(allContent.includes('registerCommand'), 'v4 bundle must register Tier-1 commands');
+    assert.equal(/hostProfileId/.test(allContent), false, 'v4 bundle must not inspect raw hostProfileId');
+    assert.equal(/GM_xmlhttpRequest/.test(allContent), false, 'v4 bundle must not probe GM_xmlhttpRequest directly');
+    const verifyRes = await buildStaticRenderer({ outDir, check: true });
+    assert.equal(verifyRes.ok, true);
+    assert.equal(verifyRes.sha256, writeRes.sha256);
+
+    // Tampered file on disk must fail --check with ERR_RENDERER_BUNDLE_OUT_OF_SYNC
+    const indexPath = path.join(outDir, 'index.js');
+    const origIndex = await fs.readFile(indexPath, 'utf8');
+    await fs.writeFile(indexPath, `${origIndex}// drift\n`, 'utf8');
+    await assert.rejects(
+      () => buildStaticRenderer({ outDir, check: true }),
+      /ERR_RENDERER_BUNDLE_OUT_OF_SYNC: mismatch in index\.js/,
+    );
+    await fs.writeFile(indexPath, origIndex, 'utf8');
+
+    // Extra stale file on disk must fail --check and be removed on rebuild
+    const staleFile = path.join(outDir, 'obsolete-legacy.js');
+    await fs.writeFile(staleFile, '// stale\n', 'utf8');
+    await assert.rejects(
+      () => buildStaticRenderer({ outDir, check: true }),
+      /ERR_RENDERER_BUNDLE_OUT_OF_SYNC: expected 12 files, found 13/,
+    );
+    await buildStaticRenderer({ outDir, check: false });
+    await assert.rejects(() => fs.stat(staleFile));
+
+    // Manifest integrity.rendererBundleSha256 drift fails --check and auto-syncs on build
+    const mockManifestPath = path.join(tmpDir, 'addon-manifest.v4.json');
+    await fs.writeFile(
+      mockManifestPath,
+      `${JSON.stringify({ schemaVersion: 4, integrity: { rendererBundleSha256: '0'.repeat(64) } }, null, 2)}\n`,
+      'utf8',
+    );
+    await assert.rejects(
+      () => buildStaticRenderer({ outDir, manifestPath: mockManifestPath, check: true }),
+      /ERR_MANIFEST_INTEGRITY_DRIFT/,
+    );
+    await buildStaticRenderer({ outDir, manifestPath: mockManifestPath, check: false });
+    const syncedManifest = JSON.parse(await fs.readFile(mockManifestPath, 'utf8'));
+    assert.equal(syncedManifest.integrity.rendererBundleSha256, writeRes.sha256);
+    const verifiedManifestRes = await buildStaticRenderer({ outDir, manifestPath: mockManifestPath, check: true });
+    assert.equal(verifiedManifestRes.ok, true);
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }

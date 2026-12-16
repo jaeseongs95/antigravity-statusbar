@@ -13,6 +13,8 @@ import { createBarView } from '../../src/adapters/antigravity/addon/bar-view.mjs
 import { startAddonStatusbar } from '../../src/adapters/antigravity/addon/bootstrap.mjs';
 import {
   compactJsSource,
+  computeRendererBundleSha256,
+  renderAddonRendererBundleFiles,
   renderAddonStaticBundle,
 } from '../../src/adapters/antigravity/addon/bundle-builder.mjs';
 import { createInlineI18n } from '../../src/adapters/antigravity/addon/i18n.mjs';
@@ -711,12 +713,30 @@ test('TC-PERF-06 (v3.5.0): compactJsSource preserves strings, backslashes, multi
   assert.equal(compactJsSource(' +x '), '+x');
   assert.equal(compactJsSource('a + '), 'a+');
 
-  // Static bundle compiles cleanly, builds in O(N) (<500ms), and stays well below 200KB (<195KB)
+  // Modular v4 bundle builds deterministically in O(N) (<500ms) and stays well below Extenra v6.0.0 limits
+  // (<= 256 files, <= 512 KiB per file, <= 8 MiB total; assert < 1 MiB regression headroom).
   const buildStartMs = performance.now();
-  const bundle = renderAddonStaticBundle();
+  const bundleFiles = renderAddonRendererBundleFiles();
   const buildElapsedMs = performance.now() - buildStartMs;
-  assert.doesNotThrow(() => new vm.Script(bundle));
-  const bundleBytes = Buffer.byteLength(bundle, 'utf8');
-  assert.ok(bundleBytes < 195_000, `Expected compacted static bundle < 195KB (headroom for 200KB budget), got ${bundleBytes}`);
-  assert.ok(buildElapsedMs < 500, `Expected O(N) static bundle build < 500ms, got ${buildElapsedMs.toFixed(1)}ms`);
+  const bundleSha = computeRendererBundleSha256(bundleFiles);
+  assert.match(bundleSha, /^[a-f0-9]{64}$/);
+  assert.ok(bundleFiles.size >= 10 && bundleFiles.size <= 256, `Expected modular file count within Extenra v6 cap, got ${bundleFiles.size}`);
+  let totalBytes = 0;
+  for (const [relKey, content] of bundleFiles.entries()) {
+    const fileBytes = Buffer.byteLength(content, 'utf8');
+    totalBytes += fileBytes;
+    assert.ok(fileBytes < 512 * 1024, `Expected ${relKey} < 512 KiB Extenra per-file limit, got ${fileBytes}`);
+    if (relKey.endsWith('.js')) {
+      assert.doesNotThrow(() => new vm.Script(content), `Expected valid JS syntax in ${relKey}`);
+    } else if (relKey.endsWith('.json')) {
+      assert.doesNotThrow(() => JSON.parse(content), `Expected valid JSON in ${relKey}`);
+    }
+  }
+  assert.ok(totalBytes < 1024 * 1024, `Expected modular v4 bundle total < 1 MiB (8 MiB Extenra cap), got ${totalBytes}`);
+  assert.ok(buildElapsedMs < 500, `Expected O(N) modular bundle build < 500ms, got ${buildElapsedMs.toFixed(1)}ms`);
+
+  // Legacy single-file helper still compiles cleanly and compacts relative to raw source
+  const legacyBundle = renderAddonStaticBundle();
+  assert.doesNotThrow(() => new vm.Script(legacyBundle));
+  assert.ok(Buffer.byteLength(legacyBundle, 'utf8') < 1024 * 1024);
 });
