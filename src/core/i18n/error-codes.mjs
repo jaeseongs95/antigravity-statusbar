@@ -1,5 +1,7 @@
-export const SUPPORTED_LOCALES = Object.freeze(['en', 'ko']);
-export const DEFAULT_LOCALE = 'en';
+import { LOCALE } from '../model/enums.mjs';
+
+export const SUPPORTED_LOCALES = Object.freeze([LOCALE.EN, LOCALE.KO]);
+export const DEFAULT_LOCALE = LOCALE.EN;
 
 export const ERROR_CODES = Object.freeze({
   INVALID_SESSION_ID: 'INVALID_SESSION_ID',
@@ -46,7 +48,7 @@ export function normalizeLocale(value) {
     throw new DomainError(ERROR_CODES.INVALID_LOCALE, 400, 'Locale must be a string.');
   }
   const normalized = value.trim().toLowerCase();
-  if (normalized === 'en' || normalized === 'ko') {
+  if (normalized === LOCALE.EN || normalized === LOCALE.KO) {
     return normalized;
   }
   throw new DomainError(ERROR_CODES.INVALID_LOCALE, 400, `Unsupported locale: ${value}`);

@@ -316,18 +316,18 @@ export function createBarView({ doc, i18n }) {
   function classifyQuotaWindow(rawWindow) {
     const w = String(rawWindow || '').trim().toLowerCase();
     if (
-      w === '5h' ||
-      w.includes('5h') ||
+      w === E.QW.H5 ||
+      w.includes(E.QW.H5) ||
       w.includes('5-hour') ||
       w.includes('five hour') ||
       w.includes('5 hour')
     ) {
-      return '5h';
+      return E.QW.H5;
     }
-    if (w === 'weekly' || w.includes('week') || w === '7d') {
-      return 'weekly';
+    if (w === E.QW.W || w.includes('week') || w === E.QW.D7) {
+      return E.QW.W;
     }
-    return 'other';
+    return E.QW.O;
   }
 
   function matchQuotaGroupsForModel(groups, modelName) {
@@ -396,12 +396,12 @@ export function createBarView({ doc, i18n }) {
           for (const b of buckets) {
             if (typeof b.remainingPercent !== 'number') continue;
             const kind = classifyQuotaWindow(b.window);
-            if (kind === '5h') {
+            if (kind === E.QW.H5) {
               fiveHourBuckets.push({
                 pct: b.remainingPercent,
                 resetTime: typeof b.resetTime === 'string' ? b.resetTime : '',
               });
-            } else if (kind === 'weekly') {
+            } else if (kind === E.QW.W) {
               weeklyPcts.push(b.remainingPercent);
             } else {
               otherBuckets.push({ window: String(b.window || '').trim(), pct: b.remainingPercent });

@@ -1,5 +1,7 @@
+import { RENDERER_ENUMS as E } from './enums.mjs';
+
 /**
- * Self-contained localization & formatting module for the AddonManifest.v3 inline statusbar (SRP).
+ * Self-contained localization & formatting module for the AddonManifest.v4 inline statusbar (SRP).
  *
  * @param {'ko' | 'en'} [initialLocale='ko']
  * @returns {Readonly<{
@@ -13,7 +15,7 @@
  *   formatLocalDateTime: (raw: string | null | undefined) => string,
  * }>}
  */
-export function createInlineI18n(initialLocale = 'ko') {
+export function createInlineI18n(initialLocale = E.LOC.KO) {
   const RAW = `
 connecting|Statusbar: Connecting…|상태바: 연결 중…
 reconnecting|Statusbar: Reconnecting…|상태바: 재연결 중…
@@ -182,21 +184,21 @@ summaryCopyFailed|Failed to copy summary.|요약 복사에 실패했습니다.
     Other: '기타',
   };
 
-  let locale = initialLocale === 'en' ? 'en' : 'ko';
+  let locale = initialLocale === E.LOC.EN ? E.LOC.EN : E.LOC.KO;
 
   function getLocale() {
     return locale;
   }
 
   function setLocale(next) {
-    if (next === 'ko' || next === 'en') {
+    if (next === E.LOC.KO || next === E.LOC.EN) {
       locale = next;
     }
     return locale;
   }
 
   function t() {
-    return STRINGS[locale] || STRINGS.ko;
+    return STRINGS[locale] || STRINGS[E.LOC.KO];
   }
 
   function formatTokens(n) {
@@ -214,7 +216,7 @@ summaryCopyFailed|Failed to copy summary.|요약 복사에 실패했습니다.
   }
 
   function localizeBreakdownLabel(rawLabel) {
-    if (locale === 'ko' && Object.hasOwn(KO_BREAKDOWN_LABELS, rawLabel)) {
+    if (locale === E.LOC.KO && Object.hasOwn(KO_BREAKDOWN_LABELS, rawLabel)) {
       return KO_BREAKDOWN_LABELS[rawLabel];
     }
     return rawLabel;

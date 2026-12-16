@@ -1,5 +1,5 @@
 import { createHostBridgeClient } from './bridge/host-bridge.mjs';
-import { formatResetTime, formatTokenCount, getStrings } from './i18n.mjs';
+import { UI_LOCALE, formatResetTime, formatTokenCount, getStrings } from './i18n.mjs';
 
 const NORMAL_POLL_MS = 3_000;
 const BURST_POLL_MS = 1_000;
@@ -77,7 +77,7 @@ export function createStatusbarApp({
   });
 
   const state = {
-    locale: 'en',
+    locale: UI_LOCALE.EN,
     selectionMode: UI_ENUMS.SELECTION_MODE.AUTO,
     selectedSessionId: null,
     sessions: [],
@@ -561,7 +561,7 @@ export function createStatusbarApp({
     el.btnLocale.addEventListener(
       'click',
       async () => {
-        const nextLocale = state.locale === 'ko' ? 'en' : 'ko';
+        const nextLocale = state.locale === UI_LOCALE.KO ? UI_LOCALE.EN : UI_LOCALE.KO;
         state.locale = nextLocale;
         localeUpdateEpoch += 1;
         activeLocaleUpdates += 1;

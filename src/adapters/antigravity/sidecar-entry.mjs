@@ -9,7 +9,7 @@ import { createStatusbarService } from '../../core/app/statusbar-service.mjs';
 import { DomainError } from '../../core/i18n/error-codes.mjs';
 import { assertSupportedNodeVersion } from '../../core/node-version-guard.mjs';
 import { createJsonSettingsStore } from '../storage/json-settings-store.mjs';
-import { SIDECAR_ERROR_CODE } from './addon/enums.mjs';
+import { SIDECAR_API_PATH, SIDECAR_ERROR_CODE } from './addon/enums.mjs';
 import { assertRendererPublisherPort } from './addon/ports.mjs';
 import {
   readHostPortLeaseAsync,
@@ -214,14 +214,7 @@ function readJsonBody(req, maxBytes = MAX_BODY_BYTES) {
   });
 }
 
-/**
- * Resolves a static asset path inside uiRootReal with strict path.relative + path.sep jail (F9).
- *
- * @param {string} rawPathname
- * @param {string} uiRootReal
- * @returns {{ ok: true, filePath: string, ext: string } | { ok: false, status: number }}
- */
-export function resolveStaticAssetPath(rawPathname, uiRootReal) {
+function prepareStaticAssetCandidate(rawPathname, uiRootReal) {
   if (typeof rawPathname !== 'string' || rawPathname.includes('\0')) {
     return { ok: false, status: 400 };
   }
@@ -251,29 +244,19 @@ export function resolveStaticAssetPath(rawPathname, uiRootReal) {
     return { ok: false, status: 403 };
   }
 
-  let realTarget;
-  try {
-    realTarget = (fs.realpathSync.native || fs.realpathSync)(candidate);
-  } catch {
-    return { ok: false, status: 404 };
-  }
+  return { ok: true, candidate };
+}
 
+function isConfinedStaticTarget(realTarget, uiRootReal) {
   const relReal = path.relative(uiRootReal, realTarget);
-  if (
+  return !(
     relReal.startsWith('..') ||
     path.isAbsolute(relReal) ||
     (realTarget !== uiRootReal && !realTarget.startsWith(uiRootReal + path.sep))
-  ) {
-    return { ok: false, status: 403 };
-  }
+  );
+}
 
-  let stat;
-  try {
-    stat = fs.statSync(realTarget);
-  } catch {
-    return { ok: false, status: 404 };
-  }
-
+function finalizeStaticAssetTarget(realTarget, stat) {
   if (!stat.isFile()) {
     return { ok: false, status: 404 };
   }
@@ -286,49 +269,50 @@ export function resolveStaticAssetPath(rawPathname, uiRootReal) {
   return { ok: true, filePath: realTarget, ext };
 }
 
-async function resolveStaticAssetPathAsync(rawPathname, uiRootReal) {
-  if (typeof rawPathname !== 'string' || rawPathname.includes('\0')) {
-    return { ok: false, status: 400 };
-  }
-
-  let decoded;
-  try {
-    decoded = decodeURIComponent(rawPathname);
-  } catch {
-    return { ok: false, status: 400 };
-  }
-
-  if (decoded.includes('\0') || decoded.includes('\\') || decoded.includes(':')) {
-    return { ok: false, status: 400 };
-  }
-
-  const relativeReq = decoded === '/' ? 'index.html' : decoded.replace(/^\/+/, '');
-  const segments = relativeReq.split('/').filter(Boolean);
-  for (const seg of segments) {
-    if (isWindowsReservedDeviceSegment(seg)) {
-      return { ok: false, status: 400 };
-    }
-  }
-  const candidate = path.resolve(uiRootReal, relativeReq);
-
-  const relPre = path.relative(uiRootReal, candidate);
-  if (relPre.startsWith('..') || path.isAbsolute(relPre)) {
-    return { ok: false, status: 403 };
-  }
+/**
+ * Resolves a static asset path inside uiRootReal with strict path.relative + path.sep jail (F9).
+ *
+ * @param {string} rawPathname
+ * @param {string} uiRootReal
+ * @returns {{ ok: true, filePath: string, ext: string } | { ok: false, status: number }}
+ */
+export function resolveStaticAssetPath(rawPathname, uiRootReal) {
+  const pre = prepareStaticAssetCandidate(rawPathname, uiRootReal);
+  if (!pre.ok) return pre;
 
   let realTarget;
   try {
-    realTarget = await fs.promises.realpath(candidate);
+    realTarget = (fs.realpathSync.native || fs.realpathSync)(pre.candidate);
   } catch {
     return { ok: false, status: 404 };
   }
 
-  const relReal = path.relative(uiRootReal, realTarget);
-  if (
-    relReal.startsWith('..') ||
-    path.isAbsolute(relReal) ||
-    (realTarget !== uiRootReal && !realTarget.startsWith(uiRootReal + path.sep))
-  ) {
+  if (!isConfinedStaticTarget(realTarget, uiRootReal)) {
+    return { ok: false, status: 403 };
+  }
+
+  let stat;
+  try {
+    stat = fs.statSync(realTarget);
+  } catch {
+    return { ok: false, status: 404 };
+  }
+
+  return finalizeStaticAssetTarget(realTarget, stat);
+}
+
+async function resolveStaticAssetPathAsync(rawPathname, uiRootReal) {
+  const pre = prepareStaticAssetCandidate(rawPathname, uiRootReal);
+  if (!pre.ok) return pre;
+
+  let realTarget;
+  try {
+    realTarget = await fs.promises.realpath(pre.candidate);
+  } catch {
+    return { ok: false, status: 404 };
+  }
+
+  if (!isConfinedStaticTarget(realTarget, uiRootReal)) {
     return { ok: false, status: 403 };
   }
 
@@ -339,16 +323,7 @@ async function resolveStaticAssetPathAsync(rawPathname, uiRootReal) {
     return { ok: false, status: 404 };
   }
 
-  if (!stat.isFile()) {
-    return { ok: false, status: 404 };
-  }
-
-  const ext = path.extname(realTarget).toLowerCase();
-  if (!Object.hasOwn(MIME_TYPES, ext)) {
-    return { ok: false, status: 403 };
-  }
-
-  return { ok: true, filePath: realTarget, ext };
+  return finalizeStaticAssetTarget(realTarget, stat);
 }
 
 /**
@@ -602,51 +577,51 @@ export function createSidecarServer({
     }
 
     try {
-      if (pathname === '/api/sessions') {
+      if (pathname === SIDECAR_API_PATH.SESSIONS) {
         const result = await service.listSessions();
         sendJson(res, 200, result, corsHeaders);
         return;
       }
-      if (pathname === '/api/snapshot') {
+      if (pathname === SIDECAR_API_PATH.SNAPSHOT) {
         const result = await service.getSessionSnapshot(body.sessionId, {
           selectedModelName: body.selectedModelName,
         });
         sendJson(res, 200, result, corsHeaders);
         return;
       }
-      if (pathname === '/api/quota') {
+      if (pathname === SIDECAR_API_PATH.QUOTA) {
         const result = await service.getQuotaSummary(
           body && body.forceRefresh === true ? { forceRefresh: true } : undefined,
         );
         sendJson(res, 200, result, corsHeaders);
         return;
       }
-      if (pathname === '/api/settings/get') {
+      if (pathname === SIDECAR_API_PATH.SETTINGS_GET) {
         const result = await service.getSettings();
         sendJson(res, 200, result, corsHeaders);
         return;
       }
-      if (pathname === '/api/settings/update') {
+      if (pathname === SIDECAR_API_PATH.SETTINGS_UPDATE) {
         const result = await service.updateSettings(body);
         sendJson(res, 200, result, corsHeaders);
         return;
       }
-      if (pathname === '/api/compact') {
+      if (pathname === SIDECAR_API_PATH.COMPACT) {
         const result = await service.requestCompaction(body.sessionId);
         sendJson(res, 200, result, corsHeaders);
         return;
       }
-      if (pathname === '/api/command') {
+      if (pathname === SIDECAR_API_PATH.COMMAND) {
         const result = await service.runCustomCommand(body.sessionId, body.command);
         sendJson(res, 200, result, corsHeaders);
         return;
       }
-      if (pathname === '/api/addons/upsert') {
+      if (pathname === SIDECAR_API_PATH.ADDONS_UPSERT) {
         const result = await service.upsertAddon(body);
         sendJson(res, 200, result, corsHeaders);
         return;
       }
-      if (pathname === '/api/addons/toggle') {
+      if (pathname === SIDECAR_API_PATH.ADDONS_TOGGLE) {
         const result = await service.setAddonEnabled(
           body.id,
           Boolean(body.enabled),
@@ -655,7 +630,7 @@ export function createSidecarServer({
         sendJson(res, 200, result, corsHeaders);
         return;
       }
-      if (pathname === '/api/addons/remove') {
+      if (pathname === SIDECAR_API_PATH.ADDONS_REMOVE) {
         const result = await service.removeAddon(body.id);
         sendJson(res, 200, result, corsHeaders);
         return;

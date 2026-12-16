@@ -1,8 +1,8 @@
 /**
- * Frozen closed-set enumerations for Extenra AddonManifest.v3 renderer, Sidecar, and host bridges.
+ * Frozen closed-set enumerations for Extenra AddonManifest.v4 renderer, Sidecar, and host bridges.
  *
- * `ADDON_ENUMS` is injected once into the static renderer IIFE by `bundle-builder.mjs` so both
- * direct Node unit imports and the bundled renderer share identical immutable enum objects.
+ * `RENDERER_ENUMS` is emitted as a frozen `enums.json` module inside `runtime/renderer/` so both
+ * direct Node unit imports and the modular CommonJS renderer share identical immutable enum objects.
  */
 
 import { ERROR_CODES } from '../../../core/i18n/error-codes.mjs';
@@ -13,6 +13,8 @@ import {
   COMPACTION_STATUS,
   COMPACTION_TRIGGER,
   LIMIT_SOURCE,
+  LOCALE,
+  QUOTA_WINDOW,
   THRESHOLD_LEVEL,
 } from '../../../core/model/enums.mjs';
 
@@ -76,10 +78,30 @@ export const SETTINGS_CANVAS_MODE = Object.freeze({
   INLINE_SETTINGS: 'inline-settings',
 });
 
-/** @type {Readonly<{ POPUP: 'popup', SETTINGS: 'settings' }>} */
+/** @type {Readonly<{ POPUP: 'popup', MODAL: 'modal', SETTINGS: 'settings' }>} */
 export const FEEDBACK_TARGET = Object.freeze({
   POPUP: 'popup',
+  MODAL: 'modal',
   SETTINGS: 'settings',
+});
+
+/** @type {Readonly<{ REMOTE_SESSION: 'remote-session' }>} */
+export const SESSION_SENTINEL = Object.freeze({
+  REMOTE_SESSION: 'remote-session',
+});
+
+/** @type {Readonly<Record<string, string>>} */
+export const SIDECAR_API_PATH = Object.freeze({
+  SESSIONS: '/api/sessions',
+  SNAPSHOT: '/api/snapshot',
+  QUOTA: '/api/quota',
+  SETTINGS_GET: '/api/settings/get',
+  SETTINGS_UPDATE: '/api/settings/update',
+  COMPACT: '/api/compact',
+  COMMAND: '/api/command',
+  ADDONS_UPSERT: '/api/addons/upsert',
+  ADDONS_TOGGLE: '/api/addons/toggle',
+  ADDONS_REMOVE: '/api/addons/remove',
 });
 
 /** @type {Readonly<Record<string, string>>} */
@@ -127,6 +149,8 @@ export const UPDATE_ERROR_CODE = Object.freeze({
 /** @type {Readonly<Record<string, Readonly<Record<string, string>>>>} */
 export const ADDON_ENUMS = Object.freeze({
   LIMIT_SOURCE,
+  LOCALE,
+  QUOTA_WINDOW,
   COMPACTION_STATUS,
   COMPACTION_TRIGGER,
   AUTO_COMPACT_WHILE_RUNNING_MODE,
@@ -143,6 +167,8 @@ export const ADDON_ENUMS = Object.freeze({
   UI_VARIANT,
   SETTINGS_CANVAS_MODE,
   FEEDBACK_TARGET,
+  SESSION_SENTINEL,
+  SIDECAR_API_PATH,
   SIDECAR_ERROR_CODE,
   REMOTE_ERROR_CODE,
   UPDATE_ERROR_CODE,
@@ -151,6 +177,15 @@ export const ADDON_ENUMS = Object.freeze({
 /** @type {Readonly<Record<string, Readonly<Record<string, string>>>>} */
 export const RENDERER_ENUMS = Object.freeze({
   LS: LIMIT_SOURCE,
+  LOC: LOCALE,
+  QW: Object.freeze({
+    H5: QUOTA_WINDOW.FIVE_HOUR,
+    W: QUOTA_WINDOW.WEEKLY,
+    D7: QUOTA_WINDOW.SEVEN_DAY,
+    O: QUOTA_WINDOW.OTHER,
+  }),
+  SS: Object.freeze({ RS: SESSION_SENTINEL.REMOTE_SESSION }),
+  AP: SIDECAR_API_PATH,
   CT: COMPACTION_TRIGGER,
   AC: AUTO_COMPACT_WHILE_RUNNING_MODE,
   AM: AUTH_MODE,
@@ -164,7 +199,7 @@ export const RENDERER_ENUMS = Object.freeze({
   BS: Object.freeze({ OK: BRIDGE_STATUS.OK, ERR: BRIDGE_STATUS.ERROR, M: BRIDGE_STATUS.MISSING, PI: BRIDGE_PERSISTENCE.PACKED_INITIAL }),
   UV: Object.freeze({ D: UI_VARIANT.DANGER, W: UI_VARIANT.WARNING, WN: UI_VARIANT.WARN, E: UI_VARIANT.ERROR, S: UI_VARIANT.SUCCESS, I: UI_VARIANT.INFO, A: UI_VARIANT.ACCENT }),
   CM: Object.freeze({ F: SETTINGS_CANVAS_MODE.FULL, G: SETTINGS_CANVAS_MODE.GLOBAL_ONLY, I: SETTINGS_CANVAS_MODE.INLINE_SETTINGS }),
-  FT: Object.freeze({ P: FEEDBACK_TARGET.POPUP, S: FEEDBACK_TARGET.SETTINGS }),
+  FT: Object.freeze({ P: FEEDBACK_TARGET.POPUP, M: FEEDBACK_TARGET.MODAL, S: FEEDBACK_TARGET.SETTINGS }),
   UE: Object.freeze({
     D: UPDATE_ERROR_CODE.DESKTOP_ONLY,
     R: UPDATE_ERROR_CODE.RATE_LIMITED,
