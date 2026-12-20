@@ -764,7 +764,7 @@ export function renderAddonRendererBundle(opts = {}) {
 }
 
 /**
- * Explicit alias emitting the deterministic, immutable, credential-free v3 static renderer bundle.
+ * Explicit alias emitting the deterministic, immutable, credential-free legacy static renderer bundle.
  *
  * @returns {string}
  */
@@ -777,7 +777,7 @@ export function renderAddonStaticBundle() {
  * Production `scripts/install-plugin.mjs` and `scripts/build-renderer.mjs` emit the single static
  * `renderAddonStaticBundle()` and rely on `settingsBridge` standby/active snapshots.
  *
- * Builds the credential-free AddonManifest.v3 standby renderer stub installed prior to
+ * Builds the credential-free legacy standby renderer stub installed prior to
  * Sidecar startup and written back on Sidecar shutdown.
  *
  * @returns {string}
@@ -791,7 +791,7 @@ export function renderAddonStandbyStub() {
   });
 
   return [
-    '// antigravity-statusbar (AddonManifest.v3 standby renderer stub — zero credentials)',
+    '// antigravity-statusbar (legacy standby renderer stub — zero credentials)',
     "'use strict';",
     '(function(hostHandle, cfg) {',
     "  if (typeof window === 'undefined' || typeof document === 'undefined') return;",

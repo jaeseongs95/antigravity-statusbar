@@ -7,6 +7,8 @@ export const MIN_NODE_MAJOR = 24;
 export const MIN_NODE_RANGE = '>=24.0.0';
 
 const MAX_VERSION_LENGTH = 256;
+// Kept standalone (zero imports) because entrypoints hoist this guard before loading submodules.
+const UNKNOWN_VERSION_LABEL = 'unknown';
 const STRICT_NODE_SEMVER_RE =
   /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 const NUMERIC_LEADING_ZERO_RE = /^0\d+$/;
@@ -195,7 +197,7 @@ export function checkNodeVersion(versionStr = process.versions.node, minMajor = 
       message: null,
     });
   }
-  const display = normalized || 'unknown';
+  const display = normalized || UNKNOWN_VERSION_LABEL;
   return Object.freeze({
     ok: false,
     major,

@@ -1380,7 +1380,7 @@ export function mapSessionTelemetry({
     readTrimmedString(update, 'status') ||
     readTrimmedString(update.mainTrajectoryUpdate ?? {}, 'status') ||
     readTrimmedString(trajectorySummary ?? {}, 'status') ||
-    'unknown';
+    FALLBACK_TOKEN.UNKNOWN;
 
   const isSubagent = Boolean(
     isSubagentSummary(trajectorySummary, reportedId) || isSubagentSummary(update, reportedId),
