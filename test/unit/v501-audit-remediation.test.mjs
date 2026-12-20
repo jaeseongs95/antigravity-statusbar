@@ -25,7 +25,7 @@ import {
 } from '../../src/core/model/enums.mjs';
 import { createStatusbarService } from '../../src/core/app/statusbar-service.mjs';
 import { createJsonSettingsStore } from '../../src/adapters/storage/json-settings-store.mjs';
-import { assertNoSymlinkAncestorsAsync } from '../../src/adapters/shared/fs-safety.mjs';
+import { assertNoSymlinkAncestors, assertNoSymlinkAncestorsAsync } from '../../src/adapters/shared/fs-safety.mjs';
 import { createAntigravityCompactionAdapter } from '../../src/adapters/antigravity/compaction-adapter.mjs';
 import { createSidecarServer, startSidecar } from '../../src/adapters/antigravity/sidecar-entry.mjs';
 import {
@@ -585,6 +585,172 @@ test('TC-V501-04: async fs helpers & throttled onLeaseMismatch bound disk reads 
   }
 });
 
+test('TC-V602-14: firmlink capability detection, bootstrap resolvePort/configure fault isolation, overlay/runtimeAddon throws, and publish/teardown race', async () => {
+  const origWarn = console.warn;
+  const warns = [];
+  console.warn = (...args) => warns.push(args.join(' '));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v602-fault5-'));
+  try {
+    // 1) fs-safety: canonical firmlink target allowed; arbitrary target rejected; readlink EACCES propagated
+    assert.doesNotThrow(() =>
+      assertNoSymlinkAncestors('/tmp/app/data.json', {
+        lstatSync: (p) => ({ isSymbolicLink: () => String(p) === '/tmp' }),
+        readlinkSync: () => 'private/tmp',
+      }),
+    );
+    assert.throws(
+      () =>
+        assertNoSymlinkAncestors('/tmp/app/data.json', {
+          lstatSync: (p) => ({ isSymbolicLink: () => String(p) === '/tmp' }),
+          readlinkSync: () => '/evil/tmp',
+        }),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+    assert.throws(
+      () =>
+        assertNoSymlinkAncestors('/tmp/app/data.json', {
+          lstatSync: (p) => ({ isSymbolicLink: () => String(p) === '/tmp' }),
+          readlinkSync: () => {
+            throw Object.assign(new Error('readlink denied'), { code: 'EACCES' });
+          },
+        }),
+      (err) => err?.code === 'EACCES',
+    );
+
+    // 2) bootstrap: resolvePort rejection and configure() throw are isolated with warnings
+    const bDoc = makeMiniDoc();
+    const badApi = {
+      isConfigured: () => false,
+      isConnected: () => false,
+      getBaseUrl: () => '',
+      configure: () => {
+        throw new Error('configure boom');
+      },
+      clearConnection: () => false,
+      abortAll() {},
+      post: async () => ({}),
+    };
+    const appFail = startAddonStatusbar({
+      addons: createAddonRegistry({ api: badApi, onChange() {} }),
+      hostPort: {
+        surface: 'desktop',
+        capabilities: { hasLocalLoopback: true, hasSettingsBridge: false },
+        resolvePort: () => Promise.reject(new Error('resolvePort boom')),
+        mountSlot: () => makeMiniEl('div'),
+        unmountSlot() {},
+        injectStyle() {},
+        removeStyle() {},
+        onDispose() {},
+      },
+      api: badApi,
+      i18n: createInlineI18n('ko'),
+      doc: bDoc,
+      win: {},
+      createBarViewFn: createBarView,
+      createBarControllerFn: createBarController,
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    appFail.dispose();
+    assert.ok(warns.some((w) => w.includes('resolvePort')));
+
+    // 3) bar-controller: syncOverlaySurface throw, setV.dispose throw in settings page unmount, runtimeAddon.onClick throw
+    const cDoc = makeMiniDoc();
+    let setPageHooks = null;
+    const fakeApi = { isConfigured: () => true, isConnected: () => true, post: async () => ({ locale: 'ko', autoCompact: true, customButtons: [] }) };
+    const addons = createAddonRegistry({ api: fakeApi, onChange() {} });
+    addons.register({
+      id: 'rt1',
+      label: 'RT1',
+      command: '/plan',
+      onClick: () => {
+        throw new Error('runtime addon click boom');
+      },
+    });
+    const ctrl = createBarController({
+      hostPort: {
+        surface: 'desktop',
+        capabilities: { hasLocalLoopback: true },
+        registerSettingsPage: (opts) => {
+          setPageHooks = opts;
+          return () => {};
+        },
+        openModal: () => ({ bodyEl: makeMiniEl('div'), close() {} }),
+      },
+      api: fakeApi,
+      i18n: createInlineI18n('ko'),
+      addons,
+      barView: createBarView({ doc: cDoc, i18n: createInlineI18n('ko') }),
+      surfaceViews: {
+        mountQuickPopover: () => ({ update() {}, dispose() {} }),
+        mountSettingsCanvas: (_el, o) => {
+          modalHandlers = o?.handlers || null;
+          return {
+          setTheme() {},
+          update() {
+            uCalls += 1;
+            if (uCalls >= 2) throw new Error('overlay update boom');
+          },
+          dispose() {
+            throw new Error('settings view dispose boom');
+          },
+          };
+        },
+      },
+      sharedState: {
+        quotaState: null,
+        autoCompact: true,
+        autoCompactWhileRunning: 'resume',
+        defaultCustomLimit: null,
+        modelLimits: [],
+        sessionLimits: new Map(),
+        fallbackSessionId: '',
+      },
+      doc: cDoc,
+      win: {},
+    });
+    let uCalls = 0;
+    let modalHandlers = null;
+    ctrl.openSettings();
+    if (setPageHooks?.onMount) setPageHooks.onMount(makeMiniEl('div'));
+    ctrl.openGlobalLimits();
+    ctrl.setTheme('light');
+    if (modalHandlers?.onDefaultInput) modalHandlers.onDefaultInput('200000');
+    ctrl.render();
+    const findRt = (n) => {
+      if (!n) return null;
+      if (n.getAttribute && n.getAttribute('data-addon-btn-key') === 'r:rt1') return n;
+      for (const ch of n.childNodes || []) {
+        const f = findRt(ch);
+        if (f) return f;
+      }
+      return null;
+    };
+    const rtBtn = findRt(ctrl.rootEl);
+    if (rtBtn) rtBtn.dispatchEvent({ type: 'click', isTrusted: true });
+    if (setPageHooks?.onUnmount) setPageHooks.onUnmount();
+    if (setPageHooks?.onClose) setPageHooks.onClose();
+    ctrl.destroy();
+    assert.ok(warns.some((w) => w.includes('syncOverlaySurface')));
+    assert.ok(warns.some((w) => w.includes('runtimeAddon.onClick')));
+
+    // 4) runtime-publisher: publish() queued behind teardown() respects tornDown guard without rewriting active
+    const raceDir = path.join(tmpDir, 'race-host');
+    fs.mkdirSync(raceDir, { recursive: true });
+    const racePub = createSettingsBridgePublisher({ hostDataDir: raceDir, isProcessAliveFn: () => true });
+    const idA = `sb-${process.pid}-11223344`;
+    await racePub.publish({ baseUrl: 'http://127.0.0.1:45001', instanceId: idA });
+    await Promise.all([
+      racePub.teardown(),
+      racePub.publish({ baseUrl: 'http://127.0.0.1:45002', instanceId: idA }),
+    ]);
+    const rtAfter = JSON.parse(fs.readFileSync(path.join(raceDir, 'antigravity-statusbar-runtime.json'), 'utf8'));
+    assert.equal(rtAfter.mode, 'standby');
+  } finally {
+    console.warn = origWarn;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('TC-V602-13: runtime-publisher lock-release warning/read error propagation and sidecar exit/uncaughtException teardownSync isolation', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v602-fault4-'));
   const origStderr = process.stderr.write.bind(process.stderr);
@@ -598,8 +764,8 @@ test('TC-V602-13: runtime-publisher lock-release warning/read error propagation 
     fs.mkdirSync(hostDir, { recursive: true });
     const rtFile = path.join(hostDir, 'antigravity-statusbar-runtime.json');
     const idA = `sb-${process.pid}-ffff6666`;
-    const pub = createSettingsBridgePublisher({ hostDataDir: hostDir, isProcessAliveFn: () => true });
-    await pub.publish({ baseUrl: 'http://127.0.0.1:44001', instanceId: idA });
+    const pubSym = createSettingsBridgePublisher({ hostDataDir: hostDir, isProcessAliveFn: () => true });
+    await pubSym.publish({ baseUrl: 'http://127.0.0.1:44001', instanceId: idA });
 
     // 1) readActiveStateAsync/Sync symlink error propagation when runtime file becomes symlink
     const outside = path.join(tmpDir, 'outside.json');
@@ -613,29 +779,30 @@ test('TC-V602-13: runtime-publisher lock-release warning/read error propagation 
       if (symErr?.code !== 'EPERM' && symErr?.code !== 'EACCES') throw symErr;
     }
     if (symlinkOk) {
-      await assert.rejects(() => pub.publish({ baseUrl: 'http://127.0.0.1:44002', instanceId: idA }), /ERR_SYMLINK_FORBIDDEN/);
-      assert.throws(() => pub.teardownSync(), /ERR_SYMLINK_FORBIDDEN/);
+      await assert.rejects(() => pubSym.publish({ baseUrl: 'http://127.0.0.1:44002', instanceId: idA }), /ERR_SYMLINK_FORBIDDEN/);
+      assert.throws(() => pubSym.teardownSync(), /ERR_SYMLINK_FORBIDDEN/);
       fs.unlinkSync(rtFile);
     }
 
     // 2) readActiveStateAsync/Sync non-ENOENT read error propagation via mocked fs.readFileSync / fs.promises.readFile
+    const pubErr = createSettingsBridgePublisher({ hostDataDir: hostDir, isProcessAliveFn: () => true });
+    await pubErr.publish({ baseUrl: 'http://127.0.0.1:44001', instanceId: idA });
     const origReadFile = fs.promises.readFile;
     const origReadFileSync = fs.readFileSync;
-    fs.writeFileSync(rtFile, JSON.stringify({ mode: 'active', instanceId: idA, baseUrl: 'http://127.0.0.1:44001', generation: 1 }), 'utf8');
     try {
       fs.promises.readFile = async (p, ...rest) => {
         if (String(p) === rtFile) throw Object.assign(new Error('read denied async'), { code: 'EACCES' });
         return origReadFile.call(fs.promises, p, ...rest);
       };
       await assert.rejects(
-        () => pub.publish({ baseUrl: 'http://127.0.0.1:44003', instanceId: idA }),
+        () => pubErr.publish({ baseUrl: 'http://127.0.0.1:44003', instanceId: idA }),
         (err) => err?.code === 'EACCES',
       );
       fs.readFileSync = (p, ...rest) => {
         if (String(p) === rtFile) throw Object.assign(new Error('read denied sync'), { code: 'EACCES' });
         return origReadFileSync.call(fs, p, ...rest);
       };
-      assert.throws(() => pub.teardownSync(), (err) => err?.code === 'EACCES');
+      assert.throws(() => pubErr.teardownSync(), (err) => err?.code === 'EACCES');
     } finally {
       fs.promises.readFile = origReadFile;
       fs.readFileSync = origReadFileSync;
