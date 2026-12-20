@@ -933,10 +933,16 @@ test('TC-V602-13: runtime-publisher lock-release warning/read error propagation 
     await pubErr.publish({ baseUrl: 'http://127.0.0.1:44001', instanceId: idA });
     const origReadFile = fs.promises.readFile;
     const origReadFileSync = fs.readFileSync;
-    const realRtFile = fs.realpathSync(hostDir) ? path.join(fs.realpathSync(hostDir), 'antigravity-statusbar-runtime.json') : rtFile;
+    const tmpBase = path.basename(tmpDir).toLowerCase();
+    const isTargetRt = (p) => {
+      const s = String(p);
+      return path.basename(s).toLowerCase() === 'antigravity-statusbar-runtime.json' &&
+        path.basename(path.dirname(s)).toLowerCase() === 'host' &&
+        path.basename(path.dirname(path.dirname(s))).toLowerCase() === tmpBase;
+    };
     try {
       fs.promises.readFile = async (p, ...rest) => {
-        if (String(p) === rtFile || String(p) === realRtFile) throw Object.assign(new Error('read denied async'), { code: 'EACCES' });
+        if (isTargetRt(p)) throw Object.assign(new Error('read denied async'), { code: 'EACCES' });
         return origReadFile.call(fs.promises, p, ...rest);
       };
       await assert.rejects(
@@ -944,7 +950,7 @@ test('TC-V602-13: runtime-publisher lock-release warning/read error propagation 
         (err) => err?.code === 'EACCES',
       );
       fs.readFileSync = (p, ...rest) => {
-        if (String(p) === rtFile || String(p) === realRtFile) throw Object.assign(new Error('read denied sync'), { code: 'EACCES' });
+        if (isTargetRt(p)) throw Object.assign(new Error('read denied sync'), { code: 'EACCES' });
         return origReadFileSync.call(fs, p, ...rest);
       };
       assert.throws(() => pubErr.teardownSync(), (err) => err?.code === 'EACCES');
