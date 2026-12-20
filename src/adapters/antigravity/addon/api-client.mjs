@@ -3,7 +3,7 @@ import { RENDERER_ENUMS as E } from './enums.mjs';
 /**
  * Sidecar HTTP API client implementing `StatusbarApiPort` (SRP / DIP).
  *
- * AddonManifest.v3 Networking & Security Invariants:
+ * AddonManifest.v4 Networking & Security Invariants:
  * - Routes requests through `ctx.net.fetch` (`netFetchImpl`) whenever granted by the host
  *   (Desktop `permissions.net.localLoopback` and Remote Web via Extenra Host Bridge).
  * - Eliminates non-standard userscript XHR probing and plugin-owned remote HTTPS endpoints;
@@ -42,19 +42,19 @@ export function createSidecarApiClient({
   const LOOPBACK_RE = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):([1-9]\d{0,4})\/?$/;
 
   function normUrl(raw) {
-    if (typeof raw !== 'string') throw new Error('ERR_INVALID_LOOPBACK_BASE_URL');
+    if (typeof raw !== 'string') throw new Error(E.CE.IL);
     const t = raw.trim();
     const m = LOOPBACK_RE.exec(t);
     const p = m ? Number(m[1]) : 0;
     if (!m || !Number.isInteger(p) || p < 1 || p > 65535) {
-      throw new Error('ERR_INVALID_LOOPBACK_BASE_URL');
+      throw new Error(E.CE.IL);
     }
     return t.endsWith('/') ? t.slice(0, -1) : t;
   }
 
   function normTok(raw) {
     if (typeof raw !== 'string' || raw.trim().length < 16 || /[\x00-\x1f\x7f]/.test(raw)) {
-      throw new Error('ERR_INVALID_SIDECAR_TOKEN');
+      throw new Error(E.CE.IT);
     }
     return raw.trim();
   }
@@ -96,7 +96,11 @@ export function createSidecarApiClient({
     for (const c of ctrls) {
       try {
         c.abort();
-      } catch {}
+      } catch (err) {
+        if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+          console.warn('[statusbar] api.abortAll:', err?.code || err?.name || 'ERR');
+        }
+      }
     }
     ctrls.clear();
   }
@@ -133,6 +137,55 @@ export function createSidecarApiClient({
     return bUrl;
   }
 
+  function parseStrictJsonObject(rawText, isOkStatus, status) {
+    if (!rawText) return {};
+    try {
+      const parsed = JSON.parse(rawText);
+      if (parsed && typeof parsed === 'object') {
+        return parsed;
+      }
+      if (isOkStatus) {
+        const e = new Error(E.RE.IJ);
+        e.code = E.RE.IJ;
+        if (status > 0) e.status = status;
+        throw e;
+      }
+      return {};
+    } catch (parseErr) {
+      if (isOkStatus) {
+        const e = parseErr?.code === E.RE.IJ ? parseErr : new Error(E.RE.IJ);
+        e.code = E.RE.IJ;
+        if (status > 0) e.status = status;
+        throw e;
+      }
+      return {};
+    }
+  }
+
+  async function readStrictJsonMethod(source, isOkStatus, status) {
+    try {
+      const parsed = await source.json();
+      if (parsed && typeof parsed === 'object') {
+        return parsed;
+      }
+      if (isOkStatus) {
+        const e = new Error(E.RE.IJ);
+        e.code = E.RE.IJ;
+        if (status > 0) e.status = status;
+        throw e;
+      }
+      return {};
+    } catch (parseErr) {
+      if (isOkStatus) {
+        const e = parseErr?.code === E.RE.IJ ? parseErr : new Error(E.RE.IJ);
+        e.code = E.RE.IJ;
+        if (status > 0) e.status = status;
+        throw e;
+      }
+      return {};
+    }
+  }
+
   async function postBroker(url, tk, m, body, signal) {
     const headers = { 'content-type': 'application/json' };
     if (m !== E.AM.BROKER && tk) headers['x-statusbar-token'] = tk;
@@ -143,18 +196,14 @@ export function createSidecarApiClient({
       throw e;
     }
     const status = typeof resp?.status === 'number' ? resp.status : 0;
+    const isOkStatus = Boolean(resp && resp.ok !== false && !(status > 0 && (status < 200 || status >= 300)));
     let json = {};
     if (typeof resp?.json === 'function') {
-      try {
-        const p = await resp.json();
-        if (p && typeof p === 'object') json = p;
-      } catch {}
+      json = await readStrictJsonMethod(resp, isOkStatus, status);
     } else if (typeof resp?.bodyText === 'string' && resp.bodyText) {
-      try {
-        json = JSON.parse(resp.bodyText);
-      } catch {}
+      json = parseStrictJsonObject(resp.bodyText, isOkStatus, status);
     }
-    if (!resp || resp.ok === false || (status > 0 && (status < 200 || status >= 300))) {
+    if (!isOkStatus) {
       if (status === 0 || status >= 500 || status === 401 || status === 403) connected = false;
       const reason = resp?.reason || json?.error?.code || 'HTTP_ERROR';
       const e = new Error(json?.error?.message || resp?.reason || `HTTP ${status}`);
@@ -200,7 +249,7 @@ export function createSidecarApiClient({
       if (doNet) return await postBroker(url, tk, m, payload, sig);
       if (!doFetch) {
         const e = new Error('No permitted network transport available.');
-        e.code = 'ERR_NET_UNAVAILABLE';
+        e.code = E.RE.NU;
         throw e;
       }
       const res = await doFetch(url, {
@@ -209,7 +258,10 @@ export function createSidecarApiClient({
         body: payload,
         signal: sig,
       });
-      const json = await res.json().catch(() => ({}));
+      const json =
+        typeof res.text === 'function'
+          ? parseStrictJsonObject(await res.text(), res.ok, res.status)
+          : await readStrictJsonMethod(res, res.ok, res.status);
       if (!res.ok) {
         if (res.status >= 500 || res.status === 401 || res.status === 403) connected = false;
         const e = new Error(json?.error?.message || `HTTP ${res.status}`);

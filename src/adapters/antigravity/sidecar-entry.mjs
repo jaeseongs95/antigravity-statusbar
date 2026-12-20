@@ -9,7 +9,7 @@ import { createStatusbarService } from '../../core/app/statusbar-service.mjs';
 import { DomainError } from '../../core/i18n/error-codes.mjs';
 import { assertSupportedNodeVersion } from '../../core/node-version-guard.mjs';
 import { createJsonSettingsStore } from '../storage/json-settings-store.mjs';
-import { SIDECAR_API_PATH, SIDECAR_ERROR_CODE } from './addon/enums.mjs';
+import { COMMON_ERROR_CODE, SIDECAR_API_PATH, SIDECAR_ERROR_CODE } from './addon/enums.mjs';
 import { assertRendererPublisherPort } from './addon/ports.mjs';
 import {
   readHostPortLeaseAsync,
@@ -434,6 +434,8 @@ export function createSidecarServer({
   const uiRootReal = (fs.realpathSync.native || fs.realpathSync)(uiRootDir || defaultUiDir);
   const bridgeScriptBuf = Buffer.from(renderUiBridgeScript(), 'utf8');
 
+  // Intentional omission of X-Frame-Options: embedding is constrained by CSP frame-ancestors below
+  // so VS Code/Antigravity webview origins can frame the standalone UI while blocking other origins.
   const cspHeader = [
     "default-src 'none'",
     "script-src 'self'",
@@ -880,6 +882,23 @@ function createHostLeaseReconciler({
       await closeServerCleanly(nextSidecar);
       return false;
     }
+    const pub = getPublisher();
+    if (pub && !isShuttingDown()) {
+      try {
+        await pub.publish({ baseUrl: nextInfo.url, instanceId, onlyIfOwner: true });
+      } catch (pubErr) {
+        if (pubErr?.code === COMMON_ERROR_CODE.SIDECAR_SUPERSEDED) {
+          await closeServerCleanly(nextSidecar);
+          if (typeof checkSuperseded === 'function') {
+            await checkSuperseded({ awaitStop: true });
+          }
+          return false;
+        }
+        process.stderr.write(
+          `[statusbar-sidecar] settingsBridge runtime publish warning: ${pubErr?.message || String(pubErr)}\n`,
+        );
+      }
+    }
     const prevSidecar = getState().sidecar;
     setState({
       sidecar: nextSidecar,
@@ -887,16 +906,6 @@ function createHostLeaseReconciler({
       url: nextInfo.url,
       lease: nextLease,
     });
-    const pub = getPublisher();
-    if (pub && !isShuttingDown()) {
-      try {
-        await pub.publish({ baseUrl: nextInfo.url, instanceId });
-      } catch (pubErr) {
-        process.stderr.write(
-          `[statusbar-sidecar] settingsBridge runtime publish warning: ${pubErr?.message || String(pubErr)}\n`,
-        );
-      }
-    }
     await closeServerCleanly(prevSidecar);
     return true;
   }
@@ -1046,7 +1055,18 @@ export async function startSidecar(env = process.env, deps = {}) {
     let superseded = false;
     try {
       superseded = Boolean(await rendererPublisher.isSuperseded());
-    } catch {
+    } catch (checkErr) {
+      process.stderr.write(
+        `[statusbar-sidecar] superseded ownership check warning: ${checkErr?.message || String(checkErr)}\n`,
+      );
+      const errMsg = checkErr?.code || checkErr?.message || '';
+      if (
+        errMsg === COMMON_ERROR_CODE.SYMLINK_FORBIDDEN ||
+        errMsg === 'ERR_RESERVED_SETTINGS_BRIDGE_FILE' ||
+        errMsg === 'ERR_SETTINGS_BRIDGE_ESCAPES_HOST_DATA_DIR'
+      ) {
+        return 'security_error';
+      }
       return false;
     }
     if (!superseded) return false;
@@ -1066,7 +1086,11 @@ export async function startSidecar(env = process.env, deps = {}) {
       await runYield();
     } else {
       setImmediate(() => {
-        void runYield();
+        runYield().catch((yieldErr) => {
+          process.stderr.write(
+            `[statusbar-sidecar] superseded shutdown error: ${yieldErr?.message || String(yieldErr)}\n`,
+          );
+        });
       });
     }
     return true;
@@ -1134,75 +1158,14 @@ export async function startSidecar(env = process.env, deps = {}) {
     }
   }
 
-  // Announce readiness to Antigravity Sidecar host (JSON line on stdout)
-  process.stdout.write(
-    `${JSON.stringify({
-      type: 'sidecar_ready',
-      url: `${runtimeState.url}/?token=${encodeURIComponent(token)}`,
-      port: runtimeState.port,
-    })}\n`,
-  );
-
-  // Extenra v3.9.0+ host-owned loopback port lease watcher (handles boot-order race & port rotation)
-  const reconcileHostLease =
-    explicitEnvPort === null
-      ? createHostLeaseReconciler({
-          hostDataDir,
-          instanceId,
-          readLeaseFn,
-          statLeaseFn,
-          makeServer,
-          getState: () => runtimeState,
-          setState: (next) => {
-            runtimeState.sidecar = next.sidecar;
-            runtimeState.port = next.port;
-            runtimeState.url = next.url;
-            runtimeState.lease = next.lease;
-          },
-          getPublisher: () => rendererPublisher,
-          isShuttingDown: () => shuttingDown,
-          checkSuperseded,
-          initialFingerprint:
-            initialBind.lease !== null && runtimeState.port === initialBind.lease.port
-              ? initialFingerprint
-              : null,
-        })
-      : async () => false;
-
-  const leaseSyncIntervalMs = Math.max(
-    200,
-    Number(deps.leaseSyncIntervalMs ?? env.STATUSBAR_LEASE_SYNC_INTERVAL_MS) || 1_000,
-  );
-  const leaseSyncTimer =
-    explicitEnvPort === null
-      ? setInterval(() => {
-          void reconcileHostLease();
-        }, leaseSyncIntervalMs)
-      : null;
-  if (leaseSyncTimer && typeof leaseSyncTimer.unref === 'function') {
-    leaseSyncTimer.unref();
-  }
-
   // Background active-session sweep protects non-focused RUNNING tabs under global/model limits
   let sweepInFlight = false;
+  let leaseSyncTimer = null;
+  let sweepTimer = null;
   const sweepIntervalMs = Math.max(
     1_000,
     Number(env.STATUSBAR_SWEEP_INTERVAL_MS) || 5_000,
   );
-  const sweepTimer = setInterval(() => {
-    if (shuttingDown || sweepInFlight) return;
-    sweepInFlight = true;
-    service
-      .sweepActiveSessions()
-      .catch(() => {})
-      .finally(() => {
-        sweepInFlight = false;
-      });
-  }, sweepIntervalMs);
-  if (typeof sweepTimer.unref === 'function') {
-    sweepTimer.unref();
-  }
-
   const isPipedStdin = () => {
     if (!process.stdin || typeof process.stdin.on !== 'function' || process.stdin.isTTY) {
       return false;
@@ -1218,7 +1181,7 @@ export async function startSidecar(env = process.env, deps = {}) {
     }
   };
   const cleanupResources = async () => {
-    clearInterval(sweepTimer);
+    if (sweepTimer) clearInterval(sweepTimer);
     if (leaseSyncTimer) clearInterval(leaseSyncTimer);
     process.removeListener('SIGTERM', onSigTerm);
     process.removeListener('SIGINT', onSigInt);
@@ -1236,8 +1199,10 @@ export async function startSidecar(env = process.env, deps = {}) {
       try {
         await rendererPublisher.teardown();
         rendererCleanedUp = true;
-      } catch {
-        // Best-effort credential cleanup on shutdown; exit handler tries teardownSync
+      } catch (teardownErr) {
+        process.stderr.write(
+          `[statusbar-sidecar] settingsBridge teardown warning: ${teardownErr?.message || String(teardownErr)}\n`,
+        );
       }
     }
     await compactionPort.dispose();
@@ -1282,7 +1247,11 @@ export async function startSidecar(env = process.env, deps = {}) {
       try {
         rendererPublisher.teardownSync();
         rendererCleanedUp = true;
-      } catch {}
+      } catch (teardownErr) {
+        process.stderr.write(
+          `[statusbar-sidecar] uncaughtException teardownSync warning: ${teardownErr?.message || String(teardownErr)}\n`,
+        );
+      }
     }
     compactionPort.disposeSync();
     process.exit(1);
@@ -1292,7 +1261,11 @@ export async function startSidecar(env = process.env, deps = {}) {
       try {
         rendererPublisher.teardownSync();
         rendererCleanedUp = true;
-      } catch {}
+      } catch (teardownErr) {
+        process.stderr.write(
+          `[statusbar-sidecar] exit teardownSync warning: ${teardownErr?.message || String(teardownErr)}\n`,
+        );
+      }
     }
     compactionPort.disposeSync();
   };
@@ -1309,6 +1282,76 @@ export async function startSidecar(env = process.env, deps = {}) {
   }
   process.once('uncaughtException', onUncaught);
   process.once('exit', onExit);
+
+  // Announce readiness strictly AFTER signal handlers and shutdownFn/stopFn are armed.
+  if (!shuttingDown) {
+    process.stdout.write(
+      `${JSON.stringify({
+        type: 'sidecar_ready',
+        url: `${runtimeState.url}/?token=${encodeURIComponent(token)}`,
+        port: runtimeState.port,
+      })}\n`,
+    );
+  }
+
+  const reconcileHostLease =
+    explicitEnvPort === null
+      ? createHostLeaseReconciler({
+          hostDataDir,
+          instanceId,
+          readLeaseFn,
+          statLeaseFn,
+          makeServer,
+          getState: () => runtimeState,
+          setState: (next) => {
+            runtimeState.sidecar = next.sidecar;
+            runtimeState.port = next.port;
+            runtimeState.url = next.url;
+            runtimeState.lease = next.lease;
+          },
+          getPublisher: () => rendererPublisher,
+          isShuttingDown: () => shuttingDown,
+          checkSuperseded,
+          initialFingerprint:
+            initialBind.lease !== null && runtimeState.port === initialBind.lease.port
+              ? initialFingerprint
+              : null,
+        })
+      : async () => false;
+
+  if (!shuttingDown) {
+    const leaseSyncIntervalMs = Math.max(
+      200,
+      Number(deps.leaseSyncIntervalMs ?? env.STATUSBAR_LEASE_SYNC_INTERVAL_MS) || 1_000,
+    );
+    leaseSyncTimer =
+      explicitEnvPort === null
+        ? setInterval(() => {
+            void reconcileHostLease();
+          }, leaseSyncIntervalMs)
+        : null;
+    if (leaseSyncTimer && typeof leaseSyncTimer.unref === 'function') {
+      leaseSyncTimer.unref();
+    }
+
+    sweepTimer = setInterval(() => {
+      if (shuttingDown || sweepInFlight) return;
+      sweepInFlight = true;
+      service
+        .sweepActiveSessions()
+        .catch((sweepErr) => {
+          process.stderr.write(
+            `[statusbar-sidecar] active session sweep warning: ${sweepErr?.message || String(sweepErr)}\n`,
+          );
+        })
+        .finally(() => {
+          sweepInFlight = false;
+        });
+    }, sweepIntervalMs);
+    if (typeof sweepTimer.unref === 'function') {
+      sweepTimer.unref();
+    }
+  }
 
   return {
     get sidecar() {

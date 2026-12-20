@@ -1,4 +1,4 @@
-import { SETTINGS_BRIDGE_MODE } from './enums.mjs';
+import { COMMON_ERROR_CODE, SETTINGS_BRIDGE_MODE } from './enums.mjs';
 /**
  * Confined atomic publishers implementing `RendererPublisherPort` (SRP / DIP / LSP).
  *
@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import {
+  acquireDirLock,
   writeFileAtomic,
   writeFileAtomicSync,
 } from '../../storage/fs-atomic-lock.mjs';
@@ -271,14 +272,14 @@ export function createSettingsBridgePublisher({
   let lastPublishedInstanceId = null;
   const checkProcessAlive = typeof isProcessAliveFn === 'function' ? isProcessAliveFn : isProcessAlive;
 
-  function buildActivePayload({ baseUrl, instanceId }) {
+  function buildActivePayload({ baseUrl, instanceId, generation = 1 }) {
     const m = typeof baseUrl === 'string' ? LOOPBACK_URL_RE.exec(baseUrl.trim()) : null;
     const port = m ? Number(m[1]) : 0;
     if (!m || !Number.isInteger(port) || port < 1 || port > 65535) {
-      throw new Error('ERR_INVALID_LOOPBACK_BASE_URL');
+      throw new Error(COMMON_ERROR_CODE.INVALID_LOOPBACK_BASE_URL);
     }
     if (typeof instanceId !== 'string' || !INSTANCE_ID_RE.test(instanceId)) {
-      throw new Error('ERR_INVALID_INSTANCE_ID');
+      throw new Error(COMMON_ERROR_CODE.INVALID_INSTANCE_ID);
     }
     return `${JSON.stringify(
       {
@@ -286,6 +287,7 @@ export function createSettingsBridgePublisher({
         mode: SETTINGS_BRIDGE_MODE.ACTIVE,
         baseUrl: baseUrl.trim(),
         instanceId,
+        generation,
         updatedAt: new Date().toISOString(),
       },
       null,
@@ -307,7 +309,7 @@ export function createSettingsBridgePublisher({
     )}\n`;
   }
 
-  function extractOtherActiveInstanceId(rawText) {
+  function parseActiveState(rawText) {
     try {
       const parsed = JSON.parse(rawText);
       if (
@@ -315,54 +317,104 @@ export function createSettingsBridgePublisher({
         typeof parsed === 'object' &&
         parsed.mode === SETTINGS_BRIDGE_MODE.ACTIVE &&
         typeof parsed.instanceId === 'string' &&
-        INSTANCE_ID_RE.test(parsed.instanceId) &&
-        parsed.instanceId !== lastPublishedInstanceId
+        INSTANCE_ID_RE.test(parsed.instanceId)
       ) {
-        return parsed.instanceId;
+        const generation =
+          Number.isSafeInteger(parsed.generation) && parsed.generation >= 0 ? parsed.generation : 0;
+        return { instanceId: parsed.instanceId, generation };
       }
       return null;
-    } catch {
-      return null;
+    } catch (parseErr) {
+      if (parseErr instanceof SyntaxError) {
+        return null;
+      }
+      throw parseErr;
     }
   }
 
-  function isOwnedByAnotherLiveInstance(verifiedTarget) {
+  function readActiveStateSync(verifiedTarget) {
+    const st = lstatSyncOrNull(verifiedTarget);
+    if (!st) return null;
+    if (st.isSymbolicLink()) {
+      throw new Error(COMMON_ERROR_CODE.SYMLINK_FORBIDDEN);
+    }
+    if (!st.isFile() || st.size > 64 * 1024) return null;
     try {
-      const st = fs.lstatSync(verifiedTarget);
-      if (!st.isFile() || st.isSymbolicLink() || st.size > 64 * 1024) return false;
-      return extractOtherActiveInstanceId(fs.readFileSync(verifiedTarget, 'utf8')) !== null;
-    } catch {
+      return parseActiveState(fs.readFileSync(verifiedTarget, 'utf8'));
+    } catch (readErr) {
+      if (readErr?.code === 'ENOENT') return null;
+      throw readErr;
+    }
+  }
+
+  async function readActiveStateAsync(verifiedTarget) {
+    const st = await lstatAsyncOrNull(verifiedTarget);
+    if (!st) return null;
+    if (st.isSymbolicLink()) {
+      throw new Error(COMMON_ERROR_CODE.SYMLINK_FORBIDDEN);
+    }
+    if (!st.isFile() || st.size > 64 * 1024) return null;
+    try {
+      return parseActiveState(await fs.promises.readFile(verifiedTarget, 'utf8'));
+    } catch (readErr) {
+      if (readErr?.code === 'ENOENT') return null;
+      throw readErr;
+    }
+  }
+
+  function getTrackedInstanceId() {
+    return lastPublishedInstanceId || attemptedInstanceId;
+  }
+
+  function isOtherLiveInstance(activeState, selfInstanceId) {
+    if (!activeState || !selfInstanceId || activeState.instanceId === selfInstanceId) {
       return false;
     }
+    const otherPid = parseSidecarInstancePid(activeState.instanceId);
+    return otherPid !== null && Boolean(checkProcessAlive(otherPid));
   }
 
-  async function readOtherActiveInstanceIdAsync(verifiedTarget) {
+  function createSupersededError() {
+    const err = new Error(COMMON_ERROR_CODE.SIDECAR_SUPERSEDED);
+    err.code = COMMON_ERROR_CODE.SIDECAR_SUPERSEDED;
+    return err;
+  }
+
+  async function withBridgeLock(targetPath, fn) {
+    const release = await acquireDirLock(targetPath, {
+      staleMs: 5_000,
+      retries: 40,
+      minTimeoutMs: 10,
+      maxTimeoutMs: 100,
+    });
     try {
-      const st = await fs.promises.lstat(verifiedTarget);
-      if (!st.isFile() || st.isSymbolicLink() || st.size > 64 * 1024) return null;
-      return extractOtherActiveInstanceId(await fs.promises.readFile(verifiedTarget, 'utf8'));
-    } catch {
-      return null;
+      return await fn();
+    } finally {
+      await release().catch((relErr) => {
+        process.stderr.write(
+          `[runtime-publisher] lock release warning: ${relErr?.message || String(relErr)}\n`,
+        );
+      });
     }
-  }
-
-  async function isOwnedByAnotherLiveInstanceAsync(verifiedTarget) {
-    return (await readOtherActiveInstanceIdAsync(verifiedTarget)) !== null;
   }
 
   async function isSuperseded() {
-    if (tornDown || !lastPublishedInstanceId) return false;
+    const trackedId = getTrackedInstanceId();
+    if (tornDown || !trackedId) return false;
+    let verifiedTarget;
     try {
-      const verifiedTarget = await resolveConfinedSettingsBridgeTargetAsync(hostDataDir, fileName);
-      const otherInstanceId = await readOtherActiveInstanceIdAsync(verifiedTarget);
-      if (!otherInstanceId) return false;
-      const otherPid = parseSidecarInstancePid(otherInstanceId);
-      return otherPid !== null && Boolean(checkProcessAlive(otherPid));
-    } catch {
-      return false;
+      verifiedTarget = await resolveConfinedSettingsBridgeTargetAsync(hostDataDir, fileName);
+    } catch (err) {
+      const code = err?.code || err?.message || '';
+      if (code === 'ERR_INVALID_SETTINGS_BRIDGE_FILE') return false;
+      throw err;
     }
+    const activeState = await readActiveStateAsync(verifiedTarget);
+    return isOtherLiveInstance(activeState, trackedId);
   }
 
+  let attemptedInstanceId = null;
+  let ownedGeneration = 0;
   let opChain = Promise.resolve();
   let tornDown = false;
 
@@ -383,15 +435,37 @@ export function createSettingsBridgePublisher({
     return verifiedTarget;
   }
 
-  async function publish({ baseUrl, instanceId }) {
-    const payloadText = buildActivePayload({ baseUrl, instanceId });
+  async function publish({ baseUrl, instanceId, onlyIfOwner = false }) {
+    // Validate inputs strictly before mutating ownership state
+    buildActivePayload({ baseUrl, instanceId, generation: 1 });
+    const wasClaimed = attemptedInstanceId !== null;
+    if (attemptedInstanceId === null) {
+      attemptedInstanceId = instanceId;
+    }
     return enqueue(async () => {
       if (tornDown) {
         return resolveConfinedSettingsBridgeTargetAsync(hostDataDir, fileName);
       }
-      const written = await writeAtomically(payloadText);
-      lastPublishedInstanceId = instanceId;
-      return written;
+      await resolveConfinedSettingsBridgeTargetAsync(hostDataDir, fileName);
+      await fs.promises.mkdir(path.resolve(hostDataDir), { recursive: true, mode: 0o700 });
+      const lockTarget = await resolveConfinedSettingsBridgeTargetAsync(hostDataDir, fileName);
+      return withBridgeLock(lockTarget, async () => {
+        if (tornDown) {
+          return lockTarget;
+        }
+        const verifiedTarget = await resolveConfinedSettingsBridgeTargetAsync(hostDataDir, fileName);
+        const diskState = await readActiveStateAsync(verifiedTarget);
+        const mustNotTakeOver = onlyIfOwner || wasClaimed;
+        if (mustNotTakeOver && isOtherLiveInstance(diskState, instanceId)) {
+          throw createSupersededError();
+        }
+        const nextGeneration = Math.max(diskState ? diskState.generation : 0, ownedGeneration) + 1;
+        const payloadText = buildActivePayload({ baseUrl, instanceId, generation: nextGeneration });
+        await writeFileAtomic(verifiedTarget, payloadText, { encoding: 'utf8', mode: 0o600 });
+        lastPublishedInstanceId = instanceId;
+        ownedGeneration = nextGeneration;
+        return verifiedTarget;
+      });
     });
   }
 
@@ -399,24 +473,44 @@ export function createSettingsBridgePublisher({
     tornDown = true;
     return enqueue(async () => {
       const verifiedTarget = await resolveConfinedSettingsBridgeTargetAsync(hostDataDir, fileName);
-      if (await isOwnedByAnotherLiveInstanceAsync(verifiedTarget)) {
+      if (lastPublishedInstanceId === null) {
         return verifiedTarget;
       }
-      const written = await writeAtomically(buildStandbyPayload());
-      lastPublishedInstanceId = null;
-      return written;
+      const baseDir = path.resolve(hostDataDir);
+      const baseStat = await lstatAsyncOrNull(baseDir);
+      if (!baseStat) {
+        lastPublishedInstanceId = null;
+        return verifiedTarget;
+      }
+      return withBridgeLock(verifiedTarget, async () => {
+        const lockedTarget = await resolveConfinedSettingsBridgeTargetAsync(hostDataDir, fileName);
+        const diskState = await readActiveStateAsync(lockedTarget);
+        if (diskState && diskState.instanceId !== lastPublishedInstanceId) {
+          return lockedTarget;
+        }
+        const written = await writeAtomically(buildStandbyPayload());
+        lastPublishedInstanceId = null;
+        return written;
+      });
     });
   }
 
   function teardownSync() {
     tornDown = true;
     const preVerified = resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
-    if (isOwnedByAnotherLiveInstance(preVerified)) {
+    if (lastPublishedInstanceId === null) {
+      return preVerified;
+    }
+    if (lstatSyncOrNull(`${preVerified}.lock`)) {
       return preVerified;
     }
     fs.mkdirSync(path.resolve(hostDataDir), { recursive: true, mode: 0o700 });
     const verifiedTarget = resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
-    if (isOwnedByAnotherLiveInstance(verifiedTarget)) {
+    if (lstatSyncOrNull(`${verifiedTarget}.lock`)) {
+      return verifiedTarget;
+    }
+    const diskState = readActiveStateSync(verifiedTarget);
+    if (diskState && diskState.instanceId !== lastPublishedInstanceId) {
       return verifiedTarget;
     }
     writeFileAtomicSync(verifiedTarget, buildStandbyPayload(), { encoding: 'utf8', mode: 0o600 });

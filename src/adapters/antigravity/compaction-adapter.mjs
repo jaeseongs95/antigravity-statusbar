@@ -20,7 +20,18 @@ function isAmbiguousTimeoutError(err) {
   if (!err || typeof err !== 'object') return false;
   if (err.httpStatus === 504) return true;
   if (err.name === 'AbortError') return true;
-  return /timed?\s*out/i.test(String(err.message || ''));
+  if (err.name === 'TimeoutError') return true;
+  const code = typeof err.code === 'string' ? err.code.toUpperCase() : '';
+  return (
+    code === 'ETIMEDOUT' ||
+    code === 'TIMEOUT' ||
+    code === 'ERR_TIMEOUT' ||
+    code === 'RPC_TIMEOUT' ||
+    code === 'DEADLINE_EXCEEDED' ||
+    code === 'UND_ERR_HEADERS_TIMEOUT' ||
+    code === 'UND_ERR_BODY_TIMEOUT' ||
+    code === 'UND_ERR_CONNECT_TIMEOUT'
+  );
 }
 
 /**

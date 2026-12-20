@@ -117,7 +117,11 @@ export function createAddonHostAdapter(addonHost, slotSpec = 'antigravity-status
       if (lastMountTarget !== undefined && lastMountTarget !== nextTarget) {
         try {
           unmountRoot();
-        } catch {}
+        } catch (err) {
+          if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+            console.warn('[statusbar] hostAdapter.unmountRoot:', err?.code || err?.name || 'ERR');
+          }
+        }
       }
       const mounted = addonHost.ui.mountCanvas(
         rootSlotId,

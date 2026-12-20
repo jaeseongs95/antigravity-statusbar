@@ -8,22 +8,27 @@
  * - Sends all API calls as `POST /api/*` with `X-Statusbar-Token` header.
  * - Keeps `src/ui/` 100% vendor-neutral without needing `/preload.js` (F2).
  *
- * @returns {string}
+ * @param {Window | Record<string, any>} win
+ * @param {typeof URL} [URLImpl]
+ * @returns {void}
  */
-export function renderUiBridgeScript() {
-  return `(() => {
+export function installUiBridge(win, URLImpl) {
   'use strict';
+  const UrlCtor = URLImpl || URL;
   const STORAGE_KEY = '__statusbar_sidecar_token__';
 
   function captureToken() {
     let token = '';
     try {
-      const url = typeof URL.parse === 'function' ? URL.parse(window.location.href) : new URL(window.location.href);
+      const url =
+        typeof UrlCtor.parse === 'function'
+          ? UrlCtor.parse(win.location.href)
+          : new UrlCtor(win.location.href);
       const fromQuery = url ? url.searchParams.get('token') : null;
       if (fromQuery && fromQuery.length >= 16) {
         token = fromQuery;
         try {
-          window.sessionStorage.setItem(STORAGE_KEY, token);
+          win.sessionStorage.setItem(STORAGE_KEY, token);
         } catch {
           // sessionStorage may be restricted in sandboxed webviews
         }
@@ -33,13 +38,13 @@ export function renderUiBridgeScript() {
         // F5: Isolate history.replaceState in its own try/catch so restricted webviews
         // never clear authToken when replaceState throws.
         try {
-          window.history.replaceState(null, '', cleanUrl);
+          win.history.replaceState(null, '', cleanUrl);
         } catch {
           // ignore restricted history API
         }
       } else {
         try {
-          token = window.sessionStorage.getItem(STORAGE_KEY) || '';
+          token = win.sessionStorage.getItem(STORAGE_KEY) || '';
         } catch {
           token = '';
         }
@@ -63,7 +68,8 @@ export function renderUiBridgeScript() {
       headers['x-statusbar-token'] = authToken;
     }
 
-    const res = await fetch(endpoint, {
+    const fetchImpl = typeof win.fetch === 'function' ? win.fetch.bind(win) : fetch;
+    const res = await fetchImpl(endpoint, {
       method: 'POST',
       headers,
       body: JSON.stringify(body ?? {}),
@@ -82,7 +88,7 @@ export function renderUiBridgeScript() {
     return data;
   }
 
-  Object.defineProperty(window, '__STATUSBAR_HOST_BRIDGE__', {
+  Object.defineProperty(win, '__STATUSBAR_HOST_BRIDGE__', {
     value: Object.freeze({
       hasToken: () => Boolean(authToken),
       request,
@@ -90,6 +96,13 @@ export function renderUiBridgeScript() {
     writable: false,
     configurable: false,
   });
-})();
-`;
+}
+
+/**
+ * Renders the self-contained `/bridge.js` script payload served to the UI webview.
+ *
+ * @returns {string}
+ */
+export function renderUiBridgeScript() {
+  return `(${installUiBridge.toString()})(window, URL);\n`;
 }
