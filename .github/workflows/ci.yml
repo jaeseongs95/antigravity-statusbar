@@ -13,6 +13,7 @@ jobs:
   test:
     name: Test (${{ matrix.os }}, Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -56,8 +57,19 @@ jobs:
             exit 0
           fi
           base="${NEXUS_MIRROR_URL%/}"
+          case "$base" in
+            *$'\n'*|*$'\r'*|*[[:space:]]*)
+              echo "::error::NEXUS_MIRROR_URL contains invalid whitespace or newline characters."
+              exit 1
+              ;;
+            https://*)
+              ;;
+            *)
+              echo "::error::NEXUS_MIRROR_URL must use https:// scheme."
+              exit 1
+              ;;
+          esac
           host="${base#https://}"
-          host="${host#http://}"
           umask 077
           printf 'registry=%s/repository/npm-group/\n//%s/repository/npm-group/:_authToken=${NEXUS_NPM_TOKEN}\n' "$base" "$host" > "$HOME/.npmrc"
 

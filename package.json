@@ -6,6 +6,18 @@
   "engines": {
     "node": ">=24.0.0"
   },
+  "files": [
+    "addon-manifest.v4.json",
+    "plugin.json",
+    "sidecars",
+    "src",
+    "skills",
+    "scripts",
+    "runtime/renderer",
+    "LICENSE",
+    "README.md",
+    "README.ko.md"
+  ],
   "license": "MIT",
   "repository": {
     "type": "git",
