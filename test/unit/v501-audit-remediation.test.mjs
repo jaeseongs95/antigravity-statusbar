@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -579,6 +581,124 @@ test('TC-V501-04: async fs helpers & throttled onLeaseMismatch bound disk reads 
       await srv.close();
     }
   } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('TC-V602-13: runtime-publisher lock-release warning/read error propagation and sidecar exit/uncaughtException teardownSync isolation', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v602-fault4-'));
+  const origStderr = process.stderr.write.bind(process.stderr);
+  let errBuf = '';
+  process.stderr.write = (chunk, ...rest) => {
+    errBuf += String(chunk || '');
+    return origStderr(chunk, ...rest);
+  };
+  try {
+    const hostDir = path.join(tmpDir, 'host');
+    fs.mkdirSync(hostDir, { recursive: true });
+    const rtFile = path.join(hostDir, 'antigravity-statusbar-runtime.json');
+    const idA = `sb-${process.pid}-ffff6666`;
+    const pub = createSettingsBridgePublisher({ hostDataDir: hostDir, isProcessAliveFn: () => true });
+    await pub.publish({ baseUrl: 'http://127.0.0.1:44001', instanceId: idA });
+
+    // 1) readActiveStateAsync/Sync symlink error propagation when runtime file becomes symlink
+    const outside = path.join(tmpDir, 'outside.json');
+    fs.writeFileSync(outside, '{}', 'utf8');
+    fs.unlinkSync(rtFile);
+    let symlinkOk = false;
+    try {
+      fs.symlinkSync(outside, rtFile, 'file');
+      symlinkOk = true;
+    } catch (symErr) {
+      if (symErr?.code !== 'EPERM' && symErr?.code !== 'EACCES') throw symErr;
+    }
+    if (symlinkOk) {
+      await assert.rejects(() => pub.publish({ baseUrl: 'http://127.0.0.1:44002', instanceId: idA }), /ERR_SYMLINK_FORBIDDEN/);
+      assert.throws(() => pub.teardownSync(), /ERR_SYMLINK_FORBIDDEN/);
+      fs.unlinkSync(rtFile);
+    }
+
+    // 2) readActiveStateAsync/Sync non-ENOENT read error propagation via mocked fs.readFileSync / fs.promises.readFile
+    const origReadFile = fs.promises.readFile;
+    const origReadFileSync = fs.readFileSync;
+    fs.writeFileSync(rtFile, JSON.stringify({ mode: 'active', instanceId: idA, baseUrl: 'http://127.0.0.1:44001', generation: 1 }), 'utf8');
+    try {
+      fs.promises.readFile = async (p, ...rest) => {
+        if (String(p) === rtFile) throw Object.assign(new Error('read denied async'), { code: 'EACCES' });
+        return origReadFile.call(fs.promises, p, ...rest);
+      };
+      await assert.rejects(
+        () => pub.publish({ baseUrl: 'http://127.0.0.1:44003', instanceId: idA }),
+        (err) => err?.code === 'EACCES',
+      );
+      fs.readFileSync = (p, ...rest) => {
+        if (String(p) === rtFile) throw Object.assign(new Error('read denied sync'), { code: 'EACCES' });
+        return origReadFileSync.call(fs, p, ...rest);
+      };
+      assert.throws(() => pub.teardownSync(), (err) => err?.code === 'EACCES');
+    } finally {
+      fs.promises.readFile = origReadFile;
+      fs.readFileSync = origReadFileSync;
+    }
+
+    // 3) withBridgeLock release warning does not mask publish success when lock owner read fails
+    const origOwnerRead = fsp.readFile;
+    const pubRel = createSettingsBridgePublisher({ hostDataDir: hostDir, isProcessAliveFn: () => true });
+    try {
+      fsp.readFile = async (p, ...rest) => {
+        if (String(p).includes('.lock') && String(p).endsWith('owner')) {
+          throw Object.assign(new Error('lock owner read denied'), { code: 'EACCES' });
+        }
+        return origOwnerRead.call(fsp, p, ...rest);
+      };
+      await pubRel.publish({ baseUrl: 'http://127.0.0.1:44004', instanceId: idA });
+      assert.ok(errBuf.includes('lock release warning'));
+    } finally {
+      fsp.readFile = origOwnerRead;
+      fs.rmSync(`${rtFile}.lock`, { recursive: true, force: true });
+    }
+
+    // 4) sidecar-entry exit & uncaughtException handlers isolate throwing teardownSync
+    const sidecarUrl = new URL('../../src/adapters/antigravity/sidecar-entry.mjs', import.meta.url).href;
+    const childScript = `
+      import { startSidecar } from ${JSON.stringify(sidecarUrl)};
+      const sc = await startSidecar({
+        ANTIGRAVITY_SIDECAR_UI_TOKEN: 'tok-v602-exit-child-secret-123456',
+        ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
+        ANTIGRAVITY_CSRF_TOKEN: 'dummy',
+        STATUSBAR_DATA_DIR: ${JSON.stringify(path.join(tmpDir, 'c-data'))},
+        HOST_DATA_DIR: ${JSON.stringify(path.join(tmpDir, 'c-host'))},
+        STATUSBAR_SIDECAR_PORT: '0',
+        STATUSBAR_WATCH_STDIN: '0',
+      }, {
+        watchStdin: false,
+        statHostPortLeaseFingerprint: () => null,
+        readHostPortLease: () => null,
+        rendererPublisher: {
+          publish: async () => 'x',
+          teardown: async () => 'x',
+          teardownSync: () => { throw new Error('teardownSync boom'); },
+          isSuperseded: async () => false,
+        },
+      });
+      if (process.argv.includes('uncaught')) {
+        setTimeout(() => { throw new Error('simulated uncaught'); }, 10);
+      } else {
+        process.exit(0);
+      }
+    `;
+    const exitRes = spawnSync(process.execPath, ['--input-type=module', '-e', childScript, '--', 'exit'], {
+      encoding: 'utf8',
+    });
+    assert.equal(exitRes.status, 0);
+    assert.ok(String(exitRes.stderr || '').includes('exit teardownSync warning'));
+    const uncRes = spawnSync(process.execPath, ['--input-type=module', '-e', childScript, '--', 'uncaught'], {
+      encoding: 'utf8',
+    });
+    assert.equal(uncRes.status, 1);
+    assert.ok(String(uncRes.stderr || '').includes('uncaughtException teardownSync warning'));
+  } finally {
+    process.stderr.write = origStderr;
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
