@@ -1763,7 +1763,10 @@ test('TC-UNIT-08 (v3.7.0): Extenra v3.5.0 adoption — Light Mode boot getMode()
   assert.equal(netApi.isConnected(), true);
 
   netCallMode = 'json-bad';
-  assert.deepEqual(await netApi.post('/api/snapshot', { sessionId: 's1' }), {});
+  await assert.rejects(
+    () => netApi.post('/api/snapshot', { sessionId: 's1' }),
+    (err) => err?.code === 'ERR_INVALID_JSON_RESPONSE',
+  );
 
   netCallMode = 'aborted';
   await assert.rejects(

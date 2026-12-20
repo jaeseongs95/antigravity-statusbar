@@ -1,6 +1,32 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
-import vm from 'node:vm';
+
+const runtimeRequire = createRequire(import.meta.url);
+
+function executeAddonScriptInModule(source, globals) {
+  const keys = Object.keys(globals);
+  const values = keys.map((k) => globals[k]);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-addon-run-'));
+  const scriptPath = path.join(tmpDir, 'bundle.cjs');
+  fs.writeFileSync(
+    scriptPath,
+    `module.exports = function(${keys.join(', ')}) {\n${source}\n};\n`,
+    'utf8',
+  );
+  let resolvedPath = scriptPath;
+  try {
+    resolvedPath = runtimeRequire.resolve(scriptPath);
+    const fn = runtimeRequire(resolvedPath);
+    return fn(...values);
+  } finally {
+    delete runtimeRequire.cache[resolvedPath];
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
 
 import {
   renderAddonRendererBundle,
@@ -629,7 +655,7 @@ test('TC-ADDON-06, TC-ADDON-07 & TC-ADDON-08: bundled v3 renderer uses AddonCont
     token: TEST_TOKEN,
   });
 
-  vm.runInNewContext(`(function(addonHost){\n${bundleSource}\n})(addonHost);`, {
+  executeAddonScriptInModule(bundleSource, {
     window: sandboxWindow,
     document: doc,
     URL,
@@ -736,7 +762,7 @@ test('TC-ADDON-08: v3 standby stub mounts via AddonContextV3 with zero credentia
   const stubSource = renderAddonStandbyStub();
   assert.equal(stubSource.includes(TEST_TOKEN), false);
 
-  vm.runInNewContext(`(function(addonHost){\n${stubSource}\n})(addonHost);`, {
+  executeAddonScriptInModule(stubSource, {
     window: { location: { reload() { reloadCount += 1; } } },
     document: doc,
     addonHost: host.ctx,
@@ -815,7 +841,7 @@ test('TC-ADDON-10b (v3.1.1): Remote Web static bundle falls back to host dock, s
     },
   });
 
-  vm.runInNewContext(`(function(addonHost){\n${staticSource}\n})(addonHost);`, {
+  executeAddonScriptInModule(staticSource, {
     window: { innerWidth: 1280, innerHeight: 800, location: { reload() {} } },
     document: doc,
     addonHost: host.ctx,
@@ -965,7 +991,7 @@ test('TC-ADDON-12 (v3.3.0): bundled v3 renderer pins subagent-tab-conversation, 
   };
   const host = createMockAddonContextV3(doc, MockElement, { surface: 'desktop', netHandler });
 
-  vm.runInNewContext(`(function(addonHost){\n${staticSource}\n})(addonHost);`, {
+  executeAddonScriptInModule(staticSource, {
     window: { innerWidth: 1280, innerHeight: 800, location: { reload() {} } },
     document: doc,
     addonHost: host.ctx,

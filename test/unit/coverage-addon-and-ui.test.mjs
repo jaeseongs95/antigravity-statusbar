@@ -420,7 +420,10 @@ test('COV-PORTS-HOST: ports assertions, addon-host-adapter, api-client, addon-br
   preAborted.abort();
   await assert.rejects(() => brokerClient.post('/api/x', {}, preAborted.signal), (e) => e.name === 'AbortError');
   brokerMode = 'badjson';
-  assert.deepEqual(await brokerClient.post('/api/x', {}), {});
+  await assert.rejects(
+    () => brokerClient.post('/api/x', {}),
+    (err) => err?.code === 'ERR_INVALID_JSON_RESPONSE',
+  );
   assert.equal(Object.hasOwn(brokerSeenHeaders[0], 'x-statusbar-token'), false);
   brokerMode = 'err500';
   await assert.rejects(
@@ -794,7 +797,8 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
     popHandle.getElementById('ctx-apply-btn').click();
     await flush();
     assert.equal(popFb.getAttribute('data-variant'), 'danger');
-    assert.ok(popFb.textContent.includes('simulated api fail'));
+    assert.equal(popFb.textContent.includes('simulated api fail'), false, 'Unsanitized raw error text must not leak into UI feedback');
+    assert.ok(popFb.textContent.includes('Error'));
     popHandle.getElementById('ctx-open-settings-btn').click();
     assert.equal(popupObj, null, 'open-settings action must close context popup');
     assert.equal(settingsObj.opened, true, 'open-settings action must open unified settings page');
@@ -821,7 +825,8 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
     modalHandle.getElementById('gm-default-apply-btn').click();
     await flush();
     assert.equal(modalFb.getAttribute('data-variant'), 'danger');
-    assert.ok(modalFb.textContent.includes('simulated api fail'));
+    assert.equal(modalFb.textContent.includes('simulated api fail'), false, 'Unsanitized raw error text must not leak into UI feedback');
+    assert.ok(modalFb.textContent.includes('Error'));
 
     modalHandle.getElementById('gm-use-current-model-btn').click();
     assert.equal(modalHandle.getElementById('gm-model-name-input').value, 'Gemini 4 Neon');
@@ -847,7 +852,8 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
     modalHandle.getElementById('gm-model-save-btn').click();
     await flush();
     assert.equal(modalFb.getAttribute('data-variant'), 'danger');
-    assert.ok(modalFb.textContent.includes('simulated api fail'));
+    assert.equal(modalFb.textContent.includes('simulated api fail'), false, 'Unsanitized raw error text must not leak into UI feedback');
+    assert.ok(modalFb.textContent.includes('Error'));
 
     const editBtn = modalHandle.getElementById('gm-models-list').querySelectorAll('button').find((b) => b.textContent === tr.editBtn);
     assert.ok(editBtn);
@@ -859,7 +865,8 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
     modalHandle.getElementById('gm-clear-session-btn').click();
     await flush();
     assert.equal(modalFb.getAttribute('data-variant'), 'danger');
-    assert.ok(modalFb.textContent.includes('simulated api fail'));
+    assert.equal(modalFb.textContent.includes('simulated api fail'), false, 'Unsanitized raw error text must not leak into UI feedback');
+    assert.ok(modalFb.textContent.includes('Error'));
 
     // Unified settings canvas inline global-limits controls + clear-session-limit with no active session
     const settingsHandle1 = ctrl.openSettings();
@@ -1799,6 +1806,13 @@ test('TC-COV-V410-01: bootstrap handles settingsBridge error/missing via hp.sani
         healPort = 18955; // Host already rotated before recovery calls resolvePort
         return { ok: false, reason: 'ERR_NET_REQUEST_FAILED' };
       }
+      const { pathname } = new URL(url);
+      if (pathname === '/api/sessions') {
+        return { ok: true, status: 200, bodyText: JSON.stringify({ sessions: [{ sessionId: 'sess-heal' }] }) };
+      }
+      if (pathname === '/api/quota') {
+        return { ok: true, status: 200, bodyText: JSON.stringify({ available: true, groups: [] }) };
+      }
       return { ok: true, status: 200, bodyText: JSON.stringify({ locale: 'en', autoCompact: true, customButtons: [], disabledRuntimeAddonIds: [] }) };
     },
     getSettings: () => ({ status: 'ok', data: { mode: 'active', baseUrl: 'http://127.0.0.1:18910', instanceId: 'sb-4100-12121212' } }),
@@ -1994,6 +2008,13 @@ test('TC-COV-V410-01: bootstrap handles settingsBridge error/missing via hp.sani
       if (p === 18910) {
         port403Fresh = 18966; // Host already rotated before 403 recovery runs resolvePort
         return { ok: false, status: 403, bodyText: JSON.stringify({ error: { code: 'FORBIDDEN_LEASE' } }) };
+      }
+      const { pathname } = new URL(url);
+      if (pathname === '/api/sessions') {
+        return { ok: true, status: 200, bodyText: JSON.stringify({ sessions: [{ sessionId: 'sess-403-fresh' }] }) };
+      }
+      if (pathname === '/api/quota') {
+        return { ok: true, status: 200, bodyText: JSON.stringify({ available: true, groups: [] }) };
       }
       return { ok: true, status: 200, bodyText: JSON.stringify({ locale: 'en', autoCompact: true, customButtons: [], disabledRuntimeAddonIds: [] }) };
     },

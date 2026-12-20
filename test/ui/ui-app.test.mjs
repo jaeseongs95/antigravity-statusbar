@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -7,10 +7,9 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import vm from 'node:vm';
 
 import { createSidecarServer } from '../../src/adapters/antigravity/sidecar-entry.mjs';
-import { renderUiBridgeScript } from '../../src/adapters/antigravity/ui-bridge.mjs';
+import { installUiBridge, renderUiBridgeScript } from '../../src/adapters/antigravity/ui-bridge.mjs';
 import { createStatusbarApp } from '../../src/ui/app.js';
 
 function findHeadlessBrowser() {
@@ -287,15 +286,24 @@ test('/bridge.js strips ?token= via history.replaceState and retains token on re
     return win;
   };
 
+  const syntaxDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-uibridge-syntax-'));
+  try {
+    const scriptPath = path.join(syntaxDir, 'bridge.js');
+    fs.writeFileSync(scriptPath, scriptCode, 'utf8');
+    assert.doesNotThrow(() => execFileSync(process.execPath, ['--check', scriptPath], { stdio: 'pipe' }));
+  } finally {
+    fs.rmSync(syntaxDir, { recursive: true, force: true });
+  }
+
   // First load with ?token=...
   const win1 = makeWindow('http://127.0.0.1:41234/?token=abcdefghijklmnop123456');
-  vm.runInNewContext(scriptCode, win1);
+  installUiBridge(win1, URL);
   assert.equal(win1.__STATUSBAR_HOST_BRIDGE__.hasToken(), true);
   assert.equal(replacedUrl, '/');
 
   // Reload without ?token= in URL -> still authenticated via sessionStorage (F9)
   const win2 = makeWindow('http://127.0.0.1:41234/');
-  vm.runInNewContext(scriptCode, win2);
+  installUiBridge(win2, URL);
   assert.equal(win2.__STATUSBAR_HOST_BRIDGE__.hasToken(), true);
 
   // R2-F5: If history.replaceState throws in restricted webview, authToken MUST still be retained!
@@ -310,7 +318,7 @@ test('/bridge.js strips ?token= via history.replaceState and retains token on re
     URL,
   };
   winThrow.window = winThrow;
-  vm.runInNewContext(scriptCode, winThrow);
+  installUiBridge(winThrow, URL);
   assert.equal(winThrow.__STATUSBAR_HOST_BRIDGE__.hasToken(), true);
 });
 

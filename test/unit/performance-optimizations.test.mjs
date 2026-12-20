@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import http from 'node:http';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import vm from 'node:vm';
 
 import { createAddonRegistry } from '../../src/adapters/antigravity/addon/addon-bridge.mjs';
 import { createSidecarApiClient } from '../../src/adapters/antigravity/addon/api-client.mjs';
@@ -700,43 +702,61 @@ test('TC-PERF-06 (v3.5.0): compactJsSource preserves strings, backslashes, multi
   assert.ok(compacted.includes('    indented // keep inside template'), 'Multiline template indentation & // text must be preserved verbatim');
   assert.ok(compacted.includes('return /^ok\\//.test(tpl);'));
 
-  // Compiles with zero syntax errors
-  assert.doesNotThrow(() => new vm.Script(compacted));
+  const checkTmpDir = fsSync.mkdtempSync(path.join(os.tmpdir(), 'agy-perf-syntax-'));
+  const req = createRequire(import.meta.url);
+  let checkIdx = 0;
+  const assertValidJsSyntax = (source, label) => {
+    const tmpFile = path.join(checkTmpDir, `chk-${checkIdx++}.js`);
+    fsSync.writeFileSync(tmpFile, source, 'utf8');
+    assert.doesNotThrow(() => execFileSync(process.execPath, ['--check', tmpFile], { stdio: 'pipe' }), label);
+  };
+  try {
+    // Compiles with zero syntax errors
+    assertValidJsSyntax(compacted, 'Expected valid JS syntax for compacted sample');
 
-  // Verify O(N) operator-spacing, trailing-space trimming, and literal-followed-by-division safety
-  const opCompacted = compactJsSource('function ops(a, b) { return a + +b - -a + (a - b); }   \t\nconst q = "8" / 2;\nconst lead = +1;');
-  assert.doesNotThrow(() => new vm.Script(opCompacted));
-  assert.equal(opCompacted.includes('++'), false, '+ + must never collapse into ++');
-  assert.equal(opCompacted.includes('--'), false, '- - must never collapse into --');
-  assert.equal(opCompacted.includes('   \t\n'), false, 'Trailing horizontal whitespace before newline must be stripped');
-  assert.equal(new vm.Script(`${opCompacted}\nops(10, 3) + q + lead;`).runInNewContext({}), 35);
-  assert.equal(compactJsSource(' +x '), '+x');
-  assert.equal(compactJsSource('a + '), 'a+');
-
-  // Modular v4 bundle builds deterministically in O(N) (<500ms) and stays well below Extenra v6.0.0 limits
-  // (<= 256 files, <= 512 KiB per file, <= 8 MiB total; assert < 1 MiB regression headroom).
-  const buildStartMs = performance.now();
-  const bundleFiles = renderAddonRendererBundleFiles();
-  const buildElapsedMs = performance.now() - buildStartMs;
-  const bundleSha = computeRendererBundleSha256(bundleFiles);
-  assert.match(bundleSha, /^[a-f0-9]{64}$/);
-  assert.ok(bundleFiles.size >= 10 && bundleFiles.size <= 256, `Expected modular file count within Extenra v6 cap, got ${bundleFiles.size}`);
-  let totalBytes = 0;
-  for (const [relKey, content] of bundleFiles.entries()) {
-    const fileBytes = Buffer.byteLength(content, 'utf8');
-    totalBytes += fileBytes;
-    assert.ok(fileBytes < 512 * 1024, `Expected ${relKey} < 512 KiB Extenra per-file limit, got ${fileBytes}`);
-    if (relKey.endsWith('.js')) {
-      assert.doesNotThrow(() => new vm.Script(content), `Expected valid JS syntax in ${relKey}`);
-    } else if (relKey.endsWith('.json')) {
-      assert.doesNotThrow(() => JSON.parse(content), `Expected valid JSON in ${relKey}`);
+    // Verify O(N) operator-spacing, trailing-space trimming, and literal-followed-by-division safety
+    const opCompacted = compactJsSource('function ops(a, b) { return a + +b - -a + (a - b); }   \t\nconst q = "8" / 2;\nconst lead = +1;');
+    assertValidJsSyntax(opCompacted, 'Expected valid JS syntax for operator-compacted sample');
+    assert.equal(opCompacted.includes('++'), false, '+ + must never collapse into ++');
+    assert.equal(opCompacted.includes('--'), false, '- - must never collapse into --');
+    assert.equal(opCompacted.includes('   \t\n'), false, 'Trailing horizontal whitespace before newline must be stripped');
+    const opCjs = path.join(checkTmpDir, 'op-eval.cjs');
+    fsSync.writeFileSync(opCjs, `'use strict';\n${opCompacted}\nmodule.exports = ops(10, 3) + q + lead;\n`, 'utf8');
+    try {
+      assert.equal(req(opCjs), 35);
+    } finally {
+      delete req.cache[req.resolve(opCjs)];
     }
-  }
-  assert.ok(totalBytes < 1024 * 1024, `Expected modular v4 bundle total < 1 MiB (8 MiB Extenra cap), got ${totalBytes}`);
-  assert.ok(buildElapsedMs < 500, `Expected O(N) modular bundle build < 500ms, got ${buildElapsedMs.toFixed(1)}ms`);
+    assert.equal(compactJsSource(' +x '), '+x');
+    assert.equal(compactJsSource('a + '), 'a+');
 
-  // Legacy single-file helper still compiles cleanly and compacts relative to raw source
-  const legacyBundle = renderAddonStaticBundle();
-  assert.doesNotThrow(() => new vm.Script(legacyBundle));
-  assert.ok(Buffer.byteLength(legacyBundle, 'utf8') < 1024 * 1024);
+    // Modular v4 bundle builds deterministically in O(N) (<500ms) and stays well below Extenra v6.0.0 limits
+    // (<= 256 files, <= 512 KiB per file, <= 8 MiB total; assert < 1 MiB regression headroom).
+    const buildStartMs = performance.now();
+    const bundleFiles = renderAddonRendererBundleFiles();
+    const buildElapsedMs = performance.now() - buildStartMs;
+    const bundleSha = computeRendererBundleSha256(bundleFiles);
+    assert.match(bundleSha, /^[a-f0-9]{64}$/);
+    assert.ok(bundleFiles.size >= 10 && bundleFiles.size <= 256, `Expected modular file count within Extenra v6 cap, got ${bundleFiles.size}`);
+    let totalBytes = 0;
+    for (const [relKey, content] of bundleFiles.entries()) {
+      const fileBytes = Buffer.byteLength(content, 'utf8');
+      totalBytes += fileBytes;
+      assert.ok(fileBytes < 512 * 1024, `Expected ${relKey} < 512 KiB Extenra per-file limit, got ${fileBytes}`);
+      if (relKey.endsWith('.js')) {
+        assertValidJsSyntax(content, `Expected valid JS syntax in ${relKey}`);
+      } else if (relKey.endsWith('.json')) {
+        assert.doesNotThrow(() => JSON.parse(content), `Expected valid JSON in ${relKey}`);
+      }
+    }
+    assert.ok(totalBytes < 1024 * 1024, `Expected modular v4 bundle total < 1 MiB (8 MiB Extenra cap), got ${totalBytes}`);
+    assert.ok(buildElapsedMs < 500, `Expected O(N) modular bundle build < 500ms, got ${buildElapsedMs.toFixed(1)}ms`);
+
+    // Legacy single-file helper still compiles cleanly and compacts relative to raw source
+    const legacyBundle = renderAddonStaticBundle();
+    assertValidJsSyntax(legacyBundle, 'Expected valid JS syntax in legacy static bundle');
+    assert.ok(Buffer.byteLength(legacyBundle, 'utf8') < 1024 * 1024);
+  } finally {
+    fsSync.rmSync(checkTmpDir, { recursive: true, force: true });
+  }
 });

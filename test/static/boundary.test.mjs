@@ -374,3 +374,26 @@ test('TC-BOUNDARY-STORAGE-01: src/adapters/storage has zero imports from src/ada
     'Shared src/adapters/shared/fs-safety.mjs must exist',
   );
 });
+
+test('TC-NO-VM-OR-DYNAMIC-EVAL-01: repository source, scripts, sidecars, and tests contain zero node:vm or dynamic eval/Function usage', () => {
+  const selfPath = path.resolve(fileURLToPath(import.meta.url));
+  const scanDirs = ['src', 'sidecars', 'scripts', 'test'].map((d) => path.join(REPO_ROOT, d));
+  const forbidden = [
+    /['"]node:vm['"]/,
+    /\bvm\.runIn\w*\b/,
+    /\bnew\s+vm\.Script\b/,
+    /\beval\s*\(/,
+    /\bnew\s+Function\b/,
+  ];
+  for (const dir of scanDirs) {
+    for (const file of walkFiles(dir)) {
+      if (path.resolve(file) === selfPath) continue;
+      if (!file.endsWith('.mjs') && !file.endsWith('.js') && !file.endsWith('.cjs')) continue;
+      const rel = path.relative(REPO_ROOT, file);
+      const content = fs.readFileSync(file, 'utf8');
+      for (const re of forbidden) {
+        assert.equal(re.test(content), false, `Forbidden dynamic execution pattern ${re} matched in ${rel}`);
+      }
+    }
+  }
+});

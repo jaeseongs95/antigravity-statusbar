@@ -1366,7 +1366,7 @@ test('TC-V400-04: all 5 ESM CLI/Sidecar entrypoints defer implementation imports
     assert.equal(
       isCliEntrypoint('/real/cli.mjs', '/link/cli.mjs', {
         realpathSync: (p) => (p === '/link/cli.mjs' ? '/real/cli.mjs' : p),
-        platform: 'linux',
+        caseInsensitive: false,
       }),
       true,
     );
@@ -1376,13 +1376,25 @@ test('TC-V400-04: all 5 ESM CLI/Sidecar entrypoints defer implementation imports
           throw new Error('ENOENT');
         },
         resolvePath: (p) => p,
-        platform: 'win32',
+        caseInsensitive: true,
       }),
       true,
     );
     assert.equal(
       isCliEntrypoint('/Real/cli.mjs', '/real/cli.mjs', {
-        platform: 'linux',
+        caseInsensitive: false,
+      }),
+      false,
+    );
+    assert.equal(
+      isCliEntrypoint('/Real/cli.mjs', '/real/cli.mjs', {
+        statSync: () => ({ dev: 7n, ino: 42n }),
+      }),
+      true,
+    );
+    assert.equal(
+      isCliEntrypoint('/Real/cli.mjs', '/real/cli.mjs', {
+        statSync: (p) => (p === '/Real/cli.mjs' ? { dev: 7n, ino: 42n } : { dev: 7n, ino: 99n }),
       }),
       false,
     );

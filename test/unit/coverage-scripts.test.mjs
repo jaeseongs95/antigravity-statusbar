@@ -185,12 +185,11 @@ test('COV-SCRIPTS-02: scripts/install-plugin.mjs parseArgs, resolveInstallWorkPa
     });
     assert.equal(onAllAccessFail, path.resolve(fakeTmp));
 
-    // Cross-drive Windows fallback verified unconditionally across all OSes via injected platform
+    // Cross-drive Windows fallback verified unconditionally via drive-letter syntax detection
     const winDiffDrive = await resolveInstallWorkParent('C:\\Users\\test\\plugins', {
       tmpDir: 'D:\\tmp-alt',
       statFn: async () => ({ dev: 7 }),
       accessFn: async () => {},
-      platform: 'win32',
     });
     assert.equal(winDiffDrive, 'C:\\Users\\test');
 

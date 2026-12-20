@@ -221,10 +221,9 @@ test('TC-FS-ATOMIC-01: writeFileAtomic & writeFileAtomicSync enforce symlink ref
       /ERR_SYMLINK_FORBIDDEN/,
     );
 
-    // POSIX mode enforcement (chmod / chmodSync) verified on all OSes via platform='linux'
+    // Mode enforcement (chmod / chmodSync) runs unconditionally via capability detection
     const chmodModes = [];
     await writeFileAtomic(fileA, '{"posix":1}\n', {
-      platform: 'linux',
       mode: 0o600,
       fsync: false,
       fsOps: {
@@ -235,7 +234,6 @@ test('TC-FS-ATOMIC-01: writeFileAtomic & writeFileAtomicSync enforce symlink ref
       },
     });
     writeFileAtomicSync(fileA, '{"posix":2}\n', {
-      platform: 'linux',
       mode: 0o600,
       fsync: false,
       fsApi: {
@@ -246,6 +244,51 @@ test('TC-FS-ATOMIC-01: writeFileAtomic & writeFileAtomicSync enforce symlink ref
       },
     });
     assert.deepEqual(chmodModes, [0o600, 0o600]);
+
+    // Permission errors from chmod / chmodSync must propagate (never swallowed)
+    const epermErr = Object.assign(new Error('operation not permitted'), { code: 'EPERM' });
+    await assert.rejects(
+      () =>
+        writeFileAtomic(fileA, '{"eperm":1}\n', {
+          mode: 0o600,
+          fsync: false,
+          fsOps: {
+            ...fs,
+            chmod: async () => {
+              throw epermErr;
+            },
+          },
+        }),
+      /operation not permitted/,
+    );
+    assert.throws(
+      () =>
+        writeFileAtomicSync(fileA, '{"eperm":2}\n', {
+          mode: 0o600,
+          fsync: false,
+          fsApi: {
+            ...fsSync,
+            chmodSync: () => {
+              throw epermErr;
+            },
+          },
+        }),
+      /operation not permitted/,
+    );
+    // Unsupported filesystem errors (ENOSYS) are tolerated
+    const enosysErr = Object.assign(new Error('not implemented'), { code: 'ENOSYS' });
+    await assert.doesNotReject(() =>
+      writeFileAtomic(fileA, '{"enosys":1}\n', {
+        mode: 0o600,
+        fsync: false,
+        fsOps: {
+          ...fs,
+          chmod: async () => {
+            throw enosysErr;
+          },
+        },
+      }),
+    );
   });
 });
 

@@ -1496,3 +1496,647 @@ test('TC-V601-02: bootstrap does not verify mismatched origin on /api/settings/g
     app.dispose();
   }
 });
+
+test('TC-V602-01: runtime-publisher blocks reverse hijack, teardown TOCTOU, initial publish failure blind spot, and symlink error suppression', async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v602-pub-'));
+  try {
+    const hostDataDir = path.join(tmpRoot, 'host');
+    fs.mkdirSync(hostDataDir, { recursive: true });
+    const rtFile = path.join(hostDataDir, 'antigravity-statusbar-runtime.json');
+    const idA = `sb-${process.pid}-aaaa1111`;
+    const idB = `sb-${process.pid}-bbbb2222`;
+    const alive = () => true;
+
+    const pubA = createSettingsBridgePublisher({ hostDataDir, isProcessAliveFn: alive });
+    const pubB = createSettingsBridgePublisher({ hostDataDir, isProcessAliveFn: alive });
+
+    // PoC-1 & PoC-7: A claims ownership, B takes over, A tries publish() & publish({ onlyIfOwner: true }) -> both fail with ERR_SIDECAR_SUPERSEDED and preserve B
+    await pubA.publish({ baseUrl: 'http://127.0.0.1:41001', instanceId: idA });
+    const gen1 = JSON.parse(fs.readFileSync(rtFile, 'utf8')).generation;
+    assert.equal(gen1, 1);
+    await pubB.publish({ baseUrl: 'http://127.0.0.1:41002', instanceId: idB });
+    const gen2 = JSON.parse(fs.readFileSync(rtFile, 'utf8')).generation;
+    assert.ok(gen2 > gen1, 'generation must increase monotonically on takeover');
+
+    await assert.rejects(
+      () => pubA.publish({ baseUrl: 'http://127.0.0.1:41003', instanceId: idA }),
+      (err) => err?.code === 'ERR_SIDECAR_SUPERSEDED',
+    );
+    await assert.rejects(
+      () => pubA.publish({ baseUrl: 'http://127.0.0.1:41004', instanceId: idA, onlyIfOwner: true }),
+      (err) => err?.code === 'ERR_SIDECAR_SUPERSEDED',
+    );
+    const afterHijack = JSON.parse(fs.readFileSync(rtFile, 'utf8'));
+    assert.equal(afterHijack.instanceId, idB);
+    assert.equal(afterHijack.baseUrl, 'http://127.0.0.1:41002');
+
+    // PoC-2: Concurrent pubA.teardown() vs pubB.publish() never leaves standby overwriting B's live active record
+    const pubRaceA = createSettingsBridgePublisher({ hostDataDir, isProcessAliveFn: alive });
+    const pubRaceB = createSettingsBridgePublisher({ hostDataDir, isProcessAliveFn: alive });
+    await pubRaceA.publish({ baseUrl: 'http://127.0.0.1:41010', instanceId: idA });
+    await Promise.all([
+      pubRaceB.publish({ baseUrl: 'http://127.0.0.1:41011', instanceId: idB }),
+      pubRaceA.teardown(),
+    ]);
+    const afterRace = JSON.parse(fs.readFileSync(rtFile, 'utf8'));
+    assert.equal(afterRace.mode, 'active', 'B active state must survive concurrent A teardown');
+    assert.equal(afterRace.instanceId, idB);
+
+    // PoC-3: Initial publish() failure still tracks attemptedInstanceId so isSuperseded() detects B later
+    const failDir = path.join(tmpRoot, 'fail-host');
+    fs.mkdirSync(failDir, { recursive: true });
+    const pubFailA = createSettingsBridgePublisher({ hostDataDir: failDir, isProcessAliveFn: alive });
+    fs.rmdirSync(failDir);
+    fs.writeFileSync(failDir, 'blocker-file', 'utf8');
+    await assert.rejects(() => pubFailA.publish({ baseUrl: 'http://127.0.0.1:41020', instanceId: idA }));
+    fs.unlinkSync(failDir);
+    fs.mkdirSync(failDir, { recursive: true });
+    const pubTakeB = createSettingsBridgePublisher({ hostDataDir: failDir, isProcessAliveFn: alive });
+    await pubTakeB.publish({ baseUrl: 'http://127.0.0.1:41021', instanceId: idB });
+    assert.equal(await pubFailA.isSuperseded(), true, 'Failed initial publish must still detect later live takeover');
+
+    // PoC-5: isSuperseded() propagates ERR_SYMLINK_FORBIDDEN instead of swallowing to false
+    const symHost = path.join(tmpRoot, 'sym-host');
+    const outside = path.join(tmpRoot, 'outside.json');
+    fs.mkdirSync(symHost, { recursive: true });
+    fs.writeFileSync(outside, '{}', 'utf8');
+    const pubSym = createSettingsBridgePublisher({ hostDataDir: symHost, isProcessAliveFn: alive });
+    await pubSym.publish({ baseUrl: 'http://127.0.0.1:41030', instanceId: idA });
+    const symRt = path.join(symHost, 'antigravity-statusbar-runtime.json');
+    fs.unlinkSync(symRt);
+    let symlinkCreated = false;
+    try {
+      fs.symlinkSync(outside, symRt, 'file');
+      symlinkCreated = true;
+    } catch (symErr) {
+      if (symErr?.code !== 'EPERM' && symErr?.code !== 'EACCES') throw symErr;
+    }
+    if (symlinkCreated) {
+      await assert.rejects(() => pubSym.isSuperseded(), /ERR_SYMLINK_FORBIDDEN/);
+    }
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('TC-V602-02: sidecar arms SIGTERM before sidecar_ready and catches async onSuperseded rejection from lease mismatch', async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v602-sidecar-'));
+  const hostDataDir = path.join(tmpRoot, 'host');
+  const leasesDir = path.join(hostDataDir, 'port-leases');
+  const dataDir = path.join(tmpRoot, 'data');
+  fs.mkdirSync(leasesDir, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const getFreePort = () =>
+    new Promise((resolve, reject) => {
+      const srv = http.createServer();
+      srv.once('error', reject);
+      srv.listen(0, '127.0.0.1', () => {
+        const addr = srv.address();
+        srv.close(() => resolve(addr.port));
+      });
+    });
+  const port = await getFreePort();
+  const leasePath = path.join(leasesDir, 'antigravity-statusbar.json');
+  const writeLease = (targetPort, leaseId, leaseToken) => {
+    fs.writeFileSync(
+      leasePath,
+      JSON.stringify({
+        schemaVersion: 1,
+        hostPid: process.pid,
+        hostInstanceId: 'host-v602-test',
+        pluginId: 'antigravity-statusbar',
+        updatedAt: new Date().toISOString(),
+        targets: {
+          'antigravity-sidecar': {
+            host: '127.0.0.1',
+            port: targetPort,
+            origin: `http://127.0.0.1:${targetPort}`,
+            leaseId,
+            leaseToken,
+            preferredPort: targetPort,
+            fallbackUsed: false,
+            allocatedAt: new Date().toISOString(),
+          },
+        },
+      }),
+      'utf8',
+    );
+  };
+  writeLease(port, 'lease-v602-a', 'lease-tok-v602-aaaaaaaaaaaaaaaa');
+
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+
+  const baseSigtermCount = process.listeners('SIGTERM').length;
+  let sigtermCountAtReady = -1;
+  const origStdoutWrite = process.stdout.write.bind(process.stdout);
+  process.stdout.write = (chunk, ...rest) => {
+    const s = String(chunk || '');
+    if (s.includes('"type":"sidecar_ready"')) {
+      sigtermCountAtReady = process.listeners('SIGTERM').length;
+    }
+    return origStdoutWrite(chunk, ...rest);
+  };
+
+  let scA = null;
+  let scB = null;
+  let errBuf = '';
+  const origStderrWrite = process.stderr.write.bind(process.stderr);
+  process.stderr.write = (chunk, ...rest) => {
+    errBuf += String(chunk || '');
+    return origStderrWrite(chunk, ...rest);
+  };
+
+  try {
+    const env = {
+      ANTIGRAVITY_SIDECAR_UI_TOKEN: 'tok-v602-sidecar-secret-1234567890',
+      ANTIGRAVITY_ADDON_HOST_DATA_DIR: hostDataDir,
+      ANTIGRAVITY_PLUGIN_DATA_DIR: dataDir,
+      ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
+      ANTIGRAVITY_CSRF_TOKEN: 'csrf-v602',
+      STATUSBAR_SWEEP_INTERVAL_MS: '600000',
+      STATUSBAR_LEASE_SYNC_INTERVAL_MS: '600000',
+    };
+    scA = await startSidecar(env, {
+      watchStdin: false,
+      onSuperseded: async () => {
+        throw new Error('SUPERSEDED_CB_BOOM');
+      },
+    });
+    assert.equal(
+      sigtermCountAtReady - baseSigtermCount,
+      1,
+      'SIGTERM handler must be armed strictly BEFORE sidecar_ready is emitted',
+    );
+
+    // Start B to supersede A in runtime.json
+    scB = await startSidecar(env, { watchStdin: false, onSuperseded: () => {} });
+    // Rotate lease file so A triggers onLeaseMismatch -> setImmediate(runYield)
+    const newLeaseId = 'lease-v602-b';
+    const newLeaseToken = 'lease-tok-v602-bbbbbbbbbbbbbbbb';
+    writeLease(port, newLeaseId, newLeaseToken);
+    const res = await rawHttpPost({
+      port: scA.port,
+      path: '/api/settings/get',
+      headers: {
+        host: `127.0.0.1:${scA.port}`,
+        origin: `http://127.0.0.1:${scA.port}`,
+        'content-type': 'application/json',
+        'x-addon-host-broker': '1',
+        'x-addon-host-plugin': 'antigravity-statusbar',
+        'x-addon-host-port-target': 'antigravity-sidecar',
+        'x-addon-host-lease-id': newLeaseId,
+        'x-addon-host-lease-token': newLeaseToken,
+      },
+    });
+    assert.equal(res.status, 403);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(unhandled.length, 0, 'PoC-6: async onSuperseded rejection must never become unhandledRejection');
+    assert.ok(errBuf.includes('SUPERSEDED_CB_BOOM'), 'PoC-6: rejected runYield error must be logged to stderr');
+  } finally {
+    process.stdout.write = origStdoutWrite;
+    process.stderr.write = origStderrWrite;
+    process.removeListener('unhandledRejection', onUnhandled);
+    if (scA) await scA.stop();
+    if (scB) await scB.stop();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('TC-V602-03: bootstrap resets verifiedOrig on brUrl change, rejects empty sessions/settings-only probes, and cleans lifecycleSignal listener', async () => {
+  const runScenario = async ({ mode }) => {
+    const doc = makeMiniDoc();
+    const conv = makeMiniEl('div');
+    conv.setAttribute('data-testid', 'conversation-view');
+    conv.setAttribute('data-cascade-id', 'sess-v602');
+    const box = makeMiniEl('div');
+    box.setAttribute('data-testid', 'agent-input-box');
+    box.offsetParent = doc.body;
+    conv.appendChild(box);
+    doc.body.appendChild(conv);
+    const slotContainer = makeMiniEl('div');
+    doc.body.appendChild(slotContainer);
+
+    let resolvedPort = mode === 'empty-sessions' || mode === 'settings-only-probe' ? 19001 : 19011;
+    let brPort = mode === 'empty-sessions' || mode === 'settings-only-probe' ? 19002 : 19011;
+    let settingsChangeCb = null;
+    let phase = 0;
+    const rotateCalls = [];
+
+    let addedAbort = 0;
+    let removedAbort = 0;
+    const fakeSignal = {
+      aborted: false,
+      addEventListener(type, fn) {
+        if (type === 'abort') addedAbort += 1;
+      },
+      removeEventListener(type, fn) {
+        if (type === 'abort') removedAbort += 1;
+      },
+    };
+
+    const netFetch = async (rawUrl) => {
+      const u = new URL(rawUrl);
+      const p = Number(u.port);
+      if (mode === 'brurl-change') {
+        if (p === 19011 && brPort === 19011) {
+          if (u.pathname === '/api/sessions') {
+            return { ok: true, status: 200, bodyText: JSON.stringify({ sessions: [{ sessionId: 'sess-v602' }] }) };
+          }
+          if (u.pathname === '/api/settings/get') {
+            return { ok: true, status: 200, bodyText: JSON.stringify({ locale: 'ko', autoCompact: true }) };
+          }
+          if (u.pathname === '/api/quota') {
+            return { ok: true, status: 200, bodyText: JSON.stringify({ available: true, groups: [] }) };
+          }
+          return { ok: true, status: 200, bodyText: JSON.stringify({ sessionId: 'sess-v602', modelName: 'Gemini', usedTokens: 10, effectiveLimit: 100, usagePercent: 10 }) };
+        }
+        // After brUrl shifts to 19012, old resolvedPort 19011 only returns 502 on /api/sessions
+        if (p === 19012 || (p === 19011 && brPort === 19012)) {
+          return { ok: false, status: 502, bodyText: JSON.stringify({ error: { code: 'ECONNREFUSED', message: 'down' } }) };
+        }
+      }
+      if (mode === 'empty-sessions' && p === 19001) {
+        if (u.pathname === '/api/sessions') return { ok: true, status: 200, bodyText: JSON.stringify({ sessions: [] }) };
+        if (u.pathname === '/api/settings/get') return { ok: true, status: 200, bodyText: JSON.stringify({ locale: 'ko' }) };
+        if (u.pathname === '/api/quota') return { ok: true, status: 200, bodyText: JSON.stringify({ available: false, groups: [] }) };
+        return { ok: false, status: 502, bodyText: JSON.stringify({ error: { code: 'LS_UNAVAILABLE' } }) };
+      }
+      if (mode === 'settings-only-probe' && p === 19001) {
+        // First pass returns 502 so recovery probe triggers, probe returns settings=200 + empty sessions + quota unavailable
+        if (phase === 0 && u.pathname === '/api/sessions') {
+          phase = 1;
+          return { ok: false, status: 502, bodyText: JSON.stringify({ error: { code: 'LS_UNAVAILABLE' } }) };
+        }
+        if (u.pathname === '/api/settings/get') return { ok: true, status: 200, bodyText: JSON.stringify({ locale: 'ko' }) };
+        if (u.pathname === '/api/sessions') return { ok: true, status: 200, bodyText: JSON.stringify({ sessions: [] }) };
+        if (u.pathname === '/api/quota') return { ok: true, status: 200, bodyText: JSON.stringify({ available: false, groups: [] }) };
+        return { ok: false, status: 502, bodyText: JSON.stringify({ error: { code: 'LS_UNAVAILABLE' } }) };
+      }
+      if (u.pathname === '/api/sessions') {
+        return { ok: true, status: 200, bodyText: JSON.stringify({ sessions: [{ sessionId: 'sess-v602' }] }) };
+      }
+      if (u.pathname === '/api/settings/get') {
+        return { ok: true, status: 200, bodyText: JSON.stringify({ locale: 'ko', autoCompact: true }) };
+      }
+      if (u.pathname === '/api/quota') {
+        return { ok: true, status: 200, bodyText: JSON.stringify({ available: true, groups: [] }) };
+      }
+      return { ok: true, status: 200, bodyText: JSON.stringify({ sessionId: 'sess-v602', modelName: 'Gemini', usedTokens: 50, effectiveLimit: 100, usagePercent: 50 }) };
+    };
+
+    const hp = {
+      surface: 'desktop',
+      hostVersion: '6.0.4',
+      pluginId: 'antigravity-statusbar',
+      capabilities: { hasLocalLoopback: true, hasSettingsBridge: true, hasStructuredDiagnostics: true },
+      lifecycleSignal: fakeSignal,
+      mountSlot: () => slotContainer,
+      unmountSlot: () => true,
+      injectStyle: () => {},
+      removeStyle: () => {},
+      onDispose: () => {},
+      netFetch,
+      resolvePort: async () => ({ ok: true, origin: `http://127.0.0.1:${resolvedPort}`, port: resolvedPort }),
+      allocatePort: async (target, opts) => {
+        rotateCalls.push({ target, opts });
+        resolvedPort = 19099;
+        brPort = 19099;
+        return { ok: true, origin: 'http://127.0.0.1:19099', port: 19099 };
+      },
+      getSettings: () => ({ status: 'ok', data: { mode: 'active', baseUrl: `http://127.0.0.1:${brPort}`, instanceId: 'sb-1-aaaa1111' } }),
+      onSettingsChange: (cb) => {
+        settingsChangeCb = cb;
+        return () => {
+          settingsChangeCb = null;
+        };
+      },
+    };
+
+    const api = createSidecarApiClient({ netFetchImpl: netFetch, fetchImpl: null });
+    const app = startAddonStatusbar({
+      hostPort: hp,
+      api,
+      i18n: createInlineI18n('ko'),
+      addons: createAddonRegistry({ api, onChange() {} }),
+      createBarViewFn: createBarView,
+      createSurfaceViewsFn: createSurfaceViews,
+      createBarControllerFn: createBarController,
+      doc,
+      win: {},
+      cssText: '',
+      pollConfig: { normalPollMs: 60_000, quotaPollMs: 60_000, leaseRebindWaitMs: 20, leaseRotateCooldownMs: 30 },
+    });
+
+    try {
+      if (mode === 'brurl-change') {
+        await new Promise((r) => setTimeout(r, 80));
+        assert.equal(rotateCalls.length, 0);
+        brPort = 19012;
+        if (settingsChangeCb) {
+          settingsChangeCb({ status: 'ok', data: { mode: 'active', baseUrl: 'http://127.0.0.1:19012', instanceId: 'sb-2-bbbb2222' } });
+        }
+        await new Promise((r) => setTimeout(r, 150));
+      } else {
+        await new Promise((r) => setTimeout(r, 180));
+      }
+      assert.ok(rotateCalls.length >= 1, `Expected forceRotate recovery for scenario=${mode}`);
+      assert.equal(api.getBaseUrl(), 'http://127.0.0.1:19099');
+    } finally {
+      app.dispose();
+      assert.ok(addedAbort >= 1, 'lifecycleSignal abort listener must be attached');
+      assert.equal(removedAbort, addedAbort, 'dispose() and finished requests must remove every lifecycleSignal abort listener');
+    }
+  };
+
+  await runScenario({ mode: 'brurl-change' });
+  await runScenario({ mode: 'empty-sessions' });
+  await runScenario({ mode: 'settings-only-probe' });
+});
+
+test('TC-V602-04: api-client rejects HTTP 200 non-JSON/non-object and compaction-adapter checks structured timeout codes', async () => {
+  // netFetch bodyText / json()
+  for (const badBody of ['<<<NOT_JSON>>>', '42', '"str"']) {
+    const apiNetText = createSidecarApiClient({
+      baseUrl: 'http://127.0.0.1:41234',
+      authMode: 'broker',
+      netFetchImpl: async () => ({ ok: true, status: 200, bodyText: badBody }),
+      fetchImpl: null,
+    });
+    await assert.rejects(() => apiNetText.post('/api/quota', {}), (err) => err?.code === 'ERR_INVALID_JSON_RESPONSE');
+  }
+  const apiNetJson = createSidecarApiClient({
+    baseUrl: 'http://127.0.0.1:41234',
+    authMode: 'broker',
+    netFetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new SyntaxError('Unexpected token <');
+      },
+    }),
+    fetchImpl: null,
+  });
+  await assert.rejects(() => apiNetJson.post('/api/quota', {}), (err) => err?.code === 'ERR_INVALID_JSON_RESPONSE');
+
+  // fetch text() / json()
+  const apiFetchText = createSidecarApiClient({
+    baseUrl: 'http://127.0.0.1:41234',
+    token: 'tok-valid-1234567890',
+    netFetchImpl: null,
+    fetchImpl: async () => ({ ok: true, status: 200, text: async () => '<html>oops</html>' }),
+  });
+  await assert.rejects(() => apiFetchText.post('/api/quota', {}), (err) => err?.code === 'ERR_INVALID_JSON_RESPONSE');
+  const apiFetchJson = createSidecarApiClient({
+    baseUrl: 'http://127.0.0.1:41234',
+    token: 'tok-valid-1234567890',
+    netFetchImpl: null,
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => 123 }),
+  });
+  await assert.rejects(() => apiFetchJson.post('/api/quota', {}), (err) => err?.code === 'ERR_INVALID_JSON_RESPONSE');
+
+  // compaction-adapter structured timeout classification vs message-only regex false positive
+  let fallbackSpawnCount = 0;
+  const makeFakeSpawn = () => () => {
+    fallbackSpawnCount += 1;
+    const handlers = new Map();
+    const makeStream = () => ({ on() {}, setEncoding() {} });
+    const child = {
+      stdout: makeStream(),
+      stderr: makeStream(),
+      exitCode: null,
+      signalCode: null,
+      kill() {},
+      on(ev, fn) {
+        handlers.set(ev, fn);
+        if (ev === 'close') {
+          setImmediate(() => {
+            child.exitCode = 0;
+            fn(0);
+          });
+        }
+      },
+    };
+    return child;
+  };
+  const msgOnlyAdapter = createAntigravityCompactionAdapter({
+    lsTransport: {
+      callUnaryRpc: async () => {
+        throw new Error('upstream note: timed out message without timeout code');
+      },
+    },
+    agentApiExePath: process.execPath,
+    spawnFn: makeFakeSpawn(),
+  });
+  const msgOnlyRes = await msgOnlyAdapter.compactSession('sess-msg-only');
+  assert.equal(msgOnlyRes.accepted, true, 'Non-timeout error containing "timed out" text must still fall back');
+  assert.equal(fallbackSpawnCount, 1);
+
+  const codeTimeoutAdapter = createAntigravityCompactionAdapter({
+    lsTransport: {
+      callUnaryRpc: async () => {
+        throw Object.assign(new Error('rpc failed'), { code: 'ETIMEDOUT' });
+      },
+    },
+    agentApiExePath: process.execPath,
+    spawnFn: makeFakeSpawn(),
+  });
+  const codeTimeoutRes = await codeTimeoutAdapter.compactSession('sess-code-timeout');
+  assert.equal(codeTimeoutRes.accepted, false);
+  assert.equal(codeTimeoutRes.ambiguous, true);
+  assert.equal(fallbackSpawnCount, 1, 'Structured ETIMEDOUT must NOT trigger duplicate agentApi fallback');
+});
+
+test('TC-V602-05: bar-view clears stale reconnecting state and skips NaN/Infinity quota; bar-controller drops stale catch and locks 4 save handlers', async () => {
+  const doc = makeMiniDoc();
+  const i18n = createInlineI18n('ko');
+  const view = createBarView({ doc, i18n });
+  view.renderSnapshot(
+    {
+      modelName: 'Gemini',
+      usedTokens: 190000,
+      effectiveLimit: 200000,
+      usagePercent: 95,
+      softThresholdReached: true,
+      compaction: { status: 'idle' },
+    },
+    { configured: true, connected: true },
+  );
+  const findByClass = (root, cls) => {
+    if (!root) return null;
+    if (String(root.className || '').split(/\s+/).includes(cls)) return root;
+    for (const ch of root.childNodes || []) {
+      const found = findByClass(ch, cls);
+      if (found) return found;
+    }
+    return null;
+  };
+  view.ctxBtn.title = 'stale-tooltip';
+  view.setReconnecting();
+  assert.equal(view.ctxBtn.title, '', 'setReconnecting must clear stale title');
+  assert.equal(findByClass(view.barEl, 'agy-inline-bar-fill').style.width, '0%');
+  assert.equal(findByClass(view.barEl, 'agy-inline-bar-fill').className, 'agy-inline-bar-fill');
+  assert.equal(findByClass(view.barEl, 'agy-inline-badge').style.display, 'none');
+
+  view.renderQuota(
+    {
+      available: true,
+      groups: [
+        {
+          label: 'Gemini',
+          buckets: [
+            { window: '5h', remainingPercent: Number.NaN, resetTime: '' },
+            { window: 'weekly', remainingPercent: Number.POSITIVE_INFINITY, resetTime: '' },
+          ],
+        },
+      ],
+    },
+    'Gemini',
+  );
+  assert.equal(view.quota5hEl.textContent.includes('NaN'), false);
+  assert.equal(view.quotaEl.textContent.includes('Infinity'), false);
+
+  // bar-controller stale catch + 4 save handlers in-flight lock
+  let rejectFirstSnap = null;
+  const updateResolvers = [];
+  let updateCalls = 0;
+  const capturedHandlers = {};
+  const fakeHp = {
+    surface: 'desktop',
+    capabilities: { hasLocalLoopback: true, hasStructuredDiagnostics: true },
+    openPopup: () => ({ bodyEl: makeMiniEl('div'), close() {}, reposition() {} }),
+    openModal: () => ({ bodyEl: makeMiniEl('div'), close() {} }),
+    showToast() {},
+  };
+  const fakeSurfaceViews = {
+    mountQuickPopover(_el, opts) {
+      capturedHandlers.popup = opts.handlers;
+      return { update() {}, dispose() {} };
+    },
+    mountSettingsCanvas(_el, opts) {
+      capturedHandlers.modal = opts.handlers;
+      return { update() {}, dispose() {} };
+    },
+  };
+  const fakeApi = {
+    isConfigured: () => true,
+    isConnected: () => true,
+    async post(pathname) {
+      if (pathname === '/api/snapshot') {
+        return new Promise((_res, rej) => {
+          rejectFirstSnap = rej;
+        });
+      }
+      if (pathname === '/api/settings/update') {
+        updateCalls += 1;
+        return new Promise((res) => updateResolvers.push(() => res({ locale: 'ko', autoCompact: true, customButtons: [] })));
+      }
+      return { locale: 'ko', autoCompact: true, customButtons: [] };
+    },
+  };
+  const conv1 = makeMiniEl('div');
+  conv1.setAttribute('data-cascade-id', 'sess-ctrl-1');
+  const conv2 = makeMiniEl('div');
+  conv2.setAttribute('data-cascade-id', 'sess-ctrl-2');
+  const ctrl = createBarController({
+    hostPort: fakeHp,
+    api: fakeApi,
+    i18n,
+    addons: createAddonRegistry({ api: fakeApi, onChange() {} }),
+    barView: view,
+    surfaceViews: fakeSurfaceViews,
+    sharedState: {
+      quotaState: null,
+      autoCompact: true,
+      autoCompactWhileRunning: 'resume',
+      defaultCustomLimit: null,
+      modelLimits: [],
+      sessionLimits: new Map(),
+      fallbackSessionId: '',
+    },
+    doc,
+    win: {},
+  });
+  try {
+    ctrl.setTargetView(conv1);
+    const staleP = ctrl.refreshSnapshot();
+    ctrl.setTargetView(conv2);
+    rejectFirstSnap(new Error('late network error'));
+    await staleP;
+    assert.equal(view.ctxTextEl.textContent.includes('재연결'), false, 'Stale refreshSnapshot catch must not trigger reconnecting');
+
+    ctrl.openContextPopup();
+    ctrl.openGlobalLimits();
+    capturedHandlers.popup.onCustomLimitInput('150000');
+    capturedHandlers.popup.onApplyLimit();
+    capturedHandlers.popup.onApplyLimit();
+    assert.equal(updateCalls, 1, 'onApplyLimit must ignore duplicate in-flight clicks');
+    updateResolvers.shift()();
+    await new Promise((r) => setTimeout(r, 10));
+
+    capturedHandlers.modal.onDefaultInput('180000');
+    capturedHandlers.modal.onDefaultApply();
+    capturedHandlers.modal.onDefaultApply();
+    assert.equal(updateCalls, 2, 'onDefaultApply must ignore duplicate in-flight clicks');
+    updateResolvers.shift()();
+    await new Promise((r) => setTimeout(r, 10));
+
+    capturedHandlers.modal.onModelEdit({ model: 'Gemini', limit: 160000 });
+    capturedHandlers.modal.onModelSave();
+    capturedHandlers.modal.onModelSave();
+    assert.equal(updateCalls, 3, 'onModelSave must ignore duplicate in-flight clicks');
+    updateResolvers.shift()();
+    await new Promise((r) => setTimeout(r, 10));
+
+    capturedHandlers.modal.onClearSessionLimit();
+    capturedHandlers.modal.onClearSessionLimit();
+    assert.equal(updateCalls, 4, 'onClearSessionLimit must ignore duplicate in-flight clicks');
+    updateResolvers.shift()();
+    await new Promise((r) => setTimeout(r, 10));
+  } finally {
+    ctrl.destroy();
+  }
+});
+
+test('TC-V602-06: statusbar-addon CLI rejects invalid --slot and unexpected positional arguments; corrupt backup rename failure logs warning', async () => {
+  const { runAddonCli } = await import('../../scripts/statusbar-addon.mjs');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v602-cli-'));
+  const origStderrWrite = process.stderr.write.bind(process.stderr);
+  let errBuf = '';
+  try {
+    await assert.rejects(
+      () => runAddonCli(['add', '--data-dir', tmpDir, '--id', 'x1', '--label', 'X1', '--command', '/plan', '--slot', 'bogus']),
+      /slot|invalid/i,
+    );
+    await assert.rejects(
+      () => runAddonCli(['list', 'unexpected-arg', '--data-dir', tmpDir]),
+      /unexpected|positional/i,
+    );
+
+    const settingsPath = path.join(tmpDir, 'settings.json');
+    fs.writeFileSync(settingsPath, '{corrupt', 'utf8');
+    process.stderr.write = (chunk, ...rest) => {
+      errBuf += String(chunk || '');
+      return origStderrWrite(chunk, ...rest);
+    };
+    const store = createJsonSettingsStore({
+      dataDir: tmpDir,
+      fsOps: {
+        ...fs.promises,
+        rename: async (fromPath, toPath) => {
+          if (String(toPath).includes('.corrupt.')) {
+            throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+          }
+          return fs.promises.rename(fromPath, toPath);
+        },
+      },
+    });
+    await store.update({ locale: 'en' });
+    assert.ok(errBuf.includes('ENOSPC') || errBuf.includes('disk full'), 'Non-ENOENT corrupt backup failure must be logged to stderr');
+  } finally {
+    process.stderr.write = origStderrWrite;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

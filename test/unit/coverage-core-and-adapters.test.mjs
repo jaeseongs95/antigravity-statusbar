@@ -357,7 +357,12 @@ test('COV-COMPACTION: compaction-adapter edge paths, 64KB truncation, sendComman
             throw e;
           }
           if (payload.cascadeId === 'timeout-msg') {
-            throw new Error('Request timed out');
+            const e = new Error('Request timed out');
+            e.name = 'TimeoutError';
+            throw e;
+          }
+          if (payload.cascadeId === 'prose-only-timeout') {
+            throw new Error('Upstream message mentions timed out without code');
           }
           return {};
         },
@@ -382,7 +387,8 @@ test('COV-COMPACTION: compaction-adapter edge paths, 64KB truncation, sendComman
     assert.equal((await rpcAdapter.compactSession('timeout-504')).ambiguous, true);
     assert.equal((await rpcAdapter.compactSession('timeout-abort')).ambiguous, true);
     assert.equal((await rpcAdapter.sendCommand('timeout-msg', '/status')).ambiguous, true);
-    assert.equal(rpcCalls.length, 5);
+    assert.equal((await rpcAdapter.sendCommand('prose-only-timeout', '/status')).ambiguous, undefined);
+    assert.equal(rpcCalls.length, 6);
     assert.equal(rpcCalls[0].method, 'SendUserCascadeMessage');
     assert.deepEqual(rpcCalls[0].payload.items, expectedPureCompactItems);
     assert.equal(rpcCalls[1].method, 'SendUserCascadeMessage');
@@ -1334,4 +1340,3 @@ test('COV-TELEMETRY-MAPPER: custom token labels, normalizeResetTime, quota fallb
   assert.equal(streamCallCounts.get('ov-0'), 2, 'Evicted session ov-0 must re-attempt StreamAgentStateUpdates after LRU eviction');
   assert.equal(evictedRes.lastCompactedStep, null, 'Evicted session ov-0 must no longer retain knownCheckpoint after LRU eviction');
 });
-

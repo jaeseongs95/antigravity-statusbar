@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import vm from 'node:vm';
 import zlib from 'node:zlib';
 
 import { buildStaticRenderer } from '../../scripts/build-renderer.mjs';
@@ -623,32 +623,47 @@ test('TC-W6-04 (I-0045): bundle-builder and setupStatusbarV3 fail closed when ct
   const slot2 = createTinyElement('div');
   let vmDispose = null;
   const vmWin = { fetch: spyFetch, location: { reload() {} } };
-  vm.runInNewContext(`(function(addonHost){\n${bundleSource}\n})(addonHost);`, {
-    window: vmWin,
-    document: doc2,
-    fetch: spyFetch,
-    URL,
-    AbortController,
-    setTimeout,
-    clearTimeout,
-    setInterval,
-    clearInterval,
-    addonHost: {
-      apiVersion: 3,
-      env: { surface: 'desktop', capabilities: { hasLocalLoopback: false } },
-      ui: {
-        mountCanvas: () => slot2,
-        injectStyle() {},
-        removeStyle() {},
-      },
-      dom: { unmountSlot() {} },
-      lifecycle: {
-        onDispose(fn) {
-          vmDispose = fn;
+  const req = createRequire(import.meta.url);
+  const runTmpDir = fsSync.mkdtempSync(path.join(os.tmpdir(), 'agy-sec-bundle-'));
+  const runScriptPath = path.join(runTmpDir, 'bundle.cjs');
+  let resolvedScript = runScriptPath;
+  fsSync.writeFileSync(
+    runScriptPath,
+    `module.exports = function(window, document, fetch, URL, AbortController, setTimeout, clearTimeout, setInterval, clearInterval, addonHost) {\n${bundleSource}\n};\n`,
+    'utf8',
+  );
+  try {
+    resolvedScript = req.resolve(runScriptPath);
+    req(resolvedScript)(
+      vmWin,
+      doc2,
+      spyFetch,
+      URL,
+      AbortController,
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+      {
+        apiVersion: 3,
+        env: { surface: 'desktop', capabilities: { hasLocalLoopback: false } },
+        ui: {
+          mountCanvas: () => slot2,
+          injectStyle() {},
+          removeStyle() {},
+        },
+        dom: { unmountSlot() {} },
+        lifecycle: {
+          onDispose(fn) {
+            vmDispose = fn;
+          },
         },
       },
-    },
-  });
+    );
+  } finally {
+    delete req.cache[resolvedScript];
+    fsSync.rmSync(runTmpDir, { recursive: true, force: true });
+  }
   try {
     await new Promise((r) => setTimeout(r, 30));
     assert.equal(globalFetchCalls, 0, 'W6-04: bundle must never fall back to global window.fetch');
@@ -1008,7 +1023,7 @@ test('TC-SEC-09: ancestor symlink/junction confinement and safe local path enfor
   };
   assert.throws(() => assertNoSymlinkAncestors('/some/path', eaccesFs), /permission denied/);
 
-  const darwinRootFs = {
+  const validSystemRootLinkFs = {
     lstatSync(p) {
       const norm = p.replace(/\\/g, '/');
       if (norm === '/var') {
@@ -1016,9 +1031,30 @@ test('TC-SEC-09: ancestor symlink/junction confinement and safe local path enfor
       }
       return { isSymbolicLink: () => false };
     },
+    readlinkSync(p) {
+      return p.replace(/\\/g, '/') === '/var' ? 'private/var' : '';
+    },
   };
-  assert.doesNotThrow(() => assertNoSymlinkAncestors('/var/folders/demo', darwinRootFs, 'darwin'));
-  assert.throws(() => assertNoSymlinkAncestors('/var/folders/demo', darwinRootFs, 'linux'), /ERR_SYMLINK_FORBIDDEN/);
+  const evilSystemRootLinkFs = {
+    lstatSync(p) {
+      const norm = p.replace(/\\/g, '/');
+      if (norm === '/var') {
+        return { isSymbolicLink: () => true };
+      }
+      return { isSymbolicLink: () => false };
+    },
+    readlinkSync(p) {
+      return p.replace(/\\/g, '/') === '/var' ? '/attacker/evil' : '';
+    },
+  };
+  assert.doesNotThrow(() => assertNoSymlinkAncestors('/var/folders/demo', validSystemRootLinkFs));
+  assert.throws(() => assertNoSymlinkAncestors('/var/folders/demo', evilSystemRootLinkFs), /ERR_SYMLINK_FORBIDDEN/);
+
+  // Additional DOS reserved device names (CONIN$, CONOUT$, CLOCK$)
+  for (const dev of ['CONIN$', 'CONOUT$', 'CLOCK$', 'conin$.txt', 'conout$:stream', 'clock$.dat']) {
+    assert.equal(isWindowsReservedDeviceSegment(dev), true, `Expected ${dev} to be rejected as reserved device`);
+    assert.equal(isUnsafeWindowsOrUncPath(`C:\\safe\\${dev}`), true, `Expected path containing ${dev} to be rejected`);
+  }
 
   // 3. Real OS NTFS junction / directory symlink with nonexistent nested subdir
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agy-sec09-'));
@@ -1642,7 +1678,7 @@ test('TC-SEC-12 (v3.9.0): NTFS ADS colon rejection, trailing-space DOS device by
         return fs.stat(targetPath);
       };
       await assert.rejects(
-        () => resolveInstallWorkParent(safeParent, { tmpDir: unsafeTmp, statFn: spyStat, platform: 'win32' }),
+        () => resolveInstallWorkParent(safeParent, { tmpDir: unsafeTmp, statFn: spyStat }),
         /ERR_UNSAFE_TMP_DIR/,
         `resolveInstallWorkParent must reject unsafe tmpDir before stat: ${unsafeTmp}`,
       );
