@@ -46,7 +46,7 @@ import { createBarController } from '../../src/adapters/antigravity/addon/bar-co
 import { createInlineI18n } from '../../src/adapters/antigravity/addon/i18n.mjs';
 import { createSurfaceViews } from '../../src/adapters/antigravity/addon/surface-views.mjs';
 import { renderAddonRendererBundleFiles } from '../../src/adapters/antigravity/addon/bundle-builder.mjs';
-import { startAddonStatusbar, startStandbyStatusbar } from '../../src/adapters/antigravity/addon/bootstrap.mjs';
+import { createBodyMutationObserver, startAddonStatusbar, startStandbyStatusbar } from '../../src/adapters/antigravity/addon/bootstrap.mjs';
 import { installUiBridge, renderUiBridgeScript } from '../../src/adapters/antigravity/ui-bridge.mjs';
 import { acquireDirLock, writeFileAtomic } from '../../src/adapters/storage/fs-atomic-lock.mjs';
 import { createAddonHostAdapter } from '../../src/adapters/antigravity/addon/addon-host-adapter.mjs';
@@ -579,6 +579,159 @@ test('TC-V501-04: async fs helpers & throttled onLeaseMismatch bound disk reads 
       await srv.close();
     }
   } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('TC-V602-12: whenDomReady rejection, overlay dispose/openExternal isolation, surface-views getRootNode guard, publisher teardown-after-rmdir, and sidecar sweepTimer', async () => {
+  const origWarn = console.warn;
+  const warns = [];
+  console.warn = (...args) => warns.push(args.join(' '));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v602-fault3-'));
+  try {
+    // 1) createBodyMutationObserver logs warning when whenDomReady rejects
+    const obs = createBodyMutationObserver(
+      {},
+      { body: null },
+      { whenDomReady: () => Promise.reject(new Error('dom ready boom')) },
+      () => {},
+      {},
+      {},
+      null,
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    obs.disconnect();
+    assert.ok(warns.some((w) => w.includes('whenDomReady')));
+
+    // 2) bar-controller: view.dispose throw, modV.dispose throw in onClose, openExternal sync throw
+    const cDoc = makeMiniDoc();
+    const cap = {};
+    let modalOnClose = null;
+    const fakeApi = { isConfigured: () => true, isConnected: () => true, post: async () => ({ locale: 'ko', autoCompact: true, customButtons: [] }) };
+    const ctrl = createBarController({
+      hostPort: {
+        surface: 'desktop',
+        capabilities: { hasLocalLoopback: true },
+        checkForUpdate: async () => ({ ok: true, available: true, latestVersion: '9.9.9', releaseUrl: 'https://github.com/jaeseongs95/antigravity-statusbar/releases' }),
+        openExternal: () => {
+          throw new Error('openExternal boom');
+        },
+        openPopup: () => ({ bodyEl: makeMiniEl('div'), close() {}, reposition() {} }),
+        openModal: (_opts) => {
+          modalOnClose = _opts?.onClose || null;
+          return { bodyEl: makeMiniEl('div'), close() {} };
+        },
+      },
+      api: fakeApi,
+      i18n: createInlineI18n('ko'),
+      addons: createAddonRegistry({ api: fakeApi, onChange() {} }),
+      barView: createBarView({ doc: cDoc, i18n: createInlineI18n('ko') }),
+      surfaceViews: {
+        mountQuickPopover: (_el, o) => {
+          cap.popup = o.handlers;
+          return { update() {}, dispose() {} };
+        },
+        mountSettingsCanvas: (_el, o) => {
+          cap.modal = o.handlers;
+          return {
+            update() {},
+            dispose() {
+              throw new Error('view dispose boom');
+            },
+          };
+        },
+      },
+      sharedState: {
+        quotaState: null,
+        autoCompact: true,
+        autoCompactWhileRunning: 'resume',
+        defaultCustomLimit: null,
+        modelLimits: [],
+        sessionLimits: new Map(),
+        fallbackSessionId: '',
+      },
+      doc: cDoc,
+      win: {},
+    });
+    ctrl.openContextPopup();
+    ctrl.openGlobalLimits();
+    cap.popup.onCheckUpdates();
+    await new Promise((r) => setTimeout(r, 15));
+    cap.popup.onOpenReleaseNotes();
+    if (modalOnClose) modalOnClose();
+    ctrl.openGlobalLimits();
+    ctrl.destroy();
+    assert.ok(warns.some((w) => w.includes('openExternal')));
+    assert.ok(warns.some((w) => w.includes('modV.dispose')));
+    assert.ok(warns.some((w) => w.includes('view.dispose')));
+
+    // 3) surface-views getRootNode throw fallback
+    const svDoc = makeMiniDoc();
+    const sv = createSurfaceViews({ doc: svDoc, i18n: createInlineI18n('ko'), presets: [128000] });
+    const mountEl = makeMiniEl('div');
+    const mounted = sv.mountSettingsCanvas(mountEl, { state: {}, handlers: {} });
+    const findInput = (n) => {
+      if (!n) return null;
+      if (n.tagName === 'INPUT') return n;
+      for (const ch of n.childNodes || []) {
+        const f = findInput(ch);
+        if (f) return f;
+      }
+      return null;
+    };
+    const inp = findInput(mountEl);
+    if (inp) {
+      inp.getRootNode = () => {
+        throw new Error('rootNode boom');
+      };
+    }
+    mounted.update({});
+    mounted.dispose();
+    assert.ok(warns.some((w) => w.includes('getRootNode')));
+
+    // 4) runtime-publisher teardown when hostDataDir is removed mid-lifecycle
+    const ghostDir = path.join(tmpDir, 'ghost-host');
+    fs.mkdirSync(ghostDir, { recursive: true });
+    const pubGhost = createSettingsBridgePublisher({ hostDataDir: ghostDir, isProcessAliveFn: () => true });
+    await pubGhost.publish({ baseUrl: 'http://127.0.0.1:43001', instanceId: `sb-${process.pid}-eeee5555` });
+    fs.rmSync(ghostDir, { recursive: true, force: true });
+    await pubGhost.teardown();
+    assert.equal(fs.existsSync(ghostDir), false, 'teardown must not recreate a deleted hostDataDir');
+
+    // 5) sidecar-entry background sweepTimer fires and clears cleanly on stop()
+    const sHost = path.join(tmpDir, 'sweep-host');
+    fs.mkdirSync(sHost, { recursive: true });
+    const sweepPort = await new Promise((resolve, reject) => {
+      const srv = http.createServer();
+      srv.once('error', reject);
+      srv.listen(0, '127.0.0.1', () => {
+        const addr = srv.address();
+        const p = addr && typeof addr === 'object' ? addr.port : 0;
+        srv.close((err) => (err ? reject(err) : resolve(p)));
+      });
+    });
+    const sc = await startSidecar(
+      {
+        ANTIGRAVITY_SIDECAR_UI_TOKEN: 'tok-v602-sweep-secret-12345678901',
+        ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
+        ANTIGRAVITY_CSRF_TOKEN: 'dummy-csrf-sweep',
+        STATUSBAR_DATA_DIR: path.join(tmpDir, 'sweep-data'),
+        HOST_DATA_DIR: sHost,
+        STATUSBAR_SIDECAR_PORT: String(sweepPort),
+        STATUSBAR_SWEEP_INTERVAL_MS: '1000',
+        STATUSBAR_WATCH_STDIN: '0',
+        STATUSBAR_DISABLE_ADDON_PUBLISH: '1',
+      },
+      { watchStdin: false, statHostPortLeaseFingerprint: () => null, readHostPortLease: () => null },
+    );
+    try {
+      assert.ok(sc.port > 0);
+      await new Promise((r) => setTimeout(r, 1100));
+    } finally {
+      await sc.stop();
+    }
+  } finally {
+    console.warn = origWarn;
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
