@@ -751,6 +751,113 @@ test('TC-V602-14: firmlink capability detection, bootstrap resolvePort/configure
   }
 });
 
+test('TC-V602-15: injectOverlayStyle, theme.onDidChange, applyConn, standby.queryAnchor, and firmlink ENOENT/non-firmlink guards', async () => {
+  const origWarn = console.warn;
+  const warns = [];
+  console.warn = (...args) => warns.push(args.join(' '));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v602-fault6-'));
+  try {
+    // 1) surface-views isolates throwing injectOverlayStyle callback
+    const svDoc = makeMiniDoc();
+    const sv = createSurfaceViews({
+      doc: svDoc,
+      i18n: createInlineI18n('ko'),
+      presets: [128000],
+      injectOverlayStyle: () => {
+        throw new Error('style inject boom');
+      },
+    });
+    const m = sv.mountSettingsCanvas(makeMiniEl('div'), { state: {}, handlers: {} });
+    m.dispose();
+    assert.ok(warns.some((w) => w.includes('injectOverlayStyle')));
+
+    // 2) bootstrap isolates theme.onDidChange throw & applyConn api.configure throw when resolvePort succeeds
+    const bDoc = makeMiniDoc();
+    const badCfgApi = {
+      isConfigured: () => false,
+      isConnected: () => false,
+      getBaseUrl: () => '',
+      configure: () => {
+        throw new Error('applyConn boom');
+      },
+      clearConnection: () => false,
+      abortAll() {},
+      post: async () => ({}),
+    };
+    const appCfg = startAddonStatusbar({
+      addons: createAddonRegistry({ api: badCfgApi, onChange() {} }),
+      hostPort: {
+        surface: 'desktop',
+        capabilities: { hasLocalLoopback: true, hasSettingsBridge: true, hasStructuredDiagnostics: true },
+        getSettings: () => ({ status: 'ok', data: { mode: 'active', baseUrl: 'http://127.0.0.1:49991', instanceId: 'inst-1' } }),
+        netFetch: async () => ({ ok: true, status: 200, json: async () => ({}) }),
+        theme: {
+          onDidChange: () => {
+            throw new Error('theme sub boom');
+          },
+        },
+        resolvePort: async () => ({ ok: true, origin: 'http://127.0.0.1:49991' }),
+        mountSlot: () => makeMiniEl('div'),
+        unmountSlot() {},
+        injectStyle() {},
+        removeStyle() {},
+        onDispose() {},
+      },
+      api: badCfgApi,
+      i18n: createInlineI18n('ko'),
+      doc: bDoc,
+      win: {},
+      createBarViewFn: createBarView,
+      createBarControllerFn: createBarController,
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    appCfg.dispose();
+    assert.ok(warns.some((w) => w.includes('theme.onDidChange')));
+    assert.ok(warns.some((w) => w.includes('applyConn')));
+
+    // 3) standby.queryAnchor throw logs warning and does not throw
+    const sDoc = makeMiniDoc();
+    const sb = startStandbyStatusbar({
+      hostPort: {
+        mountSlot: () => makeMiniEl('div'),
+        unmountSlot() {},
+        injectStyle() {},
+        removeStyle() {},
+        onDispose() {},
+        queryAnchor: () => {
+          throw new Error('anchor boom');
+        },
+      },
+      i18n: createInlineI18n('ko'),
+      doc: sDoc,
+      win: {},
+    });
+    sb.dispose();
+    assert.ok(warns.some((w) => w.includes('standby.queryAnchor')));
+
+    // 4) fs-safety: non-firmlink /private/tmp with leading slash & ENOENT readlink rejects symlink
+    assert.doesNotThrow(() =>
+      assertNoSymlinkAncestors('/tmp/app/f.json', {
+        lstatSync: (p) => ({ isSymbolicLink: () => String(p) === '/tmp' }),
+        readlinkSync: () => '/private/tmp',
+      }),
+    );
+    assert.throws(
+      () =>
+        assertNoSymlinkAncestors('/tmp/app/f.json', {
+          lstatSync: (p) => ({ isSymbolicLink: () => String(p) === '/tmp' }),
+          readlinkSync: () => {
+            throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+          },
+        }),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+  } finally {
+    console.warn = origWarn;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('TC-V602-13: runtime-publisher lock-release warning/read error propagation and sidecar exit/uncaughtException teardownSync isolation', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v602-fault4-'));
   const origStderr = process.stderr.write.bind(process.stderr);
