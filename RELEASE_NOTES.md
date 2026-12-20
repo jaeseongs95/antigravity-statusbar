@@ -1,3 +1,79 @@
+# v6.0.1 (2026-12-20)
+
+Patch release eliminating persistent `Statusbar: Reconnecting...` stalls after host restarts by ensuring superseded orphaned Sidecar instances yield host-leased loopback ports cleanly and hardening renderer port-mismatch recovery.
+
+## Highlights
+- **Superseded Sidecar Ownership Yield**: Detects when a newer live Sidecar instance takes ownership of the secret-free runtime discovery bridge (`antigravity-statusbar-runtime.json` via OS-neutral process liveness probing) and immediately releases any stale leased loopback port and exits cleanly without overwriting the active owner's runtime file.
+- **Fail-Closed Lease Rotation Protection**: Prevents superseded orphaned Sidecar instances from absorbing newly issued host port leases on lease mismatch, returning `403 FORBIDDEN_LEASE` and yielding the occupied port so the active Sidecar can rebind seamlessly.
+- **Resilient Renderer Port-Mismatch Recovery**: Prevents the renderer from locking in a mismatched host-allocated origin based solely on telemetry-independent settings responses or unavailable quota payloads, ensuring bounded `allocatePort({ forceRotate: true })` recovery triggers automatically when live telemetry fails.
+
+## Upgrading & Compatibility
+- **Drop-In `6.0.x` Upgrade**: Fully compatible with **Extenra `>= 6.0.0`** (`v6.0.1+` recommended) and **Node.js `>= 24.0.0`**. Existing `data/settings.json` preferences are preserved.
+- **Trust Pin Re-Approval**: Because the signed modular `runtime/renderer/` bundle digest changed, run `npm run install-plugin` and approve the updated Merkle SHA-256 pin once:
+  ```bash
+  node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v4.json
+  node bin/addon-host.js trust approve antigravity-statusbar
+  ```
+
+## What's Changed
+
+### Security
+- Enforced superseded-instance rejection before refreshing host port leases so orphaned Sidecar processes cannot adopt fresh host-brokered lease credentials after a host restart.
+
+### Fixed
+- Fixed an issue where an orphaned Sidecar process left running after an earlier host restart could keep holding the preferred loopback port (`18910`), forcing the new Sidecar onto an ephemeral fallback port while leaving the statusbar stuck on `Reconnecting...`.
+- Fixed renderer origin verification so mismatched host/bridge origins require live session or available quota confirmation rather than settings-only responses before marking an origin verified.
+
+### Changed
+- Added OS-neutral signal-0 process liveness checking and superseded-owner detection to the runtime bridge publisher, unified lease recovery probing in the renderer bootstrap, and added end-to-end regression tests covering zombie Sidecar yield and mismatched-origin rotation recovery.
+
+## Compatibility & Verification
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 24.0.0`, Extenra `>= 6.0.0` (`v6.0.1+` recommended)
+- **Manifest Contract**: `AddonManifest.v4` (`schemaVersion: 4`, `apiVersion: 3`)
+- **Modular Renderer Bundle Merkle SHA-256**: `fc2ef511e0da18206a27c4fdd252adf2d06000ac5819d4b25a16fbe1790117c1` (12 files)
+- **Release Assets**: `antigravity-statusbar-v6.0.1.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v6.0.0...v6.0.1
+
+---
+
+# v6.0.1 (2026-12-20)
+
+호스트 재시작 이후 이전 세션의 고아 Sidecar 프로세스가 포트를 점유해 상태바가 `상태바: 재연결 중...`에 고착되는 현상을 근본 해소하는 패치 릴리즈입니다. 대체된 구 Sidecar의 자동 포트 반납·자가 종료와 렌더러 포트 불일치 복구 판정을 강화했습니다.
+
+## 핵심 변경사항
+- **대체된(Superseded) Sidecar 소유권 양보 및 자가 종료**: OS 중립 프로세스 생존 확인을 통해 더 최신의 살아있는 Sidecar 인스턴스가 무비밀 런타임 브리지(`antigravity-statusbar-runtime.json`) 소유권을 인계받았음을 감지하면, 구 Sidecar가 새 인스턴스의 런타임 파일을 훼손하지 않고 점유 중인 호스트 리스 포트를 즉시 반납한 뒤 안전하게 종료합니다.
+- **Fail-Closed 리스 교체 보호**: 이미 대체된 고아 Sidecar가 호스트 재시작 후 새로 발급된 포트 리스를 흡수하지 못하도록 차단하고 `403 FORBIDDEN_LEASE` 응답과 함께 포트를 양보해 활성 Sidecar가 무중단으로 재바인딩할 수 있게 합니다.
+- **렌더러 포트 불일치 자동 복구 보강**: 호스트 리스 오리진과 런타임 브리지 오리진이 서로 다른 불일치 상태에서는 텔레메트리 비의존 설정 조회 성공이나 미가용 할당량 응답만으로 오리진을 검증 완료 처리하지 않도록 개선하여, 실제 세션/스냅샷 호출 실패 시 `allocatePort({ forceRotate: true })` 복구가 안정적으로 발동합니다.
+
+## 업그레이드 안내 및 호환성
+- **`6.0.x` 무중단 패치 업그레이드**: **Extenra `6.0.0` 이상**(`v6.0.1+` 권장) 및 **Node.js `24.0.0` 이상** 환경과 100% 호환되며 기존 `data/settings.json` 설정은 그대로 유지됩니다.
+- **신뢰 핀 1회 재승인**: 서명된 모듈형 `runtime/renderer/` 번들 해시가 갱신되므로 `npm run install-plugin` 실행 후 갱신된 Merkle SHA-256 신뢰 핀을 1회 승인하세요.
+  ```bash
+  node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v4.json
+  node bin/addon-host.js trust approve antigravity-statusbar
+  ```
+
+## 변경 상세
+
+### 보안 강화
+- 호스트 포트 리스 재적재 전에 대체된 인스턴스 여부를 먼저 검증해, 호스트 재시작 후 잔류한 고아 Sidecar가 신규 호스트 브로커 리스 자격증명을 인계받지 못하도록 차단했습니다.
+
+### 버그 수정
+- 이전 호스트 세션에서 종료되지 않고 남은 고아 Sidecar가 기본 루프백 포트(`18910`)를 점유해 새 Sidecar가 임시 포트로 밀려나고 상태바가 `재연결 중...` 상태에 영구 고착되는 문제를 수정했습니다.
+- 호스트 오리진과 브리지 오리진이 불일치할 때 설정 조회 응답만으로 검증 완료를 확정해 자동 포트 회전 복구가 차단되던 렌더러 판정 오류를 수정했습니다.
+
+### 개선 및 변경
+- 런타임 브리지 게시기에 OS 중립 시그널-0 프로세스 생존 확인과 대체 소유권 감지를 추가하고, 렌더러 부트스트랩의 리스 복구 프로브를 단일화했으며, 좀비 Sidecar 포트 양보 및 불일치 오리진 자동 회전 복구를 검증하는 회귀 테스트를 추가했습니다.
+
+## 호환성 및 배포 정보
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 24.0.0`, Extenra `>= 6.0.0` (`v6.0.1+` 권장)
+- **매니페스트 규격**: `AddonManifest.v4` (`schemaVersion: 4`, `apiVersion: 3`)
+- **모듈형 렌더러 번들 Merkle SHA-256**: `fc2ef511e0da18206a27c4fdd252adf2d06000ac5819d4b25a16fbe1790117c1` (12파일)
+- **릴리즈 자산**: `antigravity-statusbar-v6.0.1.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 이력**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v6.0.0...v6.0.1
+
+---
+
 # v6.0.0 (2026-12-16)
 
 Major release migrating `antigravity-statusbar` to **Extenra `v6.0.0+`** (`AddonManifest.v4`, verified against Extenra `v6.0.1`), replacing single-file static renderer packaging with a deterministic 12-file modular CommonJS + frozen JSON bundle sealed by Merkle SHA-256, tightening cross-module static safety and host policy alignment, and completing closed-set enumeration centralization across the codebase.

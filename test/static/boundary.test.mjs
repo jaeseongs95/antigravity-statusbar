@@ -172,7 +172,7 @@ test('plugin.json, sidecars/statusbar/sidecar.json, and addon-manifest.v4.json d
   );
   assert.equal(fs.existsSync(path.join(REPO_ROOT, 'addon-manifest.v3.json')), false, 'Legacy v3 manifest must be removed');
   assert.equal(pluginManifest.name, 'antigravity-statusbar');
-  assert.equal(pluginManifest.version, '6.0.0');
+  assert.equal(pluginManifest.version, '6.0.1');
   assert.equal(sidecarManifest.has_web_ui, false);
   assert.equal(sidecarManifest.ui_config, undefined);
 
@@ -183,7 +183,7 @@ test('plugin.json, sidecars/statusbar/sidecar.json, and addon-manifest.v4.json d
   assert.equal(addonManifest.schemaVersion, 4);
   assert.equal(addonManifest.apiVersion, 3);
   assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-  assert.equal(addonManifest.version, '6.0.0');
+  assert.equal(addonManifest.version, '6.0.1');
   assert.equal(addonManifest.trustLevel, 'trusted');
   assert.deepEqual(addonManifest.compatibility?.surfaces, ['desktop', 'remote-web']);
   assert.equal(addonManifest.compatibility?.minHostVersion, '6.0.0');

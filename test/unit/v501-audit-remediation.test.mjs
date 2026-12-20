@@ -32,7 +32,13 @@ import {
   statHostPortLeaseFingerprintAsync,
 } from '../../src/adapters/antigravity/addon/port-lease-reader.mjs';
 import { buildStaticRenderer } from '../../scripts/build-renderer.mjs';
-import { createSettingsBridgePublisher, createSidecarInstanceId } from '../../src/adapters/antigravity/addon/runtime-publisher.mjs';
+import {
+  createSettingsBridgePublisher,
+  createSidecarInstanceId,
+  isProcessAlive,
+  parseSidecarInstancePid,
+} from '../../src/adapters/antigravity/addon/runtime-publisher.mjs';
+import { createSidecarApiClient } from '../../src/adapters/antigravity/addon/api-client.mjs';
 import { ADDON_ENUMS, RENDERER_ENUMS } from '../../src/adapters/antigravity/addon/enums.mjs';
 import { createBarView } from '../../src/adapters/antigravity/addon/bar-view.mjs';
 import { createAddonRegistry } from '../../src/adapters/antigravity/addon/addon-bridge.mjs';
@@ -992,5 +998,501 @@ test('TC-V600-01: async fs confinement, port-lease async boundaries, batch model
     );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('TC-V601-01: superseded zombie sidecar yields port and fails closed on lease mismatch while preserving new owner runtime.json', async () => {
+  // 1. parseSidecarInstancePid & isProcessAlive OS-neutral boundaries
+  assert.equal(parseSidecarInstancePid('sb-14816-5ce94f49'), 14816);
+  assert.equal(parseSidecarInstancePid(null), null);
+  assert.equal(parseSidecarInstancePid(''), null);
+  assert.equal(parseSidecarInstancePid('sb-0-deadbeef'), null);
+  assert.equal(parseSidecarInstancePid('sb-123-zzzzzzzz'), null);
+  assert.equal(parseSidecarInstancePid('not-an-id'), null);
+
+  assert.equal(isProcessAlive(process.pid), true);
+  assert.equal(isProcessAlive(0), false);
+  assert.equal(isProcessAlive(-5), false);
+  assert.equal(isProcessAlive(1.5), false);
+  assert.equal(isProcessAlive(Number.NaN), false);
+  const origKill = process.kill;
+  try {
+    process.kill = () => {
+      const err = new Error('operation not permitted');
+      err.code = 'EPERM';
+      throw err;
+    };
+    assert.equal(isProcessAlive(4242), true, 'EPERM from signal-0 probe must treat process as alive');
+    process.kill = () => {
+      const err = new Error('no such process');
+      err.code = 'ESRCH';
+      throw err;
+    };
+    assert.equal(isProcessAlive(4242), false, 'ESRCH from signal-0 probe must treat process as dead');
+  } finally {
+    process.kill = origKill;
+  }
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-v601-supersede-'));
+  const hostDataDir = path.join(tmpRoot, 'host-data');
+  const dataDir = path.join(tmpRoot, 'plugin-data');
+  const leasesDir = path.join(hostDataDir, 'port-leases');
+  fs.mkdirSync(leasesDir, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const allocateFreePort = () =>
+    new Promise((resolve, reject) => {
+      const srv = http.createServer();
+      srv.once('error', reject);
+      srv.listen(0, '127.0.0.1', () => {
+        const addr = srv.address();
+        const p = typeof addr === 'object' && addr ? addr.port : 0;
+        srv.close(() => resolve(p));
+      });
+    });
+
+  const writeLease = (port, leaseId, leaseToken) => {
+    fs.writeFileSync(
+      path.join(leasesDir, 'antigravity-statusbar.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        hostPid: process.pid,
+        hostInstanceId: 'host-v601-test',
+        pluginId: 'antigravity-statusbar',
+        updatedAt: new Date().toISOString(),
+        targets: {
+          'antigravity-sidecar': {
+            host: '127.0.0.1',
+            port,
+            origin: `http://127.0.0.1:${port}`,
+            leaseId,
+            leaseToken,
+            preferredPort: port,
+            fallbackUsed: false,
+            allocatedAt: new Date().toISOString(),
+          },
+        },
+      }),
+      'utf8',
+    );
+  };
+
+  let sidecarA = null;
+  let sidecarB = null;
+  let sidecarC = null;
+  try {
+    // 2. Publisher isSuperseded unit boundaries (before publish, dead PID, live PID, teardown, corrupt file)
+    const alivePids = new Set([process.pid]);
+    const pub = createSettingsBridgePublisher({
+      hostDataDir,
+      fileName: 'unit-supersede.json',
+      isProcessAliveFn: (pid) => alivePids.has(pid),
+    });
+    assert.equal(await pub.isSuperseded(), false, 'Never superseded before initial publish()');
+    const idSelf = 'sb-2001-11111111';
+    await pub.publish({ baseUrl: 'http://127.0.0.1:19101', instanceId: idSelf });
+    assert.equal(await pub.isSuperseded(), false, 'Never superseded while owning runtime file');
+
+    const unitPath = path.join(hostDataDir, 'unit-supersede.json');
+    fs.writeFileSync(
+      unitPath,
+      JSON.stringify({ schemaVersion: 1, mode: 'active', baseUrl: 'http://127.0.0.1:19102', instanceId: 'sb-999999-22222222' }),
+      'utf8',
+    );
+    assert.equal(await pub.isSuperseded(), false, 'Dead replacement PID must NOT trigger self-termination');
+
+    alivePids.add(999999);
+    assert.equal(await pub.isSuperseded(), true, 'Live replacement PID MUST report superseded=true');
+
+    fs.writeFileSync(unitPath, '{corrupt', 'utf8');
+    assert.equal(await pub.isSuperseded(), false, 'Corrupt runtime JSON must fail safe (false)');
+
+    fs.unlinkSync(unitPath);
+    assert.equal(await pub.isSuperseded(), false, 'Missing runtime JSON must fail safe (false)');
+
+    fs.mkdirSync(unitPath);
+    assert.equal(await pub.isSuperseded(), false, 'Non-regular runtime path must fail safe (false)');
+    fs.rmdirSync(unitPath);
+
+    await pub.teardown();
+    assert.equal(await pub.isSuperseded(), false, 'After teardown(), isSuperseded() returns false');
+
+    // 3. Integration Scenario A: zombie Sidecar A yields leased port on unchanged lease fingerprint when live Sidecar B takes ownership
+    const leasedPort = await allocateFreePort();
+    writeLease(leasedPort, 'v601-lease-id-0001', 'v601-lease-token-0123456789abcdef');
+
+    let aSupersededCount = 0;
+    const baseEnv = {
+      ANTIGRAVITY_SIDECAR_UI_TOKEN: 'v601-standalone-token-0123456789abcdef',
+      ANTIGRAVITY_ADDON_HOST_DATA_DIR: hostDataDir,
+      ANTIGRAVITY_PLUGIN_DATA_DIR: dataDir,
+      ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
+      ANTIGRAVITY_CSRF_TOKEN: 'csrf-v601',
+      STATUSBAR_SWEEP_INTERVAL_MS: '600000',
+      STATUSBAR_LEASE_SYNC_INTERVAL_MS: '600000',
+    };
+
+    sidecarA = await startSidecar(baseEnv, {
+      watchStdin: false,
+      onSuperseded: () => {
+        aSupersededCount += 1;
+      },
+    });
+    assert.equal(sidecarA.port, leasedPort, 'Zombie Sidecar A starts holding leasedPort');
+
+    // Sidecar B starts while A holds leasedPort -> falls back to ephemeral port & writes its own instanceId to runtime.json
+    sidecarB = await startSidecar(baseEnv, {
+      watchStdin: false,
+      onSuperseded: () => {},
+    });
+    assert.notEqual(sidecarB.port, leasedPort, 'New Sidecar B falls back to ephemeral port while A holds leasedPort');
+    const rtBeforeYield = JSON.parse(fs.readFileSync(path.join(hostDataDir, 'antigravity-statusbar-runtime.json'), 'utf8'));
+    assert.equal(rtBeforeYield.baseUrl, `http://127.0.0.1:${sidecarB.port}`);
+    const bInstanceId = rtBeforeYield.instanceId;
+
+    // Even with force=false (identical lease file fingerprint!), A detects superseded ownership and yields leasedPort
+    const aReconciled = await sidecarA.reconcileHostLease({ force: false });
+    assert.equal(aReconciled, false);
+    assert.equal(aSupersededCount, 1, 'Zombie Sidecar A must invoke onSuperseded and release leasedPort');
+
+    // A's teardown must preserve B's active runtime.json ownership
+    const rtAfterYield = JSON.parse(fs.readFileSync(path.join(hostDataDir, 'antigravity-statusbar-runtime.json'), 'utf8'));
+    assert.equal(rtAfterYield.mode, 'active');
+    assert.equal(rtAfterYield.instanceId, bInstanceId);
+
+    // Immediately after A yields, B rebinds cleanly to leasedPort and updates runtime.json
+    const bRecovered = await sidecarB.reconcileHostLease({ force: false });
+    assert.equal(bRecovered, true, 'New Sidecar B must seamlessly rebind to leasedPort after zombie A yields');
+    assert.equal(sidecarB.port, leasedPort);
+    const rtAfterRebind = JSON.parse(fs.readFileSync(path.join(hostDataDir, 'antigravity-statusbar-runtime.json'), 'utf8'));
+    assert.equal(rtAfterRebind.baseUrl, `http://127.0.0.1:${leasedPort}`);
+    assert.equal(rtAfterRebind.instanceId, bInstanceId);
+
+    await sidecarB.stop();
+    sidecarB = null;
+
+    // 4. Integration Scenario B: onLeaseMismatch rejects with 403 FORBIDDEN_LEASE and self-terminates when superseded
+    const leasedPort2 = await allocateFreePort();
+    writeLease(leasedPort2, 'v601-lease-id-old1', 'v601-lease-token-old1-0123456789abcd');
+    let cSupersededResolved;
+    const cSupersededPromise = new Promise((resolve) => {
+      cSupersededResolved = resolve;
+    });
+    sidecarC = await startSidecar(baseEnv, {
+      watchStdin: false,
+      onSuperseded: () => {
+        cSupersededResolved(true);
+      },
+    });
+    assert.equal(sidecarC.port, leasedPort2);
+
+    // Host rotates lease token while a newer live sidecar takes over runtime.json
+    const newLeaseId = 'v601-lease-id-new2';
+    const newLeaseToken = 'v601-lease-token-new2-fedcba98765432';
+    writeLease(leasedPort2, newLeaseId, newLeaseToken);
+    fs.writeFileSync(
+      path.join(hostDataDir, 'antigravity-statusbar-runtime.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        mode: 'active',
+        baseUrl: 'http://127.0.0.1:59995',
+        instanceId: `sb-${process.pid}-cafebabe`,
+        updatedAt: new Date().toISOString(),
+      }),
+      'utf8',
+    );
+
+    const mismatchResp = await rawHttpPost({
+      port: leasedPort2,
+      path: '/api/settings/get',
+      headers: {
+        host: `127.0.0.1:${leasedPort2}`,
+        origin: `http://127.0.0.1:${leasedPort2}`,
+        'content-type': 'application/json',
+        'x-addon-host-broker': '1',
+        'x-addon-host-plugin': 'antigravity-statusbar',
+        'x-addon-host-port-target': 'antigravity-sidecar',
+        'x-addon-host-lease-id': newLeaseId,
+        'x-addon-host-lease-token': newLeaseToken,
+      },
+    });
+    assert.equal(mismatchResp.status, 403, 'Superseded zombie must refuse new lease token with 403 FORBIDDEN_LEASE');
+    assert.equal(JSON.parse(mismatchResp.body).error.code, 'FORBIDDEN_LEASE');
+    const yielded = await Promise.race([
+      cSupersededPromise,
+      new Promise((resolve) => setTimeout(() => resolve(false), 1500)),
+    ]);
+    assert.equal(yielded, true, 'Superseded zombie must asynchronously stop and yield port after 403 mismatch');
+    sidecarC = null;
+
+    // 5. Integration Scenario C: isSuperseded() throwing fails safe; TOCTOU supersede after readLeaseFn & after listen() closes socket and exits cleanly via default shutdown(0)
+    const portD1 = await allocateFreePort();
+    const portD2 = await allocateFreePort();
+    let dThrowOnce = true;
+    let dSuperseded = false;
+    const dExitCodes = [];
+    let dReadLeaseCalls = 0;
+    const dLease1 = {
+      pluginId: 'antigravity-statusbar',
+      target: 'antigravity-sidecar',
+      host: '127.0.0.1',
+      port: portD1,
+      origin: `http://127.0.0.1:${portD1}`,
+      leaseId: 'v601-toctou-lease-1',
+      leaseToken: 'v601-toctou-token-1-0123456789ab',
+    };
+    const dLease2 = {
+      ...dLease1,
+      port: portD2,
+      origin: `http://127.0.0.1:${portD2}`,
+      leaseId: 'v601-toctou-lease-2',
+      leaseToken: 'v601-toctou-token-2-0123456789ab',
+    };
+    let dCurrentLease = dLease1;
+    let dFp = 'fp-1';
+    const sidecarD = await startSidecar(baseEnv, {
+      watchStdin: false,
+      exitFn: (code) => dExitCodes.push(code),
+      statHostPortLeaseFingerprint: async () => dFp,
+      readHostPortLease: async () => {
+        dReadLeaseCalls += 1;
+        if (dReadLeaseCalls === 3) {
+          // Simulate supersede landing mid-readLeaseFn (TOCTOU #1)
+          dSuperseded = true;
+        }
+        return dCurrentLease;
+      },
+      rendererPublisher: {
+        async publish() {
+          return 'ok';
+        },
+        async teardown() {},
+        teardownSync() {},
+        async isSuperseded() {
+          if (dThrowOnce) {
+            dThrowOnce = false;
+            throw new Error('simulated transient lstat failure');
+          }
+          return dSuperseded;
+        },
+      },
+    });
+    try {
+      // Transient isSuperseded() error must fail safe without stopping sidecar
+      dFp = 'fp-2';
+      dCurrentLease = { ...dLease1, leaseId: 'v601-toctou-lease-1b', leaseToken: 'v601-toctou-token-1b-0123456789a' };
+      assert.equal(await sidecarD.reconcileHostLease({ force: false }), true);
+      assert.equal(dExitCodes.length, 0);
+
+      // Supersede landing mid-readLeaseFn triggers default shutdown(0) and blocks rebind to portD2
+      dFp = 'fp-3';
+      dCurrentLease = dLease2;
+      assert.equal(await sidecarD.reconcileHostLease({ force: false }), false);
+      assert.deepEqual(dExitCodes, [0], 'Default superseded yield path must invoke shutdown(0)');
+    } finally {
+      await sidecarD.stop();
+    }
+
+    // TOCTOU #2: supersede lands during nextSidecar.listen() inside rebindToLease -> newly bound socket closes immediately without leaking
+    const portE1 = await allocateFreePort();
+    const portE2 = await allocateFreePort();
+    let eSupersededCalls = 0;
+    const eExitCodes = [];
+    const eLease1 = {
+      ...dLease1,
+      port: portE1,
+      origin: `http://127.0.0.1:${portE1}`,
+      leaseId: 'v601-rebind-lease-1',
+      leaseToken: 'v601-rebind-token-1-0123456789ab',
+    };
+    const eLease2 = {
+      ...dLease1,
+      port: portE2,
+      origin: `http://127.0.0.1:${portE2}`,
+      leaseId: 'v601-rebind-lease-2',
+      leaseToken: 'v601-rebind-token-2-0123456789ab',
+    };
+    let eCurrentLease = eLease1;
+    let eFp = 'efp-1';
+    const sidecarE = await startSidecar(baseEnv, {
+      watchStdin: false,
+      exitFn: (code) => eExitCodes.push(code),
+      statHostPortLeaseFingerprint: async () => eFp,
+      readHostPortLease: async () => eCurrentLease,
+      rendererPublisher: {
+        async publish() {
+          return 'ok';
+        },
+        async teardown() {},
+        teardownSync() {},
+        async isSuperseded() {
+          eSupersededCalls += 1;
+          // 1st call (top of reconcileHostLease): false
+          // 2nd call (after readLeaseFn): false
+          // 3rd call (immediately after nextSidecar.listen() in rebindToLease): true!
+          return eSupersededCalls >= 3;
+        },
+      },
+    });
+    try {
+      eFp = 'efp-2';
+      eCurrentLease = eLease2;
+      assert.equal(await sidecarE.reconcileHostLease({ force: false }), false);
+      assert.deepEqual(eExitCodes, [0]);
+      // Confirm portE2 was closed cleanly and can be bound immediately
+      const verifyProbe = http.createServer();
+      await new Promise((resolve, reject) => {
+        verifyProbe.once('error', reject);
+        verifyProbe.listen(portE2, '127.0.0.1', () => verifyProbe.close(resolve));
+      });
+    } finally {
+      await sidecarE.stop();
+    }
+  } finally {
+    if (sidecarA) await sidecarA.stop();
+    if (sidecarB) await sidecarB.stop();
+    if (sidecarC) await sidecarC.stop();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('TC-V601-02: bootstrap does not verify mismatched origin on /api/settings/get alone and force-rotates away from dead-LS zombie', async () => {
+  const doc = makeMiniDoc();
+  const conv = makeMiniEl('div');
+  conv.setAttribute('data-testid', 'conversation-view');
+  conv.setAttribute('data-cascade-id', 'sess-v601-live');
+  const box = makeMiniEl('div');
+  box.setAttribute('data-testid', 'agent-input-box');
+  box.offsetParent = doc.body;
+  conv.appendChild(box);
+  doc.body.appendChild(conv);
+
+  const slotContainer = makeMiniEl('div');
+  doc.body.appendChild(slotContainer);
+
+  let resolvedPort = 18910;
+  let brPort = 59811;
+  const rotateCalls = [];
+
+  // Zombie on 18910 returns 200 OK for /api/settings/get and unavailable /api/quota,
+  // but fails /api/sessions & /api/snapshot with 502 because its parent LS is dead.
+  // Rotated healthy port 18955 returns 200 OK for all endpoints.
+  const netFetch = async (url) => {
+    const parsed = new URL(url);
+    const port = Number(parsed.port);
+    if (port === 18910) {
+      if (parsed.pathname === '/api/settings/get') {
+        return {
+          ok: true,
+          status: 200,
+          bodyText: JSON.stringify({ locale: 'ko', autoCompact: true, customButtons: [], disabledRuntimeAddonIds: [] }),
+        };
+      }
+      if (parsed.pathname === '/api/quota') {
+        return {
+          ok: true,
+          status: 200,
+          bodyText: JSON.stringify({ available: false, groups: [], stale: false }),
+        };
+      }
+      return {
+        ok: false,
+        status: 502,
+        bodyText: JSON.stringify({ error: { code: 'LS_UNAVAILABLE', message: 'dead language server' } }),
+      };
+    }
+    if (parsed.pathname === '/api/settings/get') {
+      return {
+        ok: true,
+        status: 200,
+        bodyText: JSON.stringify({ locale: 'ko', autoCompact: true, customButtons: [], disabledRuntimeAddonIds: [] }),
+      };
+    }
+    if (parsed.pathname === '/api/quota') {
+      return {
+        ok: true,
+        status: 200,
+        bodyText: JSON.stringify({ available: true, groups: [], stale: false }),
+      };
+    }
+    if (parsed.pathname === '/api/sessions') {
+      return {
+        ok: true,
+        status: 200,
+        bodyText: JSON.stringify({ sessions: [{ sessionId: 'sess-v601-live' }] }),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      bodyText: JSON.stringify({
+        sessionId: 'sess-v601-live',
+        modelName: 'Gemini',
+        usedTokens: 12000,
+        effectiveLimit: 200000,
+        usagePercent: 6,
+        cacheHitPercent: 75,
+        compaction: { status: 'idle' },
+      }),
+    };
+  };
+
+  const hp = {
+    surface: 'desktop',
+    hostVersion: '6.0.4',
+    pluginId: 'antigravity-statusbar',
+    capabilities: { hasLocalLoopback: true, hasSettingsBridge: true, hasStructuredDiagnostics: true },
+    mountSlot: () => slotContainer,
+    unmountSlot: () => true,
+    injectStyle: () => {},
+    removeStyle: () => {},
+    onDispose: () => {},
+    netFetch,
+    resolvePort: async () => ({ ok: true, origin: `http://127.0.0.1:${resolvedPort}`, port: resolvedPort }),
+    allocatePort: async (target, opts) => {
+      rotateCalls.push({ target, opts });
+      resolvedPort = 18955;
+      brPort = 18955;
+      return { ok: true, origin: `http://127.0.0.1:${resolvedPort}`, port: resolvedPort };
+    },
+    getSettings: () => ({
+      status: 'ok',
+      data: { mode: 'active', baseUrl: `http://127.0.0.1:${brPort}`, instanceId: 'sb-14816-5ce94f49' },
+    }),
+    onSettingsChange: () => () => {},
+  };
+
+  const api = createSidecarApiClient({ netFetchImpl: netFetch, fetchImpl: null });
+  const app = startAddonStatusbar({
+    hostPort: hp,
+    api,
+    i18n: createInlineI18n('ko'),
+    addons: createAddonRegistry({ api, onChange() {} }),
+    createBarViewFn: createBarView,
+    createSurfaceViewsFn: createSurfaceViews,
+    createBarControllerFn: createBarController,
+    doc,
+    win: {},
+    cssText: '',
+    pollConfig: {
+      normalPollMs: 60_000,
+      quotaPollMs: 60_000,
+      leaseRebindWaitMs: 25,
+      leaseRotateCooldownMs: 40,
+    },
+  });
+
+  try {
+    await new Promise((r) => setTimeout(r, 180));
+    assert.equal(
+      rotateCalls.length,
+      1,
+      'Mismatched origin returning 200 on /api/settings/get + 502 on /api/sessions must trigger forceRotate recovery',
+    );
+    assert.deepEqual(rotateCalls[0], { target: 'antigravity-sidecar', opts: { forceRotate: true } });
+    assert.equal(api.getBaseUrl(), 'http://127.0.0.1:18955');
+    assert.equal(api.isConnected(), true);
+  } finally {
+    app.dispose();
   }
 });
