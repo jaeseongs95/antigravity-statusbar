@@ -10,7 +10,7 @@
  *   node scripts/build-renderer.mjs [--out <dir> | --out-dir <dir>] [--manifest <path>] [--check]
  */
 
-import { realpathSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +23,7 @@ import {
 
 const isCli = isCliEntrypoint(fileURLToPath(import.meta.url), process.argv[1], {
   realpathSync,
+  statSync,
   resolvePath: path.resolve,
 });
 enforceEntrypointNodeVersion({ label: 'build-renderer', isCli });

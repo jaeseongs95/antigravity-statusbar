@@ -290,7 +290,11 @@ export function createJsonSettingsStore({
       try {
         return await fn();
       } finally {
-        await release().catch(() => {});
+        await release().catch((relErr) => {
+          process.stderr.write(
+            `[json-settings-store] lock release warning: ${relErr?.message || String(relErr)}\n`,
+          );
+        });
       }
     };
 
@@ -326,7 +330,15 @@ export function createJsonSettingsStore({
     } catch {
       if (backupCorrupt) {
         const corruptPath = `${settingsPath}.corrupt.${Math.floor(clock())}`;
-        await fsOps.rename(settingsPath, corruptPath).catch(() => {});
+        try {
+          await fsOps.rename(settingsPath, corruptPath);
+        } catch (backupErr) {
+          if (backupErr?.code !== 'ENOENT') {
+            process.stderr.write(
+              `[json-settings-store] corrupt settings backup warning: ${backupErr?.message || String(backupErr)}\n`,
+            );
+          }
+        }
       }
       return createDefaultState();
     }

@@ -4,8 +4,8 @@ import {
   COMPACTION_METHOD,
   COMPACTION_STATUS,
   COMPACTION_TRIGGER,
-  LIMIT_SOURCE,
   LOCALE,
+  TRAJECTORY_STATUS_KEYWORD,
   USED_TOKENS_SOURCE,
 } from '../model/enums.mjs';
 import {
@@ -48,23 +48,27 @@ const MAX_BACKGROUND_SWEEP_SESSIONS = 5;
 const BACKGROUND_RECENT_WINDOW_MS = 60_000;
 
 function isRunningStatus(status) {
-  return typeof status === 'string' && status.toUpperCase().includes('RUNNING');
+  return typeof status === 'string' && status.toUpperCase().includes(TRAJECTORY_STATUS_KEYWORD.RUNNING);
 }
 
 function isIdleStatus(status) {
   if (typeof status !== 'string') return false;
   const upper = status.toUpperCase();
-  return upper.includes('IDLE') || upper.includes('WAITING') || upper.includes('COMPLETED');
+  return (
+    upper.includes(TRAJECTORY_STATUS_KEYWORD.IDLE) ||
+    upper.includes(TRAJECTORY_STATUS_KEYWORD.WAITING) ||
+    upper.includes(TRAJECTORY_STATUS_KEYWORD.COMPLETED)
+  );
 }
 
 function isCancelledOrErrorStatus(status) {
   if (typeof status !== 'string') return false;
   const upper = status.toUpperCase();
   return (
-    upper.includes('CANCEL') ||
-    upper.includes('ABORT') ||
-    upper.includes('ERROR') ||
-    upper.includes('FAIL')
+    upper.includes(TRAJECTORY_STATUS_KEYWORD.CANCEL) ||
+    upper.includes(TRAJECTORY_STATUS_KEYWORD.ABORT) ||
+    upper.includes(TRAJECTORY_STATUS_KEYWORD.ERROR) ||
+    upper.includes(TRAJECTORY_STATUS_KEYWORD.FAIL)
   );
 }
 

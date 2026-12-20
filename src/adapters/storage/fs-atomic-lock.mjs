@@ -26,7 +26,13 @@ import {
 } from '../shared/fs-safety.mjs';
 
 const RETRYABLE_WIN_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
+const UNSUPPORTED_CHMOD_CODES = new Set(['ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EINVAL']);
 const SYNC_SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
+
+function ignoreIfEnoent(err, context) {
+  if (err?.code === 'ENOENT') return;
+  process.stderr.write(`[fs-atomic-lock] ${context}: ${err?.message || String(err)}\n`);
+}
 
 function sleepAsync(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -121,13 +127,13 @@ function toWriteBuffer(data, encoding) {
  *
  * @param {string} targetPath
  * @param {string | Uint8Array} data
- * @param {{ encoding?: BufferEncoding, mode?: number, fsync?: boolean, fsOps?: typeof fs, platform?: string }} [opts={}]
+ * @param {{ encoding?: BufferEncoding, mode?: number, fsync?: boolean, fsOps?: typeof fs }} [opts={}]
  * @returns {Promise<void>}
  */
 export async function writeFileAtomic(
   targetPath,
   data,
-  { encoding = 'utf8', mode = 0o600, fsync = true, fsOps = fs, platform = process.platform } = {},
+  { encoding = 'utf8', mode = 0o600, fsync = true, fsOps = fs } = {},
 ) {
   const resolvedTarget = resolveSafeLocalPath(targetPath, 'ERR_UNSAFE_PATH');
   assertNoSymlinkAncestors(
@@ -148,16 +154,22 @@ export async function writeFileAtomic(
     await handle.close();
     handle = null;
 
-    if (platform !== 'win32' && typeof fsOps.chmod === 'function') {
-      await fsOps.chmod(tmpPath, mode).catch(() => {});
+    if (typeof fsOps.chmod === 'function') {
+      try {
+        await fsOps.chmod(tmpPath, mode);
+      } catch (chmodErr) {
+        if (!UNSUPPORTED_CHMOD_CODES.has(chmodErr?.code)) {
+          throw chmodErr;
+        }
+      }
     }
     await assertLeafNotSymlinkAsync(resolvedTarget, fsOps);
     await renameWithWindowsRetryAsync(tmpPath, resolvedTarget, fsOps);
   } catch (err) {
     if (handle) {
-      await handle.close().catch(() => {});
+      await handle.close().catch((closeErr) => ignoreIfEnoent(closeErr, 'temp handle close failed'));
     }
-    await fsOps.unlink(tmpPath).catch(() => {});
+    await fsOps.unlink(tmpPath).catch((unlinkErr) => ignoreIfEnoent(unlinkErr, 'temp file cleanup failed'));
     throw err;
   }
 }
@@ -167,13 +179,13 @@ export async function writeFileAtomic(
  *
  * @param {string} targetPath
  * @param {string | Uint8Array} data
- * @param {{ encoding?: BufferEncoding, mode?: number, fsync?: boolean, fsApi?: typeof fsSync, platform?: string }} [opts={}]
+ * @param {{ encoding?: BufferEncoding, mode?: number, fsync?: boolean, fsApi?: typeof fsSync }} [opts={}]
  * @returns {void}
  */
 export function writeFileAtomicSync(
   targetPath,
   data,
-  { encoding = 'utf8', mode = 0o600, fsync = true, fsApi = fsSync, platform = process.platform } = {},
+  { encoding = 'utf8', mode = 0o600, fsync = true, fsApi = fsSync } = {},
 ) {
   const resolvedTarget = resolveSafeLocalPath(targetPath, 'ERR_UNSAFE_PATH');
   assertNoSymlinkAncestors(resolvedTarget, fsApi);
@@ -194,11 +206,13 @@ export function writeFileAtomicSync(
     fsApi.closeSync(fd);
     fd = null;
 
-    if (platform !== 'win32' && typeof fsApi.chmodSync === 'function') {
+    if (typeof fsApi.chmodSync === 'function') {
       try {
         fsApi.chmodSync(tmpPath, mode);
-      } catch {
-        // Ignore non-fatal chmod error on restricted filesystems
+      } catch (chmodErr) {
+        if (!UNSUPPORTED_CHMOD_CODES.has(chmodErr?.code)) {
+          throw chmodErr;
+        }
       }
     }
     assertLeafNotSymlinkSync(resolvedTarget, fsApi);
@@ -207,14 +221,14 @@ export function writeFileAtomicSync(
     if (fd !== null) {
       try {
         fsApi.closeSync(fd);
-      } catch {
-        // Ignore close error during failure cleanup
+      } catch (closeErr) {
+        ignoreIfEnoent(closeErr, 'sync temp fd close failed');
       }
     }
     try {
       fsApi.unlinkSync(tmpPath);
-    } catch {
-      // Ignore cleanup unlink error
+    } catch (unlinkErr) {
+      ignoreIfEnoent(unlinkErr, 'sync temp file cleanup failed');
     }
     throw err;
   }
@@ -245,13 +259,22 @@ async function tryReapStaleLockDir(lockPath, staleMs, nowFn, fsOps) {
   try {
     const movedStat = await fsOps.lstat(stalePath);
     if (!movedStat.isSymbolicLink() && nowFn() - movedStat.mtimeMs <= staleMs) {
-      await fsOps.rename(stalePath, lockPath).catch(() => {});
+      try {
+        await fsOps.rename(stalePath, lockPath);
+      } catch (restoreErr) {
+        if (restoreErr?.code !== 'EEXIST' && restoreErr?.code !== 'ENOENT') {
+          throw restoreErr;
+        }
+      }
       return false;
     }
     await fsOps.rm(stalePath, { recursive: true, force: true });
     return true;
-  } catch {
-    return false;
+  } catch (reapErr) {
+    if (reapErr?.code === 'ENOENT') {
+      return false;
+    }
+    throw reapErr;
   }
 }
 
@@ -262,7 +285,11 @@ function createLockReleaser(lockPath, ownerToken, staleMs, nowFn, fsOps) {
   const timer = setInterval(() => {
     if (released) return;
     const nowSec = nowFn() / 1000;
-    fsOps.utimes(lockPath, nowSec, nowSec).catch(() => {});
+    fsOps.utimes(lockPath, nowSec, nowSec).catch((hbErr) => {
+      if (!released) {
+        ignoreIfEnoent(hbErr, 'lock heartbeat utimes failed');
+      }
+    });
   }, heartbeatIntervalMs);
   if (typeof timer.unref === 'function') {
     timer.unref();
@@ -296,8 +323,8 @@ function createLockReleaser(lockPath, ownerToken, staleMs, nowFn, fsOps) {
       await fsOps.rm(relPath, { recursive: true, force: true });
     } catch (err) {
       if (err?.code !== 'ENOENT') {
-        await fsOps.unlink(ownerFile).catch(() => {});
-        await fsOps.rmdir(lockPath).catch(() => {});
+        await fsOps.unlink(ownerFile).catch((unlinkErr) => ignoreIfEnoent(unlinkErr, 'lock owner cleanup failed'));
+        await fsOps.rmdir(lockPath).catch((rmdirErr) => ignoreIfEnoent(rmdirErr, 'lock dir cleanup failed'));
       }
     }
   };
@@ -354,7 +381,9 @@ export async function acquireDirLock(
       try {
         await fsOps.writeFile(ownerFile, ownerToken, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
       } catch (writeErr) {
-        await fsOps.rm(lockPath, { recursive: true, force: true }).catch(() => {});
+        await fsOps
+          .rm(lockPath, { recursive: true, force: true })
+          .catch((rmErr) => ignoreIfEnoent(rmErr, 'orphan lock dir cleanup failed'));
         throw writeErr;
       }
       return createLockReleaser(lockPath, ownerToken, effectiveStaleMs, nowFn, fsOps);

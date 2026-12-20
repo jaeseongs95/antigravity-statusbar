@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { constants as fsConstants, realpathSync } from 'node:fs';
+import { constants as fsConstants, realpathSync, statSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,6 +13,7 @@ import {
 
 const isMain = isCliEntrypoint(fileURLToPath(import.meta.url), process.argv[1], {
   realpathSync,
+  statSync,
   resolvePath: path.resolve,
 });
 enforceEntrypointNodeVersion({ label: 'install-plugin', isCli: isMain });
@@ -60,15 +61,18 @@ function isSameOrSubpath(candidate, parent, pathApi = path) {
   return rel === '' || (!rel.startsWith('..') && !pathApi.isAbsolute(rel));
 }
 
-function isSameFilesystem(statA, pathA, statB, pathB, platform = process.platform, pathApi = path) {
+function extractDriveRoot(resolvedPath) {
+  const match = /^([A-Za-z]:)[\\/]/.exec(resolvedPath);
+  return match ? match[1].toLowerCase() : null;
+}
+
+function isSameFilesystem(statA, pathA, statB, pathB, pathApi = path) {
   if (!statA || !statB) return false;
   if (statA.dev !== statB.dev) return false;
-  if (platform === 'win32') {
-    const rootA = pathApi.parse(pathApi.resolve(pathA)).root.toLowerCase();
-    const rootB = pathApi.parse(pathApi.resolve(pathB)).root.toLowerCase();
-    if (rootA && rootB && rootA !== rootB) {
-      return false;
-    }
+  const driveA = extractDriveRoot(pathApi.resolve(pathA));
+  const driveB = extractDriveRoot(pathApi.resolve(pathB));
+  if (driveA && driveB && driveA !== driveB) {
+    return false;
   }
   return true;
 }
@@ -83,14 +87,16 @@ function isSameFilesystem(statA, pathA, statB, pathB, platform = process.platfor
  * the same filesystem; otherwise returns `os.tmpdir()` and relies on `EXDEV` in-place fallback.
  *
  * @param {string} parentDir
- * @param {{ tmpDir?: string, statFn?: typeof fs.stat, accessFn?: typeof fs.access, platform?: string }} [options]
+ * @param {{ tmpDir?: string, statFn?: typeof fs.stat, accessFn?: typeof fs.access }} [options]
  * @returns {Promise<string>}
  */
 export async function resolveInstallWorkParent(
   parentDir,
-  { tmpDir = os.tmpdir(), statFn = fs.stat, accessFn = fs.access, platform = process.platform } = {},
+  { tmpDir = os.tmpdir(), statFn = fs.stat, accessFn = fs.access } = {},
 ) {
-  const pathApi = platform === 'win32' ? path.win32 : path;
+  const hasDrivePath =
+    /^[A-Za-z]:[\\/]/.test(String(parentDir || '')) || /^[A-Za-z]:[\\/]/.test(String(tmpDir || ''));
+  const pathApi = hasDrivePath ? path.win32 : path;
   const resolvedParent = resolveSafeLocalPath(parentDir, 'ERR_UNSAFE_DEST_DIR', pathApi.resolve);
   const resolvedTmp = resolveSafeLocalPath(tmpDir, 'ERR_UNSAFE_TMP_DIR', pathApi.resolve);
 
@@ -104,7 +110,7 @@ export async function resolveInstallWorkParent(
   if (!isSameOrSubpath(resolvedTmp, resolvedParent, pathApi)) {
     try {
       const tmpStat = await statFn(resolvedTmp);
-      if (isSameFilesystem(tmpStat, resolvedTmp, parentStat, resolvedParent, platform, pathApi)) {
+      if (isSameFilesystem(tmpStat, resolvedTmp, parentStat, resolvedParent, pathApi)) {
         await accessFn(resolvedTmp, fsConstants.W_OK);
         return resolvedTmp;
       }
@@ -121,7 +127,7 @@ export async function resolveInstallWorkParent(
   ) {
     try {
       const grandStat = await statFn(grandParent);
-      if (isSameFilesystem(grandStat, grandParent, parentStat, resolvedParent, platform, pathApi)) {
+      if (isSameFilesystem(grandStat, grandParent, parentStat, resolvedParent, pathApi)) {
         await accessFn(grandParent, fsConstants.W_OK);
         return grandParent;
       }
@@ -522,7 +528,6 @@ export async function installPlugin({
       if (movedExistingToBackup) {
         try {
           await renameWithRetry(backupDir, safeDestDir, renameOpts);
-          movedExistingToBackup = false;
         } catch (restoreErr) {
           preserveWorkRoot = true;
           throw new Error(
@@ -548,9 +553,15 @@ export async function installPlugin({
         await copySafe(path.join(safeRepoRoot, rel), path.join(safeDestDir, rel));
       }
       // Remove obsolete legacy manifests & monolithic renderer script when upgrading in-place on Windows
-      await fs.rm(path.join(safeDestDir, 'addon-manifest.v2.json'), { force: true }).catch(() => {});
-      await fs.rm(path.join(safeDestDir, 'addon-manifest.v3.json'), { force: true }).catch(() => {});
-      await fs.rm(path.join(safeDestDir, 'runtime', 'statusbar-renderer.js'), { force: true }).catch(() => {});
+      for (const legacyRel of ['addon-manifest.v2.json', 'addon-manifest.v3.json', path.join('runtime', 'statusbar-renderer.js')]) {
+        try {
+          await fs.rm(path.join(safeDestDir, legacyRel), { force: true });
+        } catch (rmErr) {
+          if (rmErr?.code !== 'ENOENT') {
+            process.stderr.write(`[install-plugin] legacy cleanup warning (${legacyRel}): ${rmErr?.code || rmErr?.message || String(rmErr)}\n`);
+          }
+        }
+      }
       // v6.0.0 (AddonManifest.v4 trusted): Atomically write every file of the deterministic modular
       // renderer bundle into confined runtime/renderer/ after verifying targets are non-symlink regular files.
       const fallbackBundleDir = resolveConfinedRendererTarget(safeDestDir, RENDERER_BUNDLE_ROOT_DIR);
@@ -601,7 +612,13 @@ export async function installPlugin({
     }
   } finally {
     if (!preserveWorkRoot) {
-      await fs.rm(workRoot, RM_CLEANUP_OPTIONS).catch(() => {});
+      try {
+        await fs.rm(workRoot, RM_CLEANUP_OPTIONS);
+      } catch (cleanErr) {
+        if (cleanErr?.code !== 'ENOENT') {
+          process.stderr.write(`[install-plugin] temp cleanup warning: ${cleanErr?.code || cleanErr?.message || String(cleanErr)}\n`);
+        }
+      }
     }
   }
 }

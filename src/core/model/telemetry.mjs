@@ -1,3 +1,5 @@
+import { FALLBACK_TOKEN } from './enums.mjs';
+
 /**
  * Pure domain telemetry normalization and calculations.
  * Honest unavailable semantics: missing metrics remain `null` rather than fabricated `0`.
@@ -58,7 +60,7 @@ export function normalizeTokenGroups(groups) {
     if (!item || typeof item !== 'object') continue;
     const tokens = toNonNegativeIntOrNull(item.tokens);
     if (tokens === null || tokens <= 0) continue;
-    const key = typeof item.key === 'string' && item.key.trim() ? item.key.trim() : 'unknown';
+    const key = typeof item.key === 'string' && item.key.trim() ? item.key.trim() : FALLBACK_TOKEN.UNKNOWN;
     const label = typeof item.label === 'string' && item.label.trim() ? item.label.trim() : key;
     const existing = byLabel.get(label);
     if (existing) {

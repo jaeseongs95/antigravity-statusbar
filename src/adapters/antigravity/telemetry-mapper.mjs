@@ -4,7 +4,11 @@ import {
   normalizeTokenGroups,
   toNonNegativeIntOrNull,
 } from '../../core/model/telemetry.mjs';
-import { USED_TOKENS_SOURCE } from '../../core/model/enums.mjs';
+import {
+  FALLBACK_TOKEN,
+  TRAJECTORY_STATUS_KEYWORD,
+  USED_TOKENS_SOURCE,
+} from '../../core/model/enums.mjs';
 
 const TOKEN_GROUP_LABELS = Object.freeze({
   TOKEN_GROUP_SYSTEM_PROMPT: 'System Prompt',
@@ -217,7 +221,7 @@ function isSubagentSummary(info, sessionId = null) {
   for (const src of sources) {
     if (src.isSubagent === true) return true;
     const trajType = readTrimmedString(src, 'trajectoryType');
-    if (trajType && trajType.toUpperCase().includes('SUBAGENT')) {
+    if (trajType && trajType.toUpperCase().includes(TRAJECTORY_STATUS_KEYWORD.SUBAGENT)) {
       return true;
     }
   }
@@ -227,7 +231,10 @@ function isSubagentSummary(info, sessionId = null) {
 function isChildTrajectoryActive(info) {
   if (!info || typeof info !== 'object') return false;
   if (info.notFullyIdle === true) return true;
-  return typeof info.status === 'string' && info.status.toUpperCase().includes('RUNNING');
+  return (
+    typeof info.status === 'string' &&
+    info.status.toUpperCase().includes(TRAJECTORY_STATUS_KEYWORD.RUNNING)
+  );
 }
 
 /**
@@ -303,7 +310,7 @@ export function mapTrajectorySummaries(resp) {
       sessionId,
       title: typeof info.summary === 'string' ? info.summary : '',
       stepCount: toNonNegativeIntOrNull(info.stepCount),
-      status: typeof info.status === 'string' ? info.status : 'unknown',
+      status: typeof info.status === 'string' ? info.status : FALLBACK_TOKEN.UNKNOWN,
       isSubagent,
       hasActiveSubagents: activeParents.has(sessionId),
       lastModifiedTime,
@@ -929,7 +936,9 @@ export function extractTailCheckpoint(tailSteps, stepOffset = 0) {
 
     const status = String(step.status || '').toUpperCase();
     const isRunning =
-      status.includes('RUNNING') || status.includes('PENDING') || status.includes('IN_PROGRESS');
+      status.includes(TRAJECTORY_STATUS_KEYWORD.RUNNING) ||
+      status.includes(TRAJECTORY_STATUS_KEYWORD.PENDING) ||
+      status.includes(TRAJECTORY_STATUS_KEYWORD.IN_PROGRESS);
     if (isRunning) {
       // Only treat a checkpoint as active when neither a newer completed checkpoint
       // nor a newer host execution error has already superseded it in the tail window.
@@ -1461,7 +1470,7 @@ export function mapQuotaSummary(rawResult) {
             ? b.window.trim()
             : typeof b?.windowLabel === 'string' && b.windowLabel.trim()
               ? b.windowLabel.trim()
-              : 'unknown',
+              : FALLBACK_TOKEN.UNKNOWN,
         remainingPercent: normalizeRemainingPercent(remainingFraction),
         resetTime: normalizeResetTime(b?.resetTime),
       };

@@ -10,13 +10,36 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const WINDOWS_DOS_DEVICE_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\s*(?:\.|:|$))/i;
-const WINDOWS_RESERVED_BASE_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
+export const WINDOWS_DOS_DEVICE_RE = /^(?:con|prn|aux|nul|conin\$|conout\$|clock\$|com[1-9]|lpt[1-9])(?:\s*(?:[.:]|$))/i;
+const WINDOWS_RESERVED_BASE_RE = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|CLOCK\$|COM[1-9]|LPT[1-9])$/i;
 const LEADING_UNC_OR_DEVICE_RE = /^(?:[\\/]{2}|[\\/]\?|[\\/]\.[\\/])/;
 const WINDOWS_DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/;
 const WINDOWS_DRIVE_PREFIX_RE = /^[A-Za-z]:$/;
-const DARWIN_SYSTEM_ROOT_LINKS = new Set(['/var', '/tmp', '/etc']);
+const SYSTEM_ROOT_FIRMLINKS = Object.freeze({
+  '/var': 'private/var',
+  '/tmp': 'private/tmp',
+  '/etc': 'private/etc',
+});
 const MAX_ANCESTOR_HOPS = 256;
+
+function selectPathApiForTarget(targetPath) {
+  const raw = typeof targetPath === 'string' ? targetPath : '';
+  if (/^[A-Za-z]:[\\/]/.test(raw) || raw.startsWith('\\\\')) {
+    return path.win32;
+  }
+  if (raw.startsWith('/')) {
+    return path.posix;
+  }
+  return path;
+}
+
+function isCanonicalSystemRootFirmlinkTarget(cursor, linkTarget) {
+  if (typeof linkTarget !== 'string' || !Object.hasOwn(SYSTEM_ROOT_FIRMLINKS, cursor)) {
+    return false;
+  }
+  const expected = SYSTEM_ROOT_FIRMLINKS[cursor];
+  return linkTarget === expected || linkTarget === `/${expected}`;
+}
 
 function trimTrailingDotsAndSpaces(value) {
   let end = value.length;
@@ -101,12 +124,11 @@ export function resolveSafeLocalPath(rawPath, errorMessage = 'ERR_UNSAFE_PATH', 
  * segment is a non-directory (eliminating Windows `ENOENT` vs POSIX `ENOTDIR` divergence).
  *
  * @param {string} targetPath
- * @param {{ lstatSync?: Function }} [fsApi=fs]
- * @param {string} [platform=process.platform]
+ * @param {{ lstatSync?: Function, readlinkSync?: Function }} [fsApi=fs]
  * @returns {void}
  */
-export function assertNoSymlinkAncestors(targetPath, fsApi = fs, platform = process.platform) {
-  const pathApi = platform === 'win32' ? path.win32 : path.posix;
+export function assertNoSymlinkAncestors(targetPath, fsApi = fs) {
+  const pathApi = selectPathApiForTarget(targetPath);
   const resolved = pathApi.resolve(targetPath);
   const parsed = pathApi.parse(resolved);
   const tail = resolved.slice(parsed.root.length);
@@ -128,8 +150,18 @@ export function assertNoSymlinkAncestors(targetPath, fsApi = fs, platform = proc
       throw err;
     }
     if (st && st.isSymbolicLink()) {
-      if (platform === 'darwin' && i === 0 && DARWIN_SYSTEM_ROOT_LINKS.has(cursor)) {
-        continue;
+      if (i === 0 && Object.hasOwn(SYSTEM_ROOT_FIRMLINKS, cursor) && typeof fsApi.readlinkSync === 'function') {
+        let target = null;
+        try {
+          target = fsApi.readlinkSync(cursor);
+        } catch (readlinkErr) {
+          if (readlinkErr?.code !== 'EINVAL' && readlinkErr?.code !== 'ENOENT') {
+            throw readlinkErr;
+          }
+        }
+        if (isCanonicalSystemRootFirmlinkTarget(cursor, target)) {
+          continue;
+        }
       }
       throw new Error('ERR_SYMLINK_FORBIDDEN');
     }
@@ -146,16 +178,14 @@ export function assertNoSymlinkAncestors(targetPath, fsApi = fs, platform = proc
  * so async request handlers and publishers never block the event loop.
  *
  * @param {string} targetPath
- * @param {{ lstat?: Function }} [fspApi=fs.promises]
- * @param {string} [platform=process.platform]
+ * @param {{ lstat?: Function, readlink?: Function }} [fspApi=fs.promises]
  * @returns {Promise<void>}
  */
 export async function assertNoSymlinkAncestorsAsync(
   targetPath,
   fspApi = fs.promises,
-  platform = process.platform,
 ) {
-  const pathApi = platform === 'win32' ? path.win32 : path.posix;
+  const pathApi = selectPathApiForTarget(targetPath);
   const resolved = pathApi.resolve(targetPath);
   const parsed = pathApi.parse(resolved);
   const tail = resolved.slice(parsed.root.length);
@@ -177,8 +207,18 @@ export async function assertNoSymlinkAncestorsAsync(
       throw err;
     }
     if (st && st.isSymbolicLink()) {
-      if (platform === 'darwin' && i === 0 && DARWIN_SYSTEM_ROOT_LINKS.has(cursor)) {
-        continue;
+      if (i === 0 && Object.hasOwn(SYSTEM_ROOT_FIRMLINKS, cursor) && typeof fspApi.readlink === 'function') {
+        let target = null;
+        try {
+          target = await fspApi.readlink(cursor);
+        } catch (readlinkErr) {
+          if (readlinkErr?.code !== 'EINVAL' && readlinkErr?.code !== 'ENOENT') {
+            throw readlinkErr;
+          }
+        }
+        if (isCanonicalSystemRootFirmlinkTarget(cursor, target)) {
+          continue;
+        }
       }
       throw new Error('ERR_SYMLINK_FORBIDDEN');
     }

@@ -104,21 +104,23 @@ export function isStrictSemver(versionStr) {
 /**
  * Determines whether the current module was invoked directly as a CLI entrypoint,
  * canonicalizing symlinks and Windows NTFS junctions via `realpathSync` (with `resolvePath`
- * fallback) so symlink/junction-invoked CLI commands never exit silently.
+ * fallback) and probing filesystem case equivalence via `statSync` (`dev`/`ino` equality)
+ * without OS-name branching.
  *
  * @param {string} entryPath
  * @param {unknown} argv1
  * @param {{
  *   realpathSync?: (p: string) => string,
  *   resolvePath?: (p: string) => string,
- *   platform?: string,
+ *   statSync?: (p: string, opts?: { bigint?: boolean }) => { dev?: number | bigint, ino?: number | bigint },
+ *   caseInsensitive?: boolean,
  * }} [options={}]
  * @returns {boolean}
  */
 export function isCliEntrypoint(
   entryPath,
   argv1,
-  { realpathSync, resolvePath = (p) => p, platform = process.platform } = {},
+  { realpathSync, resolvePath = (p) => p, statSync, caseInsensitive } = {},
 ) {
   if (typeof entryPath !== 'string' || !entryPath || typeof argv1 !== 'string' || !argv1) {
     return false;
@@ -136,7 +138,34 @@ export function isCliEntrypoint(
   };
   const left = canonicalize(argv1);
   const right = canonicalize(entryPath);
-  return platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
+  if (left === right) {
+    return true;
+  }
+  if (left.toLowerCase() !== right.toLowerCase()) {
+    return false;
+  }
+  if (typeof caseInsensitive === 'boolean') {
+    return caseInsensitive;
+  }
+  if (typeof statSync === 'function') {
+    try {
+      const leftStat = statSync(left, { bigint: true });
+      const rightStat = statSync(right, { bigint: true });
+      return Boolean(
+        leftStat &&
+          rightStat &&
+          leftStat.ino !== undefined &&
+          rightStat.ino !== undefined &&
+          leftStat.ino !== 0 &&
+          leftStat.ino !== 0n &&
+          leftStat.dev === rightStat.dev &&
+          leftStat.ino === rightStat.ino,
+      );
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 /**

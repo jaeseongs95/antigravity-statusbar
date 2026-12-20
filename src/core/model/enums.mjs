@@ -103,3 +103,26 @@ export const QUOTA_WINDOW = Object.freeze({
   SEVEN_DAY: '7d',
   OTHER: 'other',
 });
+
+/** @type {Readonly<{ UNKNOWN: 'unknown' }>} */
+export const FALLBACK_TOKEN = Object.freeze({
+  UNKNOWN: 'unknown',
+});
+
+/**
+ * Uppercase trajectory/step status keywords shared across domain policy and telemetry adapters.
+ * @type {Readonly<Record<string, string>>}
+ */
+export const TRAJECTORY_STATUS_KEYWORD = Object.freeze({
+  RUNNING: 'RUNNING',
+  PENDING: 'PENDING',
+  IN_PROGRESS: 'IN_PROGRESS',
+  IDLE: 'IDLE',
+  WAITING: 'WAITING',
+  COMPLETED: 'COMPLETED',
+  CANCEL: 'CANCEL',
+  ABORT: 'ABORT',
+  ERROR: 'ERROR',
+  FAIL: 'FAIL',
+  SUBAGENT: 'SUBAGENT',
+});
