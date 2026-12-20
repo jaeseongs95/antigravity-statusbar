@@ -1107,6 +1107,13 @@ test('TC-V601-01: superseded zombie sidecar yields port and fails closed on leas
     fs.writeFileSync(unitPath, '{corrupt', 'utf8');
     assert.equal(await pub.isSuperseded(), false, 'Corrupt runtime JSON must fail safe (false)');
 
+    fs.unlinkSync(unitPath);
+    assert.equal(await pub.isSuperseded(), false, 'Missing runtime JSON must fail safe (false)');
+
+    fs.mkdirSync(unitPath);
+    assert.equal(await pub.isSuperseded(), false, 'Non-regular runtime path must fail safe (false)');
+    fs.rmdirSync(unitPath);
+
     await pub.teardown();
     assert.equal(await pub.isSuperseded(), false, 'After teardown(), isSuperseded() returns false');
 
@@ -1217,6 +1224,130 @@ test('TC-V601-01: superseded zombie sidecar yields port and fails closed on leas
     ]);
     assert.equal(yielded, true, 'Superseded zombie must asynchronously stop and yield port after 403 mismatch');
     sidecarC = null;
+
+    // 5. Integration Scenario C: isSuperseded() throwing fails safe; TOCTOU supersede after readLeaseFn & after listen() closes socket and exits cleanly via default shutdown(0)
+    const portD1 = await allocateFreePort();
+    const portD2 = await allocateFreePort();
+    let dThrowOnce = true;
+    let dSuperseded = false;
+    const dExitCodes = [];
+    let dReadLeaseCalls = 0;
+    const dLease1 = {
+      pluginId: 'antigravity-statusbar',
+      target: 'antigravity-sidecar',
+      host: '127.0.0.1',
+      port: portD1,
+      origin: `http://127.0.0.1:${portD1}`,
+      leaseId: 'v601-toctou-lease-1',
+      leaseToken: 'v601-toctou-token-1-0123456789ab',
+    };
+    const dLease2 = {
+      ...dLease1,
+      port: portD2,
+      origin: `http://127.0.0.1:${portD2}`,
+      leaseId: 'v601-toctou-lease-2',
+      leaseToken: 'v601-toctou-token-2-0123456789ab',
+    };
+    let dCurrentLease = dLease1;
+    let dFp = 'fp-1';
+    const sidecarD = await startSidecar(baseEnv, {
+      watchStdin: false,
+      exitFn: (code) => dExitCodes.push(code),
+      statHostPortLeaseFingerprint: async () => dFp,
+      readHostPortLease: async () => {
+        dReadLeaseCalls += 1;
+        if (dReadLeaseCalls === 3) {
+          // Simulate supersede landing mid-readLeaseFn (TOCTOU #1)
+          dSuperseded = true;
+        }
+        return dCurrentLease;
+      },
+      rendererPublisher: {
+        async publish() {
+          return 'ok';
+        },
+        async teardown() {},
+        teardownSync() {},
+        async isSuperseded() {
+          if (dThrowOnce) {
+            dThrowOnce = false;
+            throw new Error('simulated transient lstat failure');
+          }
+          return dSuperseded;
+        },
+      },
+    });
+    try {
+      // Transient isSuperseded() error must fail safe without stopping sidecar
+      dFp = 'fp-2';
+      dCurrentLease = { ...dLease1, leaseId: 'v601-toctou-lease-1b', leaseToken: 'v601-toctou-token-1b-0123456789a' };
+      assert.equal(await sidecarD.reconcileHostLease({ force: false }), true);
+      assert.equal(dExitCodes.length, 0);
+
+      // Supersede landing mid-readLeaseFn triggers default shutdown(0) and blocks rebind to portD2
+      dFp = 'fp-3';
+      dCurrentLease = dLease2;
+      assert.equal(await sidecarD.reconcileHostLease({ force: false }), false);
+      assert.deepEqual(dExitCodes, [0], 'Default superseded yield path must invoke shutdown(0)');
+    } finally {
+      await sidecarD.stop();
+    }
+
+    // TOCTOU #2: supersede lands during nextSidecar.listen() inside rebindToLease -> newly bound socket closes immediately without leaking
+    const portE1 = await allocateFreePort();
+    const portE2 = await allocateFreePort();
+    let eSupersededCalls = 0;
+    const eExitCodes = [];
+    const eLease1 = {
+      ...dLease1,
+      port: portE1,
+      origin: `http://127.0.0.1:${portE1}`,
+      leaseId: 'v601-rebind-lease-1',
+      leaseToken: 'v601-rebind-token-1-0123456789ab',
+    };
+    const eLease2 = {
+      ...dLease1,
+      port: portE2,
+      origin: `http://127.0.0.1:${portE2}`,
+      leaseId: 'v601-rebind-lease-2',
+      leaseToken: 'v601-rebind-token-2-0123456789ab',
+    };
+    let eCurrentLease = eLease1;
+    let eFp = 'efp-1';
+    const sidecarE = await startSidecar(baseEnv, {
+      watchStdin: false,
+      exitFn: (code) => eExitCodes.push(code),
+      statHostPortLeaseFingerprint: async () => eFp,
+      readHostPortLease: async () => eCurrentLease,
+      rendererPublisher: {
+        async publish() {
+          return 'ok';
+        },
+        async teardown() {},
+        teardownSync() {},
+        async isSuperseded() {
+          eSupersededCalls += 1;
+          // 1st call (top of reconcileHostLease): false
+          // 2nd call (after readLeaseFn): false
+          // 3rd call (immediately after nextSidecar.listen() in rebindToLease): true!
+          return eSupersededCalls >= 3;
+        },
+      },
+    });
+    try {
+      eFp = 'efp-2';
+      eCurrentLease = eLease2;
+      assert.equal(await sidecarE.reconcileHostLease({ force: false }), false);
+      assert.deepEqual(eExitCodes, [0]);
+      // Confirm portE2 was closed cleanly and can be bound immediately
+      const verifyProbe = http.createServer();
+      await new Promise((resolve, reject) => {
+        verifyProbe.once('error', reject);
+        verifyProbe.listen(portE2, '127.0.0.1', () => verifyProbe.close(resolve));
+      });
+    } finally {
+      await sidecarE.stop();
+    }
   } finally {
     if (sidecarA) await sidecarA.stop();
     if (sidecarB) await sidecarB.stop();

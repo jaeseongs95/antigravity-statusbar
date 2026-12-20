@@ -862,9 +862,6 @@ function createHostLeaseReconciler({
   let inFlight = false;
 
   async function rebindToLease(nextLease) {
-    if (typeof checkSuperseded === 'function' && (await checkSuperseded({ awaitStop: true }))) {
-      return false;
-    }
     const nextSidecar = makeServer(nextLease.port, nextLease);
     let nextInfo;
     try {
@@ -1256,11 +1253,13 @@ export async function startSidecar(env = process.env, deps = {}) {
     await cleanupResources();
   };
 
+  const exitFn = typeof deps.exitFn === 'function' ? deps.exitFn : (code) => process.exit(code);
+
   const shutdown = async (exitCode = 0) => {
     if (shuttingDown) return;
     shuttingDown = true;
     await cleanupResources();
-    process.exit(typeof exitCode === 'number' ? exitCode : 0);
+    exitFn(typeof exitCode === 'number' ? exitCode : 0);
   };
   stopFn = stop;
   shutdownFn = shutdown;
