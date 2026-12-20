@@ -609,7 +609,8 @@ export function createStatusbarApp({
       'input',
       () => {
         // NB3: Keep preset dropdown synchronized when user types custom value
-        const parsed = Number(el.limitCustomInput.value.trim());
+        const cleaned = el.limitCustomInput.value.replace(/[\s,]/g, '').trim();
+        const parsed = cleaned ? Number(cleaned) : Number.NaN;
         el.limitPresetSelect.value = PRESETS.includes(parsed) ? String(parsed) : '';
       },
       { signal: sig },
@@ -749,6 +750,7 @@ export function createStatusbarApp({
     applyLocaleStrings();
     try {
       const settings = await bridge.getSettings();
+      if (state.disposed) return;
       if (
         settings &&
         (settings.defaultCustomLimit === null || typeof settings.defaultCustomLimit === 'number')
@@ -763,7 +765,9 @@ export function createStatusbarApp({
     } catch {
       // Proceed with default locale
     }
+    if (state.disposed) return;
     await Promise.all([refreshSessions(), refreshQuota()]);
+    if (state.disposed) return;
     scheduleNextPoll();
     startQuotaTimer();
   }

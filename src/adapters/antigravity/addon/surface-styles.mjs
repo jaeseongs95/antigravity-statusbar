@@ -1,5 +1,5 @@
 /**
- * Dedicated CSS stylesheet for AddonManifest.v3 Tier-3 Shadow Canvas surfaces (SRP):
+ * Dedicated CSS stylesheet for AddonManifest.v4 Tier-3 Shadow Canvas surfaces (SRP):
  * - Quick Popover (2-tab Context & Settings anchored above the statusbar)
  * - Unified Settings Page (Desktop inline settings canvas & standalone modal)
  * - Global Context Limits Modal
@@ -25,9 +25,10 @@ export const OVERLAY_SURFACE_STYLES = `
   --agy-border-strong: rgba(255, 255, 255, 0.14);
   --agy-text: #f3f4f6;
   --agy-text-sec: #a1a8b5;
-  --agy-text-muted: #7b8394;
-  --agy-accent: #3b82f6;
-  --agy-accent-hover: #2563eb;
+  --agy-text-muted: #939cad;
+  --agy-accent: #2563eb;
+  --agy-accent-text: #60a5fa;
+  --agy-accent-hover: #1d4ed8;
   --agy-accent-soft: var(--ag-accent-subtle, rgba(59, 130, 246, 0.14));
   --agy-accent-border: rgba(59, 130, 246, 0.34);
   --agy-success: #34d399;
@@ -36,10 +37,12 @@ export const OVERLAY_SURFACE_STYLES = `
   --agy-warn: #fbbf24;
   --agy-warn-soft: var(--ag-warning-subtle, rgba(251, 191, 36, 0.12));
   --agy-warn-border: rgba(251, 191, 36, 0.3);
-  --agy-danger: #f87171;
+  --agy-danger: #fca5a5;
+  --agy-danger-bg-hover: #b91c1c;
   --agy-danger-soft: var(--ag-danger-subtle, rgba(248, 113, 113, 0.12));
   --agy-danger-border: rgba(248, 113, 113, 0.32);
   --agy-focus: rgba(59, 130, 246, 0.38);
+  --agy-tab-shadow: 0 1px 2px rgba(0, 0, 0, 0.28), inset 0 0 0 1px var(--agy-border-strong);
 }
 
 .ag-ui-shell {
@@ -183,6 +186,8 @@ export const OVERLAY_SURFACE_STYLES = `
   line-height: 1.45;
   color: var(--agy-text);
   font-variant-numeric: tabular-nums;
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 .agy-surface *,
@@ -204,21 +209,24 @@ export const OVERLAY_SURFACE_STYLES = `
   --agy-border-strong: rgba(15, 23, 42, 0.16);
   --agy-text: #0f172a;
   --agy-text-sec: #475569;
-  --agy-text-muted: #64748b;
-  --agy-accent: #2563eb;
-  --agy-accent-hover: #1d4ed8;
+  --agy-text-muted: #4f5d70;
+  --agy-accent: #1d4ed8;
+  --agy-accent-text: #1d4ed8;
+  --agy-accent-hover: #1e40af;
   --agy-accent-soft: var(--ag-accent-subtle, rgba(37, 99, 235, 0.1));
   --agy-accent-border: rgba(37, 99, 235, 0.28);
-  --agy-success: #059669;
+  --agy-success: #065f46;
   --agy-success-soft: var(--ag-success-subtle, rgba(5, 150, 105, 0.1));
   --agy-success-border: rgba(5, 150, 105, 0.25);
-  --agy-warn: #b45309;
+  --agy-warn: #92400e;
   --agy-warn-soft: var(--ag-warning-subtle, rgba(217, 119, 6, 0.1));
   --agy-warn-border: rgba(217, 119, 6, 0.28);
-  --agy-danger: #dc2626;
+  --agy-danger: #b91c1c;
+  --agy-danger-bg-hover: #991b1b;
   --agy-danger-soft: var(--ag-danger-subtle, rgba(220, 38, 38, 0.1));
   --agy-danger-border: rgba(220, 38, 38, 0.28);
   --agy-focus: rgba(37, 99, 235, 0.28);
+  --agy-tab-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), inset 0 0 0 1px var(--agy-border-strong);
 }
 
 .agy-surface--settings {
@@ -276,7 +284,7 @@ export const OVERLAY_SURFACE_STYLES = `
 .agy-tab[aria-selected="true"] {
   background: var(--agy-surface);
   color: var(--agy-text);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28), inset 0 0 0 1px var(--agy-border-strong);
+  box-shadow: var(--agy-tab-shadow);
 }
 
 .agy-tab:focus-visible,
@@ -292,9 +300,10 @@ export const OVERLAY_SURFACE_STYLES = `
   gap: 10px;
 }
 
+[hidden],
 .agy-tabpanel[hidden],
 .agy-hidden {
-  display: none;
+  display: none !important;
 }
 
 .agy-card {
@@ -544,6 +553,8 @@ export const OVERLAY_SURFACE_STYLES = `
   font: inherit;
   font-size: 11px;
   font-weight: 500;
+  min-width: 24px;
+  min-height: 24px;
   padding: 3px 8px;
   cursor: pointer;
   line-height: 1.3;
@@ -611,7 +622,8 @@ export const OVERLAY_SURFACE_STYLES = `
 }
 
 .agy-input:focus {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 1px;
   border-color: var(--agy-accent);
   box-shadow: 0 0 0 2.5px var(--agy-focus);
 }
@@ -686,7 +698,7 @@ export const OVERLAY_SURFACE_STYLES = `
 }
 
 .agy-btn--danger:hover:not(:disabled) {
-  background: var(--agy-danger);
+  background: var(--agy-danger-bg-hover);
   border-color: transparent;
   color: #ffffff;
 }
@@ -709,8 +721,8 @@ export const OVERLAY_SURFACE_STYLES = `
   position: relative;
   display: inline-flex;
   align-items: center;
-  width: 36px;
-  height: 20px;
+  width: 40px;
+  height: 24px;
   padding: 0;
   border-radius: 999px;
   border: 1px solid var(--agy-border-strong);
@@ -722,11 +734,11 @@ export const OVERLAY_SURFACE_STYLES = `
 
 .agy-switch-thumb {
   display: block;
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   background: #ffffff;
-  transform: translateX(2px);
+  transform: translateX(3px);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
   transition: transform 140ms ease;
 }
@@ -737,7 +749,7 @@ export const OVERLAY_SURFACE_STYLES = `
 }
 
 .agy-switch[aria-checked="true"] .agy-switch-thumb {
-  transform: translateX(18px);
+  transform: translateX(19px);
 }
 
 .agy-field-group {
@@ -816,7 +828,7 @@ export const OVERLAY_SURFACE_STYLES = `
 .agy-pill--accent {
   background: var(--agy-accent-soft);
   border-color: var(--agy-accent-border);
-  color: var(--agy-accent);
+  color: var(--agy-accent-text);
 }
 
 .agy-pill--success,

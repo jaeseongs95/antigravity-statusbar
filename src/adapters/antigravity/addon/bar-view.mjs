@@ -45,7 +45,7 @@ export function createBarView({ doc, i18n }) {
 
   const barEl = el('div', 'agy-inline-statusbar');
   barEl.setAttribute('role', 'region');
-  barEl.setAttribute('aria-label', 'Statusbar');
+  barEl.setAttribute('aria-label', i18n.t().settingsTitle || 'Statusbar');
 
   const leftEl = el('div', 'agy-inline-left');
 
@@ -208,6 +208,7 @@ export function createBarView({ doc, i18n }) {
     compactBtn.style.display = hasCompactionBadge || hideSessionMetrics ? 'none' : '';
     setText(compactBtn, isCompactingNow && !hasCompactionBadge ? tr.compacting : tr.compact);
     compactBtn.title = '/compact';
+    barEl.setAttribute('aria-label', tr.settingsTitle || 'Statusbar');
     settingsBtn.setAttribute('aria-label', tr.settingsTitle);
 
     const rawModelName = typeof snap?.modelName === 'string' ? snap.modelName.trim() : '';
@@ -318,13 +319,13 @@ export function createBarView({ doc, i18n }) {
     if (
       w === E.QW.H5 ||
       w.includes(E.QW.H5) ||
-      w.includes('5-hour') ||
-      w.includes('five hour') ||
-      w.includes('5 hour')
+      w.includes(E.QK.FIVE_HOUR_HYPHEN) ||
+      w.includes(E.QK.FIVE_HOUR_WORD) ||
+      w.includes(E.QK.FIVE_HOUR_SPACE)
     ) {
       return E.QW.H5;
     }
-    if (w === E.QW.W || w.includes('week') || w === E.QW.D7) {
+    if (w === E.QW.W || w.includes(E.QK.WEEK) || w === E.QW.D7) {
       return E.QW.W;
     }
     return E.QW.O;
@@ -376,7 +377,7 @@ export function createBarView({ doc, i18n }) {
       for (const g of quotaState.groups) {
         const buckets = Array.isArray(g.buckets) ? g.buckets : [];
         for (const b of buckets) {
-          if (typeof b.remainingPercent === 'number') {
+          if (typeof b?.remainingPercent === 'number' && Number.isFinite(b.remainingPercent)) {
             allBuckets.push({
               label: g.label || 'Quota',
               window: b.window || '',
@@ -394,7 +395,7 @@ export function createBarView({ doc, i18n }) {
         for (const g of targetGroups) {
           const buckets = Array.isArray(g.buckets) ? g.buckets : [];
           for (const b of buckets) {
-            if (typeof b.remainingPercent !== 'number') continue;
+            if (typeof b?.remainingPercent !== 'number' || !Number.isFinite(b.remainingPercent)) continue;
             const kind = classifyQuotaWindow(b.window);
             if (kind === E.QW.H5) {
               fiveHourBuckets.push({
@@ -450,7 +451,7 @@ export function createBarView({ doc, i18n }) {
         const secondaryLabel =
           weeklyPct !== null
             ? tr.quotaWeekly
-            : otherMin && otherMin.window && otherMin.window.toLowerCase() !== 'unknown'
+            : otherMin && otherMin.window && otherMin.window.toLowerCase() !== E.FB.UNKNOWN
               ? otherMin.window
               : tr.quotaOther || tr.quota;
         const secondaryPct = weeklyPct !== null ? weeklyPct : otherMin ? otherMin.pct : null;
@@ -499,7 +500,10 @@ export function createBarView({ doc, i18n }) {
         width: Number.isFinite(Number(rect.width)) ? Number(rect.width) : 0,
         height: Number.isFinite(Number(rect.height)) ? Number(rect.height) : 0,
       });
-    } catch {
+    } catch (rectErr) {
+      if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+        console.warn('[statusbar] getBoundingClientRect:', rectErr?.message || rectErr);
+      }
       return null;
     }
   }
@@ -534,7 +538,11 @@ export function createBarView({ doc, i18n }) {
               anchorRect: buildFrozenAnchorRect(b),
             }),
           );
-        } catch {}
+        } catch (cbErr) {
+          if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+            console.warn('[statusbar] delegated item onClick:', cbErr?.message || cbErr);
+          }
+        }
       }
     });
     return b;
@@ -552,12 +560,22 @@ export function createBarView({ doc, i18n }) {
   }
 
   function renderAddonButtons({ persistedButtons, runtimeButtons, onPersistedClick, onRuntimeClick }) {
+    let focusedKey = null;
+    const root = isFn(customBtnsContainer.getRootNode) ? customBtnsContainer.getRootNode() : null;
+    const activeEl = (root && root.activeElement) || doc.activeElement || null;
+    if (activeEl && isFn(activeEl.getAttribute)) {
+      const k = activeEl.getAttribute('data-addon-btn-key');
+      if (k) focusedKey = k;
+    }
     clearChildren(customBtnsContainer);
+    let restoreFocusEl = null;
     for (const btnDef of persistedButtons) {
       if (btnDef.enabled === false) continue;
+      const key = `p:${btnDef.id}`;
       const b = doc.createElement('button');
       b.type = 'button';
       b.className = 'agy-inline-btn';
+      b.setAttribute('data-addon-btn-key', key);
       b.textContent = btnDef.label;
       b.title = btnDef.description
         ? `${btnDef.description} (${btnDef.command})`
@@ -567,11 +585,14 @@ export function createBarView({ doc, i18n }) {
         onPersistedClick(btnDef, b);
       });
       customBtnsContainer.appendChild(b);
+      if (focusedKey && key === focusedKey) restoreFocusEl = b;
     }
     for (const rtDef of runtimeButtons) {
+      const key = `r:${rtDef.id}`;
       const b = doc.createElement('button');
       b.type = 'button';
       b.className = 'agy-inline-btn';
+      b.setAttribute('data-addon-btn-key', key);
       b.textContent = rtDef.label;
       if (rtDef.title || rtDef.description) b.title = rtDef.title || rtDef.description;
       b.addEventListener('click', (ev) => {
@@ -579,6 +600,10 @@ export function createBarView({ doc, i18n }) {
         onRuntimeClick(rtDef, b);
       });
       customBtnsContainer.appendChild(b);
+      if (focusedKey && key === focusedKey) restoreFocusEl = b;
+    }
+    if (restoreFocusEl && isFn(restoreFocusEl.focus)) {
+      restoreFocusEl.focus();
     }
   }
 
@@ -589,9 +614,13 @@ export function createBarView({ doc, i18n }) {
   function setReconnecting() {
     lastSnapshotRenderKey = '';
     ctxBtn.style.display = '';
+    ctxBtn.title = '';
     sep1.style.display = '';
     cacheEl.style.display = '';
     sep2.style.display = '';
+    fillEl.style.width = '0%';
+    fillEl.className = 'agy-inline-bar-fill';
+    softBadgeEl.style.display = 'none';
     setText(ctxTextEl, i18n.t().reconnecting);
   }
 
@@ -635,5 +664,7 @@ export function createBarView({ doc, i18n }) {
     setReconnecting,
     setExpandedState,
     setRemoteDockMode,
+    classifyQuotaWindow,
+    matchQuotaGroupsForModel,
   });
 }

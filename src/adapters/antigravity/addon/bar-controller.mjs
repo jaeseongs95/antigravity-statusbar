@@ -82,6 +82,7 @@ export function createBarController({
     inFlightPromise: null,
     pendingRefresh: false,
     compacting: false,
+    savingLimit: false,
     lastAddonsKey: '',
     popKey: '',
     modKey: '',
@@ -165,6 +166,33 @@ export function createBarController({
         isFn(hp.requestPluginUpdate)),
   );
 
+  function formatSafeErr(err, fallback = E.RE.RF) {
+    if (isFn(hp?.sanitizeError)) {
+      try {
+        const sanitized = hp.sanitizeError(err, { fallbackCode: fallback });
+        if (sanitized && typeof sanitized.safeSummary === 'string' && sanitized.safeSummary) {
+          return sanitized.safeSummary;
+        }
+        if (sanitized && typeof sanitized.code === 'string' && sanitized.code) {
+          return sanitized.code;
+        }
+      } catch (sanErr) {
+        logWarn('sanitizeError', sanErr);
+      }
+    }
+    const raw = err?.diagnostic?.code || err?.code || err?.reason || '';
+    const code = typeof raw === 'string' ? raw.split(':')[0].trim() : '';
+    if (/^[A-Z][A-Z0-9_]{1,63}$/.test(code)) return code;
+    const msgCode = typeof err?.message === 'string' ? err.message.trim() : '';
+    return /^[A-Z][A-Z0-9_]{1,63}$/.test(msgCode) ? msgCode : fallback;
+  }
+
+  function logWarn(scope, err) {
+    if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+      console.warn(`[statusbar] ${scope}:`, err?.message || String(err));
+    }
+  }
+
   function resolveInitialThemeMode() {
     if (hp && hp.theme) {
       try {
@@ -175,7 +203,9 @@ export function createBarController({
           const snap = hp.theme.get();
           if (snap && snap.mode === E.TM.LIGHT) return E.TM.LIGHT;
         }
-      } catch {}
+      } catch (themeErr) {
+        logWarn('theme.getMode', themeErr);
+      }
     }
     return E.TM.DARK;
   }
@@ -250,7 +280,9 @@ export function createBarController({
           : { message: safeMsg, variant, durationMs };
         hp.showToast(payload);
         return true;
-      } catch {}
+      } catch (err) {
+        logWarn('showToast', err);
+      }
     }
     return false;
   }
@@ -429,8 +461,8 @@ export function createBarController({
   }
 
   const MODEL_HINT_RE = /\b(?:orchestrator|gemini|claude|gpt|openai|sonnet|opus|haiku|neon|hydrogen|carbon|o[134](?:-[a-z0-9]+)?|deepseek|llama|qwen|mistral|grok)\b/i;
-  const FILE_CHIP_RE = /[\\/]|(?:\.[a-z][a-z0-9]{0,7})(?:$|\s|\))/i;
-  const ATTACH_META_RE = /(?:attach|file|folder|dir|chip|pill|mention|context[-_ ]?item|remove|dismiss|delete|close|clear)/i;
+  const FILE_CHIP_RE = /[\\/]|\.[a-z][a-z0-9]{0,7}(?:$|\s|\))/i;
+  const ATTACH_META_RE = /attach|file|folder|dir|chip|pill|mention|context[-_ ]?item|remove|dismiss|delete|close|clear/i;
   const ATTACH_BOX_RE = /\b(?:attach\w*|folder\w*|mention\w*|chips?|chip[-_ ]?(?:list|bar|group|row|item)|pill[-_ ]?(?:list|item)|(?:file|context)[-_ ]?(?:chip|list|bar|pill|item))\b/i;
   const SLUG_RE = /^[a-z0-9]+(?:[-_][a-z0-9]+)+$/i;
   const MODEL_MOD_RE = /^(?:\d[\da-z.]*|v\d[\da-z.]*|r\d+|mini|pro|flash|ultra|turbo|nano|lite|max|high|low|medium|thinking|preview|latest|chat|coder|reasoner|large|small|instant|fast|exp)$/i;
@@ -941,7 +973,7 @@ export function createBarController({
       return res;
     } catch (err) {
       if (!st.disposed && notify) {
-        const reason = err?.message || E.UE.C;
+        const reason = formatSafeErr(err, E.UE.C);
         st.updateState.ok = false;
         st.updateState.reason = reason;
         setSf(fmt(i18n.t().updateSummaryError, { reason }), true);
@@ -1015,7 +1047,7 @@ export function createBarController({
       return res;
     } catch (err) {
       if (!st.disposed) {
-        const reason = err?.message || E.UE.A;
+        const reason = formatSafeErr(err, E.UE.A);
         st.updateState.ok = false;
         st.updateState.reason = reason;
         setSf(fmt(i18n.t().updateApplyFailed, { reason }), true);
@@ -1031,8 +1063,10 @@ export function createBarController({
     const url = st.updateState.releaseUrl;
     if (!url || !url.startsWith('https://') || !isFn(hp?.openExternal)) return;
     try {
-      void Promise.resolve(hp.openExternal(url)).catch(() => {});
-    } catch {}
+      void Promise.resolve(hp.openExternal(url)).catch((openErr) => logWarn('openExternal', openErr));
+    } catch (openErr) {
+      logWarn('openExternal', openErr);
+    }
   }
 
   function handleOpenHostBridgeDialog() {
@@ -1042,7 +1076,8 @@ export function createBarController({
     let res;
     try {
       res = hp.openHostBridgeDialog();
-    } catch {
+    } catch (dlgErr) {
+      logWarn('openHostBridgeDialog', dlgErr);
       res = { ok: false };
     }
     if (res && res.ok === false) {
@@ -1065,37 +1100,25 @@ export function createBarController({
       `Antigravity Statusbar v${hp.pluginVersion || '--'} (${hp.surface || E.HS.DESKTOP})`,
       `Model: ${modelSummary}`,
       s
-        ? `Context: ${Math.round(s.usagePercent || 0)}% (${i18n.formatTokens(s.usedTokens)} / ${i18n.formatTokens(s.effectiveLimit)})`
+        ? `Context: ${Number.isFinite(s.usagePercent) ? Math.round(s.usagePercent) : 0}% (${i18n.formatTokens(s.usedTokens)} / ${i18n.formatTokens(s.effectiveLimit)})`
         : 'Context: --',
     ];
-    if (s && typeof s.cacheHitPercent === 'number') parts.push(`Cache: ${Math.round(s.cacheHitPercent)}%`);
+    if (s && typeof s.cacheHitPercent === 'number' && Number.isFinite(s.cacheHitPercent)) {
+      parts.push(`Cache: ${Math.round(s.cacheHitPercent)}%`);
+    }
     const q = sh.quotaState;
     if (q && q.available && Array.isArray(q.groups) && q.groups.length > 0) {
-      const mLower = modelInfo.displayModelName.toLowerCase();
-      let targetGroups = q.groups;
-      if (mLower) {
-        const is3p = /(?:^|[^a-z0-9])(?:claude|gpt|openai|o1|o3|o4)(?:$|[^a-z0-9])/.test(mLower);
-        const isGem = /(?:^|[^a-z0-9])(?:gemini|neon|hydrogen|carbon|orchestrator)(?:$|[^a-z0-9])/.test(mLower);
-        const groupRe = is3p
-          ? /(?:^|[^a-z0-9])(?:claude|gpt|3p|openai)(?:$|[^a-z0-9])/i
-          : isGem
-            ? /(?:^|[^a-z0-9])(?:gemini|neon)(?:$|[^a-z0-9])/i
-            : null;
-        if (groupRe) {
-          const matched = q.groups.filter((g) => groupRe.test(String(g?.label || '')));
-          if (matched.length > 0) targetGroups = matched;
-        }
-      }
+      const targetGroups = barView.matchQuotaGroupsForModel(q.groups, modelInfo.displayModelName);
       let min5h = null;
       let minWk = null;
       for (const g of targetGroups) {
         const buckets = Array.isArray(g?.buckets) ? g.buckets : [];
         for (const b of buckets) {
-          if (typeof b?.remainingPercent !== 'number') continue;
-          const w = String(b.window || '').trim().toLowerCase();
-          if (w === E.QW.H5 || w.includes(E.QW.H5) || w.includes('5-hour') || w.includes('five hour') || w.includes('5 hour')) {
+          if (typeof b?.remainingPercent !== 'number' || !Number.isFinite(b.remainingPercent)) continue;
+          const kind = barView.classifyQuotaWindow(b.window);
+          if (kind === E.QW.H5) {
             min5h = min5h === null ? b.remainingPercent : Math.min(min5h, b.remainingPercent);
-          } else if (w === E.QW.W || w.includes('week') || w === E.QW.D7) {
+          } else if (kind === E.QW.W) {
             minWk = minWk === null ? b.remainingPercent : Math.min(minWk, b.remainingPercent);
           }
         }
@@ -1107,7 +1130,8 @@ export function createBarController({
     let res;
     try {
       res = await hp.writeClipboardText(summaryText);
-    } catch {
+    } catch (clipErr) {
+      logWarn('writeClipboardText', clipErr);
       res = { ok: false };
     }
     const ok = Boolean(res && res.ok !== false);
@@ -1145,7 +1169,8 @@ export function createBarController({
         content: JSON.stringify(payload, null, 2),
         mimeType: 'application/json',
       });
-    } catch {
+    } catch (expErr) {
+      logWarn('exportText', expErr);
       res = { ok: false };
     }
     const ok = Boolean(res && res.ok !== false);
@@ -1225,7 +1250,7 @@ export function createBarController({
       render();
       return true;
     } catch (err) {
-      setSf(err?.message || tr.settingsImportFailed, true);
+      setSf(formatSafeErr(err, tr.settingsImportFailed), true);
       return false;
     }
   }
@@ -1308,7 +1333,9 @@ export function createBarController({
       view.update(data);
       if (title && handle && isFn(handle.setTitle)) handle.setTitle(title);
       if (shouldReposition && handle && isFn(handle.reposition)) handle.reposition();
-    } catch {}
+    } catch (syncErr) {
+      logWarn('syncOverlaySurface', syncErr);
+    }
   }
 
   function patchPopup() {
@@ -1368,11 +1395,15 @@ export function createBarController({
     if (view) {
       try {
         view.dispose();
-      } catch {}
+      } catch (dispErr) {
+        logWarn('view.dispose', dispErr);
+      }
     }
     try {
       handle.close();
-    } catch {}
+    } catch (closeErr) {
+      logWarn('handle.close', closeErr);
+    }
   }
 
   function closeContextPopup() {
@@ -1472,8 +1503,7 @@ export function createBarController({
   }
 
   function handlePopupScopeChange(value) {
-    const nextScope = value === E.LS.DEFAULT ? E.LS.DEFAULT : E.LS.SESSION;
-    st.popupDraft.scope = nextScope;
+    st.popupDraft.scope = value === E.LS.DEFAULT ? E.LS.DEFAULT : E.LS.SESSION;
     if (
       st.popupDraft.dirty &&
       parseStrictLimitInput(st.popupDraft.customLimit, { allowBlank: false }).ok
@@ -1530,7 +1560,9 @@ export function createBarController({
             bottom: rect.bottom,
           };
         }
-      } catch {}
+      } catch (err) {
+        logWarn('openContextPopup.getBoundingClientRect', err);
+      }
     }
     const placement = {
       zone: 'anchor',
@@ -1554,7 +1586,9 @@ export function createBarController({
         if (view) {
           try {
             view.dispose();
-          } catch {}
+          } catch (dispErr) {
+            logWarn('popV.dispose', dispErr);
+          }
         }
         syncBar();
       },
@@ -1641,7 +1675,9 @@ export function createBarController({
         if (view) {
           try {
             view.dispose();
-          } catch {}
+          } catch (dispErr) {
+            logWarn('modV.dispose', dispErr);
+          }
         }
       },
     });
@@ -1681,7 +1717,9 @@ export function createBarController({
         if (st.setV) {
           try {
             st.setV.dispose();
-          } catch {}
+          } catch (dispErr) {
+            logWarn('setV.dispose', dispErr);
+          }
           st.setV = null;
         }
         st.setOpen = true;
@@ -1724,7 +1762,9 @@ export function createBarController({
         if (view) {
           try {
             view.dispose();
-          } catch {}
+          } catch (dispErr) {
+            logWarn('setV.dispose', dispErr);
+          }
         }
         syncBar();
       },
@@ -1772,7 +1812,7 @@ export function createBarController({
       setSf(i18n.t().applied, false);
       render();
     } catch (err) {
-      setSf(err?.message || 'Error', true);
+      setSf(formatSafeErr(err, 'Error'), true);
     }
   }
 
@@ -1789,7 +1829,7 @@ export function createBarController({
           ? addons.getSortedPersisted().find((b) => b.id === id)
           : null;
       const btnLabel = persisted?.label || id;
-      let confirmed = false;
+      let confirmed;
       try {
         confirmed = Boolean(
           await hp.confirm({
@@ -1813,7 +1853,7 @@ export function createBarController({
       setSf(i18n.t().applied, false);
       render();
     } catch (err) {
-      setSf(err?.message || 'Error', true);
+      setSf(formatSafeErr(err, 'Error'), true);
     }
   }
 
@@ -1845,7 +1885,9 @@ export function createBarController({
       onRuntimeClick(rtDef) {
         try {
           rtDef.onClick(Object.freeze({ id: rtDef.id }));
-        } catch {}
+        } catch (rtErr) {
+          logWarn('runtimeAddon.onClick', rtErr);
+        }
       },
     });
   }
@@ -1926,7 +1968,9 @@ export function createBarController({
         if (st.abortCtrl) {
           try {
             st.abortCtrl.abort();
-          } catch {}
+          } catch (abErr) {
+            logWarn('abortCtrl.abort', abErr);
+          }
           st.abortCtrl = null;
         }
         st.inFlight = false;
@@ -1981,7 +2025,7 @@ export function createBarController({
         st.snapshot = snap;
         render();
       } catch (err) {
-        if (st.disposed || err?.name === 'AbortError' || err?.message === 'aborted') return;
+        if (st.disposed || reqEpoch !== st.epoch || err?.name === 'AbortError' || err?.message === 'aborted') return;
         st.snapFails += 1;
         st.connErr = err;
         if (isRemoteWeb && isRemoteHostDisconnectedCode(err?.code)) {
@@ -2056,6 +2100,7 @@ export function createBarController({
   }
 
   async function handleApplyLimit() {
+    if (st.savingLimit) return;
     const tr = i18n.t();
     const parsedLimit = parseStrictLimitInput(st.popupDraft.customLimit, { allowBlank: true });
     if (!parsedLimit.ok) {
@@ -2073,8 +2118,14 @@ export function createBarController({
       scope === E.LS.DEFAULT
         ? { defaultCustomLimit: limitVal }
         : { sessionLimit: { sessionId: sid, limit: limitVal } };
+    st.savingLimit = true;
     try {
-      const updated = await api.post(E.AP.SETTINGS_UPDATE, payload);
+      let updated;
+      try {
+        updated = await api.post(E.AP.SETTINGS_UPDATE, payload);
+      } finally {
+        st.savingLimit = false;
+      }
       if (isFn(onSettingsChanged)) onSettingsChanged(updated);
       await finSetMut();
       const hostMax = st.snapshot?.maxContextTokens || 0;
@@ -2099,11 +2150,12 @@ export function createBarController({
         setPf(tr.applied, false);
       }
     } catch (err) {
-      setPf(err?.message || 'Error', true);
+      setPf(formatSafeErr(err, 'Error'), true);
     }
   }
 
   async function handleSaveGlobalDefault(rawInputValue) {
+    if (st.savingLimit) return;
     const tr = i18n.t();
     const parsedLimit = parseStrictLimitInput(rawInputValue, { allowBlank: true });
     if (!parsedLimit.ok) {
@@ -2111,8 +2163,14 @@ export function createBarController({
       return;
     }
     const limitVal = parsedLimit.value;
+    st.savingLimit = true;
     try {
-      const updated = await api.post(E.AP.SETTINGS_UPDATE, { defaultCustomLimit: limitVal });
+      let updated;
+      try {
+        updated = await api.post(E.AP.SETTINGS_UPDATE, { defaultCustomLimit: limitVal });
+      } finally {
+        st.savingLimit = false;
+      }
       if (isFn(onSettingsChanged)) onSettingsChanged(updated);
       await finSetMut({ resetModalDefault: true });
       const sessionOverrideVal = getSavedLimitForScope(E.LS.SESSION);
@@ -2128,11 +2186,12 @@ export function createBarController({
         setMf(tr.applied, false);
       }
     } catch (err) {
-      setMf(err?.message || 'Error', true);
+      setMf(formatSafeErr(err, 'Error'), true);
     }
   }
 
   async function handleSaveModelLimit(rawModelName, rawLimitValue) {
+    if (st.savingLimit) return;
     const tr = i18n.t();
     const model = String(rawModelName || '').trim();
     if (!model || model.length > 128) {
@@ -2148,10 +2207,16 @@ export function createBarController({
       }
       limitVal = parsedLimit.value;
     }
+    st.savingLimit = true;
     try {
-      const updated = await api.post(E.AP.SETTINGS_UPDATE, {
-        modelLimit: { model, limit: limitVal },
-      });
+      let updated;
+      try {
+        updated = await api.post(E.AP.SETTINGS_UPDATE, {
+          modelLimit: { model, limit: limitVal },
+        });
+      } finally {
+        st.savingLimit = false;
+      }
       if (isFn(onSettingsChanged)) onSettingsChanged(updated);
       await finSetMut();
       if (limitVal !== null) {
@@ -2161,26 +2226,33 @@ export function createBarController({
       }
       setMf(tr.applied, false);
     } catch (err) {
-      setMf(err?.message || 'Error', true);
+      setMf(formatSafeErr(err, 'Error'), true);
     }
   }
 
   async function handleClearCurrentSessionLimit() {
+    if (st.savingLimit) return;
     const tr = i18n.t();
     const sid = getSessionId();
     if (!sid) {
       setMf(tr.noActiveSession, true);
       return;
     }
+    st.savingLimit = true;
     try {
-      const updated = await api.post(E.AP.SETTINGS_UPDATE, {
-        sessionLimit: { sessionId: sid, limit: null },
-      });
+      let updated;
+      try {
+        updated = await api.post(E.AP.SETTINGS_UPDATE, {
+          sessionLimit: { sessionId: sid, limit: null },
+        });
+      } finally {
+        st.savingLimit = false;
+      }
       if (isFn(onSettingsChanged)) onSettingsChanged(updated);
       await finSetMut();
       setMf(tr.applied, false);
     } catch (err) {
-      setMf(err?.message || 'Error', true);
+      setMf(formatSafeErr(err, 'Error'), true);
     }
   }
 
@@ -2196,7 +2268,7 @@ export function createBarController({
     } catch (err) {
       sh.autoCompactEnabled = prev;
       render();
-      setSf(err?.message || 'Error', true);
+      setSf(formatSafeErr(err, 'Error'), true);
     }
   }
 
@@ -2216,7 +2288,7 @@ export function createBarController({
     } catch (err) {
       sh.autoCompactWhileRunning = prev;
       render();
-      setSf(err?.message || 'Error', true);
+      setSf(formatSafeErr(err, 'Error'), true);
     }
   }
 
@@ -2249,7 +2321,9 @@ export function createBarController({
       if (isFn(unsub)) {
         st.updUnsub = unsub;
       }
-    } catch {}
+    } catch (updErr) {
+      logWarn('onUpdateStatusChange', updErr);
+    }
   }
 
   function setTargetView(viewEl, composerEl = undefined) {
@@ -2297,7 +2371,9 @@ export function createBarController({
     if (st.abortCtrl) {
       try {
         st.abortCtrl.abort();
-      } catch {}
+      } catch (abErr) {
+        logWarn('resetConnectionState.abort', abErr);
+      }
       st.abortCtrl = null;
     }
     st.snapshot = null;
@@ -2318,7 +2394,9 @@ export function createBarController({
     if (isFn(st.updUnsub)) {
       try {
         st.updUnsub();
-      } catch {}
+      } catch (unsubErr) {
+        logWarn('updUnsub', unsubErr);
+      }
       st.updUnsub = null;
     }
     if (st.abortCtrl) st.abortCtrl.abort();
@@ -2327,20 +2405,26 @@ export function createBarController({
     if (st.setV) {
       try {
         st.setV.dispose();
-      } catch {}
+      } catch (dispErr) {
+        logWarn('destroy.setV', dispErr);
+      }
       st.setV = null;
     }
     st.setOv = null;
     if (st.setH && isFn(st.setH.dispose)) {
       try {
         st.setH.dispose();
-      } catch {}
+      } catch (dispErr) {
+        logWarn('destroy.setH', dispErr);
+      }
     }
     st.setH = null;
     st.setOpen = false;
     try {
-      barView.barEl.remove();
-    } catch {}
+      if (isFn(barView.barEl?.remove)) barView.barEl.remove();
+    } catch (rmErr) {
+      logWarn('destroy.barEl.remove', rmErr);
+    }
   }
 
   render();

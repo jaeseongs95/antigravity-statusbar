@@ -1,7 +1,7 @@
 import { RENDERER_ENUMS as E } from './enums.mjs';
 
 /**
- * Tier-3 Shadow-DOM Canvas Surface Views for AddonManifest.v3 (SRP / DIP).
+ * Tier-3 Shadow-DOM Canvas Surface Views for AddonManifest.v4 (SRP / DIP).
  *
  * Renders two cohesive, token-aware surfaces using pure DOM construction (`createElement` + `textContent`
  * ONLY; zero HTML sinks, zero raw `<style>` tags):
@@ -130,7 +130,11 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       try {
         const root = el.getRootNode();
         if (root && root.activeElement === el) return true;
-      } catch {}
+      } catch (rootErr) {
+        if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+          console.warn('[statusbar] getRootNode:', rootErr?.message || rootErr);
+        }
+      }
     }
     return false;
   }
@@ -215,6 +219,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
   function createSegmentedControl({ nodeId, nodeMap, fullWidth = false, onSelect }) {
     const el = elId('div', fullWidth ? 'agy-seg agy-seg--full' : 'agy-seg', nodeId, nodeMap);
     el.setAttribute('role', 'group');
+    el.setAttribute('aria-label', i18n.t().settingsTitle || nodeId);
     const buttons = new Map();
 
     function ensureOptions(options) {
@@ -698,6 +703,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     const defaultInput = elId('input', 'agy-input', 'gm-default-input', nodeMap);
     defaultInput.type = 'text';
     defaultInput.setAttribute('inputmode', 'numeric');
+    defaultInput.setAttribute('spellcheck', 'false');
     defaultInput.addEventListener('input', () => {
       call(onDefaultInput, defaultInput.value);
     });
@@ -726,6 +732,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
     const modelNameInput = elId('input', 'agy-input', 'gm-model-name-input', nodeMap);
     modelNameInput.type = 'text';
+    modelNameInput.setAttribute('spellcheck', 'false');
     modelNameInput.addEventListener('input', () => {
       call(onModelNameInput, modelNameInput.value);
     });
@@ -741,6 +748,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     const modelLimitInput = elId('input', 'agy-input', 'gm-model-limit-input', nodeMap);
     modelLimitInput.type = 'text';
     modelLimitInput.setAttribute('inputmode', 'numeric');
+    modelLimitInput.setAttribute('spellcheck', 'false');
     modelLimitInput.addEventListener('input', () => {
       call(onModelLimitInput, modelLimitInput.value);
     });
@@ -878,7 +886,11 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     if (isFn(injectOverlayStyle)) {
       try {
         injectOverlayStyle(containerEl);
-      } catch {}
+      } catch (styleErr) {
+        if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+          console.warn('[statusbar] injectOverlayStyle:', styleErr?.message || styleErr);
+        }
+      }
     }
   }
 
@@ -1012,6 +1024,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     const customInput = elId('input', 'agy-input', 'ctx-custom-input', nodeMap);
     customInput.type = 'text';
     customInput.setAttribute('inputmode', 'numeric');
+    customInput.setAttribute('spellcheck', 'false');
     customInput.addEventListener('input', () => {
       call(handlers.onCustomLimitInput, customInput.value);
     });

@@ -293,7 +293,10 @@ export function createAddonRegistry({ api, onChange }) {
       applyPersistedSettings(updated);
       notify();
       return true;
-    } catch {
+    } catch (toggleErr) {
+      if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+        console.warn('[statusbar] addon toggle failed:', toggleErr?.message || toggleErr);
+      }
       return false;
     }
   }

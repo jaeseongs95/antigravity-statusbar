@@ -1,5 +1,5 @@
 /**
- * Dedicated CSS stylesheet module for the AddonManifest.v3 Tier-3 inline statusbar canvas (SRP).
+ * Dedicated CSS stylesheet module for the AddonManifest.v4 Tier-3 inline statusbar canvas (SRP).
  *
  * All popover, modal, settings-page, and toast styling is now 100% owned by the host Tier 1/2
  * declarative UI renderer (`ui-schema-renderer.js`). This stylesheet covers ONLY the compact
@@ -24,7 +24,7 @@ export const STATUSBAR_STYLES = `
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px 8px;
+  gap: 6px 8px;
   padding: 4px 10px;
   margin-top: 4px;
   border-top: 1px solid var(--ag-border, rgba(255, 255, 255, 0.08));
@@ -36,6 +36,8 @@ export const STATUSBAR_STYLES = `
   user-select: none;
   position: relative;
   flex-wrap: wrap;
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 .agy-inline-statusbar.agy-remote-dock {
   margin-top: 0;
@@ -49,7 +51,7 @@ export const STATUSBAR_STYLES = `
 .agy-inline-left {
   display: flex;
   align-items: center;
-  gap: 4px 6px;
+  gap: 6px;
   min-width: 0;
   flex-wrap: wrap;
 }
@@ -57,7 +59,7 @@ export const STATUSBAR_STYLES = `
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
   flex-wrap: wrap;
   margin-left: auto;
@@ -76,7 +78,7 @@ export const STATUSBAR_STYLES = `
   padding: 1px 6px;
   border-radius: 999px;
   background: var(--ag-accent-subtle, rgba(78, 161, 255, 0.14));
-  border: 1px solid rgba(78, 161, 255, 0.28);
+  border: 1px solid var(--ag-accent-border, rgba(78, 161, 255, 0.34));
   color: var(--ag-accent, #b7d7ff);
   max-width: 180px;
   overflow: hidden;
@@ -91,7 +93,9 @@ export const STATUSBAR_STYLES = `
   gap: 5px;
   background: transparent;
   border: none;
-  padding: 2px 5px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 2px 6px;
   border-radius: 5px;
   color: inherit;
   font: inherit;
@@ -146,6 +150,7 @@ export const STATUSBAR_STYLES = `
 .agy-inline-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
   background: var(--ag-surface-alt, var(--ag-surface-elevated, rgba(255, 255, 255, 0.06)));
   border: 1px solid var(--ag-border, rgba(255, 255, 255, 0.12));
@@ -153,6 +158,8 @@ export const STATUSBAR_STYLES = `
   color: var(--ag-text, rgba(255, 255, 255, 0.88));
   font: inherit;
   font-size: 11px;
+  min-width: 24px;
+  min-height: 24px;
   padding: 2px 8px;
   cursor: pointer;
   line-height: 1.35;
@@ -160,7 +167,7 @@ export const STATUSBAR_STYLES = `
 }
 .agy-inline-btn:hover:not(:disabled) {
   background: var(--ag-hover-bg, rgba(255, 255, 255, 0.13));
-  border-color: rgba(255, 255, 255, 0.22);
+  border-color: var(--ag-border-strong, var(--ag-border, rgba(148, 163, 184, 0.34)));
 }
 .agy-inline-btn:focus-visible:not(:disabled) {
   background: var(--ag-hover-bg, rgba(255, 255, 255, 0.13));
@@ -169,7 +176,7 @@ export const STATUSBAR_STYLES = `
 }
 .agy-inline-btn[aria-expanded="true"] {
   background: var(--ag-accent-subtle, rgba(59, 130, 246, 0.18));
-  border-color: rgba(59, 130, 246, 0.45);
+  border-color: var(--ag-accent-border, rgba(59, 130, 246, 0.45));
   color: var(--ag-text, #f3f4f6);
 }
 .agy-inline-btn:disabled {
