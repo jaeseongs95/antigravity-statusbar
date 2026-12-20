@@ -796,6 +796,14 @@ test('TC-V602-15: injectOverlayStyle, theme.onDidChange, applyConn, standby.quer
             throw new Error('theme sub boom');
           },
         },
+        onVisibilityChange: () => {
+          throw new Error('vis sub boom');
+        },
+        hostI18n: {
+          onDidChange: () => {
+            throw new Error('i18n sub boom');
+          },
+        },
         resolvePort: async () => ({ ok: true, origin: 'http://127.0.0.1:49991' }),
         mountSlot: () => makeMiniEl('div'),
         unmountSlot() {},
@@ -813,6 +821,8 @@ test('TC-V602-15: injectOverlayStyle, theme.onDidChange, applyConn, standby.quer
     await new Promise((r) => setTimeout(r, 25));
     appCfg.dispose();
     assert.ok(warns.some((w) => w.includes('theme.onDidChange')));
+    assert.ok(warns.some((w) => w.includes('onVisibilityChange')));
+    assert.ok(warns.some((w) => w.includes('hostI18n.onDidChange')));
     assert.ok(warns.some((w) => w.includes('applyConn')));
 
     // 3) standby.queryAnchor throw logs warning and does not throw
@@ -852,6 +862,33 @@ test('TC-V602-15: injectOverlayStyle, theme.onDidChange, applyConn, standby.quer
         }),
       /ERR_SYMLINK_FORBIDDEN/,
     );
+
+    // 5) json-settings-store logs lock release warning without masking update() success
+    const origStderr = process.stderr.write.bind(process.stderr);
+    const origFspRead = fsp.readFile;
+    let storeErrBuf = '';
+    const storeDir = path.join(tmpDir, 'store-rel');
+    fs.mkdirSync(storeDir, { recursive: true });
+    try {
+      process.stderr.write = (chunk, ...rest) => {
+        storeErrBuf += String(chunk || '');
+        return origStderr(chunk, ...rest);
+      };
+      fsp.readFile = async (p, ...rest) => {
+        if (String(p).includes('.lock') && String(p).endsWith('owner')) {
+          throw Object.assign(new Error('owner denied'), { code: 'EACCES' });
+        }
+        return origFspRead.call(fsp, p, ...rest);
+      };
+      const relStore = createJsonSettingsStore({ dataDir: storeDir });
+      const updated = await relStore.update({ locale: 'en' });
+      assert.equal(updated.locale, 'en');
+      assert.ok(storeErrBuf.includes('lock release warning'));
+    } finally {
+      process.stderr.write = origStderr;
+      fsp.readFile = origFspRead;
+      fs.rmSync(storeDir, { recursive: true, force: true });
+    }
   } finally {
     console.warn = origWarn;
     fs.rmSync(tmpDir, { recursive: true, force: true });
