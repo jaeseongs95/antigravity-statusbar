@@ -46,7 +46,11 @@ import { createBarController } from '../../src/adapters/antigravity/addon/bar-co
 import { createInlineI18n } from '../../src/adapters/antigravity/addon/i18n.mjs';
 import { createSurfaceViews } from '../../src/adapters/antigravity/addon/surface-views.mjs';
 import { renderAddonRendererBundleFiles } from '../../src/adapters/antigravity/addon/bundle-builder.mjs';
-import { startAddonStatusbar } from '../../src/adapters/antigravity/addon/bootstrap.mjs';
+import { startAddonStatusbar, startStandbyStatusbar } from '../../src/adapters/antigravity/addon/bootstrap.mjs';
+import { installUiBridge, renderUiBridgeScript } from '../../src/adapters/antigravity/ui-bridge.mjs';
+import { acquireDirLock, writeFileAtomic } from '../../src/adapters/storage/fs-atomic-lock.mjs';
+import { createAddonHostAdapter } from '../../src/adapters/antigravity/addon/addon-host-adapter.mjs';
+import { isCliEntrypoint } from '../../src/core/node-version-guard.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -1356,6 +1360,431 @@ test('TC-V601-01: superseded zombie sidecar yields port and fails closed on leas
   }
 });
 
+test('TC-V602-10: formatSafeErr sanitizeError paths, standby/bootstrap fault isolation, and stale-lock restore race', async () => {
+  const origWarn = console.warn;
+  const warns = [];
+  console.warn = (...args) => warns.push(args.join(' '));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v602-fault-'));
+  try {
+    // 1) bar-controller: sanitizeError { safeSummary }, { code }, throwing + showToast throwing
+    const makeCtrlWithSanitizer = (sanitizeError, showToast) => {
+      const doc = makeMiniDoc();
+      const i18n = createInlineI18n('ko');
+      const view = createBarView({ doc, i18n });
+      const captured = {};
+      const fakeHp = {
+        surface: 'desktop',
+        capabilities: { hasLocalLoopback: true, hasStructuredDiagnostics: true },
+        sanitizeError,
+        openPopup: () => ({ bodyEl: makeMiniEl('div'), close() {}, reposition() {} }),
+        openModal: () => ({ bodyEl: makeMiniEl('div'), close() {} }),
+        showToast,
+      };
+      const fakeApi = {
+        isConfigured: () => true,
+        isConnected: () => true,
+        async post(p) {
+          if (p === '/api/settings/update') throw Object.assign(new Error('raw leak secret'), { code: 'ERR_SAVE_FAIL' });
+          return { locale: 'ko', autoCompact: true, customButtons: [] };
+        },
+      };
+      const ctrl = createBarController({
+        hostPort: fakeHp,
+        api: fakeApi,
+        i18n,
+        addons: createAddonRegistry({ api: fakeApi, onChange() {} }),
+        barView: view,
+        surfaceViews: {
+          mountQuickPopover(_e, o) {
+            captured.popup = o.handlers;
+            return { update() {}, dispose() {} };
+          },
+          mountSettingsCanvas(_e, o) {
+            captured.modal = o.handlers;
+            return { update() {}, dispose() {} };
+          },
+        },
+        sharedState: {
+          quotaState: null,
+          autoCompact: true,
+          autoCompactWhileRunning: 'resume',
+          defaultCustomLimit: null,
+          modelLimits: [],
+          sessionLimits: new Map(),
+          fallbackSessionId: '',
+        },
+        doc,
+        win: {},
+      });
+      return { ctrl, captured };
+    };
+
+    for (const san of [
+      () => ({ safeSummary: 'SAFE_SUM' }),
+      () => ({ code: 'SAN_CODE' }),
+      () => {
+        throw new Error('sanitizer exploded');
+      },
+    ]) {
+      const { ctrl, captured } = makeCtrlWithSanitizer(san, () => {
+        throw new Error('toast exploded');
+      });
+      ctrl.openGlobalLimits();
+      captured.modal.onDefaultInput('150000');
+      await captured.modal.onDefaultApply();
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+      ctrl.destroy();
+    }
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(warns.some((w) => w.includes('sanitizeError')), 'Throwing sanitizeError must warn and fall back');
+
+    // 2) startStandbyStatusbar fault isolation across reload, unsubscribeI18n, unmountSlot, removeStyle
+    const sDoc = makeMiniDoc();
+    const box = makeMiniEl('div');
+    box.setAttribute('data-testid', 'agent-input-box');
+    sDoc.body.appendChild(box);
+    const standbyHp = {
+      mountSlot: () => box,
+      queryAnchor: () => box,
+      unmountSlot: () => {
+        throw new Error('unmount boom');
+      },
+      injectStyle() {},
+      removeStyle: () => {
+        throw new Error('removeStyle boom');
+      },
+      onDispose() {},
+      hostI18n: {
+        onDidChange: () => () => {
+          throw new Error('unsub boom');
+        },
+      },
+    };
+    const standby = startStandbyStatusbar({
+      hostPort: standbyHp,
+      i18n: createInlineI18n('ko'),
+      doc: sDoc,
+      win: {
+        location: {
+          reload() {
+            throw new Error('reload boom');
+          },
+        },
+      },
+    });
+    const findTag = (node, tag) => {
+      if (!node) return null;
+      if (node.tagName === tag.toUpperCase()) return node;
+      for (const ch of node.childNodes || []) {
+        const f = findTag(ch, tag);
+        if (f) return f;
+      }
+      return null;
+    };
+    const reloadBtn = findTag(box, 'button');
+    reloadBtn.dispatchEvent({ type: 'click', isTrusted: true });
+    standby.dispose();
+    assert.ok(warns.some((w) => w.includes('standby.reload')));
+    assert.ok(warns.some((w) => w.includes('standby.unsubscribeI18n')));
+    assert.ok(warns.some((w) => w.includes('standby.unmountSlot')));
+    assert.ok(warns.some((w) => w.includes('standby.removeStyle')));
+
+    // 3) startAddonStatusbar fault isolation on hostI18n.getLocale and services.provide
+    const bDoc = makeMiniDoc();
+    let onDispFn = null;
+    const bApi = {
+      isConfigured: () => false,
+      isConnected: () => false,
+      getBaseUrl: () => '',
+      configure: () => false,
+      clearConnection: () => false,
+      abortAll() {},
+      post: async () => ({}),
+    };
+    const app = startAddonStatusbar({
+      addons: createAddonRegistry({ api: bApi, onChange() {} }),
+      hostPort: {
+        surface: 'desktop',
+        capabilities: { hasLocalLoopback: true, hasSettingsBridge: false, hasStructuredDiagnostics: true },
+        hostI18n: {
+          getLocale: () => {
+            throw new Error('loc boom');
+          },
+        },
+        services: {
+          provide: () => {
+            throw new Error('svc boom');
+          },
+        },
+        mountSlot: () => makeMiniEl('div'),
+        unmountSlot() {},
+        injectStyle() {},
+        removeStyle() {},
+        onDispose: (fn) => {
+          onDispFn = fn;
+        },
+      },
+      api: bApi,
+      i18n: createInlineI18n('ko'),
+      doc: bDoc,
+      win: {},
+      createBarViewFn: createBarView,
+      createBarControllerFn: createBarController,
+    });
+    if (onDispFn) onDispFn();
+    app.dispose();
+    assert.ok(warns.some((w) => w.includes('hostI18n.getLocale')));
+    assert.ok(warns.some((w) => w.includes('services.provide')));
+
+    // 4) fs-atomic-lock: stale lock that turns fresh right after rename is restored; non-EEXIST/ENOENT restore error propagates
+    const raceTarget = path.join(tmpDir, 'restore.json');
+    const raceLock = `${raceTarget}.lock`;
+    fs.mkdirSync(raceLock);
+    const oldSec = (Date.now() - 10_000) / 1000;
+    fs.utimesSync(raceLock, oldSec, oldSec);
+    await assert.rejects(
+      () =>
+        acquireDirLock(raceTarget, {
+          staleMs: 100,
+          retries: 1,
+          minTimeoutMs: 5,
+          maxTimeoutMs: 5,
+          fsOps: {
+            ...fs.promises,
+            lstat: async (p) => {
+              const st = await fs.promises.lstat(p);
+              if (String(p).includes('.stale.')) {
+                return { isSymbolicLink: () => false, mtimeMs: Date.now() };
+              }
+              return st;
+            },
+            rename: async (src, dst) => {
+              if (String(src).includes('.stale.')) {
+                throw Object.assign(new Error('restore boom'), { code: 'EIO' });
+              }
+              return fs.promises.rename(src, dst);
+            },
+          },
+        }),
+      (err) => err?.code === 'EIO',
+    );
+  } finally {
+    console.warn = origWarn;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('TC-V602-11: lease rotation superseded abort, host-adapter/bar-view/controller fault isolation, and isCliEntrypoint statSync error guard', async () => {
+  const origWarn = console.warn;
+  const warns = [];
+  console.warn = (...args) => warns.push(args.join(' '));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v602-fault2-'));
+  try {
+    // 1) isCliEntrypoint returns false cleanly when statSync throws on case-equivalent paths
+    assert.equal(
+      isCliEntrypoint('/App/cli.mjs', '/app/cli.mjs', {
+        statSync: () => {
+          throw new Error('EACCES');
+        },
+      }),
+      false,
+    );
+
+    // 2) addon-host-adapter isolates unmountSlot throw when switching mount targets
+    const mountedTargets = [];
+    let shouldThrowUnmount = true;
+    const adapter = createAddonHostAdapter(
+      {
+        apiVersion: 3,
+        ui: {
+          mountCanvas: (_id, opts) => {
+            mountedTargets.push(opts?.container || null);
+            return opts?.container || makeMiniEl('div');
+          },
+          injectStyle() {},
+          removeStyle() {},
+        },
+        dom: {
+          unmountSlot: () => {
+            if (shouldThrowUnmount) throw new Error('unmount target boom');
+            return true;
+          },
+        },
+        lifecycle: { onDispose() {} },
+      },
+      'antigravity-statusbar.root',
+    );
+    const tA = makeMiniEl('div');
+    const tB = makeMiniEl('div');
+    adapter.mountSlot(tA);
+    adapter.mountSlot(tB);
+    shouldThrowUnmount = false;
+    assert.equal(mountedTargets.length, 2);
+    assert.ok(warns.some((w) => w.includes('hostAdapter.unmountRoot')));
+
+    // 3) bar-view isolates throwing getBoundingClientRect & delegated item onClick, and preserves focus across renderAddonButtons
+    const vDoc = makeMiniDoc();
+    const view = createBarView({ doc: vDoc, i18n: createInlineI18n('ko') });
+    let seenAnchor = 'unset';
+    let clickedCount = 0;
+    view.renderDelegatedItems({
+      leftItems: [
+        {
+          pluginId: 'peer',
+          id: 'd1',
+          label: 'D1',
+          slot: 'left',
+          onClick: (payload) => {
+            seenAnchor = payload.anchorRect;
+            clickedCount += 1;
+            throw new Error('delegated boom');
+          },
+        },
+      ],
+    });
+    let refocused = false;
+    const btnArgs = {
+      persistedButtons: [{ id: 'a1', label: 'A1', command: '/plan', enabled: true }],
+      runtimeButtons: [{ id: 'r1', label: 'R1' }],
+      onPersistedClick() {},
+      onRuntimeClick() {},
+    };
+    view.renderAddonButtons(btnArgs);
+    const findAttr = (node, attr, val) => {
+      if (!node) return null;
+      if (node.getAttribute && node.getAttribute(attr) === val) return node;
+      for (const ch of node.childNodes || []) {
+        const f = findAttr(ch, attr, val);
+        if (f) return f;
+      }
+      return null;
+    };
+    vDoc.activeElement = findAttr(view.barEl, 'data-addon-btn-key', 'p:a1');
+    view.renderAddonButtons(btnArgs);
+    refocused = Boolean(findAttr(view.barEl, 'data-addon-btn-key', 'p:a1'));
+    assert.equal(refocused, true);
+    const d1Btn = findAttr(view.barEl, 'data-status-item-id', 'd1');
+    assert.ok(d1Btn);
+    d1Btn.getBoundingClientRect = () => {
+      throw new Error('rect boom');
+    };
+    d1Btn.dispatchEvent({ type: 'click', isTrusted: true });
+    assert.equal(clickedCount, 1);
+    assert.equal(seenAnchor, null);
+    assert.ok(warns.some((w) => w.includes('getBoundingClientRect')));
+    assert.ok(warns.some((w) => w.includes('delegated item onClick')));
+
+    // 4) bar-controller isolates openHostBridgeDialog & handle.close throws
+    const cDoc = makeMiniDoc();
+    const fakeApi = { isConfigured: () => true, isConnected: () => true, post: async () => ({ locale: 'ko', autoCompact: true, customButtons: [] }) };
+    const ctrl = createBarController({
+      isRemoteWeb: true,
+      hostPort: {
+        surface: 'remote-web',
+        capabilities: { hasLocalLoopback: true, hasRemoteHostBridge: true },
+        openHostBridgeDialog: () => {
+          throw new Error('bridge dlg boom');
+        },
+        openModal: () => ({
+          bodyEl: makeMiniEl('div'),
+          close() {
+            throw new Error('modal close boom');
+          },
+        }),
+      },
+      api: fakeApi,
+      i18n: createInlineI18n('ko'),
+      addons: createAddonRegistry({ api: fakeApi, onChange() {} }),
+      barView: createBarView({ doc: cDoc, i18n: createInlineI18n('ko') }),
+      surfaceViews: {
+        mountQuickPopover: () => ({ update() {}, dispose() {} }),
+        mountSettingsCanvas: () => ({ update() {}, dispose() {} }),
+      },
+      sharedState: {
+        quotaState: null,
+        autoCompact: true,
+        autoCompactWhileRunning: 'resume',
+        defaultCustomLimit: null,
+        modelLimits: [],
+        sessionLimits: new Map(),
+        fallbackSessionId: '',
+      },
+      doc: cDoc,
+      win: {},
+    });
+    ctrl.openHostBridgeDialog();
+    ctrl.openGlobalLimits();
+    ctrl.destroy();
+    assert.ok(warns.some((w) => w.includes('openHostBridgeDialog')));
+    assert.ok(warns.some((w) => w.includes('handle.close')));
+
+    // 5) sidecar-entry: lease rotation superseded error closes rotated server cleanly and invokes onSuperseded
+    const getFreePort = () =>
+      new Promise((resolve, reject) => {
+        const srv = http.createServer();
+        srv.once('error', reject);
+        srv.listen(0, '127.0.0.1', () => {
+          const addr = srv.address();
+          const p = addr && typeof addr === 'object' ? addr.port : 0;
+          srv.close((err) => (err ? reject(err) : resolve(p)));
+        });
+      });
+    const p1 = await getFreePort();
+    const p2 = await getFreePort();
+    const hostDataDir = path.join(tmpDir, 'host');
+    fs.mkdirSync(hostDataDir, { recursive: true });
+    let rotated = false;
+    let supersededCalls = 0;
+    const sc = await startSidecar(
+      {
+        ANTIGRAVITY_SIDECAR_UI_TOKEN: 'tok-v602-fault2-secret-1234567890',
+        ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
+        ANTIGRAVITY_CSRF_TOKEN: 'dummy-csrf-token-v602',
+        STATUSBAR_DATA_DIR: path.join(tmpDir, 'data'),
+        HOST_DATA_DIR: hostDataDir,
+        STATUSBAR_WATCH_STDIN: '0',
+      },
+      {
+        watchStdin: false,
+        leaseSyncIntervalMs: 200,
+        statHostPortLeaseFingerprint: () => (rotated ? 'fp-2' : 'fp-1'),
+        readHostPortLease: () =>
+          rotated
+            ? { port: p2, leaseToken: 'lease-tok-v602-22222222222222222', hostPid: process.pid }
+            : { port: p1, leaseToken: 'lease-tok-v602-11111111111111111', hostPid: process.pid },
+        rendererPublisher: {
+          publish: async ({ onlyIfOwner }) => {
+            if (onlyIfOwner) {
+              rotated = 'superseded';
+              throw Object.assign(new Error('ERR_SIDECAR_SUPERSEDED'), { code: 'ERR_SIDECAR_SUPERSEDED' });
+            }
+            return path.join(hostDataDir, 'antigravity-statusbar-runtime.json');
+          },
+          teardown: async () => path.join(hostDataDir, 'antigravity-statusbar-runtime.json'),
+          teardownSync: () => path.join(hostDataDir, 'antigravity-statusbar-runtime.json'),
+          isSuperseded: async () => rotated === 'superseded',
+        },
+        onSuperseded: async () => {
+          supersededCalls += 1;
+        },
+      },
+    );
+    try {
+      rotated = true;
+      const ok = await sc.reconcileHostLease({ force: true });
+      assert.equal(ok, false);
+      assert.ok(supersededCalls >= 1, 'Superseded error during lease rotation publish must invoke onSuperseded');
+      assert.equal(sc.port, p1, 'Failed rotated server must not replace active state');
+    } finally {
+      await sc.stop();
+    }
+  } finally {
+    console.warn = origWarn;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('TC-V601-02: bootstrap does not verify mismatched origin on /api/settings/get alone and force-rotates away from dead-LS zombie', async () => {
   const doc = makeMiniDoc();
   const conv = makeMiniEl('div');
@@ -1897,6 +2326,35 @@ test('TC-V602-04: api-client rejects HTTP 200 non-JSON/non-object and compaction
   });
   await assert.rejects(() => apiFetchJson.post('/api/quota', {}), (err) => err?.code === 'ERR_INVALID_JSON_RESPONSE');
 
+  // Non-OK non-JSON body preserves HTTP error (does not mask as ERR_INVALID_JSON_RESPONSE); empty 200 text resolves {}
+  const apiErrNonJson = createSidecarApiClient({
+    baseUrl: 'http://127.0.0.1:41234',
+    token: 'tok-valid-1234567890',
+    netFetchImpl: null,
+    fetchImpl: async () => ({ ok: false, status: 502, text: async () => '<html>bad gateway</html>' }),
+  });
+  await assert.rejects(
+    () => apiErrNonJson.post('/api/quota', {}),
+    (err) => err?.status === 502 && err?.code === 'HTTP_ERROR',
+  );
+  const apiErrBadMethod = createSidecarApiClient({
+    baseUrl: 'http://127.0.0.1:41234',
+    authMode: 'broker',
+    netFetchImpl: async () => ({ ok: false, status: 503, json: async () => 'bad-shape' }),
+    fetchImpl: null,
+  });
+  await assert.rejects(
+    () => apiErrBadMethod.post('/api/quota', {}),
+    (err) => err?.status === 503 && err?.code === 'HTTP_ERROR',
+  );
+  const apiEmptyOk = createSidecarApiClient({
+    baseUrl: 'http://127.0.0.1:41234',
+    token: 'tok-valid-1234567890',
+    netFetchImpl: null,
+    fetchImpl: async () => ({ ok: true, status: 200, text: async () => '' }),
+  });
+  assert.deepEqual(await apiEmptyOk.post('/api/quota', {}), {});
+
   // compaction-adapter structured timeout classification vs message-only regex false positive
   let fallbackSpawnCount = 0;
   const makeFakeSpawn = () => () => {
@@ -2138,5 +2596,219 @@ test('TC-V602-06: statusbar-addon CLI rejects invalid --slot and unexpected posi
   } finally {
     process.stderr.write = origStderrWrite;
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('TC-V602-07: ui-bridge captures/strips tokens safely under restricted webviews and enforces POST /api/* contract', async () => {
+  assert.ok(renderUiBridgeScript().includes('installUiBridge'));
+  const validTok = 'a'.repeat(32);
+  const replaced = [];
+  const stored = new Map();
+  const calls = [];
+  const winNormal = {
+    location: { href: `http://127.0.0.1:41000/?foo=1&token=${validTok}#sec` },
+    sessionStorage: {
+      setItem: (k, v) => stored.set(k, v),
+      getItem: (k) => stored.get(k) || null,
+    },
+    history: { replaceState: (_s, _t, u) => replaced.push(u) },
+    fetch: async (endpoint, init) => {
+      calls.push({ endpoint, init });
+      if (endpoint === '/api/ok') return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      if (endpoint === '/api/err-json') {
+        return { ok: false, status: 403, json: async () => ({ error: { code: 'FORBIDDEN_LEASE', message: 'denied' } }) };
+      }
+      return {
+        ok: false,
+        status: 502,
+        json: async () => {
+          throw new SyntaxError('bad json');
+        },
+      };
+    },
+  };
+  installUiBridge(winNormal, URL);
+  assert.equal(winNormal.__STATUSBAR_HOST_BRIDGE__.hasToken(), true);
+  assert.equal(replaced[0], '/?foo=1#sec');
+  assert.equal(stored.get('__statusbar_sidecar_token__'), validTok);
+
+  await assert.rejects(() => winNormal.__STATUSBAR_HOST_BRIDGE__.request('https://evil.example/api/x'), /Invalid API endpoint/);
+  assert.deepEqual(await winNormal.__STATUSBAR_HOST_BRIDGE__.request('/api/ok', { a: 1 }), { ok: true });
+  assert.equal(calls[0].init.method, 'POST');
+  assert.equal(calls[0].init.credentials, 'omit');
+  assert.equal(calls[0].init.cache, 'no-store');
+  assert.equal(calls[0].init.headers['x-statusbar-token'], validTok);
+
+  await assert.rejects(
+    () => winNormal.__STATUSBAR_HOST_BRIDGE__.request('/api/err-json', {}),
+    (err) => err.status === 403 && err.code === 'FORBIDDEN_LEASE' && err.message === 'denied',
+  );
+  await assert.rejects(
+    () => winNormal.__STATUSBAR_HOST_BRIDGE__.request('/api/err-bad', {}),
+    (err) => err.status === 502 && err.code === 'HTTP_ERROR' && err.message === 'HTTP 502',
+  );
+
+  // Restricted storage & history must still keep token in closure
+  const winRestricted = {
+    location: { href: `http://127.0.0.1:41000/?token=${validTok}` },
+    sessionStorage: {
+      setItem: () => {
+        throw new Error('blocked');
+      },
+      getItem: () => {
+        throw new Error('blocked');
+      },
+    },
+    history: {
+      replaceState: () => {
+        throw new Error('blocked');
+      },
+    },
+    fetch: async () => ({ ok: true, status: 200, json: async () => ({}) }),
+  };
+  installUiBridge(winRestricted, URL);
+  assert.equal(winRestricted.__STATUSBAR_HOST_BRIDGE__.hasToken(), true);
+
+  // Missing query token + throwing sessionStorage.getItem falls back to empty token
+  const winNoTok = {
+    location: { href: 'http://127.0.0.1:41000/' },
+    sessionStorage: {
+      getItem: () => {
+        throw new Error('blocked');
+      },
+    },
+  };
+  installUiBridge(winNoTok, URL);
+  assert.equal(winNoTok.__STATUSBAR_HOST_BRIDGE__.hasToken(), false);
+
+  // Malformed URL falls back cleanly without throwing
+  const winBadUrl = { location: { href: 'http://[invalid' } };
+  installUiBridge(winBadUrl, class {
+    constructor() {
+      throw new TypeError('bad url');
+    }
+  });
+  assert.equal(winBadUrl.__STATUSBAR_HOST_BRIDGE__.hasToken(), false);
+});
+
+test('TC-V602-08: fs-atomic-lock logs non-ENOENT cleanup/heartbeat failures and handles stale lock race paths safely', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v602-lock-'));
+  const origStderr = process.stderr.write.bind(process.stderr);
+  let errBuf = '';
+  process.stderr.write = (chunk, ...rest) => {
+    errBuf += String(chunk || '');
+    return origStderr(chunk, ...rest);
+  };
+  try {
+    const target = path.join(tmpDir, 'data.json');
+    await assert.rejects(
+      () =>
+        writeFileAtomic(target, '{}', {
+          fsOps: {
+            ...fs.promises,
+            open: async () => {
+              throw Object.assign(new Error('disk write boom'), { code: 'EIO' });
+            },
+            unlink: async () => {
+              throw Object.assign(new Error('unlink boom'), { code: 'EACCES' });
+            },
+          },
+        }),
+      (err) => err?.code === 'EIO',
+    );
+    assert.ok(errBuf.includes('unlink boom'), 'Non-ENOENT temp cleanup error must be logged');
+
+    // Heartbeat utimes failure logs warning while lock held
+    const lockTarget = path.join(tmpDir, 'hb.json');
+    const releaseHb = await acquireDirLock(lockTarget, {
+      staleMs: 50,
+      fsOps: {
+        ...fs.promises,
+        utimes: async () => {
+          throw Object.assign(new Error('utimes boom'), { code: 'EACCES' });
+        },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 70));
+    await releaseHb();
+    assert.ok(errBuf.includes('utimes boom'), 'Heartbeat utimes failure must be logged');
+
+    // Non-retryable rename failure while reaping stale lock propagates
+    const staleTarget = path.join(tmpDir, 'stale.json');
+    const staleLockDir = `${staleTarget}.lock`;
+    fs.mkdirSync(staleLockDir);
+    const oldSec = (Date.now() - 10_000) / 1000;
+    fs.utimesSync(staleLockDir, oldSec, oldSec);
+    await assert.rejects(
+      () =>
+        acquireDirLock(staleTarget, {
+          staleMs: 100,
+          retries: 1,
+          minTimeoutMs: 5,
+          maxTimeoutMs: 5,
+          fsOps: {
+            ...fs.promises,
+            rename: async () => {
+              throw Object.assign(new Error('rename denied'), { code: 'EPERM_CUSTOM' });
+            },
+          },
+        }),
+      (err) => err?.code === 'EPERM_CUSTOM',
+    );
+  } finally {
+    process.stderr.write = origStderr;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('TC-V602-09: runtime-publisher tolerates corrupt active state, propagates non-ENOENT read errors, and guards teardownSync/post-teardown publish', async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v602-pub2-'));
+  try {
+    const hostDataDir = path.join(tmpRoot, 'host');
+    fs.mkdirSync(hostDataDir, { recursive: true });
+    const rtFile = path.join(hostDataDir, 'antigravity-statusbar-runtime.json');
+    const idA = `sb-${process.pid}-cccc3333`;
+    const idB = `sb-${process.pid}-dddd4444`;
+    const alive = () => true;
+
+    // Corrupt JSON on disk is ignored so a healthy instance can publish cleanly
+    fs.writeFileSync(rtFile, '{not-valid-json', 'utf8');
+    const pubA = createSettingsBridgePublisher({ hostDataDir, isProcessAliveFn: alive });
+    await pubA.publish({ baseUrl: 'http://127.0.0.1:42001', instanceId: idA });
+    assert.equal(JSON.parse(fs.readFileSync(rtFile, 'utf8')).instanceId, idA);
+
+    // teardownSync skips overwrite when lock directory is present
+    const lockDir = `${rtFile}.lock`;
+    fs.mkdirSync(lockDir);
+    pubA.teardownSync();
+    assert.equal(JSON.parse(fs.readFileSync(rtFile, 'utf8')).mode, 'active');
+    fs.rmdirSync(lockDir);
+
+    // teardownSync skips overwrite when another instance owns the file
+    const pubB = createSettingsBridgePublisher({ hostDataDir, isProcessAliveFn: alive });
+    await pubB.publish({ baseUrl: 'http://127.0.0.1:42002', instanceId: idB });
+    pubA.teardownSync();
+    assert.equal(JSON.parse(fs.readFileSync(rtFile, 'utf8')).instanceId, idB);
+
+    // teardownSync writes standby when self owns the file and no lock exists
+    pubB.teardownSync();
+    assert.equal(JSON.parse(fs.readFileSync(rtFile, 'utf8')).mode, 'standby');
+
+    // publish() after teardown() must NOT flip standby back to active
+    await pubB.publish({ baseUrl: 'http://127.0.0.1:42003', instanceId: idB });
+    assert.equal(JSON.parse(fs.readFileSync(rtFile, 'utf8')).mode, 'standby');
+
+    // Non-file target error in teardownSync/publish propagates
+    const dirHost = path.join(tmpRoot, 'dir-host');
+    fs.mkdirSync(dirHost, { recursive: true });
+    const pubDir = createSettingsBridgePublisher({ hostDataDir: dirHost, isProcessAliveFn: alive });
+    fs.mkdirSync(path.join(dirHost, 'antigravity-statusbar-runtime.json'), { recursive: true });
+    await assert.rejects(
+      () => pubDir.publish({ baseUrl: 'http://127.0.0.1:42004', instanceId: idA }),
+      /ERR_INVALID_SETTINGS_BRIDGE_FILE/,
+    );
+    assert.equal(await pubDir.isSuperseded(), false);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
