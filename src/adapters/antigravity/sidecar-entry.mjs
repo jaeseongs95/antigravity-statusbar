@@ -18,6 +18,7 @@ import {
 import {
   createSettingsBridgePublisher,
   createSidecarInstanceId,
+  isProcessAlive,
 } from './addon/runtime-publisher.mjs';
 import { createAntigravityCompactionAdapter } from './compaction-adapter.mjs';
 import { isWindowsReservedDeviceSegment } from '../shared/fs-safety.mjs';
@@ -854,12 +855,16 @@ function createHostLeaseReconciler({
   setState,
   getPublisher,
   isShuttingDown,
+  checkSuperseded = null,
   initialFingerprint,
 }) {
   let lastFingerprint = initialFingerprint;
   let inFlight = false;
 
   async function rebindToLease(nextLease) {
+    if (typeof checkSuperseded === 'function' && (await checkSuperseded({ awaitStop: true }))) {
+      return false;
+    }
     const nextSidecar = makeServer(nextLease.port, nextLease);
     let nextInfo;
     try {
@@ -871,7 +876,10 @@ function createHostLeaseReconciler({
       );
       return false;
     }
-    if (isShuttingDown()) {
+    if (
+      isShuttingDown() ||
+      (typeof checkSuperseded === 'function' && (await checkSuperseded({ awaitStop: true })))
+    ) {
       await closeServerCleanly(nextSidecar);
       return false;
     }
@@ -900,12 +908,18 @@ function createHostLeaseReconciler({
     if (isShuttingDown() || inFlight) return false;
     inFlight = true;
     try {
+      if (typeof checkSuperseded === 'function' && (await checkSuperseded({ awaitStop: true }))) {
+        return false;
+      }
       const fp = await Promise.resolve(statLeaseFn({ hostDataDir }));
       if (isShuttingDown()) return false;
       if (!force && fp === lastFingerprint) return false;
       lastFingerprint = fp;
       const nextLease = await Promise.resolve(readLeaseFn({ hostDataDir }));
       if (isShuttingDown()) return false;
+      if (typeof checkSuperseded === 'function' && (await checkSuperseded({ awaitStop: true }))) {
+        return false;
+      }
       const cur = getState();
       if (!nextLease) {
         if (cur.lease) {
@@ -1019,6 +1033,47 @@ export async function startSidecar(env = process.env, deps = {}) {
     lease: null,
   };
   let lastMismatchDiskFp = initialFingerprint;
+  let rendererPublisher = null;
+  let rendererCleanedUp = false;
+  let shuttingDown = false;
+  let supersededTriggered = false;
+  let stdinWatched = false;
+  let stopFn = null;
+  let shutdownFn = null;
+
+  async function checkSuperseded({ awaitStop = true } = {}) {
+    if (shuttingDown || supersededTriggered) return true;
+    if (!rendererPublisher || typeof rendererPublisher.isSuperseded !== 'function') {
+      return false;
+    }
+    let superseded = false;
+    try {
+      superseded = Boolean(await rendererPublisher.isSuperseded());
+    } catch {
+      return false;
+    }
+    if (!superseded) return false;
+    supersededTriggered = true;
+    process.stderr.write(
+      '[statusbar-sidecar] superseded by a newer live sidecar instance; releasing port and shutting down\n',
+    );
+    const runYield = async () => {
+      if (typeof deps.onSuperseded === 'function') {
+        if (typeof stopFn === 'function') await stopFn();
+        await Promise.resolve(deps.onSuperseded());
+      } else if (typeof shutdownFn === 'function') {
+        await shutdownFn(0);
+      }
+    };
+    if (awaitStop) {
+      await runYield();
+    } else {
+      setImmediate(() => {
+        void runYield();
+      });
+    }
+    return true;
+  }
 
   const makeServer = (targetPort, hostLease) =>
     createSidecarServer({
@@ -1029,6 +1084,10 @@ export async function startSidecar(env = process.env, deps = {}) {
       enableStaticUi,
       hostLease,
       onLeaseMismatch: async () => {
+        if (await checkSuperseded({ awaitStop: false })) {
+          runtimeState.lease = null;
+          return null;
+        }
         const fp = await Promise.resolve(statLeaseFn({ hostDataDir }));
         if (fp === null) {
           lastMismatchDiskFp = null;
@@ -1055,16 +1114,18 @@ export async function startSidecar(env = process.env, deps = {}) {
   runtimeState.url = initialBind.info.url;
   runtimeState.lease = initialBind.lease;
 
-  // v5.0.0 (trusted, settingsBridge.rejectSecrets: true default-deny): Publish secret-free Desktop loopback discovery metadata
-  // (`HOST_DATA_DIR/antigravity-statusbar-runtime.json`) so `runtime/statusbar-renderer.js` stays 100% immutable.
+  // v6.0.0 (trusted, settingsBridge.rejectSecrets: true default-deny): Publish secret-free Desktop loopback discovery metadata
+  // (`HOST_DATA_DIR/antigravity-statusbar-runtime.json`) so `runtime/renderer/` stays 100% immutable.
   const addonPublishDisabled = env.STATUSBAR_DISABLE_ADDON_PUBLISH === '1';
-  let rendererPublisher = null;
+  const isProcessAliveFn =
+    typeof deps.isProcessAlive === 'function' ? deps.isProcessAlive : isProcessAlive;
   if (!addonPublishDisabled) {
     try {
       rendererPublisher = assertRendererPublisherPort(
         deps.rendererPublisher ||
           createSettingsBridgePublisher({
             hostDataDir,
+            isProcessAliveFn,
           }),
       );
       await rendererPublisher.publish({ baseUrl: runtimeState.url, instanceId });
@@ -1085,10 +1146,6 @@ export async function startSidecar(env = process.env, deps = {}) {
     })}\n`,
   );
 
-  let rendererCleanedUp = false;
-  let shuttingDown = false;
-  let stdinWatched = false;
-
   // Extenra v3.9.0+ host-owned loopback port lease watcher (handles boot-order race & port rotation)
   const reconcileHostLease =
     explicitEnvPort === null
@@ -1107,6 +1164,7 @@ export async function startSidecar(env = process.env, deps = {}) {
           },
           getPublisher: () => rendererPublisher,
           isShuttingDown: () => shuttingDown,
+          checkSuperseded,
           initialFingerprint:
             initialBind.lease !== null && runtimeState.port === initialBind.lease.port
               ? initialFingerprint
@@ -1204,6 +1262,8 @@ export async function startSidecar(env = process.env, deps = {}) {
     await cleanupResources();
     process.exit(typeof exitCode === 'number' ? exitCode : 0);
   };
+  stopFn = stop;
+  shutdownFn = shutdown;
 
   const onSigTerm = () => {
     void shutdown(0);

@@ -457,6 +457,24 @@ export function startAddonStatusbar({
     }
   }
 
+  function markVerifiedOrig({ allowMismatch = false } = {}) {
+    if (!hostOrig) return;
+    if (!allowMismatch && brUrl && hostOrig !== brUrl) return;
+    verifiedOrig = hostOrig;
+    rotTries = 0;
+  }
+
+  async function probeRecoveredOrig() {
+    const s = await api.post(E.AP.SETTINGS_GET, {}, hp.lifecycleSignal || undefined);
+    if (disposed) return false;
+    markVerifiedOrig({ allowMismatch: true });
+    applyCfg(s);
+    controller.render();
+    void refreshQuota({ forceRefresh: hasExpQuota(sh.quotaState, Date.now()) });
+    void pollSnapSess();
+    return true;
+  }
+
   function recoverLease(err) {
     if (disposed || isRem || !brUrl || !isFn(hp.allocatePort) || rotTries >= MAX_ROT || !isLeaseErr(err)) {
       return Promise.resolve(false);
@@ -475,15 +493,7 @@ export function startAddonStatusbar({
           if (fresh && fresh !== prevOrig) {
             if (!canPoll()) return true;
             try {
-              const s = await api.post(E.AP.SETTINGS_GET, {}, hp.lifecycleSignal || undefined);
-              if (disposed) return false;
-              verifiedOrig = fresh;
-              rotTries = 0;
-              applyCfg(s);
-              controller.render();
-              void refreshQuota({ forceRefresh: hasExpQuota(sh.quotaState, Date.now()) });
-              void pollSnapSess();
-              return true;
+              return await probeRecoveredOrig();
             } catch (e) {
               if (disposed || checkRemDisc(e?.code) || !isLeaseErr(e)) return false;
             }
@@ -515,15 +525,7 @@ export function startAddonStatusbar({
           if (disposed) return false;
           if (!canPoll()) return Boolean(nextO);
           try {
-            const s = await api.post(E.AP.SETTINGS_GET, {}, hp.lifecycleSignal || undefined);
-            if (disposed) return false;
-            if (hostOrig) verifiedOrig = hostOrig;
-            rotTries = 0;
-            applyCfg(s);
-            controller.render();
-            void refreshQuota({ forceRefresh: hasExpQuota(sh.quotaState, Date.now()) });
-            void pollSnapSess();
-            return true;
+            return await probeRecoveredOrig();
           } catch (probeErr) {
             if (disposed || checkRemDisc(probeErr?.code) || !isLeaseErr(probeErr)) return false;
           }
@@ -936,8 +938,7 @@ export function startAddonStatusbar({
     lastQAt = Date.now();
     try {
       sh.quotaState = await api.post(E.AP.QUOTA, forceRefresh ? { forceRefresh: true } : {}, hp.lifecycleSignal || undefined);
-      if (hostOrig) verifiedOrig = hostOrig;
-      rotTries = 0;
+      markVerifiedOrig({ allowMismatch: Boolean(sh.quotaState?.available) });
     } catch (err) {
       if (!checkRemDisc(err?.code)) void recoverLease(err);
     } finally {
@@ -969,6 +970,7 @@ export function startAddonStatusbar({
         api
           .post(E.AP.SESSIONS, {}, hp.lifecycleSignal || undefined)
           .then((res) => {
+            markVerifiedOrig({ allowMismatch: true });
             if (Array.isArray(res?.sessions) && res.sessions.length > 0) {
               const pref = res.sessions.find((s) => s?.sessionId && !s.isSubagent) || res.sessions[0];
               const top = pref?.sessionId || '';
@@ -986,8 +988,7 @@ export function startAddonStatusbar({
       : Promise.resolve();
     await Promise.all([snapP, sessP]);
     if (api.isConnected()) {
-      if (hostOrig) verifiedOrig = hostOrig;
-      rotTries = 0;
+      markVerifiedOrig({ allowMismatch: false });
     }
   }
 
@@ -995,8 +996,7 @@ export function startAddonStatusbar({
     if (disposed || !canPoll()) return;
     try {
       const s = await api.post(E.AP.SETTINGS_GET, {}, hp.lifecycleSignal || undefined);
-      if (hostOrig) verifiedOrig = hostOrig;
-      rotTries = 0;
+      markVerifiedOrig({ allowMismatch: false });
       applyCfg(s);
       controller.render();
     } catch (err) {

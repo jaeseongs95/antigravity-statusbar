@@ -38,7 +38,7 @@ export const DEFAULT_SETTINGS_BRIDGE_FILE = 'antigravity-statusbar-runtime.json'
 
 const SETTINGS_FILE_RE = /^[a-z0-9][a-z0-9._-]{1,63}\.json$/;
 const LOOPBACK_URL_RE = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):([1-9]\d{0,4})$/;
-const INSTANCE_ID_RE = /^sb-[1-9]\d{0,9}-[a-f0-9]{8}$/;
+const INSTANCE_ID_RE = /^sb-([1-9]\d{0,9})-[a-f0-9]{8}$/;
 const RESERVED_SETTINGS_FILES = new Set([
   'trust-policy.json',
   'trusted-sources.json',
@@ -66,6 +66,36 @@ const RESERVED_SETTINGS_FILES = new Set([
 export function createSidecarInstanceId(pid = process.pid) {
   const safePid = Number.isInteger(pid) && pid > 0 ? pid : 1;
   return `sb-${safePid}-${crypto.randomBytes(4).toString('hex')}`;
+}
+
+/**
+ * Extracts the positive OS process ID encoded inside a validated `sb-<pid>-<hex8>` instance ID.
+ *
+ * @param {unknown} instanceId
+ * @returns {number | null}
+ */
+export function parseSidecarInstancePid(instanceId) {
+  if (typeof instanceId !== 'string') return null;
+  const match = INSTANCE_ID_RE.exec(instanceId);
+  if (!match) return null;
+  const pid = Number(match[1]);
+  return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
+}
+
+/**
+ * Checks whether an OS process is currently alive using the OS-neutral Node.js signal-0 probe.
+ *
+ * @param {number} pid
+ * @returns {boolean}
+ */
+export function isProcessAlive(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return Boolean(err && err.code === 'EPERM');
+  }
 }
 
 /**
@@ -216,26 +246,30 @@ export function resolveConfinedSettingsBridgeTarget(
 
 /**
  * Creates a confined `settingsBridge` runtime publisher (`RendererPublisherPort` LSP).
- * Keeps `runtime/statusbar-renderer.js` 100% immutable while delivering secret-free Desktop
+ * Keeps `runtime/renderer/` 100% immutable while delivering secret-free Desktop
  * loopback discovery metadata atomically to `HOST_DATA_DIR/antigravity-statusbar-runtime.json`.
  *
  * @param {{
  *   hostDataDir: string,
  *   fileName?: string,
+ *   isProcessAliveFn?: (pid: number) => boolean,
  * }} opts
  * @returns {Readonly<{
  *   publish: (conn: { baseUrl: string, instanceId: string }) => Promise<string>,
  *   teardown: () => Promise<string>,
  *   teardownSync: () => string,
+ *   isSuperseded: () => Promise<boolean>,
  * }>}
  */
 export function createSettingsBridgePublisher({
   hostDataDir,
   fileName = DEFAULT_SETTINGS_BRIDGE_FILE,
+  isProcessAliveFn = isProcessAlive,
 }) {
   // Fail-closed validation at construction time
   resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
   let lastPublishedInstanceId = null;
+  const checkProcessAlive = typeof isProcessAliveFn === 'function' ? isProcessAliveFn : isProcessAlive;
 
   function buildActivePayload({ baseUrl, instanceId }) {
     const m = typeof baseUrl === 'string' ? LOOPBACK_URL_RE.exec(baseUrl.trim()) : null;
@@ -273,37 +307,57 @@ export function createSettingsBridgePublisher({
     )}\n`;
   }
 
+  function extractOtherActiveInstanceId(rawText) {
+    try {
+      const parsed = JSON.parse(rawText);
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        parsed.mode === SETTINGS_BRIDGE_MODE.ACTIVE &&
+        typeof parsed.instanceId === 'string' &&
+        INSTANCE_ID_RE.test(parsed.instanceId) &&
+        parsed.instanceId !== lastPublishedInstanceId
+      ) {
+        return parsed.instanceId;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
   function isOwnedByAnotherLiveInstance(verifiedTarget) {
     try {
       const st = fs.lstatSync(verifiedTarget);
       if (!st.isFile() || st.isSymbolicLink() || st.size > 64 * 1024) return false;
-      const parsed = JSON.parse(fs.readFileSync(verifiedTarget, 'utf8'));
-      return Boolean(
-        parsed &&
-          typeof parsed === 'object' &&
-          parsed.mode === SETTINGS_BRIDGE_MODE.ACTIVE &&
-          typeof parsed.instanceId === 'string' &&
-          INSTANCE_ID_RE.test(parsed.instanceId) &&
-          parsed.instanceId !== lastPublishedInstanceId,
-      );
+      return extractOtherActiveInstanceId(fs.readFileSync(verifiedTarget, 'utf8')) !== null;
     } catch {
       return false;
     }
   }
 
-  async function isOwnedByAnotherLiveInstanceAsync(verifiedTarget) {
+  async function readOtherActiveInstanceIdAsync(verifiedTarget) {
     try {
       const st = await fs.promises.lstat(verifiedTarget);
-      if (!st.isFile() || st.isSymbolicLink() || st.size > 64 * 1024) return false;
-      const parsed = JSON.parse(await fs.promises.readFile(verifiedTarget, 'utf8'));
-      return Boolean(
-        parsed &&
-          typeof parsed === 'object' &&
-          parsed.mode === SETTINGS_BRIDGE_MODE.ACTIVE &&
-          typeof parsed.instanceId === 'string' &&
-          INSTANCE_ID_RE.test(parsed.instanceId) &&
-          parsed.instanceId !== lastPublishedInstanceId,
-      );
+      if (!st.isFile() || st.isSymbolicLink() || st.size > 64 * 1024) return null;
+      return extractOtherActiveInstanceId(await fs.promises.readFile(verifiedTarget, 'utf8'));
+    } catch {
+      return null;
+    }
+  }
+
+  async function isOwnedByAnotherLiveInstanceAsync(verifiedTarget) {
+    return (await readOtherActiveInstanceIdAsync(verifiedTarget)) !== null;
+  }
+
+  async function isSuperseded() {
+    if (tornDown || !lastPublishedInstanceId) return false;
+    try {
+      const verifiedTarget = await resolveConfinedSettingsBridgeTargetAsync(hostDataDir, fileName);
+      const otherInstanceId = await readOtherActiveInstanceIdAsync(verifiedTarget);
+      if (!otherInstanceId) return false;
+      const otherPid = parseSidecarInstancePid(otherInstanceId);
+      return otherPid !== null && Boolean(checkProcessAlive(otherPid));
     } catch {
       return false;
     }
@@ -374,6 +428,7 @@ export function createSettingsBridgePublisher({
     publish,
     teardown,
     teardownSync,
+    isSuperseded,
   });
 }
 
