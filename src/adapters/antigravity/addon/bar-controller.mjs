@@ -2099,6 +2099,19 @@ export function createBarController({
     if (resetModalDefault) syncModDraft(true);
   }
 
+  async function postLockedSettingsUpdate(payload, finOpts) {
+    st.savingLimit = true;
+    let updated;
+    try {
+      updated = await api.post(E.AP.SETTINGS_UPDATE, payload);
+    } finally {
+      st.savingLimit = false;
+    }
+    if (isFn(onSettingsChanged)) onSettingsChanged(updated);
+    await finSetMut(finOpts);
+    return updated;
+  }
+
   async function handleApplyLimit() {
     if (st.savingLimit) return;
     const tr = i18n.t();
@@ -2118,16 +2131,8 @@ export function createBarController({
       scope === E.LS.DEFAULT
         ? { defaultCustomLimit: limitVal }
         : { sessionLimit: { sessionId: sid, limit: limitVal } };
-    st.savingLimit = true;
     try {
-      let updated;
-      try {
-        updated = await api.post(E.AP.SETTINGS_UPDATE, payload);
-      } finally {
-        st.savingLimit = false;
-      }
-      if (isFn(onSettingsChanged)) onSettingsChanged(updated);
-      await finSetMut();
+      await postLockedSettingsUpdate(payload);
       const hostMax = st.snapshot?.maxContextTokens || 0;
       const sessionOverrideVal = getSavedLimitForScope(E.LS.SESSION);
       if (scope === E.LS.DEFAULT && limitVal !== null && typeof sessionOverrideVal === 'number') {
@@ -2163,16 +2168,8 @@ export function createBarController({
       return;
     }
     const limitVal = parsedLimit.value;
-    st.savingLimit = true;
     try {
-      let updated;
-      try {
-        updated = await api.post(E.AP.SETTINGS_UPDATE, { defaultCustomLimit: limitVal });
-      } finally {
-        st.savingLimit = false;
-      }
-      if (isFn(onSettingsChanged)) onSettingsChanged(updated);
-      await finSetMut({ resetModalDefault: true });
+      await postLockedSettingsUpdate({ defaultCustomLimit: limitVal }, { resetModalDefault: true });
       const sessionOverrideVal = getSavedLimitForScope(E.LS.SESSION);
       if (limitVal !== null && typeof sessionOverrideVal === 'number') {
         setMf(
@@ -2207,18 +2204,8 @@ export function createBarController({
       }
       limitVal = parsedLimit.value;
     }
-    st.savingLimit = true;
     try {
-      let updated;
-      try {
-        updated = await api.post(E.AP.SETTINGS_UPDATE, {
-          modelLimit: { model, limit: limitVal },
-        });
-      } finally {
-        st.savingLimit = false;
-      }
-      if (isFn(onSettingsChanged)) onSettingsChanged(updated);
-      await finSetMut();
+      await postLockedSettingsUpdate({ modelLimit: { model, limit: limitVal } });
       if (limitVal !== null) {
         st.modalDraft.modelNameInput = '';
         st.modalDraft.modelLimitInput = '';
@@ -2238,18 +2225,8 @@ export function createBarController({
       setMf(tr.noActiveSession, true);
       return;
     }
-    st.savingLimit = true;
     try {
-      let updated;
-      try {
-        updated = await api.post(E.AP.SETTINGS_UPDATE, {
-          sessionLimit: { sessionId: sid, limit: null },
-        });
-      } finally {
-        st.savingLimit = false;
-      }
-      if (isFn(onSettingsChanged)) onSettingsChanged(updated);
-      await finSetMut();
+      await postLockedSettingsUpdate({ sessionLimit: { sessionId: sid, limit: null } });
       setMf(tr.applied, false);
     } catch (err) {
       setMf(formatSafeErr(err, 'Error'), true);
