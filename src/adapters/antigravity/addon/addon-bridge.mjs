@@ -4,7 +4,7 @@
  * - Provides the `host.statusbar` well-known service (`registerItem`, `updateItem`, `removeItem`)
  *   so other v3 plugins calling `ctx.ui.registerStatusItem(...)` render natively on this statusbar.
  * - Enforces strict identifier validation (forbidding `:` and prototype keys), bounded item/field caps,
- *   and per-registration unforgeable Symbol ownership handles/tokens on register, update, and remove (SEC-02).
+ *   and per-registration unforgeable Symbol ownership handles/tokens on register, update, and remove.
  * - Never exposes an unauthenticated World 998 `window.statusbarAddons` global; peer plugins must
  *   use Extenra's capability-gated `ctx.ui.registerStatusItem(...)` broker.
  *

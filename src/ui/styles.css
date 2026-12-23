@@ -2,13 +2,14 @@
   --bg: #111318;
   --surface: #181c24;
   --border: #2a303d;
+  --border-control: #6b7890;
   --text: #e6ebf5;
   --muted: #93a0b8;
-  --accent: #4c8dff;
-  --accent-hover: #3b7ef0;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
   --ok: #34c77b;
   --warn: #f0b429;
-  --danger: #f05252;
+  --danger: #fca5a5;
   --radius: 8px;
   --font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -19,6 +20,7 @@
     --bg: #f6f8fb;
     --surface: #ffffff;
     --border: #d9e1ec;
+    --border-control: #64748b;
     --text: #1b2230;
     --muted: #4b5565;
     --accent: #2563eb;
@@ -193,7 +195,7 @@ body {
 .text-input {
   background: var(--bg);
   color: var(--text);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-control);
   border-radius: 6px;
   padding: 5px 8px;
   font-size: 12px;
@@ -211,7 +213,7 @@ body {
 }
 
 .btn {
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-control);
   border-radius: 6px;
   min-height: 24px;
   padding: 5px 10px;

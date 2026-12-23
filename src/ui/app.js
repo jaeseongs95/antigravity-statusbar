@@ -74,7 +74,19 @@ export function createStatusbarApp({
     LIMIT_SOURCE: Object.freeze({ SESSION: 'session', MODEL: 'model', DEFAULT: 'default', HOST: 'host' }),
     THRESHOLD_LEVEL: Object.freeze({ NORMAL: 'normal', WARNING: 'warning', CRITICAL: 'critical', EXCEEDED: 'exceeded', UNKNOWN: 'unknown' }),
     ERROR_CODE: Object.freeze({ COMPACTION_IN_PROGRESS: 'COMPACTION_IN_PROGRESS' }),
+    ERROR_NAME: Object.freeze({ ABORT: 'AbortError' }),
   });
+
+  function clampPercent(raw) {
+    if (typeof raw !== 'number' || !Number.isFinite(raw)) return null;
+    return Math.max(0, Math.min(100, raw));
+  }
+
+  function warnUi(scope, err) {
+    if (win && win.console && typeof win.console.warn === 'function') {
+      win.console.warn(`[statusbar-ui] ${scope}:`, err?.message || String(err));
+    }
+  }
 
   const state = {
     locale: UI_LOCALE.EN,
@@ -169,6 +181,7 @@ export function createStatusbarApp({
       state.selectionMode === UI_ENUMS.SELECTION_MODE.MANUAL ? t.modeManual : t.modeAuto,
     );
     setTextIfChanged(el.lblContext, t.contextWindow);
+    el.contextProgress?.setAttribute('aria-label', t.contextWindow);
     setTextIfChanged(el.softLimitBannerText, t.softLimitExceeded);
     setTextIfChanged(el.btnContextDetail, t.contextBtn);
     setTextIfChanged(el.lblDetailTitle, t.tokenBreakdown);
@@ -270,7 +283,12 @@ export function createStatusbarApp({
       return;
     }
 
-    const pctText = typeof snap.usagePercent === 'number' ? `${snap.usagePercent.toFixed(1)}%` : '--%';
+    el.contextProgress?.setAttribute('aria-label', t.contextWindow);
+    const safeUsagePct =
+      typeof snap.usagePercent === 'number' && Number.isFinite(snap.usagePercent) && snap.usagePercent >= 0
+        ? snap.usagePercent
+        : null;
+    const pctText = safeUsagePct !== null ? `${safeUsagePct.toFixed(1)}%` : '--%';
     setTextIfChanged(el.contextPct, pctText);
 
     const usedText = formatTokenCount(snap.usedTokens);
@@ -287,7 +305,7 @@ export function createStatusbarApp({
             : t.sourceHost;
     setTextIfChanged(el.contextLimitTag, sourceLabel);
 
-    const clampedPct = typeof snap.usagePercent === 'number' ? Math.max(0, Math.min(100, snap.usagePercent)) : 0;
+    const clampedPct = safeUsagePct !== null ? Math.min(100, safeUsagePct) : 0;
     el.contextProgressFill.style.width = `${clampedPct}%`;
     el.contextProgressFill.className = `progress-fill level-${snap.thresholdLevel || UI_ENUMS.THRESHOLD_LEVEL.NORMAL}`;
     el.contextProgress.setAttribute('aria-valuenow', String(Math.round(clampedPct)));
@@ -309,14 +327,15 @@ export function createStatusbarApp({
       setTextIfChanged(el.compactStatus, t.compactAccepted);
       el.compactStatus.classList.remove('hidden');
     } else if (!isCompacting && snap.compaction?.status === UI_ENUMS.COMPACTION_STATUS.IDLE) {
-      // F5: Clear stale compact status when session is idle
+      // Clear stale compact status when session is idle
       setTextIfChanged(el.compactStatus, '');
       el.compactStatus.classList.add('hidden');
     }
 
     // Prompt cache hit
-    if (typeof snap.cacheHitPercent === 'number') {
-      setTextIfChanged(el.cachePct, `${snap.cacheHitPercent.toFixed(1)}%`);
+    const safeCachePct = clampPercent(snap.cacheHitPercent);
+    if (safeCachePct !== null) {
+      setTextIfChanged(el.cachePct, `${safeCachePct.toFixed(1)}%`);
       setTextIfChanged(
         el.cacheDetail,
         `cache: ${formatTokenCount(snap.cacheReadTokens)} / input: ${formatTokenCount(snap.inputTokens)}`,
@@ -389,8 +408,8 @@ export function createStatusbarApp({
         row.className = 'quota-bucket-row';
 
         const left = doc.createElement('span');
-        const pct =
-          typeof bucket.remainingPercent === 'number' ? `${bucket.remainingPercent.toFixed(0)}%` : '--%';
+        const safeQuotaPct = clampPercent(bucket.remainingPercent);
+        const pct = safeQuotaPct !== null ? `${safeQuotaPct.toFixed(0)}%` : '--%';
         left.textContent = `${bucket.window}: ${pct}`;
 
         const right = doc.createElement('span');
@@ -453,7 +472,7 @@ export function createStatusbarApp({
         }
       }
     } catch (err) {
-      if (err?.name === 'AbortError' || state.disposed || myEpoch !== snapshotEpoch) {
+      if (err?.name === UI_ENUMS.ERROR_NAME.ABORT || state.disposed || myEpoch !== snapshotEpoch) {
         return;
       }
       state.connected = false;
@@ -498,8 +517,9 @@ export function createStatusbarApp({
       } else {
         renderSnapshot();
       }
-    } catch {
+    } catch (err) {
       if (state.disposed || myEpoch !== sessionListEpoch) return;
+      warnUi('refreshSessions', err);
       state.connected = false;
       renderConnectionBadge();
     }
@@ -513,8 +533,8 @@ export function createStatusbarApp({
       if (state.disposed || myEpoch !== quotaEpoch) return;
       state.quota = resp;
       renderQuota();
-    } catch {
-      // Keep last known quota state
+    } catch (err) {
+      warnUi('refreshQuota', err);
     }
   }
 
@@ -568,8 +588,8 @@ export function createStatusbarApp({
         applyLocaleStrings();
         try {
           await bridge.updateSettings({ locale: nextLocale });
-        } catch {
-          // Non-fatal UI fallback
+        } catch (err) {
+          warnUi('updateLocale', err);
         } finally {
           activeLocaleUpdates = Math.max(0, activeLocaleUpdates - 1);
         }
@@ -668,11 +688,12 @@ export function createStatusbarApp({
           if (state.selectedSessionId) {
             await refreshSnapshot(state.selectedSessionId);
           }
-        } catch {
-          // F3: Guard against session switch & show backend save error (NOT integer validation error)
+        } catch (err) {
+          // Guard against session switch & show backend save error (NOT integer validation error)
           if (state.disposed || (scope !== UI_ENUMS.LIMIT_SOURCE.DEFAULT && state.selectedSessionId !== targetSessionId)) {
             return;
           }
+          warnUi('saveLimit', err);
           setTextIfChanged(el.limitFeedback, getStrings(state.locale).limitSaveFailed);
           el.limitFeedback.classList.remove('hidden');
         }
@@ -762,8 +783,8 @@ export function createStatusbarApp({
         applyLocaleStrings();
       }
       syncLimitInputs(state.snapshot);
-    } catch {
-      // Proceed with default locale
+    } catch (err) {
+      warnUi('loadSettings', err);
     }
     if (state.disposed) return;
     await Promise.all([refreshSessions(), refreshQuota()]);

@@ -83,6 +83,11 @@ export function createBarController({
     pendingRefresh: false,
     compacting: false,
     savingLimit: false,
+    savingAutoCompact: false,
+    savingAutoCompactMode: false,
+    togglingAddons: new Set(),
+    removingAddons: new Set(),
+    importingSettings: false,
     lastAddonsKey: '',
     popKey: '',
     modKey: '',
@@ -181,9 +186,9 @@ export function createBarController({
       }
     }
     const raw = err?.diagnostic?.code || err?.code || err?.reason || '';
-    const code = typeof raw === 'string' ? raw.split(':')[0].trim() : '';
-    if (/^[A-Z][A-Z0-9_]{1,63}$/.test(code)) return code;
-    const msgCode = typeof err?.message === 'string' ? err.message.trim() : '';
+    const match = typeof raw === 'string' ? /^([A-Z][A-Z0-9_]{1,63})(?::|$)/.exec(String(raw).trim()) : null;
+    if (match) return match[1];
+    const msgCode = typeof err?.message === 'string' ? String(err.message).trim() : '';
     return /^[A-Z][A-Z0-9_]{1,63}$/.test(msgCode) ? msgCode : fallback;
   }
 
@@ -259,8 +264,9 @@ export function createBarController({
     if (!raw || !isFn(hp?.redactText)) return raw;
     try {
       return String(hp.redactText(raw));
-    } catch {
-      return raw;
+    } catch (redactErr) {
+      logWarn('redactText', redactErr);
+      return i18n.t().redactedFallback || '[REDACTED]';
     }
   }
 
@@ -360,11 +366,11 @@ export function createBarController({
   const setSf = (text, isErr = false, action = null) => setDraftFeedback(E.FT.S, text, isErr, action);
 
   function isConversationViewTestId(tid) {
-    return tid === 'conversation-view' || tid.endsWith('-tab-conversation');
+    return tid === E.TD.CV || tid.endsWith(E.TD.TC);
   }
 
   function isSubagentViewTestId(tid) {
-    return tid.endsWith('-tab-conversation');
+    return tid.endsWith(E.TD.TC);
   }
 
   function isConvEl(el) {
@@ -567,7 +573,7 @@ export function createBarController({
 
   function readComposerModelName() {
     if (isSubView(st.viewEl)) return '';
-    const box = st.composerEl || (ga(st.viewEl, 'data-testid') === 'agent-input-box' ? st.viewEl : null);
+    const box = st.composerEl || (ga(st.viewEl, 'data-testid') === E.TD.IB ? st.viewEl : null);
     if (!box) return '';
     let best = null;
     let seenInput = false;
@@ -928,7 +934,8 @@ export function createBarController({
       if (st.disposed) return null;
       applyUpdateStatusPayload(res);
       return res;
-    } catch {
+    } catch (updStatusErr) {
+      logWarn('loadUpdateStatus', updStatusErr);
       return null;
     }
   }
@@ -1179,68 +1186,71 @@ export function createBarController({
   }
 
   async function handleImportSettings() {
-    if (st.disposed || !isFn(hp?.importText)) return false;
+    if (st.disposed || st.importingSettings || !isFn(hp?.importText)) return false;
+    st.importingSettings = true;
     const tr = i18n.t();
-    let res;
     try {
-      res = await hp.importText({ accept: '.json,application/json', maxBytes: 16384 });
-    } catch {
-      setSf(tr.settingsImportFailed, true);
-      return false;
-    }
-    if (!res || res.cancelled) return false;
-    if (res.ok === false || typeof res.text !== 'string') {
-      setSf(tr.settingsImportFailed, true);
-      return false;
-    }
-    let parsed;
-    try {
-      parsed = JSON.parse(res.text);
-    } catch {
-      setSf(tr.settingsImportInvalid, true);
-      return false;
-    }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      setSf(tr.settingsImportInvalid, true);
-      return false;
-    }
-    const patch = {};
-    if (Object.hasOwn(parsed, 'defaultCustomLimit')) {
-      const v = parsed.defaultCustomLimit;
-      if (v === null || (typeof v === 'number' && Number.isInteger(v) && v >= MIN_LIMIT && v <= MAX_LIMIT)) {
-        patch.defaultCustomLimit = v;
+      let res;
+      try {
+        res = await hp.importText({ accept: '.json,application/json', maxBytes: 16384 });
+      } catch (impErr) {
+        logWarn('importText', impErr);
+        setSf(tr.settingsImportFailed, true);
+        return false;
       }
-    }
-    if (typeof parsed.autoCompact === 'boolean') patch.autoCompact = parsed.autoCompact;
-    if (parsed.autoCompactWhileRunning === E.AC.DEFER || parsed.autoCompactWhileRunning === E.AC.RESUME) {
-      patch.autoCompactWhileRunning = parsed.autoCompactWhileRunning;
-    }
-    if (Array.isArray(parsed.customButtons)) patch.customButtons = parsed.customButtons;
-    if (Array.isArray(parsed.disabledRuntimeAddonIds)) {
-      patch.disabledRuntimeAddonIds = parsed.disabledRuntimeAddonIds;
-    }
-    const validModelLimits = Array.isArray(parsed.modelLimits)
-      ? parsed.modelLimits
-          .filter(
-            (m) =>
-              m &&
-              typeof m.model === 'string' &&
-              m.model.trim() &&
-              typeof m.limit === 'number' &&
-              Number.isInteger(m.limit) &&
-              m.limit >= MIN_LIMIT &&
-              m.limit <= MAX_LIMIT,
-          )
-          .slice(0, 32)
-      : [];
-    if (validModelLimits.length > 0) {
-      patch.modelLimits = validModelLimits.map((ml) => ({ model: ml.model.trim(), limit: ml.limit }));
-    }
-    if (Object.keys(patch).length === 0) {
-      setSf(tr.settingsImportInvalid, true);
-      return false;
-    }
-    try {
+      if (!res || res.cancelled) return false;
+      if (res.ok === false || typeof res.text !== 'string') {
+        setSf(tr.settingsImportFailed, true);
+        return false;
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(res.text);
+      } catch (parseErr) {
+        logWarn('importSettings.parse', parseErr);
+        setSf(tr.settingsImportInvalid, true);
+        return false;
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        setSf(tr.settingsImportInvalid, true);
+        return false;
+      }
+      const patch = {};
+      if (Object.hasOwn(parsed, 'defaultCustomLimit')) {
+        const v = parsed.defaultCustomLimit;
+        if (v === null || (typeof v === 'number' && Number.isInteger(v) && v >= MIN_LIMIT && v <= MAX_LIMIT)) {
+          patch.defaultCustomLimit = v;
+        }
+      }
+      if (typeof parsed.autoCompact === 'boolean') patch.autoCompact = parsed.autoCompact;
+      if (parsed.autoCompactWhileRunning === E.AC.DEFER || parsed.autoCompactWhileRunning === E.AC.RESUME) {
+        patch.autoCompactWhileRunning = parsed.autoCompactWhileRunning;
+      }
+      if (Array.isArray(parsed.customButtons)) patch.customButtons = parsed.customButtons;
+      if (Array.isArray(parsed.disabledRuntimeAddonIds)) {
+        patch.disabledRuntimeAddonIds = parsed.disabledRuntimeAddonIds;
+      }
+      const validModelLimits = Array.isArray(parsed.modelLimits)
+        ? parsed.modelLimits
+            .filter(
+              (m) =>
+                m &&
+                typeof m.model === 'string' &&
+                m.model.trim() &&
+                typeof m.limit === 'number' &&
+                Number.isInteger(m.limit) &&
+                m.limit >= MIN_LIMIT &&
+                m.limit <= MAX_LIMIT,
+            )
+            .slice(0, 32)
+        : [];
+      if (validModelLimits.length > 0) {
+        patch.modelLimits = validModelLimits.map((ml) => ({ model: ml.model.trim(), limit: ml.limit }));
+      }
+      if (Object.keys(patch).length === 0) {
+        setSf(tr.settingsImportInvalid, true);
+        return false;
+      }
       const latest = await api.post(E.AP.SETTINGS_UPDATE, patch);
       if (latest) {
         if (isFn(onSettingsChanged)) onSettingsChanged(latest);
@@ -1252,6 +1262,8 @@ export function createBarController({
     } catch (err) {
       setSf(formatSafeErr(err, tr.settingsImportFailed), true);
       return false;
+    } finally {
+      st.importingSettings = false;
     }
   }
 
@@ -1798,21 +1810,29 @@ export function createBarController({
       await api.post(E.AP.COMMAND, { sessionId: sid, command: btnDef.command });
       showNote(`${btnDef.label}: ${i18n.t().cmdSent}`, 4000, E.UV.S);
       if (isFn(onBurstRequested)) onBurstRequested();
-    } catch {
-      showNote(`${btnDef.label}: ${i18n.t().cmdFail}`, 4000, E.UV.E);
+    } catch (cmdErr) {
+      logWarn('customCommand', cmdErr);
+      if (isFn(onSidecarRequestError)) onSidecarRequestError(cmdErr);
+      const code = formatSafeErr(cmdErr, i18n.t().genericError);
+      showNote(`${btnDef.label}: ${i18n.t().cmdFail} (${code})`, 4000, E.UV.E);
     } finally {
       if (btnEl) btnEl.disabled = false;
     }
   }
 
   async function handleToggleAddon(id, enabled, isRuntime) {
+    const key = `${isRuntime ? 'r' : 'p'}:${id}`;
+    if (st.togglingAddons.has(key)) return;
+    st.togglingAddons.add(key);
     try {
       const updated = await api.post(E.AP.ADDONS_TOGGLE, { id, enabled, runtime: isRuntime });
       addons.applyPersistedSettings(updated);
       setSf(i18n.t().applied, false);
       render();
     } catch (err) {
-      setSf(formatSafeErr(err, 'Error'), true);
+      setSf(formatSafeErr(err, i18n.t().genericError), true);
+    } finally {
+      st.togglingAddons.delete(key);
     }
   }
 
@@ -1822,38 +1842,43 @@ export function createBarController({
       render();
       return;
     }
-    if (isFn(hp?.confirm)) {
-      const tr = i18n.t();
-      const persisted =
-        isFn(addons.getSortedPersisted)
-          ? addons.getSortedPersisted().find((b) => b.id === id)
-          : null;
-      const btnLabel = persisted?.label || id;
-      let confirmed;
-      try {
-        confirmed = Boolean(
-          await hp.confirm({
-            title: tr.addonRemoveConfirmTitle,
-            message: fmt(tr.addonRemoveConfirmMsg, { name: btnLabel }),
-            codeBlock: persisted?.command || undefined,
-            variant: E.UV.D,
-            destructive: true,
-            confirmLabel: tr.delBtn,
-            cancelLabel: tr.cancelBtn,
-          }),
-        );
-      } catch {
-        confirmed = false;
-      }
-      if (!confirmed || st.disposed) return;
-    }
+    if (st.removingAddons.has(id)) return;
+    st.removingAddons.add(id);
     try {
+      if (isFn(hp?.confirm)) {
+        const tr = i18n.t();
+        const persisted =
+          isFn(addons.getSortedPersisted)
+            ? addons.getSortedPersisted().find((b) => b.id === id)
+            : null;
+        const btnLabel = persisted?.label || id;
+        let confirmed;
+        try {
+          confirmed = Boolean(
+            await hp.confirm({
+              title: tr.addonRemoveConfirmTitle,
+              message: fmt(tr.addonRemoveConfirmMsg, { name: btnLabel }),
+              codeBlock: persisted?.command || undefined,
+              variant: E.UV.D,
+              destructive: true,
+              confirmLabel: tr.delBtn,
+              cancelLabel: tr.cancelBtn,
+            }),
+          );
+        } catch (confirmErr) {
+          logWarn('addonRemove.confirm', confirmErr);
+          confirmed = false;
+        }
+        if (!confirmed || st.disposed) return;
+      }
       const updated = await api.post(E.AP.ADDONS_REMOVE, { id });
       addons.applyPersistedSettings(updated);
       setSf(i18n.t().applied, false);
       render();
     } catch (err) {
-      setSf(formatSafeErr(err, 'Error'), true);
+      setSf(formatSafeErr(err, i18n.t().genericError), true);
+    } finally {
+      st.removingAddons.delete(id);
     }
   }
 
@@ -1929,7 +1954,7 @@ export function createBarController({
             : i18n.t().autoCompactError;
         showNote(
           fmt(errTpl, {
-            msg: compactErr.message || compactErr.code || 'Error',
+            msg: compactErr.message || compactErr.code || i18n.t().genericError,
           }),
           6000,
           E.UV.E,
@@ -1987,6 +2012,8 @@ export function createBarController({
     const sessionChanged = Boolean(st.lastSessionId && st.lastSessionId !== sid);
     if (sessionChanged) {
       st.snapshot = null;
+      st.snapFails = 0;
+      st.connErr = null;
       st.popupDraft.dirty = false;
       st.popupDraft.syncedKey = '';
       render();
@@ -2025,7 +2052,7 @@ export function createBarController({
         st.snapshot = snap;
         render();
       } catch (err) {
-        if (st.disposed || reqEpoch !== st.epoch || err?.name === 'AbortError' || err?.message === 'aborted') return;
+        if (st.disposed || reqEpoch !== st.epoch || err?.name === E.EN.ABORT || err?.message === E.EN.ABORT_MSG) return;
         st.snapFails += 1;
         st.connErr = err;
         if (isRemoteWeb && isRemoteHostDisconnectedCode(err?.code)) {
@@ -2101,15 +2128,14 @@ export function createBarController({
 
   async function postLockedSettingsUpdate(payload, finOpts) {
     st.savingLimit = true;
-    let updated;
     try {
-      updated = await api.post(E.AP.SETTINGS_UPDATE, payload);
+      const updated = await api.post(E.AP.SETTINGS_UPDATE, payload);
+      if (isFn(onSettingsChanged)) onSettingsChanged(updated);
+      await finSetMut(finOpts);
+      return updated;
     } finally {
       st.savingLimit = false;
     }
-    if (isFn(onSettingsChanged)) onSettingsChanged(updated);
-    await finSetMut(finOpts);
-    return updated;
   }
 
   async function handleApplyLimit() {
@@ -2155,7 +2181,7 @@ export function createBarController({
         setPf(tr.applied, false);
       }
     } catch (err) {
-      setPf(formatSafeErr(err, 'Error'), true);
+      setPf(formatSafeErr(err, tr.genericError), true);
     }
   }
 
@@ -2183,7 +2209,7 @@ export function createBarController({
         setMf(tr.applied, false);
       }
     } catch (err) {
-      setMf(formatSafeErr(err, 'Error'), true);
+      setMf(formatSafeErr(err, tr.genericError), true);
     }
   }
 
@@ -2213,7 +2239,7 @@ export function createBarController({
       }
       setMf(tr.applied, false);
     } catch (err) {
-      setMf(formatSafeErr(err, 'Error'), true);
+      setMf(formatSafeErr(err, tr.genericError), true);
     }
   }
 
@@ -2229,11 +2255,13 @@ export function createBarController({
       await postLockedSettingsUpdate({ sessionLimit: { sessionId: sid, limit: null } });
       setMf(tr.applied, false);
     } catch (err) {
-      setMf(formatSafeErr(err, 'Error'), true);
+      setMf(formatSafeErr(err, tr.genericError), true);
     }
   }
 
   async function handleToggleAutoCompact(nextValue) {
+    if (st.savingAutoCompact) return;
+    st.savingAutoCompact = true;
     const prev = sh.autoCompactEnabled;
     const next = typeof nextValue === 'boolean' ? nextValue : !prev;
     sh.autoCompactEnabled = next;
@@ -2245,14 +2273,18 @@ export function createBarController({
     } catch (err) {
       sh.autoCompactEnabled = prev;
       render();
-      setSf(formatSafeErr(err, 'Error'), true);
+      setSf(formatSafeErr(err, i18n.t().genericError), true);
+    } finally {
+      st.savingAutoCompact = false;
     }
   }
 
   async function handleSetAutoCompactWhileRunning(nextMode) {
+    if (st.savingAutoCompactMode) return;
     const prev = sh.autoCompactWhileRunning === E.AC.DEFER ? E.AC.DEFER : E.AC.RESUME;
     const next = nextMode === E.AC.DEFER ? E.AC.DEFER : E.AC.RESUME;
     if (next === prev) return;
+    st.savingAutoCompactMode = true;
     sh.autoCompactWhileRunning = next;
     render();
     try {
@@ -2265,7 +2297,9 @@ export function createBarController({
     } catch (err) {
       sh.autoCompactWhileRunning = prev;
       render();
-      setSf(formatSafeErr(err, 'Error'), true);
+      setSf(formatSafeErr(err, i18n.t().genericError), true);
+    } finally {
+      st.savingAutoCompactMode = false;
     }
   }
 
@@ -2345,6 +2379,7 @@ export function createBarController({
   }
 
   function resetConnectionState() {
+    st.epoch += 1;
     if (st.abortCtrl) {
       try {
         st.abortCtrl.abort();
@@ -2353,6 +2388,9 @@ export function createBarController({
       }
       st.abortCtrl = null;
     }
+    st.inFlight = false;
+    st.inFlightPromise = null;
+    st.pendingRefresh = false;
     st.snapshot = null;
     st.snapFails = 0;
     st.connErr = null;

@@ -216,10 +216,11 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     return { el, sync };
   }
 
-  function createSegmentedControl({ nodeId, nodeMap, fullWidth = false, onSelect }) {
+  function createSegmentedControl({ nodeId, nodeMap, fullWidth = false, getAriaLabel = null, onSelect }) {
     const el = elId('div', fullWidth ? 'agy-seg agy-seg--full' : 'agy-seg', nodeId, nodeMap);
     el.setAttribute('role', 'group');
-    el.setAttribute('aria-label', i18n.t().settingsTitle || nodeId);
+    const resolveLabel = () => (typeof getAriaLabel === 'function' ? getAriaLabel() : '') || i18n.t().settingsTitle || nodeId;
+    el.setAttribute('aria-label', resolveLabel());
     const buttons = new Map();
 
     function ensureOptions(options) {
@@ -244,6 +245,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     }
 
     function sync({ options = [], value = '', disabled = false }) {
+      el.setAttribute('aria-label', resolveLabel());
       ensureOptions(options);
       const active = String(value ?? '');
       for (const [optVal, btn] of buttons.entries()) {
@@ -397,6 +399,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       nodeId: 'set-autocompact-mode',
       nodeMap,
       fullWidth: true,
+      getAriaLabel: () => i18n.t().autoCompactRunningModeLabel,
       onSelect: onSetRunningMode,
     });
     appendAll(modeGroup, modeLabel, modeSeg.el);
@@ -633,10 +636,11 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       const tr = i18n.t();
       const rawBd = Array.isArray(snap?.tokenBreakdown) ? snap.tokenBreakdown : [];
       const sorted = rawBd
-        .filter((item) => item && typeof item.tokens === 'number' && item.tokens > 0)
+        .filter((item) => item && typeof item.tokens === 'number' && Number.isFinite(item.tokens) && item.tokens > 0)
         .sort((a, b) => b.tokens - a.tokens)
         .slice(0, 8);
-      const total = sorted.reduce((sum, item) => sum + item.tokens, 0) || 1;
+      const rawTotal = sorted.reduce((sum, item) => sum + item.tokens, 0);
+      const total = Number.isFinite(rawTotal) && rawTotal > 0 ? rawTotal : 1;
 
       setText(emptyEl, tr.breakdownEmpty);
       setHidden(emptyEl, sorted.length > 0);
@@ -1008,6 +1012,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       nodeId: 'ctx-scope-select',
       nodeMap,
       fullWidth: true,
+      getAriaLabel: () => i18n.t().limitTitle,
       onSelect: (val) => {
         call(handlers.onScopeChange, val);
       },

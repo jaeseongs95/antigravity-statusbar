@@ -62,7 +62,7 @@ export function createSidecarApiClient({
   function normMode(raw) {
     if (raw === undefined || raw === null || raw === E.AM.TOKEN) return E.AM.TOKEN;
     if (raw === E.AM.BROKER) return E.AM.BROKER;
-    throw new Error('ERR_INVALID_AUTH_MODE');
+    throw new Error(E.RE.IAM);
   }
 
   function brokerReqErr() {
@@ -138,7 +138,7 @@ export function createSidecarApiClient({
   }
 
   function invalidJsonErr(status, cause) {
-    const e = cause?.code === E.RE.IJ ? cause : new Error(E.RE.IJ);
+    const e = new Error(E.RE.IJ, cause !== undefined ? { cause } : undefined);
     e.code = E.RE.IJ;
     if (status > 0) e.status = status;
     return e;
@@ -147,7 +147,7 @@ export function createSidecarApiClient({
   async function resolveStrictJson(loadFn, isOkStatus, status) {
     try {
       const parsed = await loadFn();
-      if (parsed && typeof parsed === 'object') return parsed;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
       if (isOkStatus) throw invalidJsonErr(status);
       return {};
     } catch (parseErr) {
@@ -157,7 +157,10 @@ export function createSidecarApiClient({
   }
 
   function parseStrictJsonObject(rawText, isOkStatus, status) {
-    if (!rawText) return Promise.resolve({});
+    if (!rawText || !String(rawText).trim()) {
+      if (isOkStatus && status !== 204) return Promise.reject(invalidJsonErr(status));
+      return Promise.resolve({});
+    }
     return resolveStrictJson(() => JSON.parse(rawText), isOkStatus, status);
   }
 
@@ -166,8 +169,8 @@ export function createSidecarApiClient({
     if (m !== E.AM.BROKER && tk) headers['x-statusbar-token'] = tk;
     const resp = await doNet(url, { method: 'POST', headers, body, signal });
     if (signal?.aborted || resp?.aborted === true || resp?.reason === E.RE.AB) {
-      const e = new Error('aborted');
-      e.name = 'AbortError';
+      const e = new Error(E.EN.ABORT_MSG);
+      e.name = E.EN.ABORT;
       throw e;
     }
     const status = typeof resp?.status === 'number' ? resp.status : 0;
@@ -175,8 +178,10 @@ export function createSidecarApiClient({
     let json = {};
     if (typeof resp?.json === 'function') {
       json = await resolveStrictJson(() => resp.json(), isOkStatus, status);
-    } else if (typeof resp?.bodyText === 'string' && resp.bodyText) {
+    } else if (typeof resp?.bodyText === 'string') {
       json = await parseStrictJsonObject(resp.bodyText, isOkStatus, status);
+    } else if (isOkStatus && status !== 204) {
+      throw invalidJsonErr(status);
     }
     if (!isOkStatus) {
       if (status === 0 || status >= 500 || status === 401 || status === 403) connected = false;
@@ -205,8 +210,8 @@ export function createSidecarApiClient({
     if (externalSignal) {
       if (externalSignal.aborted) {
         ctrls.delete(ctrl);
-        const e = new Error('aborted');
-        e.name = 'AbortError';
+        const e = new Error(E.EN.ABORT_MSG);
+        e.name = E.EN.ABORT;
         throw e;
       }
       if (typeof AbortSignal !== 'undefined' && externalSignal instanceof AbortSignal && AbortSignal.any) {
@@ -247,7 +252,7 @@ export function createSidecarApiClient({
       connected = true;
       return json;
     } catch (err) {
-      const ab = err?.name === 'AbortError' || err?.message === 'aborted' || sig.aborted;
+      const ab = err?.name === E.EN.ABORT || err?.message === E.EN.ABORT_MSG || sig.aborted;
       if (!ab && (err?.status === undefined || err.status >= 500 || err.status === 401 || err.status === 403)) {
         connected = false;
       }

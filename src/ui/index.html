@@ -31,7 +31,7 @@
           <span id="lbl-context" class="section-label">Context Window</span>
           <span id="context-pct" class="metric-strong">--%</span>
         </div>
-        <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="context-progress">
+        <div class="progress-track" role="progressbar" aria-label="Context usage" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="context-progress">
           <div id="context-progress-fill" class="progress-fill"></div>
         </div>
         <div class="row-between sub-row">
@@ -67,7 +67,7 @@
         </div>
         <div class="limit-controls">
           <select id="limit-preset-select" class="select-input"></select>
-          <input id="limit-custom-input" class="text-input" type="text" inputmode="numeric" autocomplete="off" placeholder="32000-980000" aria-label="Custom context limit" />
+          <input id="limit-custom-input" class="text-input" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="32000-980000" aria-label="Custom context limit" />
           <button id="btn-apply-limit" class="btn btn-secondary" type="button">Apply</button>
         </div>
         <div id="limit-feedback" class="status-note hidden" role="status" aria-live="polite"></div>

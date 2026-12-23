@@ -153,7 +153,7 @@ export const STATUSBAR_STYLES = `
   justify-content: center;
   gap: 4px;
   background: var(--ag-surface-alt, var(--ag-surface-elevated, rgba(255, 255, 255, 0.06)));
-  border: 1px solid var(--ag-border, rgba(255, 255, 255, 0.12));
+  border: 1px solid color-mix(in srgb, var(--ag-text-muted, #64748b) 72%, transparent);
   border-radius: 6px;
   color: var(--ag-text, rgba(255, 255, 255, 0.88));
   font: inherit;

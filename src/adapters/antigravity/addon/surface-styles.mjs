@@ -23,6 +23,7 @@ export const OVERLAY_SURFACE_STYLES = `
   --agy-input-bg: #0a0c10;
   --agy-border: rgba(255, 255, 255, 0.08);
   --agy-border-strong: rgba(255, 255, 255, 0.14);
+  --agy-control-border: #6f7a8f;
   --agy-text: #f3f4f6;
   --agy-text-sec: #a1a8b5;
   --agy-text-muted: #939cad;
@@ -207,6 +208,7 @@ export const OVERLAY_SURFACE_STYLES = `
   --agy-input-bg: #ffffff;
   --agy-border: rgba(15, 23, 42, 0.1);
   --agy-border-strong: rgba(15, 23, 42, 0.16);
+  --agy-control-border: #64748b;
   --agy-text: #0f172a;
   --agy-text-sec: #475569;
   --agy-text-muted: #4f5d70;
@@ -546,7 +548,7 @@ export const OVERLAY_SURFACE_STYLES = `
 
 .agy-chip {
   appearance: none;
-  border: 1px solid var(--agy-border);
+  border: 1px solid var(--agy-control-border);
   background: var(--agy-surface-2);
   color: var(--agy-text-sec);
   border-radius: 6px;
@@ -563,20 +565,21 @@ export const OVERLAY_SURFACE_STYLES = `
 
 .agy-chip:hover:not(:disabled) {
   background: var(--agy-surface-hover);
-  border-color: var(--agy-border-strong);
+  border-color: var(--agy-text-sec);
   color: var(--agy-text);
 }
 
 .agy-chip[aria-pressed="true"] {
   background: var(--agy-accent-soft);
-  border-color: var(--agy-accent-border);
+  border-color: var(--agy-accent-text);
   color: var(--agy-text);
   font-weight: 600;
 }
 
 .agy-chip--over {
-  opacity: 0.7;
+  color: var(--agy-text-sec);
   border-style: dashed;
+  border-color: var(--agy-control-border);
 }
 
 .agy-chip:focus-visible {
@@ -604,7 +607,7 @@ export const OVERLAY_SURFACE_STYLES = `
   width: 100%;
   background: var(--agy-input-bg);
   color: var(--agy-text);
-  border: 1px solid var(--agy-border-strong);
+  border: 1px solid var(--agy-control-border);
   border-radius: 7px;
   padding: 6px 10px;
   font: inherit;
@@ -634,7 +637,7 @@ export const OVERLAY_SURFACE_STYLES = `
   align-items: center;
   justify-content: center;
   gap: 5px;
-  border: 1px solid var(--agy-border-strong);
+  border: 1px solid var(--agy-control-border);
   background: var(--agy-surface-2);
   color: var(--agy-text);
   border-radius: 7px;
@@ -693,7 +696,7 @@ export const OVERLAY_SURFACE_STYLES = `
 
 .agy-btn--danger {
   background: var(--agy-danger-soft);
-  border-color: var(--agy-danger-border);
+  border-color: var(--agy-danger);
   color: var(--agy-danger);
 }
 
@@ -725,8 +728,8 @@ export const OVERLAY_SURFACE_STYLES = `
   height: 24px;
   padding: 0;
   border-radius: 999px;
-  border: 1px solid var(--agy-border-strong);
-  background: rgba(148, 163, 184, 0.25);
+  border: 1px solid var(--agy-control-border);
+  background: rgba(148, 163, 184, 0.36);
   cursor: pointer;
   flex-shrink: 0;
   transition: background-color 140ms ease, border-color 140ms ease;
@@ -900,8 +903,10 @@ export const OVERLAY_SURFACE_STYLES = `
 .agy-row-actions {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 5px;
-  flex-shrink: 0;
+  max-width: 100%;
+  flex-shrink: 1;
 }
 
 .agy-divider {

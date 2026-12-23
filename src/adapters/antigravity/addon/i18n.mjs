@@ -162,6 +162,8 @@ settingsImportInvalid|Invalid settings JSON file.|올바른 설정 JSON 파일�
 copySummaryBtn|Copy Summary|요약 복사
 summaryCopied|Status summary copied.|상태 요약을 복사했습니다.
 summaryCopyFailed|Failed to copy summary.|요약 복사에 실패했습니다.
+genericError|Error|오류
+redactedFallback|[REDACTED]|[가려짐]
 `.trim();
 
   const STRINGS = { en: {}, ko: {} };

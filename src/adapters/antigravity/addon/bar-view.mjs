@@ -36,6 +36,11 @@ export function createBarView({ doc, i18n }) {
     }
   }
 
+  function clampPct(raw) {
+    if (typeof raw !== 'number' || !Number.isFinite(raw)) return null;
+    return Math.max(0, Math.min(100, raw));
+  }
+
   function clearChildren(el) {
     if (!el) return;
     while (el.firstChild) {
@@ -74,12 +79,14 @@ export function createBarView({ doc, i18n }) {
 
   const sep1 = el('span', 'agy-inline-sep');
   sep1.textContent = '·';
+  sep1.setAttribute('aria-hidden', 'true');
 
   const cacheEl = el('span', 'agy-inline-metric');
   cacheEl.textContent = `${i18n.t().cache} --`;
 
   const sep2 = el('span', 'agy-inline-sep');
   sep2.textContent = '·';
+  sep2.setAttribute('aria-hidden', 'true');
 
   const quota5hEl = el('button', 'agy-inline-metric agy-inline-quota-refreshable');
   quota5hEl.type = 'button';
@@ -87,6 +94,7 @@ export function createBarView({ doc, i18n }) {
 
   const sep3 = el('span', 'agy-inline-sep');
   sep3.textContent = '·';
+  sep3.setAttribute('aria-hidden', 'true');
 
   const quotaEl = el('button', 'agy-inline-metric agy-inline-quota-refreshable');
   quotaEl.type = 'button';
@@ -310,7 +318,8 @@ export function createBarView({ doc, i18n }) {
         : snap.cache && typeof snap.cache.hitRatePercent === 'number'
           ? snap.cache.hitRatePercent
           : null;
-    const cachePct = rawCachePct !== null ? `${rawCachePct.toFixed(0)}%` : '--';
+    const safeCachePct = clampPct(rawCachePct);
+    const cachePct = safeCachePct !== null ? `${Math.round(safeCachePct)}%` : '--';
     setText(cacheEl, `${tr.cache} ${cachePct}`);
   }
 
@@ -377,11 +386,12 @@ export function createBarView({ doc, i18n }) {
       for (const g of quotaState.groups) {
         const buckets = Array.isArray(g.buckets) ? g.buckets : [];
         for (const b of buckets) {
-          if (typeof b?.remainingPercent === 'number' && Number.isFinite(b.remainingPercent)) {
+          const pctVal = clampPct(b?.remainingPercent);
+          if (pctVal !== null) {
             allBuckets.push({
               label: g.label || 'Quota',
               window: b.window || '',
-              pct: b.remainingPercent,
+              pct: pctVal,
               resetTime: typeof b.resetTime === 'string' ? b.resetTime : '',
             });
           }
@@ -395,17 +405,18 @@ export function createBarView({ doc, i18n }) {
         for (const g of targetGroups) {
           const buckets = Array.isArray(g.buckets) ? g.buckets : [];
           for (const b of buckets) {
-            if (typeof b?.remainingPercent !== 'number' || !Number.isFinite(b.remainingPercent)) continue;
+            const pctVal = clampPct(b?.remainingPercent);
+            if (pctVal === null) continue;
             const kind = classifyQuotaWindow(b.window);
             if (kind === E.QW.H5) {
               fiveHourBuckets.push({
-                pct: b.remainingPercent,
+                pct: pctVal,
                 resetTime: typeof b.resetTime === 'string' ? b.resetTime : '',
               });
             } else if (kind === E.QW.W) {
-              weeklyPcts.push(b.remainingPercent);
+              weeklyPcts.push(pctVal);
             } else {
-              otherBuckets.push({ window: String(b.window || '').trim(), pct: b.remainingPercent });
+              otherBuckets.push({ window: String(b.window || '').trim(), pct: pctVal });
             }
           }
         }
@@ -528,7 +539,7 @@ export function createBarView({ doc, i18n }) {
       if (!ev || ev.isTrusted !== true) return;
       if (isFn(item.onClick)) {
         try {
-          // SEC-01: Never pass raw Shadow DOM node (anchorEl) to peer plugins; pass frozen geometry snapshot only.
+          // Never pass raw Shadow DOM node (anchorEl) to peer plugins; pass frozen geometry snapshot only.
           item.onClick(
             Object.freeze({
               shiftKey: Boolean(ev?.shiftKey),
@@ -613,15 +624,26 @@ export function createBarView({ doc, i18n }) {
 
   function setReconnecting() {
     lastSnapshotRenderKey = '';
+    const tr = i18n.t();
     ctxBtn.style.display = '';
     ctxBtn.title = '';
     sep1.style.display = '';
     cacheEl.style.display = '';
+    setText(cacheEl, `${tr.cache} --`);
     sep2.style.display = '';
+    modelEl.style.display = 'none';
+    setText(modelEl, '');
+    modelEl.title = '';
+    if (isFn(modelEl.removeAttribute)) {
+      modelEl.removeAttribute('aria-label');
+    } else if (isFn(modelEl.setAttribute)) {
+      modelEl.setAttribute('aria-label', '');
+    }
+    compactBtn.disabled = true;
     fillEl.style.width = '0%';
     fillEl.className = 'agy-inline-bar-fill';
     softBadgeEl.style.display = 'none';
-    setText(ctxTextEl, i18n.t().reconnecting);
+    setText(ctxTextEl, tr.reconnecting);
   }
 
   function setExpandedState({ open, activeTab }) {

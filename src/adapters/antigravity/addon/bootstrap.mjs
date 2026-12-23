@@ -128,6 +128,23 @@ export function startAddonStatusbar({
   hasStaticInitialConnection = false,
 }) {
 
+  if (hp?.lifecycleSignal?.aborted) {
+    return Object.freeze({
+      render() {},
+      mountToActiveBox: () => false,
+      openContextPopup: () => null,
+      openSettings: () => null,
+      openGlobalLimits: () => null,
+      openHostBridgeDialog: () => false,
+      copySummary: async () => false,
+      exportSettings: async () => false,
+      importSettings: async () => false,
+      checkUpdates: async () => null,
+      requestUpdate: async () => null,
+      dispose() {},
+    });
+  }
+
   const isFn = (v) => typeof v === 'function';
   const logWarn = (scope, err) => {
     if (typeof console !== 'undefined' && typeof console.warn === 'function') {
@@ -226,7 +243,7 @@ export function startAddonStatusbar({
         : Boolean(hp.capabilities?.hasRemoteHostBridge || hp.capabilities?.hasLocalLoopback);
 
   const getRemState = () => ({ connected: isRemOn(), baseUrl: remSt.baseUrl });
-  const isConvTid = (tid) => tid === 'conversation-view' || tid.endsWith('-tab-conversation');
+  const isConvTid = (tid) => tid === E.TD.CV || tid.endsWith(E.TD.TC);
 
   const sh = {
     autoCompactEnabled: true,
@@ -418,7 +435,14 @@ export function startAddonStatusbar({
     if (isFn(hp.sanitizeError)) {
       try {
         const r = hp.sanitizeError(inp, { fallbackCode: fb });
-        if (r && typeof r.code === 'string' && r.code) return r;
+        if (r && typeof r.code === 'string' && r.code) {
+          const code = String(r.code);
+          return {
+            code,
+            reason: typeof r.reason === 'string' && r.reason ? String(r.reason) : code,
+            safeSummary: typeof r.safeSummary === 'string' && r.safeSummary ? String(r.safeSummary) : code,
+          };
+        }
       } catch (sanErr) {
         logWarn('sanitizeError', sanErr);
       }
@@ -427,8 +451,8 @@ export function startAddonStatusbar({
       typeof inp === 'string'
         ? inp
         : inp?.diagnostic?.code || inp?.code || inp?.reason || '';
-    const base = typeof raw === 'string' ? raw.split(':')[0].trim() : '';
-    const code = /^[A-Z][A-Z0-9_]{1,63}$/.test(base) ? base : fb;
+    const match = typeof raw === 'string' ? /^([A-Z][A-Z0-9_]{1,63})(?::|$)/.exec(String(raw).trim()) : null;
+    const code = match ? match[1] : fb;
     return { code, reason: code, safeSummary: code };
   }
 
@@ -445,6 +469,7 @@ export function startAddonStatusbar({
     hostOrig = '';
     verifiedOrig = '';
     rotTries = 0;
+    sh.fallbackSessionId = '';
     if (!hasStatInit && isFn(api.clearConnection)) {
       if (api.clearConnection() && isFn(controller.resetConnectionState)) controller.resetConnectionState();
     }
@@ -464,10 +489,10 @@ export function startAddonStatusbar({
 
   function isLeaseErr(err) {
     if (!err || typeof err !== 'object') return false;
-    const c = typeof err.code === 'string' ? err.code : '';
+    const c = typeof err.code === 'string' ? String(err.code) : '';
     if (c === E.SE.FL || err.status === 403) return true;
     if (hostOrig && brUrl && hostOrig !== brUrl && hostOrig !== verifiedOrig) return true;
-    return c === E.RE.RF || c === E.RE.CR || c.startsWith(E.RE.LP);
+    return c === E.RE.RF || c === E.RE.CR || String(c).startsWith(E.RE.LP);
   }
 
   function readBridgeSnap(opts) {
@@ -571,7 +596,7 @@ export function startAddonStatusbar({
           if (disposed) return false;
           if (!canPoll()) return Boolean(nextO);
           try {
-            return await probeRecoveredOrig({ requireLsProofOnMismatch: false });
+            return await probeRecoveredOrig({ requireLsProofOnMismatch: true });
           } catch (probeErr) {
             if (disposed || checkRemDisc(probeErr?.code) || !isLeaseErr(probeErr)) return false;
           }
@@ -620,6 +645,7 @@ export function startAddonStatusbar({
     hostOrig = '';
     verifiedOrig = '';
     rotTries = 0;
+    sh.fallbackSessionId = '';
     if (isFn(api.abortAll)) api.abortAll();
     if (isFn(api.clearConnection)) api.clearConnection();
     sh.quotaState = null;
@@ -707,11 +733,12 @@ export function startAddonStatusbar({
       const brChanged = Boolean(brUrl && nUrl !== brUrl);
       if (brChanged) {
         verifiedOrig = '';
-        rotTries = 0;
+        sh.fallbackSessionId = '';
+        if (!rotFlight) rotTries = 0;
       }
       brUrl = nUrl;
       brTok = nTok;
-      if (hostOrig && hostOrig === nUrl) rotTries = 0;
+      if (hostOrig && hostOrig === nUrl && !rotFlight) rotTries = 0;
       const hasRP = isFn(hp.resolvePort);
       if (hasRP && !hostOrig) {
         if (triggerPoll) {
@@ -857,7 +884,7 @@ export function startAddonStatusbar({
 
     let cur = boxEl.parentElement;
     while (cur && cur.nodeType === 1 && cur !== doc.body) {
-      const pBoxes = isFn(cur.querySelectorAll) ? Array.from(cur.querySelectorAll('[data-testid="agent-input-box"]')) : [];
+      const pBoxes = isFn(cur.querySelectorAll) ? Array.from(cur.querySelectorAll(`[data-testid="${E.TD.IB}"]`)) : [];
       const vis = pBoxes.filter(isVis);
       if ((vis.length > 0 ? vis.length : pBoxes.length) > 1) break;
       const cand = singleDesc(cur);
@@ -866,7 +893,7 @@ export function startAddonStatusbar({
     }
     if (isFn(hp.queryAnchor)) {
       try {
-        const av = hp.queryAnchor('conversation-view');
+        const av = hp.queryAnchor(E.TD.CV);
         if (av && isFn(av.contains) && av.contains(boxEl)) return av;
       } catch (ancErr) {
         logWarn('queryAnchor(conversation-view)', ancErr);
@@ -883,7 +910,7 @@ export function startAddonStatusbar({
       return vis.length > 0 ? vis[vis.length - 1] : dir[0];
     }
     if (isFn(vEl.querySelector)) {
-      const b = vEl.querySelector('[data-testid="agent-input-box"]');
+      const b = vEl.querySelector(`[data-testid="${E.TD.IB}"]`);
       if (b && boxes.includes(b)) {
         const nv = closestView(b);
         if (!nv || nv === vEl) return b;
@@ -902,7 +929,7 @@ export function startAddonStatusbar({
 
   function findActiveBox() {
     if (!doc || !doc.body) return null;
-    const boxes = Array.from(doc.querySelectorAll('[data-testid="agent-input-box"]')).filter((b) => !isIgnNode(b));
+    const boxes = Array.from(doc.querySelectorAll(`[data-testid="${E.TD.IB}"]`)).filter((b) => !isIgnNode(b));
     if (boxes.length === 0) {
       if (isFn(hp.queryAnchor)) {
         try {
@@ -922,7 +949,7 @@ export function startAddonStatusbar({
 
     const foc = doc.activeElement;
     if (foc && foc.nodeType === 1) {
-      const fb = isFn(foc.closest) ? foc.closest('[data-testid="agent-input-box"]') : null;
+      const fb = isFn(foc.closest) ? foc.closest(`[data-testid="${E.TD.IB}"]`) : null;
       if (fb && boxes.includes(fb) && isVis(fb)) return fb;
       const fv = closestView(foc) || closestCid(foc);
       if (fv) {
@@ -1003,10 +1030,12 @@ export function startAddonStatusbar({
     qFlight = true;
     lastQAt = Date.now();
     try {
-      sh.quotaState = await api.post(E.AP.QUOTA, forceRefresh ? { forceRefresh: true } : {}, hp.lifecycleSignal || undefined);
+      const qRes = await api.post(E.AP.QUOTA, forceRefresh ? { forceRefresh: true } : {}, hp.lifecycleSignal || undefined);
+      if (disposed) return;
+      sh.quotaState = qRes;
       if (sh.quotaState?.available) {
         markVerifiedOrig({ allowMismatch: true });
-      } else if (hostOrig && brUrl && hostOrig !== brUrl && hostOrig !== verifiedOrig && !sh.fallbackSessionId) {
+      } else if (hostOrig && brUrl && hostOrig !== brUrl && hostOrig !== verifiedOrig) {
         const e = new Error(E.RE.RF);
         e.code = E.RE.RF;
         void recoverLease(e);
@@ -1014,7 +1043,7 @@ export function startAddonStatusbar({
         markVerifiedOrig({ allowMismatch: false });
       }
     } catch (err) {
-      if (!checkRemDisc(err?.code)) void recoverLease(err);
+      if (!disposed && !checkRemDisc(err?.code)) void recoverLease(err);
     } finally {
       qFlight = false;
       if (!disposed) controller.render();
@@ -1045,6 +1074,7 @@ export function startAddonStatusbar({
       sessP = api
         .post(E.AP.SESSIONS, {}, hp.lifecycleSignal || undefined)
         .then((res) => {
+          if (disposed) return;
           if (Array.isArray(res?.sessions) && res.sessions.length > 0) {
             markVerifiedOrig({ allowMismatch: true });
             const pref = res.sessions.find((s) => s?.sessionId && !s.isSubagent) || res.sessions[0];
@@ -1058,10 +1088,11 @@ export function startAddonStatusbar({
           }
         })
         .catch((err) => {
-          if (!checkRemDisc(err?.code)) void recoverLease(err);
+          if (!disposed && !checkRemDisc(err?.code)) void recoverLease(err);
         });
     }
     await Promise.all([snapP, sessP]);
+    if (disposed) return;
     if (api.isConnected()) {
       markVerifiedOrig({ allowMismatch: false });
     }
@@ -1071,13 +1102,15 @@ export function startAddonStatusbar({
     if (disposed || !canPoll()) return;
     try {
       const s = await api.post(E.AP.SETTINGS_GET, {}, hp.lifecycleSignal || undefined);
+      if (disposed) return;
       markVerifiedOrig({ allowMismatch: false });
       applyCfg(s);
       controller.render();
     } catch (err) {
-      if (checkRemDisc(err?.code)) return;
+      if (disposed || checkRemDisc(err?.code)) return;
       void recoverLease(err);
     }
+    if (disposed) return;
     await refreshQuota({ forceRefresh: hasExpQuota(sh.quotaState, Date.now()) });
   }
 
@@ -1120,9 +1153,9 @@ export function startAddonStatusbar({
     if (disposed || !e?.target) return;
     const tgt = e.target.nodeType === 3 ? e.target.parentElement : e.target;
     if (!tgt || tgt.nodeType !== 1 || isOwnNode(tgt) || isIgnNode(tgt)) return;
-    const boxes = Array.from(doc.querySelectorAll('[data-testid="agent-input-box"]'));
+    const boxes = Array.from(doc.querySelectorAll(`[data-testid="${E.TD.IB}"]`));
     if (boxes.length === 0) return;
-    let tb = isFn(tgt.closest) ? tgt.closest('[data-testid="agent-input-box"]') : null;
+    let tb = isFn(tgt.closest) ? tgt.closest(`[data-testid="${E.TD.IB}"]`) : null;
     if (tb && !boxes.includes(tb)) tb = null;
     if (!tb) {
       const cv = closestView(tgt) || closestCid(tgt);
@@ -1180,9 +1213,9 @@ export function startAddonStatusbar({
 
   function isStructNode(n) {
     if (!n || n.nodeType !== 1) return false;
-    if (readCid(n) || isConvEl(n) || n.getAttribute?.('data-testid') === 'agent-input-box') return true;
+    if (readCid(n) || isConvEl(n) || n.getAttribute?.('data-testid') === E.TD.IB) return true;
     if (n.childNodes && n.childNodes.length === 0) return false;
-    return Boolean(isFn(n.querySelector) && n.querySelector('[data-testid="agent-input-box"], [data-cascade-id]'));
+    return Boolean(isFn(n.querySelector) && n.querySelector(`[data-testid="${E.TD.IB}"], [data-cascade-id]`));
   }
 
   function hasStructNodes(m) {
@@ -1405,6 +1438,23 @@ export function startStandbyStatusbar({
   cssText,
   styleId = 'statusbar-main',
 }) {
+  if (hp?.lifecycleSignal?.aborted) {
+    return Object.freeze({
+      render() {},
+      mountToActiveBox: () => false,
+      openContextPopup: () => null,
+      openSettings: () => null,
+      openGlobalLimits: () => null,
+      openHostBridgeDialog: () => false,
+      copySummary: async () => false,
+      exportSettings: async () => false,
+      importSettings: async () => false,
+      checkUpdates: async () => null,
+      requestUpdate: async () => null,
+      dispose() {},
+    });
+  }
+
   const isFn = (v) => typeof v === 'function';
   const logWarn = (scope, err) => {
     if (typeof console !== 'undefined' && typeof console.warn === 'function') {
@@ -1509,7 +1559,7 @@ export function startStandbyStatusbar({
 
   function mountIfFound() {
     if (disposed || !doc || !doc.body) return false;
-    const boxes = Array.from(doc.querySelectorAll('[data-testid="agent-input-box"]'));
+    const boxes = Array.from(doc.querySelectorAll(`[data-testid="${E.TD.IB}"]`));
     let boxEl = boxes.length > 0 ? boxes[boxes.length - 1] : null;
     if (!boxEl && isFn(hp.queryAnchor)) {
       try {
