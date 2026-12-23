@@ -22,7 +22,7 @@ export const AUTO_COMPACT_WHILE_RUNNING_MODES = Object.freeze([
   AUTO_COMPACT_WHILE_RUNNING_MODE.DEFER,
 ]);
 
-const CUSTOM_BUTTON_ID_PATTERN = /^[A-Za-z0-9_-]{1,48}$/;
+const CUSTOM_BUTTON_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/;
 
 export const PRESET_LIMITS = Object.freeze([
   32_000,
@@ -175,7 +175,7 @@ export function validateAddonId(rawId) {
     throw new DomainError(
       ERROR_CODES.INVALID_SETTINGS_PATCH,
       400,
-      'Addon id must match [A-Za-z0-9_-]{1,48}.',
+      'Addon id must match [A-Za-z0-9][A-Za-z0-9_-]{0,47}.',
     );
   }
   return id;

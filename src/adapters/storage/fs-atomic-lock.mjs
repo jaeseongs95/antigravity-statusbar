@@ -22,8 +22,10 @@ import path from 'node:path';
 
 import {
   assertNoSymlinkAncestors,
+  assertNoSymlinkAncestorsAsync,
   resolveSafeLocalPath,
 } from '../shared/fs-safety.mjs';
+import { FS_ERROR_CODE } from '../../core/model/enums.mjs';
 
 const RETRYABLE_WIN_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
 const UNSUPPORTED_CHMOD_CODES = new Set(['ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EINVAL']);
@@ -60,7 +62,7 @@ async function assertLeafNotSymlinkAsync(targetPath, fsOps = fs) {
     throw err;
   }
   if (st.isSymbolicLink()) {
-    throw new Error('ERR_SYMLINK_FORBIDDEN');
+    throw new Error(FS_ERROR_CODE.SYMLINK_FORBIDDEN);
   }
   return st;
 }
@@ -74,7 +76,7 @@ function assertLeafNotSymlinkSync(targetPath, fsApi = fsSync) {
     throw err;
   }
   if (st.isSymbolicLink()) {
-    throw new Error('ERR_SYMLINK_FORBIDDEN');
+    throw new Error(FS_ERROR_CODE.SYMLINK_FORBIDDEN);
   }
   return st;
 }
@@ -135,11 +137,15 @@ export async function writeFileAtomic(
   data,
   { encoding = 'utf8', mode = 0o600, fsync = true, fsOps = fs } = {},
 ) {
-  const resolvedTarget = resolveSafeLocalPath(targetPath, 'ERR_UNSAFE_PATH');
-  assertNoSymlinkAncestors(
-    resolvedTarget,
-    typeof fsOps?.lstatSync === 'function' ? fsOps : undefined,
-  );
+  const resolvedTarget = resolveSafeLocalPath(targetPath, FS_ERROR_CODE.UNSAFE_PATH);
+  if (typeof fsOps?.lstat === 'function') {
+    await assertNoSymlinkAncestorsAsync(resolvedTarget, fsOps);
+  } else {
+    assertNoSymlinkAncestors(
+      resolvedTarget,
+      typeof fsOps?.lstatSync === 'function' ? fsOps : undefined,
+    );
+  }
   await assertLeafNotSymlinkAsync(resolvedTarget, fsOps);
 
   const tmpPath = makeTempPath(resolvedTarget);
@@ -187,7 +193,7 @@ export function writeFileAtomicSync(
   data,
   { encoding = 'utf8', mode = 0o600, fsync = true, fsApi = fsSync } = {},
 ) {
-  const resolvedTarget = resolveSafeLocalPath(targetPath, 'ERR_UNSAFE_PATH');
+  const resolvedTarget = resolveSafeLocalPath(targetPath, FS_ERROR_CODE.UNSAFE_PATH);
   assertNoSymlinkAncestors(resolvedTarget, fsApi);
   assertLeafNotSymlinkSync(resolvedTarget, fsApi);
 
@@ -242,7 +248,7 @@ async function tryReapStaleLockDir(lockPath, staleMs, nowFn, fsOps) {
     return err?.code === 'ENOENT';
   }
   if (st.isSymbolicLink()) {
-    throw new Error('ERR_SYMLINK_FORBIDDEN');
+    throw new Error(FS_ERROR_CODE.SYMLINK_FORBIDDEN);
   }
   if (nowFn() - st.mtimeMs <= staleMs) {
     return false;
@@ -262,7 +268,11 @@ async function tryReapStaleLockDir(lockPath, staleMs, nowFn, fsOps) {
       try {
         await fsOps.rename(stalePath, lockPath);
       } catch (restoreErr) {
-        if (restoreErr?.code !== 'EEXIST' && restoreErr?.code !== 'ENOENT') {
+        if (restoreErr?.code === 'EEXIST') {
+          await fsOps
+            .rm(stalePath, { recursive: true, force: true })
+            .catch((rmErr) => ignoreIfEnoent(rmErr, 'stale lock restore cleanup failed'));
+        } else if (restoreErr?.code !== 'ENOENT') {
           throw restoreErr;
         }
       }
@@ -361,12 +371,16 @@ export async function acquireDirLock(
     fsOps = fs,
   } = {},
 ) {
-  const resolvedTarget = resolveSafeLocalPath(targetPath, 'ERR_UNSAFE_PATH');
+  const resolvedTarget = resolveSafeLocalPath(targetPath, FS_ERROR_CODE.UNSAFE_PATH);
   const lockPath = `${resolvedTarget}.lock`;
-  assertNoSymlinkAncestors(
-    lockPath,
-    typeof fsOps?.lstatSync === 'function' ? fsOps : undefined,
-  );
+  if (typeof fsOps?.lstat === 'function') {
+    await assertNoSymlinkAncestorsAsync(lockPath, fsOps);
+  } else {
+    assertNoSymlinkAncestors(
+      lockPath,
+      typeof fsOps?.lstatSync === 'function' ? fsOps : undefined,
+    );
+  }
 
   const effectiveStaleMs = Math.max(50, Number(staleMs) || 15_000);
   const maxRetries = Math.max(0, Math.floor(Number(retries) || 0));

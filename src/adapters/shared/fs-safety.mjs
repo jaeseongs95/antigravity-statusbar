@@ -10,6 +10,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { FS_ERROR_CODE } from '../../core/model/enums.mjs';
+
 export const WINDOWS_DOS_DEVICE_RE = /^(?:con|prn|aux|nul|conin\$|conout\$|clock\$|com[1-9]|lpt[1-9])(?:\s*(?:[.:]|$))/i;
 const WINDOWS_RESERVED_BASE_RE = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|CLOCK\$|COM[1-9]|LPT[1-9])$/i;
 const LEADING_UNC_OR_DEVICE_RE = /^(?:[\\/]{2}|[\\/]\?|[\\/]\.[\\/])/;
@@ -106,7 +108,7 @@ export function isUnsafeWindowsOrUncPath(rawPath) {
  * @param {(p: string) => string} [resolveFn]
  * @returns {string}
  */
-export function resolveSafeLocalPath(rawPath, errorMessage = 'ERR_UNSAFE_PATH', resolveFn = path.resolve) {
+export function resolveSafeLocalPath(rawPath, errorMessage = FS_ERROR_CODE.UNSAFE_PATH, resolveFn = path.resolve) {
   if (isUnsafeWindowsOrUncPath(rawPath)) {
     throw new Error(errorMessage);
   }
@@ -134,7 +136,7 @@ export function assertNoSymlinkAncestors(targetPath, fsApi = fs) {
   const tail = resolved.slice(parsed.root.length);
   const segments = tail.split(/[\\/]+/).filter(Boolean);
   if (segments.length > MAX_ANCESTOR_HOPS) {
-    throw new Error('ERR_PATH_TOO_DEEP');
+    throw new Error(FS_ERROR_CODE.PATH_TOO_DEEP);
   }
 
   let cursor = parsed.root;
@@ -163,10 +165,10 @@ export function assertNoSymlinkAncestors(targetPath, fsApi = fs) {
           continue;
         }
       }
-      throw new Error('ERR_SYMLINK_FORBIDDEN');
+      throw new Error(FS_ERROR_CODE.SYMLINK_FORBIDDEN);
     }
     if (i < segments.length - 1 && st && typeof st.isDirectory === 'function' && !st.isDirectory()) {
-      const err = new Error(`ERR_NOT_A_DIRECTORY: ${cursor}`);
+      const err = new Error(`${FS_ERROR_CODE.NOT_A_DIRECTORY}: ${cursor}`);
       err.code = 'ENOTDIR';
       throw err;
     }
@@ -191,7 +193,7 @@ export async function assertNoSymlinkAncestorsAsync(
   const tail = resolved.slice(parsed.root.length);
   const segments = tail.split(/[\\/]+/).filter(Boolean);
   if (segments.length > MAX_ANCESTOR_HOPS) {
-    throw new Error('ERR_PATH_TOO_DEEP');
+    throw new Error(FS_ERROR_CODE.PATH_TOO_DEEP);
   }
 
   let cursor = parsed.root;
@@ -220,10 +222,10 @@ export async function assertNoSymlinkAncestorsAsync(
           continue;
         }
       }
-      throw new Error('ERR_SYMLINK_FORBIDDEN');
+      throw new Error(FS_ERROR_CODE.SYMLINK_FORBIDDEN);
     }
     if (i < segments.length - 1 && st && typeof st.isDirectory === 'function' && !st.isDirectory()) {
-      const err = new Error(`ERR_NOT_A_DIRECTORY: ${cursor}`);
+      const err = new Error(`${FS_ERROR_CODE.NOT_A_DIRECTORY}: ${cursor}`);
       err.code = 'ENOTDIR';
       throw err;
     }

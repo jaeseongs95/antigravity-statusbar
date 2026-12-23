@@ -29,9 +29,10 @@ export class DomainError extends Error {
    * @param {number} [httpStatus=400]
    * @param {string} [message]
    * @param {Record<string, unknown>} [details]
+   * @param {ErrorOptions} [options]
    */
-  constructor(code, httpStatus = 400, message = code, details = undefined) {
-    super(message);
+  constructor(code, httpStatus = 400, message = code, details = undefined, options = undefined) {
+    super(message, options);
     this.name = 'DomainError';
     this.code = code;
     this.httpStatus = httpStatus;

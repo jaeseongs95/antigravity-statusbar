@@ -4,7 +4,7 @@ import {
   COMPACTION_METHOD,
   COMPACTION_STATUS,
   COMPACTION_TRIGGER,
-  LOCALE,
+  FALLBACK_TOKEN,
   TRAJECTORY_STATUS_KEYWORD,
   USED_TOKENS_SOURCE,
 } from '../model/enums.mjs';
@@ -197,7 +197,13 @@ export function createStatusbarService({
       }
     }
     if (res.deferred === true) {
+      deferredAutoCompactSessions.delete(sessionId);
       deferredAutoCompactSessions.add(sessionId);
+      while (deferredAutoCompactSessions.size > MAX_SESSION_OVERRIDES) {
+        const oldestDeferred = deferredAutoCompactSessions.values().next().value;
+        if (oldestDeferred === undefined) break;
+        deferredAutoCompactSessions.delete(oldestDeferred);
+      }
     }
   }
 
@@ -366,7 +372,8 @@ export function createStatusbarService({
       if (typeof opts?.selectedModelName === 'string' && opts.selectedModelName.trim()) {
         try {
           selectedModelName = validateModelName(opts.selectedModelName);
-        } catch {
+        } catch (modelErr) {
+          if (!(modelErr instanceof DomainError)) throw modelErr;
           selectedModelName = null;
         }
       }
@@ -806,7 +813,7 @@ export function createStatusbarService({
       return {
         sessionId,
         title: telemetry.title ?? '',
-        status: telemetry.status ?? COMPACTION_METHOD.UNKNOWN,
+        status: telemetry.status ?? FALLBACK_TOKEN.UNKNOWN,
         isSubagent: Boolean(telemetry.isSubagent),
         hasActiveSubagents: Boolean(telemetry.hasActiveSubagents),
         modelName: telemetry.modelName ?? null,
@@ -1257,12 +1264,14 @@ export function createStatusbarService({
         if (err instanceof DomainError && err.code === ERROR_CODES.COMPACTION_IN_PROGRESS) {
           throw err;
         }
-        // Non-fatal: proceed without baseline step
+        process.stderr.write(
+          `[statusbar-service] baseline telemetry warning: ${err?.message || String(err)}\n`,
+        );
       }
 
       try {
         // Always send pure `/compact` without trailing text so the host executes only
-        // compaction without firing an extra uncached chat reply turn (I-0042).
+        // compaction without firing an extra uncached chat reply turn.
         const result = await compactionPort.compactSession(sessionId);
         if (!result || result.accepted !== true) {
           // F2 & F5: Release ONLY this attempt's mutex immediately on failure
@@ -1360,17 +1369,20 @@ export function createStatusbarService({
         typeof settings.defaultCustomLimit === 'number' ||
         (settings.modelLimits instanceof Map && settings.modelLimits.size > 0);
 
+      const sweepCap = Math.max(0, Math.floor(Number(maxSessions) || 0));
       const candidateIds = [];
       const seen = new Set();
 
-      // Always prioritize sessions awaiting auto-resume or deferred IDLE compaction
+      // Always prioritize sessions awaiting auto-resume or deferred IDLE compaction, bounded by maxSessions
       for (const sid of pendingAutoResume.keys()) {
+        if (candidateIds.length >= sweepCap) break;
         if (!seen.has(sid)) {
           seen.add(sid);
           candidateIds.push(sid);
         }
       }
       for (const sid of deferredAutoCompactSessions) {
+        if (candidateIds.length >= sweepCap) break;
         if (!seen.has(sid)) {
           seen.add(sid);
           candidateIds.push(sid);
@@ -1379,7 +1391,7 @@ export function createStatusbarService({
 
       if (autoCompactEnabled && hasAnyCustomLimit) {
         for (const s of Array.isArray(sessions) ? sessions : []) {
-          if (candidateIds.length >= maxSessions) break;
+          if (candidateIds.length >= sweepCap) break;
           if (!s || typeof s.sessionId !== 'string' || !s.sessionId) continue;
           if (seen.has(s.sessionId)) continue;
           // ISS-14: Exclude identifiable subagent cascades from background auto-compaction by default
@@ -1406,8 +1418,10 @@ export function createStatusbarService({
           checked += 1;
           if (snap.autoCompactTriggered) triggered += 1;
           if (snap.autoResumeTriggered) resumed += 1;
-        } catch {
-          // Best-effort sweep: isolate per-session telemetry failures
+        } catch (sweepErr) {
+          process.stderr.write(
+            `[statusbar-service] sweep session warning (${sid}): ${sweepErr?.message || String(sweepErr)}\n`,
+          );
         }
       }
       return { checked, triggered, resumed };

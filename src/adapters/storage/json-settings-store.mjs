@@ -4,11 +4,11 @@ import path from 'node:path';
 import { acquireDirLock, writeFileAtomic } from './fs-atomic-lock.mjs';
 
 import {
-  assertNoSymlinkAncestors,
+  assertNoSymlinkAncestorsAsync,
   resolveSafeLocalPath,
 } from '../shared/fs-safety.mjs';
 import { DEFAULT_LOCALE, DomainError, ERROR_CODES, normalizeLocale } from '../../core/i18n/error-codes.mjs';
-import { AUTO_COMPACT_WHILE_RUNNING_MODE } from '../../core/model/enums.mjs';
+import { AUTO_COMPACT_WHILE_RUNNING_MODE, FS_ERROR_CODE } from '../../core/model/enums.mjs';
 import {
   MAX_CUSTOM_BUTTONS,
   MAX_MODEL_LIMITS,
@@ -48,9 +48,16 @@ function createDefaultState() {
   };
 }
 
+class SettingsSchemaError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'SettingsSchemaError';
+  }
+}
+
 function parsePersistedState(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new Error('Settings root must be a JSON object.');
+    throw new SettingsSchemaError('Settings root must be a JSON object.');
   }
 
   const state = createDefaultState();
@@ -58,7 +65,8 @@ function parsePersistedState(raw) {
   if (typeof raw.locale === 'string') {
     try {
       state.locale = normalizeLocale(raw.locale);
-    } catch {
+    } catch (err) {
+      if (!(err instanceof DomainError)) throw err;
       state.locale = DEFAULT_LOCALE;
     }
   }
@@ -69,7 +77,8 @@ function parsePersistedState(raw) {
   if (raw.defaultCustomLimit === null || typeof raw.defaultCustomLimit === 'number') {
     try {
       state.defaultCustomLimit = validateCustomLimit(raw.defaultCustomLimit);
-    } catch {
+    } catch (err) {
+      if (!(err instanceof DomainError)) throw err;
       state.defaultCustomLimit = null;
     }
   }
@@ -87,19 +96,21 @@ function parsePersistedState(raw) {
   if (typeof raw.autoCompactWhileRunning === 'string') {
     try {
       state.autoCompactWhileRunning = normalizeAutoCompactWhileRunning(raw.autoCompactWhileRunning);
-    } catch {
+    } catch (err) {
+      if (!(err instanceof DomainError)) throw err;
       state.autoCompactWhileRunning = AUTO_COMPACT_WHILE_RUNNING_MODE.RESUME;
     }
   }
 
-  // v3.4.4 (I-0042): Always ignore legacy persisted compactPrompt so pure `/compact` is sent
+  // Always ignore legacy persisted compactPrompt so pure `/compact` is sent
   // without triggering an uncached post-compaction PLANNER_RESPONSE turn.
   state.compactPrompt = '';
 
   if (Array.isArray(raw.customButtons)) {
     try {
       state.customButtons = validateCustomButtons(raw.customButtons);
-    } catch {
+    } catch (err) {
+      if (!(err instanceof DomainError)) throw err;
       state.customButtons = [];
     }
   }
@@ -113,7 +124,8 @@ function parsePersistedState(raw) {
   if (Array.isArray(raw.disabledRuntimeAddonIds)) {
     try {
       state.disabledRuntimeAddonIds = validateDisabledAddonIds(raw.disabledRuntimeAddonIds);
-    } catch {
+    } catch (err) {
+      if (!(err instanceof DomainError)) throw err;
       state.disabledRuntimeAddonIds = [];
     }
   }
@@ -185,7 +197,7 @@ export function createJsonSettingsStore({
   try {
     resolvedDir = resolveSafeLocalPath(dataDir, 'dataDir must be a safe local directory path.');
   } catch (err) {
-    throw new DomainError(ERROR_CODES.STORAGE_IO_ERROR, 500, err.message);
+    throw new DomainError(ERROR_CODES.STORAGE_IO_ERROR, 500, err.message, undefined, { cause: err });
   }
   const settingsPath = path.join(resolvedDir, SETTINGS_FILENAME);
   const lockPath = `${resolvedDir}.lock`;
@@ -226,16 +238,14 @@ export function createJsonSettingsStore({
     return next;
   }
 
-  const syncFsApi = typeof fsOps?.lstatSync === 'function' ? fsOps : undefined;
-
   async function ensureDir() {
-    assertNoSymlinkAncestors(resolvedDir, syncFsApi);
+    await assertNoSymlinkAncestorsAsync(resolvedDir, fsOps);
     await fsOps.mkdir(resolvedDir, { recursive: true, mode: 0o700 });
-    assertNoSymlinkAncestors(resolvedDir, syncFsApi);
+    await assertNoSymlinkAncestorsAsync(resolvedDir, fsOps);
   }
 
   async function assertSafeSettingsLeaf() {
-    assertNoSymlinkAncestors(resolvedDir, syncFsApi);
+    await assertNoSymlinkAncestorsAsync(resolvedDir, fsOps);
     let lst;
     try {
       lst = await fsOps.lstat(settingsPath);
@@ -244,7 +254,7 @@ export function createJsonSettingsStore({
       throw err;
     }
     if (lst.isSymbolicLink() || !lst.isFile()) {
-      throw new Error('ERR_SYMLINK_FORBIDDEN');
+      throw new Error(FS_ERROR_CODE.SYMLINK_FORBIDDEN);
     }
     const [realDir, realLeaf] = await Promise.all([
       fsOps.realpath(resolvedDir),
@@ -252,7 +262,7 @@ export function createJsonSettingsStore({
     ]);
     const rel = path.relative(realDir, realLeaf);
     if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || rel.includes(path.sep)) {
-      throw new Error('ERR_SYMLINK_FORBIDDEN');
+      throw new Error(FS_ERROR_CODE.SYMLINK_FORBIDDEN);
     }
     return lst;
   }
@@ -278,12 +288,16 @@ export function createJsonSettingsStore({
             ERROR_CODES.STORAGE_LOCK_TIMEOUT,
             503,
             'Timed out waiting for cross-process settings lock.',
+            undefined,
+            { cause: err },
           );
         }
         throw new DomainError(
           ERROR_CODES.STORAGE_IO_ERROR,
           500,
           `Failed to acquire settings lock: ${err?.message || String(err)}`,
+          undefined,
+          { cause: err },
         );
       }
 
@@ -306,6 +320,33 @@ export function createJsonSettingsStore({
     return next;
   }
 
+  async function handleCorruptSettings(cause, backupCorrupt) {
+    if (backupCorrupt) {
+      const corruptPath = `${settingsPath}.corrupt.${Math.floor(clock())}`;
+      try {
+        await fsOps.rename(settingsPath, corruptPath);
+      } catch (backupErr) {
+        if (backupErr?.code !== 'ENOENT') {
+          process.stderr.write(
+            `[json-settings-store] corrupt settings backup warning: ${backupErr?.message || String(backupErr)}\n`,
+          );
+          throw new DomainError(
+            ERROR_CODES.STORAGE_IO_ERROR,
+            500,
+            `Failed to back up corrupt settings: ${backupErr?.message || String(backupErr)}`,
+            undefined,
+            { cause: backupErr },
+          );
+        }
+      }
+    } else {
+      process.stderr.write(
+        `[json-settings-store] corrupt settings read warning: ${cause?.message || String(cause)}\n`,
+      );
+    }
+    return createDefaultState();
+  }
+
   async function readStateUnlocked({ backupCorrupt = false, verifiedLeafStat } = {}) {
     const leafStat = verifiedLeafStat !== undefined ? verifiedLeafStat : await assertSafeSettingsLeaf();
     if (!leafStat) {
@@ -322,25 +363,40 @@ export function createJsonSettingsStore({
         ERROR_CODES.STORAGE_IO_ERROR,
         500,
         `Failed to read settings: ${err?.message || String(err)}`,
+        undefined,
+        { cause: err },
       );
     }
 
+    let parsed;
     try {
-      return parsePersistedState(JSON.parse(rawText));
-    } catch {
-      if (backupCorrupt) {
-        const corruptPath = `${settingsPath}.corrupt.${Math.floor(clock())}`;
-        try {
-          await fsOps.rename(settingsPath, corruptPath);
-        } catch (backupErr) {
-          if (backupErr?.code !== 'ENOENT') {
-            process.stderr.write(
-              `[json-settings-store] corrupt settings backup warning: ${backupErr?.message || String(backupErr)}\n`,
-            );
-          }
-        }
+      parsed = JSON.parse(rawText);
+    } catch (parseErr) {
+      if (!(parseErr instanceof SyntaxError)) {
+        throw new DomainError(
+          ERROR_CODES.STORAGE_IO_ERROR,
+          500,
+          `Failed to parse settings: ${parseErr?.message || String(parseErr)}`,
+          undefined,
+          { cause: parseErr },
+        );
       }
-      return createDefaultState();
+      return handleCorruptSettings(parseErr, backupCorrupt);
+    }
+
+    try {
+      return parsePersistedState(parsed);
+    } catch (schemaErr) {
+      if (schemaErr instanceof SettingsSchemaError) {
+        return handleCorruptSettings(schemaErr, backupCorrupt);
+      }
+      throw new DomainError(
+        ERROR_CODES.STORAGE_IO_ERROR,
+        500,
+        `Failed to validate settings state: ${schemaErr?.message || String(schemaErr)}`,
+        undefined,
+        { cause: schemaErr },
+      );
     }
   }
 
@@ -359,6 +415,8 @@ export function createJsonSettingsStore({
         ERROR_CODES.STORAGE_IO_ERROR,
         500,
         `Failed to write settings: ${err?.message || String(err)}`,
+        undefined,
+        { cause: err },
       );
     }
   }
@@ -372,13 +430,15 @@ export function createJsonSettingsStore({
       try {
         st = await assertSafeSettingsLeaf();
       } catch (err) {
-        if (err?.message === 'ERR_SYMLINK_FORBIDDEN') {
+        if (err?.message === FS_ERROR_CODE.SYMLINK_FORBIDDEN) {
           throw err;
         }
         throw new DomainError(
           ERROR_CODES.STORAGE_IO_ERROR,
           500,
           `Failed to read settings: ${err?.message || String(err)}`,
+          undefined,
+          { cause: err },
         );
       }
       if (!st) {
@@ -552,8 +612,13 @@ export function createJsonSettingsStore({
               state: current,
             };
           }
-        } catch {
+        } catch (statErr) {
           readCache = null;
+          if (statErr?.code !== 'ENOENT') {
+            process.stderr.write(
+              `[json-settings-store] cache refresh stat warning: ${statErr?.message || String(statErr)}\n`,
+            );
+          }
         }
 
         return clonePublicSettings(current);

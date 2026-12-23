@@ -126,3 +126,32 @@ export const TRAJECTORY_STATUS_KEYWORD = Object.freeze({
   FAIL: 'FAIL',
   SUBAGENT: 'SUBAGENT',
 });
+
+/**
+ * Uppercase checkpoint status keywords indicating completion.
+ * @type {Readonly<{ DONE: 'DONE', COMPLETE: 'COMPLETE' }>}
+ */
+export const CHECKPOINT_STATUS_KEYWORD = Object.freeze({
+  DONE: 'DONE',
+  COMPLETE: 'COMPLETE',
+});
+
+/**
+ * Canonical fallback token group keys synthesized during telemetry mapping.
+ * @type {Readonly<{ SYSTEM: 'TOKEN_SOURCE_SYSTEM', CHAT_MESSAGES: 'TOKEN_TYPE_CHAT_MESSAGES' }>}
+ */
+export const TOKEN_GROUP_KEY = Object.freeze({
+  SYSTEM: 'TOKEN_SOURCE_SYSTEM',
+  CHAT_MESSAGES: 'TOKEN_TYPE_CHAT_MESSAGES',
+});
+
+/**
+ * Shared filesystem safety error codes across storage, adapters, and scripts.
+ * @type {Readonly<Record<string, string>>}
+ */
+export const FS_ERROR_CODE = Object.freeze({
+  UNSAFE_PATH: 'ERR_UNSAFE_PATH',
+  PATH_TOO_DEEP: 'ERR_PATH_TOO_DEEP',
+  SYMLINK_FORBIDDEN: 'ERR_SYMLINK_FORBIDDEN',
+  NOT_A_DIRECTORY: 'ERR_NOT_A_DIRECTORY',
+});
