@@ -1003,6 +1003,16 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
   const reqCountBeforeGlobalReset = sentRequests.length;
   settingsHandle.getElementById('gm-default-reset-btn').click();
   await flush();
+  while (snapshotDeferred.length > 0) {
+    snapshotDeferred.shift().resolve({
+      sessionId: 'sess-1',
+      usedTokens: 60000,
+      effectiveLimit: 512000,
+      maxContextTokens: 512000,
+      usagePercent: 11.7,
+    });
+    await flush();
+  }
   assert.ok(
     sentRequests
       .slice(reqCountBeforeGlobalReset)
@@ -1016,6 +1026,16 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
     .find((b) => b.textContent === i18n.t().delBtn);
   delModelBtn.click();
   await flush();
+  while (snapshotDeferred.length > 0) {
+    snapshotDeferred.shift().resolve({
+      sessionId: 'sess-1',
+      usedTokens: 60000,
+      effectiveLimit: 512000,
+      maxContextTokens: 512000,
+      usagePercent: 11.7,
+    });
+    await flush();
+  }
   assert.ok(
     sentRequests
       .slice(reqCountBeforeModelRemove)

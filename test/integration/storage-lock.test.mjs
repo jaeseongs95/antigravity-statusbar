@@ -430,7 +430,6 @@ test('TC-FS-LOCK-01: acquireDirLock handles ELOCKED, idempotent release, stale r
 
     // Fresh lock swapped in between initial lstat and moved lstat -> restored via rename
     let restoredFreshLock = false;
-    let lstatCall = 0;
     await assert.rejects(
       () =>
         acquireDirLock(targetDir, {
@@ -444,9 +443,14 @@ test('TC-FS-LOCK-01: acquireDirLock handles ELOCKED, idempotent release, stale r
               e.code = 'EEXIST';
               throw e;
             },
-            lstat: async () => {
-              lstatCall += 1;
-              return { isSymbolicLink: () => false, mtimeMs: lstatCall === 1 ? 0 : 9_995 };
+            lstat: async (p) => {
+              if (p === lockPath) {
+                return { isSymbolicLink: () => false, mtimeMs: 0 };
+              }
+              if (String(p).includes('.stale.')) {
+                return { isSymbolicLink: () => false, mtimeMs: 9_995 };
+              }
+              return fs.lstat(p);
             },
             rename: async (_src, dst) => {
               if (dst === lockPath) restoredFreshLock = true;
@@ -682,8 +686,13 @@ test('TC-STORE-PORT-01: json-settings-store forwards injected clock and fsOps to
       'writeFileAtomic must atomically rename temp file through injected fsOps.rename',
     );
     assert.ok(
+      opsLog.some(([op]) => op === 'lstat'),
+      'Ancestor symlink checks must use async fsOps.lstat when provided',
+    );
+    assert.equal(
       opsLog.some(([op]) => op === 'lstatSync'),
-      'Ancestor symlink checks must honor fsOps.lstatSync when provided',
+      false,
+      'Async storage paths must not fall back to synchronous lstatSync',
     );
 
     // Also verify createLockReleaser heartbeat uses injected nowFn & fsOps.utimes

@@ -13,20 +13,16 @@ import { installUiBridge, renderUiBridgeScript } from '../../src/adapters/antigr
 import { createStatusbarApp } from '../../src/ui/app.js';
 
 function findHeadlessBrowser() {
-  const candidates =
-    process.platform === 'win32'
-      ? [
-          'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-          'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-          'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-          'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-        ]
-      : [
-          '/usr/bin/google-chrome',
-          '/usr/bin/google-chrome-stable',
-          '/usr/bin/chromium',
-          '/usr/bin/chromium-browser',
-        ];
+  const candidates = [
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+    '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+  ];
 
   for (const p of candidates) {
     if (fs.existsSync(p)) return p;
@@ -235,29 +231,31 @@ test('UI controller renders metrics safely via textContent, toggles EN/KO, enfor
   };
 
   const app = createStatusbarApp({ doc, win, bridge });
-  await app.start();
+  try {
+    await app.start();
 
-  // D-0025: XSS string stays literal textContent in option
-  assert.equal(doc.byId.get('session-select').options[0].textContent.includes(xssTitle), true);
-  // Soft limit banner visible when exceeded
-  assert.equal(doc.byId.get('soft-limit-banner').classList.contains('hidden'), false);
-  assert.equal(doc.byId.get('context-pct').textContent, '109.4%');
-  assert.equal(doc.byId.get('cache-pct').textContent, '91.2%');
+    // D-0025: XSS string stays literal textContent in option
+    assert.equal(doc.byId.get('session-select').options[0].textContent.includes(xssTitle), true);
+    // Soft limit banner visible when exceeded
+    assert.equal(doc.byId.get('soft-limit-banner').classList.contains('hidden'), false);
+    assert.equal(doc.byId.get('context-pct').textContent, '109.4%');
+    assert.equal(doc.byId.get('cache-pct').textContent, '91.2%');
 
-  // Locale toggle EN -> KO
-  await doc.byId.get('btn-locale').dispatch('click');
-  assert.equal(doc.documentElement.lang, 'ko');
-  assert.equal(doc.byId.get('panel-title').textContent, '상태바');
+    // Locale toggle EN -> KO
+    await doc.byId.get('btn-locale').dispatch('click');
+    assert.equal(doc.documentElement.lang, 'ko');
+    assert.equal(doc.byId.get('panel-title').textContent, '상태바');
 
-  // Switch session manually -> D-0033 updates strictly to sess-2
-  doc.byId.get('session-select').value = 'sess-2';
-  await doc.byId.get('session-select').dispatch('change');
-  assert.equal(app.state.selectionMode, 'manual');
-  assert.equal(doc.byId.get('context-pct').textContent, '15.6%');
-  assert.equal(doc.byId.get('soft-limit-banner').classList.contains('hidden'), true);
-
-  // D-0006 & D-0020: dispose removes all listeners via AbortController
-  app.dispose();
+    // Switch session manually -> D-0033 updates strictly to sess-2
+    doc.byId.get('session-select').value = 'sess-2';
+    await doc.byId.get('session-select').dispatch('change');
+    assert.equal(app.state.selectionMode, 'manual');
+    assert.equal(doc.byId.get('context-pct').textContent, '15.6%');
+    assert.equal(doc.byId.get('soft-limit-banner').classList.contains('hidden'), true);
+  } finally {
+    // D-0006 & D-0020: dispose removes all listeners via AbortController
+    app.dispose();
+  }
   assert.equal(doc.byId.get('btn-locale').listenerCount('click'), 0);
   assert.equal(doc.byId.get('btn-compact').listenerCount('click'), 0);
   assert.equal(doc.docListenerCount('visibilitychange'), 0);

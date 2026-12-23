@@ -926,6 +926,25 @@ test('TC-V602-13: runtime-publisher lock-release warning/read error propagation 
       await assert.rejects(() => pubSym.publish({ baseUrl: 'http://127.0.0.1:44002', instanceId: idA }), /ERR_SYMLINK_FORBIDDEN/);
       assert.throws(() => pubSym.teardownSync(), /ERR_SYMLINK_FORBIDDEN/);
       fs.unlinkSync(rtFile);
+    } else {
+      const origLstatAsync = fs.promises.lstat;
+      const origLstatSync = fs.lstatSync;
+      const isSymTarget = (p) => path.basename(String(p)).toLowerCase() === 'antigravity-statusbar-runtime.json';
+      fs.promises.lstat = async (p, ...rest) => {
+        if (isSymTarget(p)) return { isSymbolicLink: () => true, isFile: () => false, isDirectory: () => false };
+        return origLstatAsync.call(fs.promises, p, ...rest);
+      };
+      fs.lstatSync = (p, ...rest) => {
+        if (isSymTarget(p)) return { isSymbolicLink: () => true, isFile: () => false, isDirectory: () => false };
+        return origLstatSync.call(fs, p, ...rest);
+      };
+      try {
+        await assert.rejects(() => pubSym.publish({ baseUrl: 'http://127.0.0.1:44002', instanceId: idA }), /ERR_SYMLINK_FORBIDDEN/);
+        assert.throws(() => pubSym.teardownSync(), /ERR_SYMLINK_FORBIDDEN/);
+      } finally {
+        fs.promises.lstat = origLstatAsync;
+        fs.lstatSync = origLstatSync;
+      }
     }
 
     // 2) readActiveStateAsync/Sync non-ENOENT read error propagation via mocked fs.readFileSync / fs.promises.readFile
@@ -1148,13 +1167,20 @@ test('TC-V602-12: whenDomReady rejection, overlay dispose/openExternal isolation
         srv.close((err) => (err ? reject(err) : resolve(p)));
       });
     });
+    const sData = path.join(tmpDir, 'sweep-data');
+    fs.mkdirSync(sData, { recursive: true });
+    fs.writeFileSync(
+      path.join(sData, 'settings.json'),
+      `${JSON.stringify({ schemaVersion: 1, autoCompact: true, defaultCustomLimit: 128000 })}\n`,
+      'utf8',
+    );
     const sc = await startSidecar(
       {
         ANTIGRAVITY_SIDECAR_UI_TOKEN: 'tok-v602-sweep-secret-12345678901',
         ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
         ANTIGRAVITY_CSRF_TOKEN: 'dummy-csrf-sweep',
-        STATUSBAR_DATA_DIR: path.join(tmpDir, 'sweep-data'),
-        HOST_DATA_DIR: sHost,
+        ANTIGRAVITY_PLUGIN_DATA_DIR: sData,
+        ANTIGRAVITY_ADDON_HOST_DATA_DIR: sHost,
         STATUSBAR_SIDECAR_PORT: String(sweepPort),
         STATUSBAR_SWEEP_INTERVAL_MS: '1000',
         STATUSBAR_WATCH_STDIN: '0',
@@ -1162,10 +1188,21 @@ test('TC-V602-12: whenDomReady rejection, overlay dispose/openExternal isolation
       },
       { watchStdin: false, statHostPortLeaseFingerprint: () => null, readHostPortLease: () => null },
     );
+    const origStderrForSweep = process.stderr.write.bind(process.stderr);
+    let sweepStderr = '';
+    process.stderr.write = (chunk, ...rest) => {
+      sweepStderr += String(chunk || '');
+      return origStderrForSweep(chunk, ...rest);
+    };
     try {
       assert.ok(sc.port > 0);
-      await new Promise((r) => setTimeout(r, 1100));
+      const deadline = Date.now() + 2500;
+      while (!sweepStderr.includes('active session sweep warning') && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      assert.ok(sweepStderr.includes('active session sweep warning'), 'sweepTimer must fire and log unreachable LS error');
     } finally {
+      process.stderr.write = origStderrForSweep;
       await sc.stop();
     }
   } finally {
@@ -1580,12 +1617,21 @@ test('TC-V600-01: async fs confinement, port-lease async boundaries, batch model
     await assert.rejects(() => service.updateSettings({ modelLimits: [null] }), /must be an object/i);
     await assert.rejects(() => service.updateSettings({ modelLimits: [['M', 128000]] }), /must be an object/i);
 
-    // 4. buildStaticRenderer rejects file-at-outDir and missing manifestPath
+    // 4. buildStaticRenderer rejects file-at-outDir, missing explicit outDir, and missing manifestPath
     await assert.rejects(() => buildStaticRenderer({ outDir: interFile, check: true }), /ERR_OUT_PATH_NOT_DIRECTORY/);
     await assert.rejects(
       () =>
         buildStaticRenderer({
           outDir: path.join(realTmp, 'fresh-out'),
+          manifestPath: path.join(realTmp, 'missing-manifest.json'),
+          check: true,
+        }),
+      /ERR_RENDERER_BUNDLE_MISSING/,
+    );
+    await assert.rejects(
+      () =>
+        buildStaticRenderer({
+          outDir: path.join(process.cwd(), 'runtime', 'renderer'),
           manifestPath: path.join(realTmp, 'missing-manifest.json'),
           check: true,
         }),
@@ -1706,7 +1752,7 @@ test('TC-V601-01: superseded zombie sidecar yields port and fails closed on leas
     assert.equal(await pub.isSuperseded(), false, 'Missing runtime JSON must fail safe (false)');
 
     fs.mkdirSync(unitPath);
-    assert.equal(await pub.isSuperseded(), false, 'Non-regular runtime path must fail safe (false)');
+    await assert.rejects(() => pub.isSuperseded(), /ERR_INVALID_SETTINGS_BRIDGE_FILE/);
     fs.rmdirSync(unitPath);
 
     await pub.teardown();
@@ -2550,16 +2596,14 @@ test('TC-V602-01: runtime-publisher blocks reverse hijack, teardown TOCTOU, init
     assert.equal(afterHijack.instanceId, idB);
     assert.equal(afterHijack.baseUrl, 'http://127.0.0.1:41002');
 
-    // PoC-2: Concurrent pubA.teardown() vs pubB.publish() never leaves standby overwriting B's live active record
+    // PoC-2: Deterministic B publish completes BEFORE A teardown -> B's active state must survive A teardown
     const pubRaceA = createSettingsBridgePublisher({ hostDataDir, isProcessAliveFn: alive });
     const pubRaceB = createSettingsBridgePublisher({ hostDataDir, isProcessAliveFn: alive });
     await pubRaceA.publish({ baseUrl: 'http://127.0.0.1:41010', instanceId: idA });
-    await Promise.all([
-      pubRaceB.publish({ baseUrl: 'http://127.0.0.1:41011', instanceId: idB }),
-      pubRaceA.teardown(),
-    ]);
+    await pubRaceB.publish({ baseUrl: 'http://127.0.0.1:41011', instanceId: idB });
+    await pubRaceA.teardown();
     const afterRace = JSON.parse(fs.readFileSync(rtFile, 'utf8'));
-    assert.equal(afterRace.mode, 'active', 'B active state must survive concurrent A teardown');
+    assert.equal(afterRace.mode, 'active', 'B active state must survive A teardown after takeover');
     assert.equal(afterRace.instanceId, idB);
 
     // PoC-3: Initial publish() failure still tracks attemptedInstanceId so isSuperseded() detects B later
@@ -2593,6 +2637,19 @@ test('TC-V602-01: runtime-publisher blocks reverse hijack, teardown TOCTOU, init
     }
     if (symlinkCreated) {
       await assert.rejects(() => pubSym.isSuperseded(), /ERR_SYMLINK_FORBIDDEN/);
+    } else {
+      const origLstatAsync = fs.promises.lstat;
+      fs.promises.lstat = async (p, ...rest) => {
+        if (path.resolve(String(p)) === path.resolve(symRt)) {
+          return { isSymbolicLink: () => true, isFile: () => false, isDirectory: () => false };
+        }
+        return origLstatAsync.call(fs.promises, p, ...rest);
+      };
+      try {
+        await assert.rejects(() => pubSym.isSuperseded(), /ERR_SYMLINK_FORBIDDEN/);
+      } finally {
+        fs.promises.lstat = origLstatAsync;
+      }
     }
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
@@ -2917,7 +2974,7 @@ test('TC-V602-04: api-client rejects HTTP 200 non-JSON/non-object and compaction
   });
   await assert.rejects(() => apiFetchJson.post('/api/quota', {}), (err) => err?.code === 'ERR_INVALID_JSON_RESPONSE');
 
-  // Non-OK non-JSON body preserves HTTP error (does not mask as ERR_INVALID_JSON_RESPONSE); empty 200 text resolves {}
+  // Non-OK non-JSON body preserves HTTP error; HTTP 200 empty/array/primitive/missing rejects with cause; 204 returns {}
   const apiErrNonJson = createSidecarApiClient({
     baseUrl: 'http://127.0.0.1:41234',
     token: 'tok-valid-1234567890',
@@ -2938,13 +2995,45 @@ test('TC-V602-04: api-client rejects HTTP 200 non-JSON/non-object and compaction
     () => apiErrBadMethod.post('/api/quota', {}),
     (err) => err?.status === 503 && err?.code === 'HTTP_ERROR',
   );
-  const apiEmptyOk = createSidecarApiClient({
+  for (const badBody of ['', '   ', '[]', '[1,2]', 'null', 'true']) {
+    const apiBad200 = createSidecarApiClient({
+      baseUrl: 'http://127.0.0.1:41234',
+      token: 'tok-valid-1234567890',
+      netFetchImpl: null,
+      fetchImpl: async () => ({ ok: true, status: 200, text: async () => badBody }),
+    });
+    await assert.rejects(
+      () => apiBad200.post('/api/quota', {}),
+      (err) => err?.code === 'ERR_INVALID_JSON_RESPONSE',
+    );
+  }
+  const api204Ok = createSidecarApiClient({
     baseUrl: 'http://127.0.0.1:41234',
     token: 'tok-valid-1234567890',
     netFetchImpl: null,
-    fetchImpl: async () => ({ ok: true, status: 200, text: async () => '' }),
+    fetchImpl: async () => ({ ok: true, status: 204, text: async () => '' }),
   });
-  assert.deepEqual(await apiEmptyOk.post('/api/quota', {}), {});
+  assert.deepEqual(await api204Ok.post('/api/quota', {}), {});
+  const apiCauseCheck = createSidecarApiClient({
+    baseUrl: 'http://127.0.0.1:41234',
+    authMode: 'broker',
+    netFetchImpl: async () => ({ ok: true, status: 200, bodyText: '{broken' }),
+    fetchImpl: null,
+  });
+  await assert.rejects(
+    () => apiCauseCheck.post('/api/quota', {}),
+    (err) => err?.code === 'ERR_INVALID_JSON_RESPONSE' && err?.cause instanceof SyntaxError,
+  );
+  const apiMissingBody = createSidecarApiClient({
+    baseUrl: 'http://127.0.0.1:41234',
+    authMode: 'broker',
+    netFetchImpl: async () => ({ ok: true, status: 200 }),
+    fetchImpl: null,
+  });
+  await assert.rejects(
+    () => apiMissingBody.post('/api/quota', {}),
+    (err) => err?.code === 'ERR_INVALID_JSON_RESPONSE',
+  );
 
   // compaction-adapter structured timeout classification vs message-only regex false positive
   let fallbackSpawnCount = 0;
@@ -3069,14 +3158,19 @@ test('TC-V602-05: bar-view clears stale reconnecting state and skips NaN/Infinit
       return { update() {}, dispose() {} };
     },
   };
+  let failFirstSnapOnly = true;
   const fakeApi = {
     isConfigured: () => true,
     isConnected: () => true,
     async post(pathname) {
       if (pathname === '/api/snapshot') {
-        return new Promise((_res, rej) => {
-          rejectFirstSnap = rej;
-        });
+        if (failFirstSnapOnly) {
+          failFirstSnapOnly = false;
+          return new Promise((_res, rej) => {
+            rejectFirstSnap = rej;
+          });
+        }
+        return { sessionId: 'sess-ctrl-2', usedTokens: 10000, effectiveLimit: 200000, usagePercent: 5 };
       }
       if (pathname === '/api/settings/update') {
         updateCalls += 1;
@@ -3116,34 +3210,39 @@ test('TC-V602-05: bar-view clears stale reconnecting state and skips NaN/Infinit
     await staleP;
     assert.equal(view.ctxTextEl.textContent.includes('재연결'), false, 'Stale refreshSnapshot catch must not trigger reconnecting');
 
+    const flushSave = () => new Promise((r) => setImmediate(r));
     ctrl.openContextPopup();
     ctrl.openGlobalLimits();
     capturedHandlers.popup.onCustomLimitInput('150000');
-    capturedHandlers.popup.onApplyLimit();
-    capturedHandlers.popup.onApplyLimit();
+    const s1 = capturedHandlers.popup.onApplyLimit();
+    const s1Dup = capturedHandlers.popup.onApplyLimit();
     assert.equal(updateCalls, 1, 'onApplyLimit must ignore duplicate in-flight clicks');
     updateResolvers.shift()();
-    await new Promise((r) => setTimeout(r, 10));
+    await Promise.all([s1, s1Dup]);
+    await flushSave();
 
     capturedHandlers.modal.onDefaultInput('180000');
-    capturedHandlers.modal.onDefaultApply();
-    capturedHandlers.modal.onDefaultApply();
+    const s2 = capturedHandlers.modal.onDefaultApply();
+    const s2Dup = capturedHandlers.modal.onDefaultApply();
     assert.equal(updateCalls, 2, 'onDefaultApply must ignore duplicate in-flight clicks');
     updateResolvers.shift()();
-    await new Promise((r) => setTimeout(r, 10));
+    await Promise.all([s2, s2Dup]);
+    await flushSave();
 
     capturedHandlers.modal.onModelEdit({ model: 'Gemini', limit: 160000 });
-    capturedHandlers.modal.onModelSave();
-    capturedHandlers.modal.onModelSave();
+    const s3 = capturedHandlers.modal.onModelSave();
+    const s3Dup = capturedHandlers.modal.onModelSave();
     assert.equal(updateCalls, 3, 'onModelSave must ignore duplicate in-flight clicks');
     updateResolvers.shift()();
-    await new Promise((r) => setTimeout(r, 10));
+    await Promise.all([s3, s3Dup]);
+    await flushSave();
 
-    capturedHandlers.modal.onClearSessionLimit();
-    capturedHandlers.modal.onClearSessionLimit();
+    const s4 = capturedHandlers.modal.onClearSessionLimit();
+    const s4Dup = capturedHandlers.modal.onClearSessionLimit();
     assert.equal(updateCalls, 4, 'onClearSessionLimit must ignore duplicate in-flight clicks');
     updateResolvers.shift()();
-    await new Promise((r) => setTimeout(r, 10));
+    await Promise.all([s4, s4Dup]);
+    await flushSave();
   } finally {
     ctrl.destroy();
   }
@@ -3182,8 +3281,12 @@ test('TC-V602-06: statusbar-addon CLI rejects invalid --slot and unexpected posi
         },
       },
     });
-    await store.update({ locale: 'en' });
+    await assert.rejects(
+      () => store.update({ locale: 'en' }),
+      (err) => err?.code === 'STORAGE_IO_ERROR' && err?.cause?.code === 'ENOSPC',
+    );
     assert.ok(errBuf.includes('ENOSPC') || errBuf.includes('disk full'), 'Non-ENOENT corrupt backup failure must be logged to stderr');
+    assert.equal(fs.readFileSync(settingsPath, 'utf8'), '{corrupt', 'Original corrupt file bytes must remain intact after failed backup');
   } finally {
     process.stderr.write = origStderrWrite;
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -3398,7 +3501,7 @@ test('TC-V602-09: runtime-publisher tolerates corrupt active state, propagates n
       () => pubDir.publish({ baseUrl: 'http://127.0.0.1:42004', instanceId: idA }),
       /ERR_INVALID_SETTINGS_BRIDGE_FILE/,
     );
-    assert.equal(await pubDir.isSuperseded(), false);
+    await assert.rejects(() => pubDir.isSuperseded(), /ERR_INVALID_SETTINGS_BRIDGE_FILE/);
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

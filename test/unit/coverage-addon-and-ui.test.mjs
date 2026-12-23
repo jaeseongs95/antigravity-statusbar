@@ -742,7 +742,7 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
     persistedBtn.click();
     await flush();
     assert.ok(
-      toasts.slice(toastsBeforeCmdErr).some((t) => t.variant === 'error' && t.message === `Cmd1: ${tr.cmdFail}`),
+      toasts.slice(toastsBeforeCmdErr).some((t) => t.variant === 'error' && t.message.includes(`Cmd1: ${tr.cmdFail}`)),
       'Failed custom command must surface error toast with localized failure message',
     );
 
@@ -798,7 +798,7 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
     await flush();
     assert.equal(popFb.getAttribute('data-variant'), 'danger');
     assert.equal(popFb.textContent.includes('simulated api fail'), false, 'Unsanitized raw error text must not leak into UI feedback');
-    assert.ok(popFb.textContent.includes('Error'));
+    assert.ok(popFb.textContent.includes(tr.genericError));
     popHandle.getElementById('ctx-open-settings-btn').click();
     assert.equal(popupObj, null, 'open-settings action must close context popup');
     assert.equal(settingsObj.opened, true, 'open-settings action must open unified settings page');
@@ -826,7 +826,7 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
     await flush();
     assert.equal(modalFb.getAttribute('data-variant'), 'danger');
     assert.equal(modalFb.textContent.includes('simulated api fail'), false, 'Unsanitized raw error text must not leak into UI feedback');
-    assert.ok(modalFb.textContent.includes('Error'));
+    assert.ok(modalFb.textContent.includes(tr.genericError));
 
     modalHandle.getElementById('gm-use-current-model-btn').click();
     assert.equal(modalHandle.getElementById('gm-model-name-input').value, 'Gemini 4 Neon');
@@ -853,7 +853,7 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
     await flush();
     assert.equal(modalFb.getAttribute('data-variant'), 'danger');
     assert.equal(modalFb.textContent.includes('simulated api fail'), false, 'Unsanitized raw error text must not leak into UI feedback');
-    assert.ok(modalFb.textContent.includes('Error'));
+    assert.ok(modalFb.textContent.includes(tr.genericError));
 
     const editBtn = modalHandle.getElementById('gm-models-list').querySelectorAll('button').find((b) => b.textContent === tr.editBtn);
     assert.ok(editBtn);
@@ -866,7 +866,7 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
     await flush();
     assert.equal(modalFb.getAttribute('data-variant'), 'danger');
     assert.equal(modalFb.textContent.includes('simulated api fail'), false, 'Unsanitized raw error text must not leak into UI feedback');
-    assert.ok(modalFb.textContent.includes('Error'));
+    assert.ok(modalFb.textContent.includes(tr.genericError));
 
     // Unified settings canvas inline global-limits controls + clear-session-limit with no active session
     const settingsHandle1 = ctrl.openSettings();

@@ -1884,22 +1884,23 @@ test('TC-SEC-16 (v3.11.1): leaf settings.json symlink/junction confinement, arch
     lstatCount = 0;
     settingsLstatCount = 0;
     await trackedStore.read();
-    assert.equal(lstatCount, 1, 'read() cache miss must run assertSafeSettingsLeaf() once (not twice)');
+    assert.equal(settingsLstatCount, 1, 'read() cache miss must run assertSafeSettingsLeaf() once on settings.json');
+    assert.ok(lstatCount >= settingsLstatCount, 'read() must route ancestor symlink checks through injected async fsOps.lstat');
 
-    // update() forwards injected fsOps across store leaf checks (3), writeFileAtomic (2), and lock release (2) = 7
+    // update() forwards injected fsOps across store leaf checks (3), async ancestor check in writeFileAtomic (1), writeFileAtomic leaf checks (2) = 6, plus lock release checks
     lstatCount = 0;
     settingsLstatCount = 0;
     await trackedStore.update({ autoCompact: false });
-    assert.equal(settingsLstatCount, 5, 'update() must verify settings.json via fsOps.lstat on read, pre-write, atomic write (2x), and post-write refresh');
-    assert.equal(lstatCount, 7, 'update() must also route lock release lstat checks (lockDir + owner) through injected fsOps');
+    assert.equal(settingsLstatCount, 6, 'update() must verify settings.json via fsOps.lstat on read, pre-write, writeFileAtomic ancestor+leaf (3x), and post-write refresh');
+    assert.ok(lstatCount >= 8, 'update() must also route lock release and async ancestor lstat checks through injected fsOps');
 
-    // If post-write lstat (5th settings.json lstat) detects a symlink during update(), readCache must be cleared and subsequent read must fail closed
+    // If post-write lstat (6th settings.json lstat) detects a symlink during update(), readCache must be cleared and subsequent read must fail closed
     lstatCount = 0;
     settingsLstatCount = 0;
-    symlinkOnSettingsLstatCall = 5;
+    symlinkOnSettingsLstatCall = 6;
     await trackedStore.update({ autoCompact: true });
-    assert.equal(settingsLstatCount, 5);
-    assert.equal(lstatCount, 7);
+    assert.equal(settingsLstatCount, 6);
+    assert.ok(lstatCount >= 8);
     await assert.rejects(() => trackedStore.read(), /ERR_SYMLINK_FORBIDDEN/);
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });

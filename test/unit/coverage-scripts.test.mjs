@@ -52,18 +52,25 @@ test('COV-SCRIPTS-01: scripts/build-renderer.mjs args, check/write modes, and CL
       );
     }
 
-    const checkRes = await buildStaticRenderer({ outDir, check: true });
-    assert.equal(checkRes.ok, true);
-    assert.equal(checkRes.check, true);
-    assert.equal(checkRes.fileCount, 12);
-    assert.ok(checkRes.bytes > 1000);
-    assert.match(checkRes.sha256, /^[0-9a-f]{64}$/);
+    // Missing explicit --out directory must fail closed in --check mode
+    await assert.rejects(
+      () => buildStaticRenderer({ outDir, check: true }),
+      /ERR_RENDERER_BUNDLE_MISSING/,
+    );
 
     const writeRes = await buildStaticRenderer({ outDir, check: false });
     assert.equal(writeRes.ok, true);
     assert.equal(writeRes.check, false);
-    assert.equal(writeRes.sha256, checkRes.sha256);
+    assert.match(writeRes.sha256, /^[0-9a-f]{64}$/);
     assert.equal(writeRes.fileCount, 12);
+    assert.ok(writeRes.bytes > 1000);
+
+    const checkRes = await buildStaticRenderer({ outDir, check: true });
+    assert.equal(checkRes.ok, true);
+    assert.equal(checkRes.check, true);
+    assert.equal(checkRes.fileCount, 12);
+    assert.equal(checkRes.sha256, writeRes.sha256);
+    assert.equal(checkRes.bytes, writeRes.bytes);
     let sumBytes = 0;
     for (const fileName of writeRes.files) {
       const content = await fs.readFile(path.join(outDir, fileName), 'utf8');

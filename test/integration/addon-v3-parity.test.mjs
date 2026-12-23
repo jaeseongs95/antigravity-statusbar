@@ -2628,6 +2628,24 @@ test('TC-V3-PARITY-12 (v3.11.1): Remote Web resolvePort and poller ERR_REMOTE_HO
   }
 });
 
+function spyClosedShadows(doc) {
+  const map = new WeakMap();
+  const origCreateEl = doc.createElement.bind(doc);
+  doc.createElement = (tag, opts) => {
+    const el = origCreateEl(tag, opts);
+    if (el && typeof el.attachShadow === 'function') {
+      const origAttach = el.attachShadow.bind(el);
+      el.attachShadow = (init) => {
+        const sr = origAttach(init);
+        map.set(el, sr);
+        return sr;
+      };
+    }
+    return el;
+  };
+  return (el) => map.get(el) || (typeof doc._getShadowRoot === 'function' && doc._getShadowRoot(el)) || el.shadowRoot || el;
+}
+
 test('TC-V3-PARITY-13 (Extenra v3.9.5): error toasts render with data-variant="error" & aria-live="assertive" via host toast-manager (never downgraded to info)', async (t) => {
   const sdk = loadAddonsSdk();
   if (!sdk || typeof sdk.createTestHost !== 'function') {
@@ -2689,6 +2707,8 @@ test('TC-V3-PARITY-13 (Extenra v3.9.5): error toasts render with data-variant="e
     },
   });
 
+  const getShadowContainer = spyClosedShadows(host.doc);
+
   try {
     appendConversationInputBox(host.doc, 'sess-toast-395');
 
@@ -2703,7 +2723,7 @@ test('TC-V3-PARITY-13 (Extenra v3.9.5): error toasts render with data-variant="e
 
     const toastRootEl = host.doc.body.querySelector('[data-addon-host-toast-root="1"]');
     assert.ok(toastRootEl, 'Expected host toast root element');
-    const toastContainer = toastRootEl.shadowRoot || toastRootEl;
+    const toastContainer = getShadowContainer(toastRootEl);
     const toastCards = toastContainer
       .querySelectorAll('[data-toast-id]')
       .filter((el) => el.getAttribute('data-addon-host-owner') === 'antigravity-statusbar');
@@ -3304,6 +3324,7 @@ test('TC-V3-PARITY-16 (Extenra v5.0.0): settingsBridge default-deny rejectSecret
       },
     });
 
+    const getShadowContainer = spyClosedShadows(host.doc);
     appendConversationInputBox(host.doc, 'sess-v500-recover');
     let mountedApp = null;
     let capturedCtx = null;
@@ -3344,8 +3365,21 @@ test('TC-V3-PARITY-16 (Extenra v5.0.0): settingsBridge default-deny rejectSecret
           unsub();
         };
       };
+      const runtimeJsonPath = path.join(hostDataDir, 'antigravity-statusbar-runtime.json');
+      const readLiveSettings = () => {
+        try {
+          const liveData = JSON.parse(fs.readFileSync(runtimeJsonPath, 'utf8'));
+          return { status: 'ok', data: liveData };
+        } catch {
+          return typeof addonCtx.settingsBridge.getSnapshot === 'function'
+            ? addonCtx.settingsBridge.getSnapshot()
+            : addonCtx.settingsBridge.getSettings();
+        }
+      };
       const wrappedSettingsBridge = {
         ...addonCtx.settingsBridge,
+        getSnapshot: readLiveSettings,
+        getSettings: readLiveSettings,
         onChange: subscribeSettings('onChange'),
         onSettingsChange: subscribeSettings('onSettingsChange'),
         onDidChange: subscribeSettings('onDidChange'),
@@ -3417,7 +3451,7 @@ test('TC-V3-PARITY-16 (Extenra v5.0.0): settingsBridge default-deny rejectSecret
     assert.equal(barEl.textContent.includes('C:\\Users\\secret'), false, 'Raw local path must never leak to statusbar DOM');
     const toastRootEl = host.doc.body.querySelector('[data-addon-host-toast-root="1"]');
     assert.ok(toastRootEl, 'Expected host toast root element');
-    const toastContainer = toastRootEl.shadowRoot || toastRootEl;
+    const toastContainer = getShadowContainer(toastRootEl);
     const toastEls = toastContainer
       .querySelectorAll('[data-toast-id]')
       .filter((el) => el.getAttribute('data-variant') === 'error');
