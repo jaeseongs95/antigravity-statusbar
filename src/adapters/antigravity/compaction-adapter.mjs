@@ -66,7 +66,12 @@ export function resolveSafeAgentApiExe(rawPath, fsApi = fs) {
     const stat = fsApi.statSync(real);
     if (!stat.isFile()) return null;
     return real;
-  } catch {
+  } catch (exeErr) {
+    if (exeErr?.code !== 'ENOENT') {
+      process.stderr.write(
+        `[compaction-adapter] agentapi path check warning: ${exeErr?.message || String(exeErr)}\n`,
+      );
+    }
     return null;
   }
 }
@@ -99,7 +104,11 @@ function attachBoundedDrain(stream, maxBytes = MAX_STDIO_BYTES) {
         truncated = true;
       }
     });
-    stream.on('error', () => {});
+    stream.on('error', (streamErr) => {
+      process.stderr.write(
+        `[compaction-adapter] stdio drain error: ${streamErr?.message || String(streamErr)}\n`,
+      );
+    });
   }
 
   return () => {
@@ -144,7 +153,10 @@ export function createAntigravityCompactionAdapter({
     try {
       const cfg = await resolveCascadeConfig(sessionId);
       return cfg && typeof cfg === 'object' && !Array.isArray(cfg) ? cfg : null;
-    } catch {
+    } catch (cfgErr) {
+      process.stderr.write(
+        `[compaction-adapter] cascade config lookup warning: ${cfgErr?.message || String(cfgErr)}\n`,
+      );
       return null;
     }
   }
@@ -154,7 +166,11 @@ export function createAntigravityCompactionAdapter({
   }
 
   function isSafeAgentApiMessageArg(messageText) {
-    return typeof messageText === 'string' && messageText.length > 0 && !messageText.startsWith('-');
+    return (
+      typeof messageText === 'string' &&
+      messageText.length > 0 &&
+      !/^[-\u2013-\u2015\u2212]/.test(messageText)
+    );
   }
 
   function runFallbackSpawn(realExe, sessionId, messageText = '/compact') {
@@ -234,7 +250,7 @@ export function createAntigravityCompactionAdapter({
       // Always send pure `/compact` slashCommand with zero trailing text item:
       // Antigravity LS treats any trailing `{ text }` after `slashCommand: compact` as a
       // post-compaction user turn, firing an uncached PLANNER_RESPONSE that outputs to chat
-      // and wastes input/output tokens right after CHECKPOINT (I-0042).
+      // and wastes input/output tokens right after CHECKPOINT.
       const items = [
         {
           item: {
@@ -305,8 +321,7 @@ export function createAntigravityCompactionAdapter({
       if (/^\/compact(?:\s|$)/.test(trimmed)) {
         return this.compactSession(sessionId);
       }
-      // SEC-03 (CWE-88): Messages starting with '-' could be parsed as CLI flags by agentapi;
-      // route them strictly through structured SendUserCascadeMessage RPC.
+      // Route leading-dash messages through structured SendUserCascadeMessage RPC.
       const realExe = resolveSafeAgentApiExe(agentApiExePath);
       const canUseAgentApi = Boolean(realExe && isSafeAgentApiSessionId(sessionId) && isSafeAgentApiMessageArg(trimmed));
       let agentApiError = null;
@@ -386,7 +401,12 @@ export function createAntigravityCompactionAdapter({
 
               try {
                 child.kill('SIGTERM');
-              } catch {
+              } catch (killErr) {
+                if (killErr?.code !== 'ESRCH') {
+                  process.stderr.write(
+                    `[compaction-adapter] child SIGTERM warning: ${killErr?.message || String(killErr)}\n`,
+                  );
+                }
                 done();
                 return;
               }
@@ -398,7 +418,12 @@ export function createAntigravityCompactionAdapter({
                 }
                 try {
                   child.kill('SIGKILL');
-                } catch {
+                } catch (killErr) {
+                  if (killErr?.code !== 'ESRCH') {
+                    process.stderr.write(
+                      `[compaction-adapter] child SIGKILL warning: ${killErr?.message || String(killErr)}\n`,
+                    );
+                  }
                   done();
                   return;
                 }
@@ -417,8 +442,12 @@ export function createAntigravityCompactionAdapter({
         if (child.exitCode === null && child.signalCode === null) {
           try {
             child.kill('SIGKILL');
-          } catch {
-            // ignore
+          } catch (killErr) {
+            if (killErr?.code !== 'ESRCH') {
+              process.stderr.write(
+                `[compaction-adapter] disposeSync SIGKILL warning: ${killErr?.message || String(killErr)}\n`,
+              );
+            }
           }
         }
       }

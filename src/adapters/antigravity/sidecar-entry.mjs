@@ -421,7 +421,12 @@ export function createSidecarServer({
         activeLease = refreshed;
         return refreshed;
       })
-      .catch(() => activeLease)
+      .catch((mismatchErr) => {
+        process.stderr.write(
+          `[statusbar-sidecar] lease mismatch refresh warning: ${mismatchErr?.message || String(mismatchErr)}\n`,
+        );
+        return activeLease;
+      })
       .finally(() => {
         if (leaseMismatchFlight === flight) {
           leaseMismatchFlight = null;
@@ -703,7 +708,10 @@ export function createSidecarServer({
     try {
       // Guard async readFile against race deletion/permission errors without blocking the event loop
       content = await fs.promises.readFile(resolved.filePath);
-    } catch {
+    } catch (readErr) {
+      process.stderr.write(
+        `[statusbar-sidecar] static asset read warning: ${readErr?.message || String(readErr)}\n`,
+      );
       sendJson(res, 404, {
         error: { code: SIDECAR_ERROR_CODE.STATIC_ERROR, message: 'Asset unavailable.' },
       });
@@ -719,7 +727,7 @@ export function createSidecarServer({
   }
 
   const server = http.createServer((req, res) => {
-    // F8-F9 / I-0039: Strict loopback Host + exact boundPort validation on BOTH static GET and API POST
+    // Strict loopback Host + exact boundPort validation on both static GET and API POST
     if (!isAllowedLoopbackHostHeader(req.headers.host, boundPort)) {
       sendJson(res, 403, {
         error: { code: SIDECAR_ERROR_CODE.FORBIDDEN_HOST, message: 'Invalid Host header.' },
@@ -1047,125 +1055,11 @@ export async function startSidecar(env = process.env, deps = {}) {
   let stopFn = null;
   let shutdownFn = null;
 
-  async function checkSuperseded({ awaitStop = true } = {}) {
-    if (shuttingDown || supersededTriggered) return true;
-    if (!rendererPublisher || typeof rendererPublisher.isSuperseded !== 'function') {
-      return false;
-    }
-    let superseded = false;
-    try {
-      superseded = Boolean(await rendererPublisher.isSuperseded());
-    } catch (checkErr) {
-      process.stderr.write(
-        `[statusbar-sidecar] superseded ownership check warning: ${checkErr?.message || String(checkErr)}\n`,
-      );
-      const errMsg = checkErr?.code || checkErr?.message || '';
-      if (
-        errMsg === COMMON_ERROR_CODE.SYMLINK_FORBIDDEN ||
-        errMsg === 'ERR_RESERVED_SETTINGS_BRIDGE_FILE' ||
-        errMsg === 'ERR_SETTINGS_BRIDGE_ESCAPES_HOST_DATA_DIR'
-      ) {
-        return 'security_error';
-      }
-      return false;
-    }
-    if (!superseded) return false;
-    supersededTriggered = true;
-    process.stderr.write(
-      '[statusbar-sidecar] superseded by a newer live sidecar instance; releasing port and shutting down\n',
-    );
-    const runYield = async () => {
-      if (typeof deps.onSuperseded === 'function') {
-        if (typeof stopFn === 'function') await stopFn();
-        await Promise.resolve(deps.onSuperseded());
-      } else if (typeof shutdownFn === 'function') {
-        await shutdownFn(0);
-      }
-    };
-    if (awaitStop) {
-      await runYield();
-    } else {
-      setImmediate(() => {
-        runYield().catch((yieldErr) => {
-          process.stderr.write(
-            `[statusbar-sidecar] superseded shutdown error: ${yieldErr?.message || String(yieldErr)}\n`,
-          );
-        });
-      });
-    }
-    return true;
-  }
-
-  const makeServer = (targetPort, hostLease) =>
-    createSidecarServer({
-      token,
-      service,
-      frameAncestors,
-      port: targetPort,
-      enableStaticUi,
-      hostLease,
-      onLeaseMismatch: async () => {
-        if (await checkSuperseded({ awaitStop: false })) {
-          runtimeState.lease = null;
-          return null;
-        }
-        const fp = await Promise.resolve(statLeaseFn({ hostDataDir }));
-        if (fp === null) {
-          lastMismatchDiskFp = null;
-          runtimeState.lease = null;
-          return null;
-        }
-        if (fp === lastMismatchDiskFp && runtimeState.lease && runtimeState.lease.port === runtimeState.port) {
-          return runtimeState.lease;
-        }
-        lastMismatchDiskFp = fp;
-        const latest = await Promise.resolve(readLeaseFn({ hostDataDir }));
-        if (latest && latest.port === runtimeState.port) {
-          runtimeState.lease = latest;
-          return latest;
-        }
-        runtimeState.lease = null;
-        return null;
-      },
-    });
-
-  const initialBind = await bindInitialSidecarServer(makeServer, preferredPort, initialLease);
-  runtimeState.sidecar = initialBind.sidecar;
-  runtimeState.port = initialBind.info.port;
-  runtimeState.url = initialBind.info.url;
-  runtimeState.lease = initialBind.lease;
-
-  // v6.0.0 (trusted, settingsBridge.rejectSecrets: true default-deny): Publish secret-free Desktop loopback discovery metadata
-  // (`HOST_DATA_DIR/antigravity-statusbar-runtime.json`) so `runtime/renderer/` stays 100% immutable.
-  const addonPublishDisabled = env.STATUSBAR_DISABLE_ADDON_PUBLISH === '1';
-  const isProcessAliveFn =
-    typeof deps.isProcessAlive === 'function' ? deps.isProcessAlive : isProcessAlive;
-  if (!addonPublishDisabled) {
-    try {
-      rendererPublisher = assertRendererPublisherPort(
-        deps.rendererPublisher ||
-          createSettingsBridgePublisher({
-            hostDataDir,
-            isProcessAliveFn,
-          }),
-      );
-      await rendererPublisher.publish({ baseUrl: runtimeState.url, instanceId });
-    } catch (pubErr) {
-      // Non-fatal: Sidecar remains operational even if host data directory is read-only
-      process.stderr.write(
-        `[statusbar-sidecar] settingsBridge runtime publish warning: ${pubErr?.message || String(pubErr)}\n`,
-      );
-    }
-  }
-
-  // Background active-session sweep protects non-focused RUNNING tabs under global/model limits
   let sweepInFlight = false;
   let leaseSyncTimer = null;
   let sweepTimer = null;
-  const sweepIntervalMs = Math.max(
-    1_000,
-    Number(env.STATUSBAR_SWEEP_INTERVAL_MS) || 5_000,
-  );
+  const exitFn = typeof deps.exitFn === 'function' ? deps.exitFn : (code) => process.exit(code);
+
   const isPipedStdin = () => {
     if (!process.stdin || typeof process.stdin.on !== 'function' || process.stdin.isTTY) {
       return false;
@@ -1176,18 +1070,22 @@ export async function startSidecar(env = process.env, deps = {}) {
     try {
       const st = fs.fstatSync(0);
       return Boolean(st && (st.isFIFO() || st.isSocket()));
-    } catch {
+    } catch (stdinErr) {
+      if (stdinErr?.code !== 'EINVAL' && stdinErr?.code !== 'EBADF') {
+        process.stderr.write(
+          `[statusbar-sidecar] stdin fstat warning: ${stdinErr?.message || String(stdinErr)}\n`,
+        );
+      }
       return false;
     }
   };
+
   const cleanupResources = async () => {
     if (sweepTimer) clearInterval(sweepTimer);
     if (leaseSyncTimer) clearInterval(leaseSyncTimer);
     process.removeListener('SIGTERM', onSigTerm);
     process.removeListener('SIGINT', onSigInt);
     process.removeListener('SIGBREAK', onSigBreak);
-    process.removeListener('uncaughtException', onUncaught);
-    process.removeListener('exit', onExit);
     if (stdinWatched && process.stdin && typeof process.stdin.removeListener === 'function') {
       process.stdin.removeListener('end', onStdinClose);
       process.stdin.removeListener('close', onStdinClose);
@@ -1205,6 +1103,10 @@ export async function startSidecar(env = process.env, deps = {}) {
         );
       }
     }
+    if (!rendererPublisher || rendererCleanedUp) {
+      process.removeListener('uncaughtException', onUncaught);
+      process.removeListener('exit', onExit);
+    }
     await compactionPort.dispose();
     if (typeof lsTransport.dispose === 'function') {
       lsTransport.dispose();
@@ -1217,8 +1119,6 @@ export async function startSidecar(env = process.env, deps = {}) {
     shuttingDown = true;
     await cleanupResources();
   };
-
-  const exitFn = typeof deps.exitFn === 'function' ? deps.exitFn : (code) => process.exit(code);
 
   const shutdown = async (exitCode = 0) => {
     if (shuttingDown) return;
@@ -1270,6 +1170,67 @@ export async function startSidecar(env = process.env, deps = {}) {
     compactionPort.disposeSync();
   };
 
+  async function runSupersededYield({ awaitStop = true } = {}) {
+    const runYield = async () => {
+      try {
+        if (typeof deps.onSuperseded === 'function') {
+          if (typeof stopFn === 'function') await stopFn();
+          await Promise.resolve(deps.onSuperseded());
+        } else if (typeof shutdownFn === 'function') {
+          await shutdownFn(0);
+        }
+      } catch (yieldErr) {
+        process.stderr.write(
+          `[statusbar-sidecar] superseded shutdown error: ${yieldErr?.message || String(yieldErr)}\n`,
+        );
+      }
+    };
+    if (awaitStop) {
+      await runYield();
+    } else {
+      setImmediate(() => {
+        void runYield();
+      });
+    }
+  }
+
+  const OWNERSHIP_SECURITY_ERRORS = new Set([
+    COMMON_ERROR_CODE.SYMLINK_FORBIDDEN,
+    COMMON_ERROR_CODE.RESERVED_SETTINGS_BRIDGE_FILE,
+    COMMON_ERROR_CODE.SETTINGS_BRIDGE_ESCAPES_HOST_DATA_DIR,
+    COMMON_ERROR_CODE.INVALID_SETTINGS_BRIDGE_FILE,
+  ]);
+
+  async function checkSuperseded({ awaitStop = true } = {}) {
+    if (shuttingDown || supersededTriggered) return true;
+    if (!rendererPublisher || typeof rendererPublisher.isSuperseded !== 'function') {
+      return false;
+    }
+    let superseded = false;
+    try {
+      superseded = Boolean(await rendererPublisher.isSuperseded());
+    } catch (checkErr) {
+      process.stderr.write(
+        `[statusbar-sidecar] superseded ownership check warning: ${checkErr?.message || String(checkErr)}\n`,
+      );
+      const errMsg = checkErr?.code || checkErr?.message || '';
+      if (OWNERSHIP_SECURITY_ERRORS.has(errMsg)) {
+        supersededTriggered = true;
+        await runSupersededYield({ awaitStop });
+        return true;
+      }
+      return false;
+    }
+    if (!superseded) return false;
+    supersededTriggered = true;
+    process.stderr.write(
+      '[statusbar-sidecar] superseded by a newer live sidecar instance; releasing port and shutting down\n',
+    );
+    await runSupersededYield({ awaitStop });
+    return true;
+  }
+
+  // Arm signal, exit, and uncaughtException handlers strictly BEFORE binding port or publishing runtime metadata
   process.once('SIGTERM', onSigTerm);
   process.once('SIGINT', onSigInt);
   process.once('SIGBREAK', onSigBreak);
@@ -1283,7 +1244,85 @@ export async function startSidecar(env = process.env, deps = {}) {
   process.once('uncaughtException', onUncaught);
   process.once('exit', onExit);
 
-  // Announce readiness strictly AFTER signal handlers and shutdownFn/stopFn are armed.
+  const makeServer = (targetPort, hostLease) =>
+    createSidecarServer({
+      token,
+      service,
+      frameAncestors,
+      port: targetPort,
+      enableStaticUi,
+      hostLease,
+      onLeaseMismatch: async () => {
+        if (await checkSuperseded({ awaitStop: false })) {
+          runtimeState.lease = null;
+          return null;
+        }
+        const fp = await Promise.resolve(statLeaseFn({ hostDataDir }));
+        if (fp === null) {
+          lastMismatchDiskFp = null;
+          runtimeState.lease = null;
+          return null;
+        }
+        if (fp === lastMismatchDiskFp && runtimeState.lease && runtimeState.lease.port === runtimeState.port) {
+          return runtimeState.lease;
+        }
+        lastMismatchDiskFp = fp;
+        const latest = await Promise.resolve(readLeaseFn({ hostDataDir }));
+        if (latest && latest.port === runtimeState.port) {
+          runtimeState.lease = latest;
+          return latest;
+        }
+        runtimeState.lease = null;
+        return null;
+      },
+    });
+
+  const initialBind = await bindInitialSidecarServer(makeServer, preferredPort, initialLease);
+  runtimeState.sidecar = initialBind.sidecar;
+  runtimeState.port = initialBind.info.port;
+  runtimeState.url = initialBind.info.url;
+  runtimeState.lease = initialBind.lease;
+
+  // v6.0.0 (trusted, settingsBridge.rejectSecrets: true default-deny): Publish secret-free Desktop loopback discovery metadata
+  // (`HOST_DATA_DIR/antigravity-statusbar-runtime.json`) so `runtime/renderer/` stays 100% immutable.
+  const addonPublishDisabled = env.STATUSBAR_DISABLE_ADDON_PUBLISH === '1';
+  const isProcessAliveFn =
+    typeof deps.isProcessAlive === 'function' ? deps.isProcessAlive : isProcessAlive;
+  if (!addonPublishDisabled && !shuttingDown) {
+    try {
+      rendererPublisher = assertRendererPublisherPort(
+        deps.rendererPublisher ||
+          createSettingsBridgePublisher({
+            hostDataDir,
+            isProcessAliveFn,
+          }),
+      );
+      await rendererPublisher.publish({ baseUrl: runtimeState.url, instanceId });
+    } catch (pubErr) {
+      // Non-fatal: Sidecar remains operational even if host data directory is read-only
+      process.stderr.write(
+        `[statusbar-sidecar] settingsBridge runtime publish warning: ${pubErr?.message || String(pubErr)}\n`,
+      );
+    }
+  }
+  if (shuttingDown && rendererPublisher && !rendererCleanedUp) {
+    try {
+      await rendererPublisher.teardown();
+      rendererCleanedUp = true;
+    } catch (lateTeardownErr) {
+      process.stderr.write(
+        `[statusbar-sidecar] late settingsBridge teardown warning: ${lateTeardownErr?.message || String(lateTeardownErr)}\n`,
+      );
+    }
+  }
+
+  // Background active-session sweep protects non-focused RUNNING tabs under global/model limits
+  const sweepIntervalMs = Math.max(
+    1_000,
+    Number(env.STATUSBAR_SWEEP_INTERVAL_MS) || 5_000,
+  );
+
+  // Announce readiness strictly AFTER signal handlers and runtime publishing finish.
   if (!shuttingDown) {
     process.stdout.write(
       `${JSON.stringify({
@@ -1317,7 +1356,11 @@ export async function startSidecar(env = process.env, deps = {}) {
               ? initialFingerprint
               : null,
         })
-      : async () => false;
+      : async () => {
+          if (shuttingDown) return false;
+          await checkSuperseded({ awaitStop: true });
+          return false;
+        };
 
   if (!shuttingDown) {
     const leaseSyncIntervalMs = Math.max(
@@ -1325,9 +1368,13 @@ export async function startSidecar(env = process.env, deps = {}) {
       Number(deps.leaseSyncIntervalMs ?? env.STATUSBAR_LEASE_SYNC_INTERVAL_MS) || 1_000,
     );
     leaseSyncTimer =
-      explicitEnvPort === null
+      explicitEnvPort === null || rendererPublisher !== null
         ? setInterval(() => {
-            void reconcileHostLease();
+            void reconcileHostLease().catch((recErr) => {
+              process.stderr.write(
+                `[statusbar-sidecar] lease reconcile warning: ${recErr?.message || String(recErr)}\n`,
+              );
+            });
           }, leaseSyncIntervalMs)
         : null;
     if (leaseSyncTimer && typeof leaseSyncTimer.unref === 'function') {

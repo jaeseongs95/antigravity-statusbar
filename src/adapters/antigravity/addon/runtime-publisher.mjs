@@ -130,7 +130,7 @@ async function lstatAsyncOrNull(targetPath, fspApi = fs.promises) {
 
 function validateSettingsBridgeInputs(hostDataDir, fileName) {
   if (isUnsafeWindowsOrUncPath(hostDataDir)) {
-    throw new Error('ERR_INVALID_HOST_DATA_DIR');
+    throw new Error(COMMON_ERROR_CODE.INVALID_HOST_DATA_DIR);
   }
   if (
     typeof fileName !== 'string' ||
@@ -140,7 +140,7 @@ function validateSettingsBridgeInputs(hostDataDir, fileName) {
     fileName.includes('\\') ||
     fileName.includes('\0')
   ) {
-    throw new Error('ERR_INVALID_SETTINGS_BRIDGE_FILE');
+    throw new Error(COMMON_ERROR_CODE.INVALID_SETTINGS_BRIDGE_FILE);
   }
   const lower = fileName.toLowerCase();
   if (
@@ -148,47 +148,47 @@ function validateSettingsBridgeInputs(hostDataDir, fileName) {
     lower.endsWith('.orig.json') ||
     WINDOWS_DOS_DEVICE_RE.test(lower)
   ) {
-    throw new Error('ERR_RESERVED_SETTINGS_BRIDGE_FILE');
+    throw new Error(COMMON_ERROR_CODE.RESERVED_SETTINGS_BRIDGE_FILE);
   }
   const resolvedBase = path.resolve(hostDataDir);
   if (isUnsafeWindowsOrUncPath(resolvedBase)) {
-    throw new Error('ERR_INVALID_HOST_DATA_DIR');
+    throw new Error(COMMON_ERROR_CODE.INVALID_HOST_DATA_DIR);
   }
   return resolvedBase;
 }
 
 function assertSafeBridgeBaseStat(baseLstat) {
   if (baseLstat.isSymbolicLink()) {
-    throw new Error('ERR_SYMLINK_FORBIDDEN');
+    throw new Error(COMMON_ERROR_CODE.SYMLINK_FORBIDDEN);
   }
   if (!baseLstat.isDirectory()) {
-    throw new Error('ERR_INVALID_HOST_DATA_DIR');
+    throw new Error(COMMON_ERROR_CODE.INVALID_HOST_DATA_DIR);
   }
 }
 
 function resolveConfinedChildFile(baseDir, fileName) {
   if (isUnsafeWindowsOrUncPath(baseDir)) {
-    throw new Error('ERR_INVALID_HOST_DATA_DIR');
+    throw new Error(COMMON_ERROR_CODE.INVALID_HOST_DATA_DIR);
   }
   const targetPath = path.resolve(baseDir, fileName);
   if (path.dirname(targetPath) !== baseDir) {
-    throw new Error('ERR_SETTINGS_BRIDGE_ESCAPES_HOST_DATA_DIR');
+    throw new Error(COMMON_ERROR_CODE.SETTINGS_BRIDGE_ESCAPES_HOST_DATA_DIR);
   }
   return targetPath;
 }
 
 function assertSafeBridgeTargetStat(targetLstat) {
   if (targetLstat.isSymbolicLink()) {
-    throw new Error('ERR_SYMLINK_FORBIDDEN');
+    throw new Error(COMMON_ERROR_CODE.SYMLINK_FORBIDDEN);
   }
   if (!targetLstat.isFile()) {
-    throw new Error('ERR_INVALID_SETTINGS_BRIDGE_FILE');
+    throw new Error(COMMON_ERROR_CODE.INVALID_SETTINGS_BRIDGE_FILE);
   }
 }
 
 function assertSafeBridgeTargetRealpath(realTarget, realBase) {
   if (isUnsafeWindowsOrUncPath(realTarget) || path.dirname(realTarget) !== realBase) {
-    throw new Error('ERR_SETTINGS_BRIDGE_ESCAPES_HOST_DATA_DIR');
+    throw new Error(COMMON_ERROR_CODE.SETTINGS_BRIDGE_ESCAPES_HOST_DATA_DIR);
   }
 }
 
@@ -401,14 +401,7 @@ export function createSettingsBridgePublisher({
   async function isSuperseded() {
     const trackedId = getTrackedInstanceId();
     if (tornDown || !trackedId) return false;
-    let verifiedTarget;
-    try {
-      verifiedTarget = await resolveConfinedSettingsBridgeTargetAsync(hostDataDir, fileName);
-    } catch (err) {
-      const code = err?.code || err?.message || '';
-      if (code === 'ERR_INVALID_SETTINGS_BRIDGE_FILE') return false;
-      throw err;
-    }
+    const verifiedTarget = await resolveConfinedSettingsBridgeTargetAsync(hostDataDir, fileName);
     const activeState = await readActiveStateAsync(verifiedTarget);
     return isOtherLiveInstance(activeState, trackedId);
   }
@@ -504,7 +497,11 @@ export function createSettingsBridgePublisher({
     if (lstatSyncOrNull(`${preVerified}.lock`)) {
       return preVerified;
     }
-    fs.mkdirSync(path.resolve(hostDataDir), { recursive: true, mode: 0o700 });
+    const baseDir = path.resolve(hostDataDir);
+    if (!lstatSyncOrNull(baseDir)) {
+      lastPublishedInstanceId = null;
+      return preVerified;
+    }
     const verifiedTarget = resolveConfinedSettingsBridgeTarget(hostDataDir, fileName);
     if (lstatSyncOrNull(`${verifiedTarget}.lock`)) {
       return verifiedTarget;
@@ -541,44 +538,44 @@ export function resolveConfinedRendererTarget(
   fsApi = fs,
 ) {
   if (isUnsafeWindowsOrUncPath(pluginRootDir)) {
-    throw new Error('ERR_INVALID_PLUGIN_ROOT_DIR');
+    throw new Error(COMMON_ERROR_CODE.INVALID_PLUGIN_ROOT_DIR);
   }
   if (
     isUnsafeWindowsOrUncPath(relativeEntryPath) ||
     path.isAbsolute(relativeEntryPath) ||
     /^[A-Za-z]:/.test(relativeEntryPath)
   ) {
-    throw new Error('ERR_RENDERER_ENTRY_ESCAPES_PLUGIN_ROOT');
+    throw new Error(COMMON_ERROR_CODE.RENDERER_ENTRY_ESCAPES_PLUGIN_ROOT);
   }
 
   const normalizedRel = path.normalize(relativeEntryPath);
   if (normalizedRel.startsWith('..') || normalizedRel.includes(`..${path.sep}`)) {
-    throw new Error('ERR_RENDERER_ENTRY_ESCAPES_PLUGIN_ROOT');
+    throw new Error(COMMON_ERROR_CODE.RENDERER_ENTRY_ESCAPES_PLUGIN_ROOT);
   }
 
   const rootResolved = path.resolve(pluginRootDir);
   if (isUnsafeWindowsOrUncPath(rootResolved)) {
-    throw new Error('ERR_INVALID_PLUGIN_ROOT_DIR');
+    throw new Error(COMMON_ERROR_CODE.INVALID_PLUGIN_ROOT_DIR);
   }
   assertNoSymlinkAncestors(rootResolved, fsApi);
   const rootLstat = lstatSyncOrNull(rootResolved, fsApi);
   if (!rootLstat) {
-    throw new Error('ERR_PLUGIN_ROOT_NOT_FOUND');
+    throw new Error(COMMON_ERROR_CODE.PLUGIN_ROOT_NOT_FOUND);
   }
   if (rootLstat.isSymbolicLink()) {
-    throw new Error('ERR_SYMLINK_FORBIDDEN');
+    throw new Error(COMMON_ERROR_CODE.SYMLINK_FORBIDDEN);
   }
   if (!rootLstat.isDirectory()) {
-    throw new Error('ERR_PLUGIN_ROOT_NOT_FOUND');
+    throw new Error(COMMON_ERROR_CODE.PLUGIN_ROOT_NOT_FOUND);
   }
   const realRoot = fsApi.realpathSync(rootResolved);
   if (isUnsafeWindowsOrUncPath(realRoot)) {
-    throw new Error('ERR_INVALID_PLUGIN_ROOT_DIR');
+    throw new Error(COMMON_ERROR_CODE.INVALID_PLUGIN_ROOT_DIR);
   }
   const candidateTarget = path.resolve(realRoot, normalizedRel);
   const relCheck = path.relative(realRoot, candidateTarget);
   if (!relCheck || relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
-    throw new Error('ERR_RENDERER_ENTRY_ESCAPES_PLUGIN_ROOT');
+    throw new Error(COMMON_ERROR_CODE.RENDERER_ENTRY_ESCAPES_PLUGIN_ROOT);
   }
 
   // Verify no intermediate directory or existing target file (including broken symlinks) is a symlink
@@ -589,20 +586,20 @@ export function resolveConfinedRendererTarget(
     const lstat = lstatSyncOrNull(cursor, fsApi);
     if (lstat) {
       if (lstat.isSymbolicLink()) {
-        throw new Error('ERR_SYMLINK_FORBIDDEN');
+        throw new Error(COMMON_ERROR_CODE.SYMLINK_FORBIDDEN);
       }
       if (i < segments.length - 1 && !lstat.isDirectory()) {
-        const err = new Error('ERR_NOT_A_DIRECTORY');
+        const err = new Error(COMMON_ERROR_CODE.NOT_A_DIRECTORY);
         err.code = 'ENOTDIR';
         throw err;
       }
       const realCursor = fsApi.realpathSync(cursor);
       if (isUnsafeWindowsOrUncPath(realCursor)) {
-        throw new Error('ERR_RENDERER_ENTRY_ESCAPES_PLUGIN_ROOT');
+        throw new Error(COMMON_ERROR_CODE.RENDERER_ENTRY_ESCAPES_PLUGIN_ROOT);
       }
       const cursorRel = path.relative(realRoot, realCursor);
       if (!cursorRel || cursorRel.startsWith('..') || path.isAbsolute(cursorRel)) {
-        throw new Error('ERR_RENDERER_ENTRY_ESCAPES_PLUGIN_ROOT');
+        throw new Error(COMMON_ERROR_CODE.RENDERER_ENTRY_ESCAPES_PLUGIN_ROOT);
       }
     }
   }
@@ -649,7 +646,7 @@ export function createAddonRuntimePublisher({
 
   async function publish({ baseUrl, token }) {
     if (typeof token !== 'string' || token.trim().length < 16 || /[\x00-\x1f\x7f]/.test(token)) {
-      throw new Error('ERR_INVALID_SIDECAR_TOKEN');
+      throw new Error(COMMON_ERROR_CODE.INVALID_SIDECAR_TOKEN);
     }
     const bundleSource = buildBundle({ baseUrl, token: token.trim() });
     return writeAtomically(bundleSource);

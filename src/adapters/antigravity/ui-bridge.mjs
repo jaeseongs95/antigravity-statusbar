@@ -17,6 +17,12 @@ export function installUiBridge(win, URLImpl) {
   const UrlCtor = URLImpl || URL;
   const STORAGE_KEY = '__statusbar_sidecar_token__';
 
+  const logWarn = (scope, err) => {
+    if (win && win.console && typeof win.console.warn === 'function') {
+      win.console.warn('[statusbar-bridge] ' + scope + ':', err && err.message ? err.message : String(err));
+    }
+  };
+
   function captureToken() {
     let token = '';
     try {
@@ -29,27 +35,29 @@ export function installUiBridge(win, URLImpl) {
         token = fromQuery;
         try {
           win.sessionStorage.setItem(STORAGE_KEY, token);
-        } catch {
-          // sessionStorage may be restricted in sandboxed webviews
+        } catch (storageErr) {
+          logWarn('sessionStorage.setItem', storageErr);
         }
         url.searchParams.delete('token');
         const cleanSearch = url.searchParams.toString();
         const cleanUrl = url.pathname + (cleanSearch ? '?' + cleanSearch : '') + url.hash;
-        // F5: Isolate history.replaceState in its own try/catch so restricted webviews
+        // Isolate history.replaceState in its own try/catch so restricted webviews
         // never clear authToken when replaceState throws.
         try {
           win.history.replaceState(null, '', cleanUrl);
-        } catch {
-          // ignore restricted history API
+        } catch (historyErr) {
+          logWarn('history.replaceState', historyErr);
         }
       } else {
         try {
           token = win.sessionStorage.getItem(STORAGE_KEY) || '';
-        } catch {
+        } catch (storageErr) {
+          logWarn('sessionStorage.getItem', storageErr);
           token = '';
         }
       }
-    } catch {
+    } catch (urlErr) {
+      logWarn('captureToken', urlErr);
       token = '';
     }
     return token;
@@ -78,14 +86,33 @@ export function installUiBridge(win, URLImpl) {
       signal,
     });
 
-    const data = await res.json().catch(() => null);
+    let data = null;
+    if (res.status !== 204) {
+      try {
+        data = await res.json();
+      } catch (parseErr) {
+        if (res.ok) {
+          const err = new Error('ERR_INVALID_JSON_RESPONSE', { cause: parseErr });
+          err.status = res.status;
+          err.code = 'ERR_INVALID_JSON_RESPONSE';
+          throw err;
+        }
+        data = null;
+      }
+    }
     if (!res.ok) {
       const err = new Error(data?.error?.message || ('HTTP ' + res.status));
       err.status = res.status;
       err.code = data?.error?.code || 'HTTP_ERROR';
       throw err;
     }
-    return data;
+    if (res.status !== 204 && (!data || typeof data !== 'object' || Array.isArray(data))) {
+      const err = new Error('ERR_INVALID_JSON_RESPONSE');
+      err.status = res.status;
+      err.code = 'ERR_INVALID_JSON_RESPONSE';
+      throw err;
+    }
+    return data === null ? {} : data;
   }
 
   Object.defineProperty(win, '__STATUSBAR_HOST_BRIDGE__', {

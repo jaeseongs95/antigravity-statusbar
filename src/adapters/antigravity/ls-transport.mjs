@@ -359,13 +359,13 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
             if (expectedFrameLen > MAX_RESPONSE_BYTES) {
               res.destroy();
               req.destroy();
-              done(
-                new DomainError(
-                  ERROR_CODES.TELEMETRY_UNAVAILABLE,
-                  502,
-                  `LS stream ${method} frame length ${expectedFrameLen} exceeds 4MB cap.`,
-                ),
+              const oversizeErr = new DomainError(
+                ERROR_CODES.TELEMETRY_UNAVAILABLE,
+                502,
+                `LS stream ${method} frame length ${expectedFrameLen} exceeds 4MB cap.`,
               );
+              oversizeErr.details = { reason: 'ERR_STREAM_FRAME_TOO_LARGE' };
+              done(oversizeErr);
               return;
             }
           }

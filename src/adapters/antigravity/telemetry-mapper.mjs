@@ -5,7 +5,10 @@ import {
   toNonNegativeIntOrNull,
 } from '../../core/model/telemetry.mjs';
 import {
+  CHECKPOINT_STATUS_KEYWORD,
   FALLBACK_TOKEN,
+  QUOTA_WINDOW,
+  TOKEN_GROUP_KEY,
   TRAJECTORY_STATUS_KEYWORD,
   USED_TOKENS_SOURCE,
 } from '../../core/model/enums.mjs';
@@ -149,7 +152,18 @@ export function buildStreamAgentStatePayload(conversationId) {
 }
 
 function isStreamSchemaRejectionError(error) {
-  const msg = typeof error?.message === 'string' ? error.message.toLowerCase() : '';
+  if (!error || typeof error !== 'object') return false;
+  if (error.details?.reason === 'ERR_STREAM_FRAME_TOO_LARGE') return false;
+  const status = typeof error.httpStatus === 'number' ? error.httpStatus : typeof error.status === 'number' ? error.status : 0;
+  if (status >= 500) return false;
+  const code = typeof error.code === 'string' ? error.code.toUpperCase() : '';
+  if (code === 'ETIMEDOUT' || code === 'TIMEOUT' || code === 'ERR_TIMEOUT' || code === 'DEADLINE_EXCEEDED') {
+    return false;
+  }
+  if (status === 400 || code === 'INVALID_ARGUMENT') {
+    return true;
+  }
+  const msg = typeof error.message === 'string' ? error.message.toLowerCase() : '';
   if (!msg || msg.includes('exceeds 4mb cap') || msg.includes('timed out')) {
     return false;
   }
@@ -557,7 +571,7 @@ export function scaleTokenBreakdownGroups(rawGroups, targetPromptTokens, visible
     if (chatGroup) {
       chatGroup.numTokens += extraResponse;
     } else {
-      out.push({ type: 'TOKEN_TYPE_CHAT_MESSAGES', numTokens: extraResponse });
+      out.push({ type: TOKEN_GROUP_KEY.CHAT_MESSAGES, numTokens: extraResponse });
     }
   }
   return out;
@@ -833,7 +847,10 @@ export function sanitizeCascadeConfig(rawConfig) {
     if (Buffer.byteLength(JSON.stringify(cloned), 'utf8') > MAX_CASCADE_CONFIG_BYTES) {
       return null;
     }
-  } catch {
+  } catch (sizeErr) {
+    process.stderr.write(
+      `[telemetry-mapper] cascadeConfig serialization warning: ${sizeErr?.message || String(sizeErr)}\n`,
+    );
     return null;
   }
   return cloned;
@@ -950,7 +967,7 @@ export function extractTailCheckpoint(tailSteps, stepOffset = 0) {
 
     if (
       lastCompletedStep === null &&
-      (status.includes('DONE') || status.includes('COMPLETE') || !status) &&
+      (status.includes(CHECKPOINT_STATUS_KEYWORD.DONE) || status.includes(CHECKPOINT_STATUS_KEYWORD.COMPLETE) || !status) &&
       resolvedStep !== null
     ) {
       lastCompletedStep = resolvedStep;
@@ -1063,10 +1080,10 @@ function buildPostCompactEstimate(latestUsage, effectiveSummaryChars, estimatedU
   }
   const rawBreakdown = [];
   if (systemTokens > 0) {
-    rawBreakdown.push({ source: 'TOKEN_SOURCE_SYSTEM', numTokens: systemTokens });
+    rawBreakdown.push({ source: TOKEN_GROUP_KEY.SYSTEM, numTokens: systemTokens });
   }
   if (summaryTokens > 0) {
-    rawBreakdown.push({ source: 'TOKEN_TYPE_CHAT_MESSAGES', numTokens: summaryTokens });
+    rawBreakdown.push({ source: TOKEN_GROUP_KEY.CHAT_MESSAGES, numTokens: summaryTokens });
   }
   let breakdown = rawBreakdown;
   if (usedTokens !== null && usedTokens < postCompactTotal) {
@@ -1368,7 +1385,7 @@ export function mapSessionTelemetry({
 
   const tokenBreakdown = normalizeTokenGroups(
     rawGroups.map((g) => ({
-      key: pickTokenGroupField(g, ['source', 'groupType', 'type', 'name', 'category']) ?? 'other',
+      key: pickTokenGroupField(g, ['source', 'groupType', 'type', 'name', 'category']) ?? QUOTA_WINDOW.OTHER,
       label: formatTokenGroupLabel(
         pickTokenGroupField(g, ['displayName', 'source', 'groupType', 'type', 'name', 'category']),
       ),
@@ -1604,7 +1621,10 @@ export function createAntigravityTelemetryAdapter(
           error = fallbackErr;
         }
       }
-      if (typeof error?.message === 'string' && error.message.includes('exceeds 4MB cap')) {
+      if (
+        error?.details?.reason === 'ERR_STREAM_FRAME_TOO_LARGE' ||
+        (typeof error?.message === 'string' && error.message.includes('exceeds 4MB cap'))
+      ) {
         oversizedStreamUntil.set(sid, now + OVERSIZED_STREAM_SKIP_MS);
         pruneBoundedMap(oversizedStreamUntil, MAX_TRACKED_SESSIONS);
       }
@@ -1622,7 +1642,10 @@ export function createAntigravityTelemetryAdapter(
       });
       const extracted = extractLatestCascadeConfig(resp?.steps);
       return extracted ? sanitizeCascadeConfig(rememberCascadeConfig(sid, extracted)) : null;
-    } catch {
+    } catch (cfgErr) {
+      process.stderr.write(
+        `[telemetry-mapper] last user input config warning: ${cfgErr?.message || String(cfgErr)}\n`,
+      );
       return null;
     }
   }
@@ -1643,7 +1666,10 @@ export function createAntigravityTelemetryAdapter(
         stepOffset: toNonNegativeIntOrNull(res?.stepOffset) ?? 0,
         steps,
       };
-    } catch {
+    } catch (tailErr) {
+      process.stderr.write(
+        `[telemetry-mapper] tail steps warning: ${tailErr?.message || String(tailErr)}\n`,
+      );
       return { ok: false, stepOffset: 0, steps: [] };
     }
   }
@@ -1713,7 +1739,10 @@ export function createAntigravityTelemetryAdapter(
       if (!latest?.modelId) return null;
       rememberRawModelId(sid, latest.modelId);
       return latest.modelId;
-    } catch {
+    } catch (fbErr) {
+      process.stderr.write(
+        `[telemetry-mapper] fallback model id warning: ${fbErr?.message || String(fbErr)}\n`,
+      );
       return null;
     }
   }
@@ -1858,8 +1887,12 @@ export function createAntigravityTelemetryAdapter(
       const forceFresh = opts?.includeTailSteps === true;
       let trajectoriesEntry = null;
 
+      const warnFetch = (scope) => (err) => {
+        process.stderr.write(`[telemetry-mapper] ${scope}: ${err?.message || String(err)}\n`);
+        return null;
+      };
       if (idleTelemetryCacheTtlMs > 0 && !forceFresh) {
-        trajectoriesEntry = await fetchTrajectories({ forceFresh: false }).catch(() => null);
+        trajectoriesEntry = await fetchTrajectories({ forceFresh: false }).catch(warnFetch('idle trajectories'));
         const cachedTelemetry = readCachedIdleTelemetry(sessionId, trajectoriesEntry, now);
         if (cachedTelemetry) return cachedTelemetry;
       }
@@ -1868,7 +1901,7 @@ export function createAntigravityTelemetryAdapter(
         fetchStreamFrameSafe(sessionId, now),
         trajectoriesEntry
           ? Promise.resolve(trajectoriesEntry)
-          : fetchTrajectories({ forceFresh }).catch(() => null),
+          : fetchTrajectories({ forceFresh }).catch(warnFetch('trajectories')),
       ]);
 
       const trajectoriesResp = fetchedTrajectories?.resp ?? null;
@@ -1910,7 +1943,10 @@ export function createAntigravityTelemetryAdapter(
       const needTailSteps = !streamOutcome.ok || forceFresh;
 
       const [generatorMetadata, tailStepsResult] = await Promise.all([
-        lsTransport.getTailGeneratorMetadata(sessionId, totalMetaLen).catch(() => []),
+        lsTransport.getTailGeneratorMetadata(sessionId, totalMetaLen).catch((metaErr) => {
+          process.stderr.write(`[telemetry-mapper] tail metadata warning: ${metaErr?.message || String(metaErr)}\n`);
+          return [];
+        }),
         needTailSteps
           ? fetchTailStepsSafe(sessionId, trajectorySummary?.stepCount)
           : Promise.resolve({ ok: false, stepOffset: 0, steps: [] }),
@@ -1975,7 +2011,10 @@ export function createAntigravityTelemetryAdapter(
     async getCascadeConfig(sessionId) {
       if (typeof sessionId !== 'string' || !sessionId.trim()) return null;
       const sid = sessionId.trim();
-      const trajectoriesEntry = await fetchTrajectories({ forceFresh: false }).catch(() => null);
+      const trajectoriesEntry = await fetchTrajectories({ forceFresh: false }).catch((trajErr) => {
+        process.stderr.write(`[telemetry-mapper] cascade config trajectories warning: ${trajErr?.message || String(trajErr)}\n`);
+        return null;
+      });
       const summary = getOwnTrajectorySummary(trajectoriesEntry?.resp, sid);
 
       const directCfg = await resolveCascadeConfigFromLastUserInput(sid, summary);
