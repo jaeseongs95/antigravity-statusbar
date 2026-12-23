@@ -1358,8 +1358,7 @@ export async function startSidecar(env = process.env, deps = {}) {
         })
       : async () => {
           if (shuttingDown) return false;
-          await checkSuperseded({ awaitStop: true });
-          return false;
+          return Boolean(await checkSuperseded({ awaitStop: true }));
         };
 
   if (!shuttingDown) {

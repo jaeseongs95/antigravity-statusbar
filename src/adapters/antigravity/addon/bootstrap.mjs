@@ -19,6 +19,23 @@ import { RENDERER_ENUMS as E } from './enums.mjs';
  * - Uses `ctx.lifecycle.signal` (`AbortSignal`), `addManagedListener`, and `onDispose` for cleanup.
  */
 
+function createNoopStatusbarHandle() {
+  return Object.freeze({
+    render() {},
+    mountToActiveBox: () => false,
+    openContextPopup: () => null,
+    openSettings: () => null,
+    openGlobalLimits: () => null,
+    openHostBridgeDialog: () => false,
+    copySummary: async () => false,
+    exportSettings: async () => false,
+    importSettings: async () => false,
+    checkUpdates: async () => null,
+    requestUpdate: async () => null,
+    dispose() {},
+  });
+}
+
 /**
  * Observes `document.body` mutations through Extenra's `ctx.dom.observeMutations` when available,
  * falling back to native `MutationObserver` and deferring via `whenDomReady()` if `document.body` is not yet attached.
@@ -129,20 +146,7 @@ export function startAddonStatusbar({
 }) {
 
   if (hp?.lifecycleSignal?.aborted) {
-    return Object.freeze({
-      render() {},
-      mountToActiveBox: () => false,
-      openContextPopup: () => null,
-      openSettings: () => null,
-      openGlobalLimits: () => null,
-      openHostBridgeDialog: () => false,
-      copySummary: async () => false,
-      exportSettings: async () => false,
-      importSettings: async () => false,
-      checkUpdates: async () => null,
-      requestUpdate: async () => null,
-      dispose() {},
-    });
+    return createNoopStatusbarHandle();
   }
 
   const isFn = (v) => typeof v === 'function';
@@ -1439,20 +1443,7 @@ export function startStandbyStatusbar({
   styleId = 'statusbar-main',
 }) {
   if (hp?.lifecycleSignal?.aborted) {
-    return Object.freeze({
-      render() {},
-      mountToActiveBox: () => false,
-      openContextPopup: () => null,
-      openSettings: () => null,
-      openGlobalLimits: () => null,
-      openHostBridgeDialog: () => false,
-      copySummary: async () => false,
-      exportSettings: async () => false,
-      importSettings: async () => false,
-      checkUpdates: async () => null,
-      requestUpdate: async () => null,
-      dispose() {},
-    });
+    return createNoopStatusbarHandle();
   }
 
   const isFn = (v) => typeof v === 'function';
