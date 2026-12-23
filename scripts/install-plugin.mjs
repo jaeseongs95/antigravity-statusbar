@@ -12,7 +12,7 @@ import {
 } from '../src/core/node-version-guard.mjs';
 
 const isMain = isCliEntrypoint(fileURLToPath(import.meta.url), process.argv[1], {
-  realpathSync,
+  realpathSync: realpathSync.native || realpathSync,
   statSync,
   resolvePath: path.resolve,
 });
@@ -103,7 +103,10 @@ export async function resolveInstallWorkParent(
   let parentStat = null;
   try {
     parentStat = await statFn(resolvedParent);
-  } catch {
+  } catch (parentErr) {
+    if (parentErr?.code !== 'ENOENT') {
+      process.stderr.write(`[install-plugin] parent stat warning: ${parentErr?.code || parentErr?.message || String(parentErr)}\n`);
+    }
     parentStat = null;
   }
 
@@ -114,8 +117,10 @@ export async function resolveInstallWorkParent(
         await accessFn(resolvedTmp, fsConstants.W_OK);
         return resolvedTmp;
       }
-    } catch {
-      // Fall through to check same-filesystem grandparent outside parentDir
+    } catch (tmpErr) {
+      if (tmpErr?.code !== 'ENOENT') {
+        process.stderr.write(`[install-plugin] tmpDir probe warning: ${tmpErr?.code || tmpErr?.message || String(tmpErr)}\n`);
+      }
     }
   }
 
@@ -131,8 +136,10 @@ export async function resolveInstallWorkParent(
         await accessFn(grandParent, fsConstants.W_OK);
         return grandParent;
       }
-    } catch {
-      // Fall through to tmpDir (installPlugin handles EXDEV cleanly via in-place fallback)
+    } catch (gpErr) {
+      if (gpErr?.code !== 'ENOENT') {
+        process.stderr.write(`[install-plugin] grandparent probe warning: ${gpErr?.code || gpErr?.message || String(gpErr)}\n`);
+      }
     }
   }
 
@@ -184,6 +191,10 @@ export function parseArgs(argv) {
       }
       targetDir = resolveSafeLocalPath(next, '--target requires a valid destination directory path.');
       i += 1;
+    } else if (arg.startsWith('-')) {
+      throw new Error(`Unknown flag: ${arg}`);
+    } else {
+      throw new Error(`Unexpected positional argument: ${arg}`);
     }
   }
 
@@ -494,7 +505,7 @@ export async function installPlugin({
       const stagedFile = path.join(stagedBundleDir, ...relKey.split('/'));
       await fs.writeFile(stagedFile, content, {
         encoding: 'utf8',
-        mode: 0o600,
+        mode: 0o644,
       });
     }
 
@@ -549,58 +560,92 @@ export async function installPlugin({
         'Refusing to install over non-directory destination',
       );
       await fs.mkdir(safeDestDir, { recursive: true });
-      for (const rel of plannedFiles) {
-        await copySafe(path.join(safeRepoRoot, rel), path.join(safeDestDir, rel));
-      }
-      // Remove obsolete legacy manifests & monolithic renderer script when upgrading in-place on Windows
-      for (const legacyRel of ['addon-manifest.v2.json', 'addon-manifest.v3.json', path.join('runtime', 'statusbar-renderer.js')]) {
-        try {
-          await fs.rm(path.join(safeDestDir, legacyRel), { force: true });
-        } catch (rmErr) {
-          if (rmErr?.code !== 'ENOENT') {
-            process.stderr.write(`[install-plugin] legacy cleanup warning (${legacyRel}): ${rmErr?.code || rmErr?.message || String(rmErr)}\n`);
-          }
-        }
-      }
-      // v6.0.0 (AddonManifest.v4 trusted): Atomically write every file of the deterministic modular
-      // renderer bundle into confined runtime/renderer/ after verifying targets are non-symlink regular files.
+      const inPlaceBackupDir = path.join(workRoot, 'in-place-backup');
+      const backedUpEntries = [];
       const fallbackBundleDir = resolveConfinedRendererTarget(safeDestDir, RENDERER_BUNDLE_ROOT_DIR);
-      await assertSafeDirectoryTarget(
-        fallbackBundleDir,
-        'Refusing to overwrite non-directory renderer bundle',
-      );
-      await fs.mkdir(fallbackBundleDir, { recursive: true });
-      const existingFallbackEntries = await fs.readdir(fallbackBundleDir);
-      for (const existingName of existingFallbackEntries) {
-        if (!staticBundleFiles.has(existingName)) {
-          const staleFile = resolveConfinedRendererTarget(
-            safeDestDir,
-            `${RENDERER_BUNDLE_ROOT_DIR}/${existingName}`,
-          );
-          await assertNotSymlinkIfExists(staleFile, 'Refusing to remove symlink renderer entry');
-          await fs.rm(staleFile, { recursive: true, force: true });
+      const backupItems = [...plannedFiles, RENDERER_BUNDLE_ROOT_DIR];
+      try {
+        await fs.mkdir(inPlaceBackupDir, { recursive: true });
+        for (const rel of backupItems) {
+          const srcItem = path.join(safeDestDir, rel);
+          const itemStat = await lstatFn(srcItem).catch((err) => {
+            if (err?.code === 'ENOENT') return null;
+            throw err;
+          });
+          if (!itemStat) continue;
+          const bakItem = path.join(inPlaceBackupDir, rel);
+          await fs.mkdir(path.dirname(bakItem), { recursive: true });
+          await copySafe(srcItem, bakItem);
+          backedUpEntries.push(rel);
         }
-      }
-      for (const [relKey, content] of staticBundleFiles.entries()) {
-        const fallbackFilePath = resolveConfinedRendererTarget(
-          safeDestDir,
-          `${RENDERER_BUNDLE_ROOT_DIR}/${relKey}`,
+        for (const rel of plannedFiles) {
+          await copySafe(path.join(safeRepoRoot, rel), path.join(safeDestDir, rel));
+        }
+        // Remove obsolete legacy manifests & monolithic renderer script when upgrading in-place
+        for (const legacyRel of ['addon-manifest.v2.json', 'addon-manifest.v3.json', path.join('runtime', 'statusbar-renderer.js')]) {
+          try {
+            await fs.rm(path.join(safeDestDir, legacyRel), { force: true });
+          } catch (rmErr) {
+            if (rmErr?.code !== 'ENOENT') {
+              process.stderr.write(`[install-plugin] legacy cleanup warning (${legacyRel}): ${rmErr?.code || rmErr?.message || String(rmErr)}\n`);
+            }
+          }
+        }
+        // Atomically write every file of the deterministic modular renderer bundle into confined runtime/renderer/.
+        await assertSafeDirectoryTarget(
+          fallbackBundleDir,
+          'Refusing to overwrite non-directory renderer bundle',
         );
-        try {
-          const rStat = await fs.lstat(fallbackFilePath);
-          if (rStat.isSymbolicLink()) {
-            throw new Error(`Refusing to overwrite symlink renderer: ${fallbackFilePath}`);
+        await fs.mkdir(fallbackBundleDir, { recursive: true });
+        const existingFallbackEntries = await fs.readdir(fallbackBundleDir);
+        for (const existingName of existingFallbackEntries) {
+          if (!staticBundleFiles.has(existingName)) {
+            const staleFile = resolveConfinedRendererTarget(
+              safeDestDir,
+              `${RENDERER_BUNDLE_ROOT_DIR}/${existingName}`,
+            );
+            await assertNotSymlinkIfExists(staleFile, 'Refusing to remove symlink renderer entry');
+            await fs.rm(staleFile, { recursive: true, force: true });
           }
-          if (typeof rStat.isFile === 'function' && !rStat.isFile()) {
-            throw new Error(`Refusing to overwrite non-file renderer: ${fallbackFilePath}`);
-          }
-        } catch (rErr) {
-          if (rErr?.code !== 'ENOENT') throw rErr;
         }
-        await writeFileAtomic(fallbackFilePath, content, {
-          encoding: 'utf8',
-          mode: 0o600,
-        });
+        for (const [relKey, content] of staticBundleFiles.entries()) {
+          const fallbackFilePath = resolveConfinedRendererTarget(
+            safeDestDir,
+            `${RENDERER_BUNDLE_ROOT_DIR}/${relKey}`,
+          );
+          try {
+            const rStat = await fs.lstat(fallbackFilePath);
+            if (rStat.isSymbolicLink()) {
+              throw new Error(`Refusing to overwrite symlink renderer: ${fallbackFilePath}`);
+            }
+            if (typeof rStat.isFile === 'function' && !rStat.isFile()) {
+              throw new Error(`Refusing to overwrite non-file renderer: ${fallbackFilePath}`);
+            }
+          } catch (rErr) {
+            if (rErr?.code !== 'ENOENT') throw rErr;
+          }
+          await writeFileAtomic(fallbackFilePath, content, {
+            encoding: 'utf8',
+            mode: 0o644,
+          });
+        }
+      } catch (fallbackErr) {
+        let rollbackFailed = false;
+        for (const rel of backedUpEntries) {
+          try {
+            await copySafe(path.join(inPlaceBackupDir, rel), path.join(safeDestDir, rel));
+          } catch (rbErr) {
+            rollbackFailed = true;
+            process.stderr.write(`[install-plugin] in-place rollback warning (${rel}): ${rbErr?.code || rbErr?.message || String(rbErr)}\n`);
+          }
+        }
+        if (rollbackFailed) {
+          preserveWorkRoot = true;
+          throw new Error(
+            `In-place install failed (${fallbackErr?.message || fallbackErr}) and rollback was incomplete. Backup remains at: ${inPlaceBackupDir}`,
+          );
+        }
+        throw fallbackErr;
       }
       return {
         installed: true,

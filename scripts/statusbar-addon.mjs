@@ -23,7 +23,7 @@ import {
 } from '../src/core/node-version-guard.mjs';
 
 const isMain = isCliEntrypoint(fileURLToPath(import.meta.url), process.argv[1], {
-  realpathSync,
+  realpathSync: realpathSync.native || realpathSync,
   statSync,
   resolvePath: path.resolve,
 });
@@ -73,7 +73,11 @@ function parseCliArgs(argv, defaultAction) {
       throw new Error(`Unknown flag: --${key}`);
     }
     const next = argv[i + 1];
-    if (next === undefined || next.startsWith('--') || next.includes('\0')) {
+    const invalidFlagValue =
+      next === undefined ||
+      next.includes('\0') ||
+      (key === 'order' ? next.startsWith('--') : next.startsWith('-'));
+    if (invalidFlagValue) {
       throw new Error(`Flag --${key} requires a valid value.`);
     }
     flags[key] = next;

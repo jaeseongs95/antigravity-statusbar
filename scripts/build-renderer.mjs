@@ -22,7 +22,7 @@ import {
 } from '../src/core/node-version-guard.mjs';
 
 const isCli = isCliEntrypoint(fileURLToPath(import.meta.url), process.argv[1], {
-  realpathSync,
+  realpathSync: realpathSync.native || realpathSync,
   statSync,
   resolvePath: path.resolve,
 });
@@ -123,6 +123,10 @@ export function parseBuildArgs(argv) {
       manifestPath = resolveSafeLocalPath(next, '--manifest requires a valid manifest file path.');
       explicitManifest = true;
       i += 1;
+    } else if (arg.startsWith('-')) {
+      throw new Error(`Unknown flag: ${arg}`);
+    } else {
+      throw new Error(`Unexpected positional argument: ${arg}`);
     }
   }
   if (noSyncManifest || (explicitOut && !explicitManifest)) {
@@ -197,18 +201,16 @@ export async function buildStaticRenderer({
   }
 
   if (check) {
-    if (isDefaultOut || existingDir) {
-      if (!existingDir) {
-        throw new Error(`ERR_RENDERER_BUNDLE_MISSING: ${safeOutDir}`);
-      }
-      const onDisk = await listExistingBundleFiles(safeOutDir);
-      if (onDisk.size !== firstFiles.size) {
-        throw new Error(`ERR_RENDERER_BUNDLE_OUT_OF_SYNC: expected ${firstFiles.size} files, found ${onDisk.size}`);
-      }
-      for (const [key, expectedContent] of firstFiles.entries()) {
-        if (onDisk.get(key) !== expectedContent) {
-          throw new Error(`ERR_RENDERER_BUNDLE_OUT_OF_SYNC: mismatch in ${key}`);
-        }
+    if (!existingDir) {
+      throw new Error(`ERR_RENDERER_BUNDLE_MISSING: ${safeOutDir}`);
+    }
+    const onDisk = await listExistingBundleFiles(safeOutDir);
+    if (onDisk.size !== firstFiles.size) {
+      throw new Error(`ERR_RENDERER_BUNDLE_OUT_OF_SYNC: expected ${firstFiles.size} files, found ${onDisk.size}`);
+    }
+    for (const [key, expectedContent] of firstFiles.entries()) {
+      if (onDisk.get(key) !== expectedContent) {
+        throw new Error(`ERR_RENDERER_BUNDLE_OUT_OF_SYNC: mismatch in ${key}`);
       }
     }
     if (effectiveManifestPath) {

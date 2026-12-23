@@ -70,6 +70,12 @@ jobs:
               ;;
           esac
           host="${base#https://}"
+          case "$host" in
+            ""|*@*|*/*|*\?*|*#*)
+              echo "::error::NEXUS_MIRROR_URL must be an origin-only https:// URL without userinfo, path, query, or fragment."
+              exit 1
+              ;;
+          esac
           umask 077
           printf 'registry=%s/repository/npm-group/\n//%s/repository/npm-group/:_authToken=${NEXUS_NPM_TOKEN}\n' "$base" "$host" > "$HOME/.npmrc"
 
@@ -111,3 +117,8 @@ jobs:
 
       - name: Verify deterministic release archive and SHA256SUMS packager
         run: node scripts/pack-release.mjs --check
+
+      - name: Remove temporary npmrc credentials
+        if: always()
+        shell: bash
+        run: rm -f "$HOME/.npmrc"
