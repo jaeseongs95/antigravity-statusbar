@@ -146,7 +146,7 @@ export function assertNoSymlinkAncestors(targetPath, fsApi = fs) {
     try {
       st = fsApi.lstatSync(cursor);
     } catch (err) {
-      if (err && err.code === 'ENOENT') {
+      if (err && err.code === FS_ERROR_CODE.ENOENT) {
         break;
       }
       throw err;
@@ -157,7 +157,7 @@ export function assertNoSymlinkAncestors(targetPath, fsApi = fs) {
         try {
           target = fsApi.readlinkSync(cursor);
         } catch (readlinkErr) {
-          if (readlinkErr?.code !== 'EINVAL' && readlinkErr?.code !== 'ENOENT') {
+          if (readlinkErr?.code !== FS_ERROR_CODE.EINVAL && readlinkErr?.code !== FS_ERROR_CODE.ENOENT) {
             throw readlinkErr;
           }
         }
@@ -169,7 +169,7 @@ export function assertNoSymlinkAncestors(targetPath, fsApi = fs) {
     }
     if (i < segments.length - 1 && st && typeof st.isDirectory === 'function' && !st.isDirectory()) {
       const err = new Error(`${FS_ERROR_CODE.NOT_A_DIRECTORY}: ${cursor}`);
-      err.code = 'ENOTDIR';
+      err.code = FS_ERROR_CODE.ENOTDIR;
       throw err;
     }
   }
@@ -203,7 +203,7 @@ export async function assertNoSymlinkAncestorsAsync(
     try {
       st = await fspApi.lstat(cursor);
     } catch (err) {
-      if (err && err.code === 'ENOENT') {
+      if (err && err.code === FS_ERROR_CODE.ENOENT) {
         break;
       }
       throw err;
@@ -214,7 +214,7 @@ export async function assertNoSymlinkAncestorsAsync(
         try {
           target = await fspApi.readlink(cursor);
         } catch (readlinkErr) {
-          if (readlinkErr?.code !== 'EINVAL' && readlinkErr?.code !== 'ENOENT') {
+          if (readlinkErr?.code !== FS_ERROR_CODE.EINVAL && readlinkErr?.code !== FS_ERROR_CODE.ENOENT) {
             throw readlinkErr;
           }
         }
@@ -226,7 +226,7 @@ export async function assertNoSymlinkAncestorsAsync(
     }
     if (i < segments.length - 1 && st && typeof st.isDirectory === 'function' && !st.isDirectory()) {
       const err = new Error(`${FS_ERROR_CODE.NOT_A_DIRECTORY}: ${cursor}`);
-      err.code = 'ENOTDIR';
+      err.code = FS_ERROR_CODE.ENOTDIR;
       throw err;
     }
   }

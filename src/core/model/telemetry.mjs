@@ -58,10 +58,13 @@ export function normalizeTokenGroups(groups) {
   const byLabel = new Map();
   for (const item of groups) {
     if (!item || typeof item !== 'object') continue;
-    const tokens = toNonNegativeIntOrNull(item.tokens);
+    const rawTokens = Object.hasOwn(item, 'tokens') ? item.tokens : undefined;
+    const tokens = toNonNegativeIntOrNull(rawTokens);
     if (tokens === null || tokens <= 0) continue;
-    const key = typeof item.key === 'string' && item.key.trim() ? item.key.trim() : FALLBACK_TOKEN.UNKNOWN;
-    const label = typeof item.label === 'string' && item.label.trim() ? item.label.trim() : key;
+    const rawKey = Object.hasOwn(item, 'key') ? item.key : undefined;
+    const rawLabel = Object.hasOwn(item, 'label') ? item.label : undefined;
+    const key = typeof rawKey === 'string' && rawKey.trim() ? rawKey.trim() : FALLBACK_TOKEN.UNKNOWN;
+    const label = typeof rawLabel === 'string' && rawLabel.trim() ? rawLabel.trim() : key;
     const existing = byLabel.get(label);
     if (existing) {
       existing.tokens += tokens;

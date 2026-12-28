@@ -145,15 +145,28 @@ export async function runAddonCli(argv, { env = process.env, nodeVersion } = {})
     if (slot !== ADDON_SLOT.LEFT && slot !== ADDON_SLOT.RIGHT) {
       throw new Error(`Invalid --slot value "${slot}". Expected ${ADDON_SLOT.LEFT} or ${ADDON_SLOT.RIGHT}.`);
     }
+    let order = 100;
+    if (flags.order !== undefined) {
+      const parsedOrder = Number(flags.order);
+      if (!Number.isFinite(parsedOrder)) {
+        throw new Error(`Invalid --order value "${flags.order}". Expected a finite number.`);
+      }
+      order = parsedOrder;
+    }
+    const allowedSources = Object.values(ADDON_SOURCE);
+    const source = flags.source === undefined ? ADDON_SOURCE.AGENT : String(flags.source);
+    if (!allowedSources.includes(source)) {
+      throw new Error(`Invalid --source value "${source}". Expected one of: ${allowedSources.join(', ')}.`);
+    }
     const descriptor = validateAddonDescriptor({
       id: flags.id,
       label: flags.label,
       command: flags.command,
       description: typeof flags.description === 'string' ? flags.description : '',
       slot,
-      order: flags.order !== undefined ? Number(flags.order) : 100,
+      order,
       enabled: parseStrictEnabled(flags.enabled, true),
-      source: typeof flags.source === 'string' ? flags.source : ADDON_SOURCE.AGENT,
+      source,
     });
     const updated = await store.update({ addonUpsert: descriptor });
     return { ok: true, action: CLI_ACTION.UPSERT, addon: descriptor, addons: updated.customButtons };

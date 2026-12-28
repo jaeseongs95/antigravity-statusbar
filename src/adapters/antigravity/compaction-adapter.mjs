@@ -78,7 +78,7 @@ export function resolveSafeAgentApiExe(rawPath, fsApi = fs) {
 }
 
 /**
- * Drains a readable stream while retaining at most maxBytes in memory (F6).
+ * Drains a readable stream while retaining at most maxBytes in memory.
  *
  * @param {import('node:stream').Readable | null} stream
  * @param {number} maxBytes
@@ -122,7 +122,7 @@ function attachBoundedDrain(stream, maxBytes = MAX_STDIO_BYTES) {
  * Creates the Antigravity CompactionPort implementation:
  * 1. Primary: async SendUserCascadeMessage RPC with `/compact`
  * 2. Fallback (non-acceptance-only): spawn(realExePath, ..., { shell: false, windowsHide: true, stdio: ['ignore','pipe','pipe'], signal })
- *    with 64KB bounded stream drain & active child PID tracking/cleanup (F5, F6, D-0020).
+ *    with 64KB bounded stream drain & active child PID tracking/cleanup.
  *
  * @param {{
  *   lsTransport: ReturnType<import('./ls-transport.mjs').createLsTransport>,
@@ -190,7 +190,7 @@ export function createAntigravityCompactionAdapter({
 
       let child;
       try {
-        // F6: shell: false, windowsHide: true, ignore stdin, pipe stdout/stderr, AbortSignal
+        // shell: false, windowsHide: true, ignore stdin, pipe stdout/stderr, AbortSignal
         // Matches official sidecar_sdk invocation: `<ANTIGRAVITY_AGENTAPI_EXE> agentapi send-message <cid> <msg>`
         child = spawnFn(
           realExe,
@@ -266,7 +266,7 @@ export function createAntigravityCompactionAdapter({
         },
       ];
 
-      // 1. Primary path: async SendUserCascadeMessage RPC with structured slashCommand ContextScopeItem (F1)
+      // 1. Primary path: async SendUserCascadeMessage RPC with structured slashCommand ContextScopeItem
       // Attach the session's active cascadeConfig (plannerConfig.planModel / executorConfig) so
       // Antigravity 2.x CoreDirect/Orchestrator sessions never fail with "plan model not specified"
       // or leave /compact stuck in the message queue.
@@ -362,7 +362,7 @@ export function createAntigravityCompactionAdapter({
     },
 
     /**
-     * Asynchronously terminates all active child processes on sidecar shutdown (F1, F6, D-0020):
+     * Asynchronously terminates all active child processes on sidecar shutdown:
      * Checks live status via `exitCode === null && signalCode === null` (not `child.killed`),
      * sends SIGTERM, clears timer on exit, and escalates to SIGKILL after `graceMs`.
      *
@@ -403,7 +403,7 @@ export function createAntigravityCompactionAdapter({
               try {
                 child.kill('SIGTERM');
               } catch (killErr) {
-                if (killErr?.code !== 'ESRCH') {
+                if (killErr?.code !== FS_ERROR_CODE.ESRCH) {
                   process.stderr.write(
                     `[compaction-adapter] child SIGTERM warning: ${killErr?.message || String(killErr)}\n`,
                   );
@@ -420,7 +420,7 @@ export function createAntigravityCompactionAdapter({
                 try {
                   child.kill('SIGKILL');
                 } catch (killErr) {
-                  if (killErr?.code !== 'ESRCH') {
+                  if (killErr?.code !== FS_ERROR_CODE.ESRCH) {
                     process.stderr.write(
                       `[compaction-adapter] child SIGKILL warning: ${killErr?.message || String(killErr)}\n`,
                     );
@@ -444,7 +444,7 @@ export function createAntigravityCompactionAdapter({
           try {
             child.kill('SIGKILL');
           } catch (killErr) {
-            if (killErr?.code !== 'ESRCH') {
+            if (killErr?.code !== FS_ERROR_CODE.ESRCH) {
               process.stderr.write(
                 `[compaction-adapter] disposeSync SIGKILL warning: ${killErr?.message || String(killErr)}\n`,
               );

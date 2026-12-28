@@ -38,10 +38,12 @@ const [
   },
   { writeFileAtomic },
   { assertNoSymlinkAncestors, resolveSafeLocalPath },
+  { FS_ERROR_CODE },
 ] = await Promise.all([
   import('../src/adapters/antigravity/addon/bundle-builder.mjs'),
   import('../src/adapters/storage/fs-atomic-lock.mjs'),
   import('../src/adapters/shared/fs-safety.mjs'),
+  import('../src/core/model/enums.mjs'),
 ]);
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -59,7 +61,7 @@ async function lstatOrNull(targetPath) {
   try {
     return await fs.lstat(targetPath, { bigint: true });
   } catch (err) {
-    if (err?.code === 'ENOENT') return null;
+    if (err?.code === FS_ERROR_CODE.ENOENT) return null;
     throw err;
   }
 }
@@ -142,9 +144,13 @@ async function readSafeManifest(manifestPath) {
   if (!st || st.isSymbolicLink() || !st.isFile()) {
     throw new Error(`ERR_INVALID_MANIFEST_FILE: ${safeManifestPath}`);
   }
+  const parsed = JSON.parse(await fs.readFile(safeManifestPath, 'utf8'));
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`ERR_INVALID_MANIFEST_OBJECT: ${safeManifestPath}`);
+  }
   return {
     safeManifestPath,
-    manifest: JSON.parse(await fs.readFile(safeManifestPath, 'utf8')),
+    manifest: parsed,
   };
 }
 

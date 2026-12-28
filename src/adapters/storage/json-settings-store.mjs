@@ -166,9 +166,9 @@ function serializeState(state) {
 /**
  * Creates a file-backed SettingsPort implementation using zero-dependency Node.js built-ins
  * (`fs-atomic-lock.mjs` atomic mkdir locking + cross-platform atomic temp-file writes):
- * - Injected dataDir (F10: no direct environment variable reads)
- * - In-process async mutex + cross-process atomic directory lock (F2)
- * - Monotonic timestamps for same-ms updates (F10)
+ * - Injected dataDir (no direct environment variable reads)
+ * - In-process async mutex + cross-process atomic directory lock
+ * - Monotonic timestamps for same-ms updates
  * - Corrupt settings backup (.corrupt.<ts>) inside lock
  * - 0o600 permissions
  *
@@ -250,7 +250,7 @@ export function createJsonSettingsStore({
     try {
       lst = await fsOps.lstat(settingsPath);
     } catch (err) {
-      if (err?.code === 'ENOENT') return null;
+      if (err?.code === FS_ERROR_CODE.ENOENT) return null;
       throw err;
     }
     if (lst.isSymbolicLink() || !lst.isFile()) {
@@ -272,7 +272,7 @@ export function createJsonSettingsStore({
       await ensureDir();
       let release;
       try {
-        // F2: Zero-dependency atomic mkdir cross-process lock (with unref'd heartbeat & safe stale recovery)
+        // Zero-dependency atomic mkdir cross-process lock (with unref'd heartbeat & safe stale recovery)
         release = await acquireDirLock(resolvedDir, {
           staleMs: Math.max(5_000, staleLockMs),
           retries: lockRetries,
@@ -283,7 +283,7 @@ export function createJsonSettingsStore({
           fsOps,
         });
       } catch (err) {
-        if (err?.code === 'ELOCKED') {
+        if (err?.code === FS_ERROR_CODE.ELOCKED) {
           throw new DomainError(
             ERROR_CODES.STORAGE_LOCK_TIMEOUT,
             503,
@@ -326,7 +326,7 @@ export function createJsonSettingsStore({
       try {
         await fsOps.rename(settingsPath, corruptPath);
       } catch (backupErr) {
-        if (backupErr?.code !== 'ENOENT') {
+        if (backupErr?.code !== FS_ERROR_CODE.ENOENT) {
           process.stderr.write(
             `[json-settings-store] corrupt settings backup warning: ${backupErr?.message || String(backupErr)}\n`,
           );
@@ -356,7 +356,7 @@ export function createJsonSettingsStore({
     try {
       rawText = await fsOps.readFile(settingsPath, 'utf8');
     } catch (err) {
-      if (err?.code === 'ENOENT') {
+      if (err?.code === FS_ERROR_CODE.ENOENT) {
         return createDefaultState();
       }
       throw new DomainError(
@@ -496,7 +496,7 @@ export function createJsonSettingsStore({
           current.customButtonsUpdatedAt = ts;
         }
 
-        // ISS-07: Atomic in-lock delta patches for StatusbarAddon.v1 mutations (no lost updates)
+        // Atomic in-lock delta patches for StatusbarAddon.v1 mutations (no lost updates)
         if (Object.hasOwn(patch, 'addonUpsert') && patch.addonUpsert) {
           const descriptor = validateAddonDescriptor(patch.addonUpsert);
           const list = current.customButtons.map((b) => ({ ...b }));
@@ -614,7 +614,7 @@ export function createJsonSettingsStore({
           }
         } catch (statErr) {
           readCache = null;
-          if (statErr?.code !== 'ENOENT') {
+          if (statErr?.code !== FS_ERROR_CODE.ENOENT) {
             process.stderr.write(
               `[json-settings-store] cache refresh stat warning: ${statErr?.message || String(statErr)}\n`,
             );

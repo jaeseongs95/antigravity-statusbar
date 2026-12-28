@@ -56,7 +56,11 @@ export function parseLoopbackLsAddress(rawAddress) {
     );
   }
 
-  const port = Number(parsed.port);
+  const port = parsed.port
+    ? Number(parsed.port)
+    : /:\d+(?:\/|$)/.test(trimmed)
+      ? (parsed.protocol === 'https:' ? 443 : 80)
+      : Number.NaN;
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new DomainError(
       ERROR_CODES.TELEMETRY_UNAVAILABLE,
@@ -304,7 +308,7 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
   }
 
   /**
-   * Reads the first data frame from a Connect 5-byte framed server stream (F3):
+   * Reads the first data frame from a Connect 5-byte framed server stream:
    * 1. Verifies res.statusCode === 200 and content-type includes application/connect+json first.
    * 2. Verifies 4-byte frame length <= 4MB before buffering.
    * 3. Attaches permanent 'error' listeners before calling destroy() after 1st frame.
@@ -510,10 +514,10 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
 
   /**
    * Bounded overshoot tail reader for GetCascadeTrajectoryGeneratorMetadata (-20/-60/-180).
-   * F2: When approxIndex is missing/<=0, uses cached tail offset for O(1) subsequent polls;
+   * When approxIndex is missing/<=0, uses cached tail offset for O(1) subsequent polls;
    * on cache miss, probes offset=0 first and falls back to bounded exponential + binary
    * search to land cleanly on the final <4MB tail window in O(log N) calls.
-   * ISS-04: Only probes/falls back on RESPONSE_CAP_EXCEEDED (>4MB); non-oversize errors
+   * Only probes/falls back on RESPONSE_CAP_EXCEEDED (>4MB); non-oversize errors
    * (504 timeouts, connection failures, 502 upstream errors) propagate immediately.
    *
    * @param {string} cascadeId

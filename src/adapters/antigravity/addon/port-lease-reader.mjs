@@ -72,6 +72,12 @@ function validateSafeIdentifier(value, pattern, errorCode) {
   return value;
 }
 
+function getNativeRealpathSync(fsApi) {
+  return typeof fsApi?.realpathSync?.native === 'function'
+    ? fsApi.realpathSync.native
+    : fsApi.realpathSync;
+}
+
 /**
  * Resolves and verifies that `<hostDataDir>/port-leases/<pluginId>.json` stays strictly
  * confined inside `hostDataDir` with zero symlink/junction escapes.
@@ -79,7 +85,7 @@ function validateSafeIdentifier(value, pattern, errorCode) {
  * @param {string} hostDataDir
  * @param {string} [pluginId]
  * @param {typeof fs} [fsApi]
- * @returns {{ exists: false, filePath: string } | { exists: true, filePath: string, mtimeMs: number, size: number }}
+ * @returns {{ exists: false, filePath: string } | { exists: true, filePath: string, mtimeMs: number, ctimeMs: number, size: number, ino: number }}
  */
 export function resolveConfinedPortLeaseFile(
   hostDataDir,
@@ -105,7 +111,8 @@ export function resolveConfinedPortLeaseFile(
   if (baseStat.isSymbolicLink()) throw new Error(COMMON_ERROR_CODE.SYMLINK_FORBIDDEN);
   if (!baseStat.isDirectory()) throw new Error(COMMON_ERROR_CODE.INVALID_HOST_DATA_DIR);
 
-  const realBase = fsApi.realpathSync(resolvedBase);
+  const realpathSyncFn = getNativeRealpathSync(fsApi);
+  const realBase = realpathSyncFn(resolvedBase);
   if (isUnsafeWindowsOrUncPath(realBase)) throw new Error(COMMON_ERROR_CODE.INVALID_HOST_DATA_DIR);
 
   const leasesDir = path.resolve(realBase, PORT_LEASES_DIRNAME);
@@ -116,7 +123,7 @@ export function resolveConfinedPortLeaseFile(
   if (dirStat.isSymbolicLink()) throw new Error(COMMON_ERROR_CODE.SYMLINK_FORBIDDEN);
   if (!dirStat.isDirectory()) throw new Error(COMMON_ERROR_CODE.INVALID_PORT_LEASES_DIR);
 
-  const realLeasesDir = fsApi.realpathSync(leasesDir);
+  const realLeasesDir = realpathSyncFn(leasesDir);
   if (isUnsafeWindowsOrUncPath(realLeasesDir) || path.dirname(realLeasesDir) !== realBase) {
     throw new Error(COMMON_ERROR_CODE.PORT_LEASE_ESCAPES_HOST_DATA_DIR);
   }
@@ -130,7 +137,7 @@ export function resolveConfinedPortLeaseFile(
   if (!fileStat.isFile()) throw new Error(COMMON_ERROR_CODE.INVALID_PORT_LEASE_FILE);
   if (fileStat.size > MAX_LEASE_FILE_BYTES) throw new Error(COMMON_ERROR_CODE.PORT_LEASE_FILE_TOO_LARGE);
 
-  const realFile = fsApi.realpathSync(leaseFilePath);
+  const realFile = realpathSyncFn(leaseFilePath);
   if (isUnsafeWindowsOrUncPath(realFile) || path.dirname(realFile) !== realLeasesDir) {
     throw new Error(COMMON_ERROR_CODE.PORT_LEASE_ESCAPES_HOST_DATA_DIR);
   }
@@ -139,7 +146,9 @@ export function resolveConfinedPortLeaseFile(
     exists: true,
     filePath: realFile,
     mtimeMs: Number(fileStat.mtimeMs) || 0,
+    ctimeMs: Number(fileStat.ctimeMs) || 0,
     size: Number(fileStat.size) || 0,
+    ino: Number(fileStat.ino) || 0,
   };
 }
 
@@ -237,7 +246,7 @@ export function readHostPortLease({
 }
 
 /**
- * Reads a lightweight file fingerprint (`mtimeMs:size`) for change detection without
+ * Reads a lightweight file fingerprint (`mtimeMs:ctimeMs:size:ino`) for change detection without
  * re-parsing JSON on every poll tick. Returns `null` when missing or unsafe.
  *
  * @param {{ hostDataDir: string, pluginId?: string, fsApi?: typeof fs }} [opts={}]
@@ -251,7 +260,7 @@ export function statHostPortLeaseFingerprint({
   try {
     const resolved = resolveConfinedPortLeaseFile(hostDataDir, pluginId, fsApi);
     if (!resolved.exists) return null;
-    return `${resolved.mtimeMs}:${resolved.size}`;
+    return `${resolved.mtimeMs}:${resolved.ctimeMs}:${resolved.size}:${resolved.ino}`;
   } catch (err) {
     logLeaseReadWarning('statHostPortLeaseFingerprint', err);
     return null;
@@ -264,7 +273,7 @@ export function statHostPortLeaseFingerprint({
  * @param {string} hostDataDir
  * @param {string} [pluginId]
  * @param {typeof fs.promises} [fspApi]
- * @returns {Promise<{ exists: false, filePath: string } | { exists: true, filePath: string, mtimeMs: number, size: number }>}
+ * @returns {Promise<{ exists: false, filePath: string } | { exists: true, filePath: string, mtimeMs: number, ctimeMs: number, size: number, ino: number }>}
  */
 export async function resolveConfinedPortLeaseFileAsync(
   hostDataDir,
@@ -324,7 +333,9 @@ export async function resolveConfinedPortLeaseFileAsync(
     exists: true,
     filePath: realFile,
     mtimeMs: Number(fileStat.mtimeMs) || 0,
+    ctimeMs: Number(fileStat.ctimeMs) || 0,
     size: Number(fileStat.size) || 0,
+    ino: Number(fileStat.ino) || 0,
   };
 }
 
@@ -372,7 +383,7 @@ export async function statHostPortLeaseFingerprintAsync({
   try {
     const resolved = await resolveConfinedPortLeaseFileAsync(hostDataDir, pluginId, fspApi);
     if (!resolved.exists) return null;
-    return `${resolved.mtimeMs}:${resolved.size}`;
+    return `${resolved.mtimeMs}:${resolved.ctimeMs}:${resolved.size}:${resolved.ino}`;
   } catch (err) {
     logLeaseReadWarning('statHostPortLeaseFingerprintAsync', err);
     return null;

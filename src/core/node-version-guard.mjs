@@ -134,7 +134,10 @@ export function isCliEntrypoint(
         typeof realpathSync.native === 'function' ? realpathSync.native : realpathSync;
       try {
         return nativeRealpath(resolved);
-      } catch {
+      } catch (err) {
+        if (!err || typeof err !== 'object' || typeof err.code !== 'string') {
+          throw err;
+        }
         return resolved;
       }
     }
@@ -165,7 +168,10 @@ export function isCliEntrypoint(
           leftStat.dev === rightStat.dev &&
           leftStat.ino === rightStat.ino,
       );
-    } catch {
+    } catch (err) {
+      if (!err || typeof err !== 'object' || typeof err.code !== 'string') {
+        throw err;
+      }
       return false;
     }
   }

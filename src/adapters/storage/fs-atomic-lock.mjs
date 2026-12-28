@@ -27,12 +27,23 @@ import {
 } from '../shared/fs-safety.mjs';
 import { FS_ERROR_CODE } from '../../core/model/enums.mjs';
 
-const RETRYABLE_WIN_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
-const UNSUPPORTED_CHMOD_CODES = new Set(['ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EINVAL']);
+const RETRYABLE_WIN_CODES = new Set([
+  FS_ERROR_CODE.EPERM,
+  FS_ERROR_CODE.EBUSY,
+  FS_ERROR_CODE.EACCES,
+]);
+const RESTORE_COLLISION_CODES = new Set([
+  FS_ERROR_CODE.EEXIST,
+  FS_ERROR_CODE.ENOTEMPTY,
+  FS_ERROR_CODE.EPERM,
+  FS_ERROR_CODE.EACCES,
+  FS_ERROR_CODE.EBUSY,
+]);
+const UNSUPPORTED_CHMOD_CODES = new Set(['ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', FS_ERROR_CODE.EINVAL]);
 const SYNC_SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
 
 function ignoreIfEnoent(err, context) {
-  if (err?.code === 'ENOENT') return;
+  if (err?.code === FS_ERROR_CODE.ENOENT) return;
   process.stderr.write(`[fs-atomic-lock] ${context}: ${err?.message || String(err)}\n`);
 }
 
@@ -58,7 +69,7 @@ async function assertLeafNotSymlinkAsync(targetPath, fsOps = fs) {
   try {
     st = await fsOps.lstat(targetPath);
   } catch (err) {
-    if (err?.code === 'ENOENT') return null;
+    if (err?.code === FS_ERROR_CODE.ENOENT) return null;
     throw err;
   }
   if (st.isSymbolicLink()) {
@@ -72,7 +83,7 @@ function assertLeafNotSymlinkSync(targetPath, fsApi = fsSync) {
   try {
     st = fsApi.lstatSync(targetPath);
   } catch (err) {
-    if (err?.code === 'ENOENT') return null;
+    if (err?.code === FS_ERROR_CODE.ENOENT) return null;
     throw err;
   }
   if (st.isSymbolicLink()) {
@@ -260,7 +271,7 @@ async function tryReapStaleLockDir(lockPath, staleMs, nowFn, fsOps) {
   try {
     await fsOps.rename(lockPath, stalePath);
   } catch (err) {
-    if (err?.code === 'ENOENT' || RETRYABLE_WIN_CODES.has(err?.code)) {
+    if (err?.code === FS_ERROR_CODE.ENOENT || RETRYABLE_WIN_CODES.has(err?.code)) {
       return false;
     }
     throw err;
@@ -271,11 +282,11 @@ async function tryReapStaleLockDir(lockPath, staleMs, nowFn, fsOps) {
       try {
         await fsOps.rename(stalePath, lockPath);
       } catch (restoreErr) {
-        if (restoreErr?.code === 'EEXIST') {
+        if (RESTORE_COLLISION_CODES.has(restoreErr?.code)) {
           await fsOps
             .rm(stalePath, { recursive: true, force: true })
             .catch((rmErr) => ignoreIfEnoent(rmErr, 'stale lock restore cleanup failed'));
-        } else if (restoreErr?.code !== 'ENOENT') {
+        } else if (restoreErr?.code !== FS_ERROR_CODE.ENOENT) {
           throw restoreErr;
         }
       }
@@ -284,7 +295,7 @@ async function tryReapStaleLockDir(lockPath, staleMs, nowFn, fsOps) {
     await fsOps.rm(stalePath, { recursive: true, force: true });
     return true;
   } catch (reapErr) {
-    if (reapErr?.code === 'ENOENT') {
+    if (reapErr?.code === FS_ERROR_CODE.ENOENT) {
       return false;
     }
     throw reapErr;
@@ -316,7 +327,7 @@ function createLockReleaser(lockPath, ownerToken, staleMs, nowFn, fsOps) {
     try {
       st = await fsOps.lstat(lockPath);
     } catch (err) {
-      if (err?.code === 'ENOENT') return;
+      if (err?.code === FS_ERROR_CODE.ENOENT) return;
       throw err;
     }
     if (st.isSymbolicLink() || !st.isDirectory()) return;
@@ -326,7 +337,7 @@ function createLockReleaser(lockPath, ownerToken, staleMs, nowFn, fsOps) {
       if (ownerStat.isSymbolicLink() || !ownerStat.isFile()) return;
       currentOwner = (await fsOps.readFile(ownerFile, 'utf8')).trim();
     } catch (err) {
-      if (err?.code === 'ENOENT') return;
+      if (err?.code === FS_ERROR_CODE.ENOENT) return;
       throw err;
     }
     if (currentOwner !== ownerToken) return;
@@ -423,7 +434,7 @@ export async function acquireDirLock(
       }
       return createLockReleaser(lockPath, ownerToken, effectiveStaleMs, nowFn, fsOps);
     } catch (err) {
-      if (err?.code !== 'EEXIST') {
+      if (err?.code !== FS_ERROR_CODE.EEXIST) {
         throw err;
       }
       const reaped =
@@ -434,7 +445,7 @@ export async function acquireDirLock(
       }
       if (attempt >= maxRetries) {
         const lockedErr = new Error(`Lock file is already being held: ${lockPath}`);
-        lockedErr.code = 'ELOCKED';
+        lockedErr.code = FS_ERROR_CODE.ELOCKED;
         throw lockedErr;
       }
       const baseDelay = Math.min(maxTimeoutMs, Math.round(minTimeoutMs * Math.pow(factor, attempt)));

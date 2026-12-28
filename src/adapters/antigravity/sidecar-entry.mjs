@@ -272,7 +272,7 @@ function finalizeStaticAssetTarget(realTarget, stat) {
 }
 
 /**
- * Resolves a static asset path inside uiRootReal with strict path.relative + path.sep jail (F9).
+ * Resolves a static asset path inside uiRootReal with strict path.relative + path.sep jail.
  *
  * @param {string} rawPathname
  * @param {string} uiRootReal
@@ -574,7 +574,7 @@ export function createSidecarServer({
       body = await readJsonBody(req, MAX_BODY_BYTES);
     } catch (err) {
       const status = err.httpStatus || 400;
-      // NB1: Close keep-alive connection on 413 after pausing unread oversized payload
+      // Close keep-alive connection on 413 after pausing unread oversized payload
       const extraHeaders = status === 413 ? { ...corsHeaders, connection: 'close' } : corsHeaders;
       sendJson(
         res,
@@ -914,6 +914,13 @@ function createHostLeaseReconciler({
         );
       }
     }
+    if (
+      isShuttingDown() ||
+      (typeof checkSuperseded === 'function' && (await checkSuperseded({ awaitStop: true })))
+    ) {
+      await closeServerCleanly(nextSidecar);
+      return false;
+    }
     const prevSidecar = getState().sidecar;
     setState({
       sidecar: nextSidecar,
@@ -1078,7 +1085,7 @@ export async function startSidecar(env = process.env, deps = {}) {
       const st = fs.fstatSync(0);
       return Boolean(st && (st.isFIFO() || st.isSocket()));
     } catch (stdinErr) {
-      if (stdinErr?.code !== 'EINVAL' && stdinErr?.code !== 'EBADF') {
+      if (stdinErr?.code !== FS_ERROR_CODE.EINVAL && stdinErr?.code !== 'EBADF') {
         process.stderr.write(
           `[statusbar-sidecar] stdin fstat warning: ${stdinErr?.message || String(stdinErr)}\n`,
         );

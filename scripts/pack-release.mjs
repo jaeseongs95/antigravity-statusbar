@@ -46,10 +46,12 @@ const [
   },
   { assertNoSymlinkAncestors, resolveSafeLocalPath, WINDOWS_DOS_DEVICE_RE },
   { writeFileAtomic },
+  { FS_ERROR_CODE },
 ] = await Promise.all([
   import('../src/adapters/antigravity/addon/bundle-builder.mjs'),
   import('../src/adapters/shared/fs-safety.mjs'),
   import('../src/adapters/storage/fs-atomic-lock.mjs'),
+  import('../src/core/model/enums.mjs'),
 ]);
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -123,7 +125,7 @@ async function lstatSafe(targetPath) {
   try {
     return await fs.lstat(targetPath);
   } catch (err) {
-    if (err && err.code === 'ENOENT') return null;
+    if (err && err.code === FS_ERROR_CODE.ENOENT) return null;
     throw err;
   }
 }

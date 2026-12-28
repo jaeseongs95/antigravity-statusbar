@@ -1,3 +1,4 @@
+import { FS_ERROR_CODE } from '../../../core/model/enums.mjs';
 import { COMMON_ERROR_CODE, SETTINGS_BRIDGE_MODE } from './enums.mjs';
 /**
  * Confined atomic publishers implementing `RendererPublisherPort` (SRP / DIP / LSP).
@@ -95,8 +96,14 @@ export function isProcessAlive(pid) {
     process.kill(pid, 0);
     return true;
   } catch (err) {
-    return Boolean(err && err.code === 'EPERM');
+    return Boolean(err && err.code === FS_ERROR_CODE.EPERM);
   }
+}
+
+function getNativeRealpathSync(fsApi) {
+  return typeof fsApi?.realpathSync?.native === 'function'
+    ? fsApi.realpathSync.native
+    : fsApi.realpathSync;
 }
 
 /**
@@ -233,12 +240,13 @@ export function resolveConfinedSettingsBridgeTarget(
   const baseLstat = lstatSyncOrNull(resolvedBase, fsApi);
   if (baseLstat) {
     assertSafeBridgeBaseStat(baseLstat);
-    const realBase = fsApi.realpathSync(resolvedBase);
+    const realpathSyncFn = getNativeRealpathSync(fsApi);
+    const realBase = realpathSyncFn(resolvedBase);
     const targetPath = resolveConfinedChildFile(realBase, fileName);
     const targetLstat = lstatSyncOrNull(targetPath, fsApi);
     if (targetLstat) {
       assertSafeBridgeTargetStat(targetLstat);
-      assertSafeBridgeTargetRealpath(fsApi.realpathSync(targetPath), realBase);
+      assertSafeBridgeTargetRealpath(realpathSyncFn(targetPath), realBase);
     }
     return targetPath;
   }
@@ -568,7 +576,8 @@ export function resolveConfinedRendererTarget(
   if (!rootLstat.isDirectory()) {
     throw new Error(COMMON_ERROR_CODE.PLUGIN_ROOT_NOT_FOUND);
   }
-  const realRoot = fsApi.realpathSync(rootResolved);
+  const realpathSyncFn = getNativeRealpathSync(fsApi);
+  const realRoot = realpathSyncFn(rootResolved);
   if (isUnsafeWindowsOrUncPath(realRoot)) {
     throw new Error(COMMON_ERROR_CODE.INVALID_PLUGIN_ROOT_DIR);
   }
@@ -590,10 +599,10 @@ export function resolveConfinedRendererTarget(
       }
       if (i < segments.length - 1 && !lstat.isDirectory()) {
         const err = new Error(COMMON_ERROR_CODE.NOT_A_DIRECTORY);
-        err.code = 'ENOTDIR';
+        err.code = FS_ERROR_CODE.ENOTDIR;
         throw err;
       }
-      const realCursor = fsApi.realpathSync(cursor);
+      const realCursor = realpathSyncFn(cursor);
       if (isUnsafeWindowsOrUncPath(realCursor)) {
         throw new Error(COMMON_ERROR_CODE.RENDERER_ENTRY_ESCAPES_PLUGIN_ROOT);
       }

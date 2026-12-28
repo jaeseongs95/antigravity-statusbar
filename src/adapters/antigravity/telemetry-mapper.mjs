@@ -4,6 +4,7 @@ import {
   normalizeTokenGroups,
   toNonNegativeIntOrNull,
 } from '../../core/model/telemetry.mjs';
+import { isAutoResumePromptText } from '../../core/model/context-policy.mjs';
 import {
   CHECKPOINT_STATUS_KEYWORD,
   CHECKPOINT_TRIGGER,
@@ -14,6 +15,26 @@ import {
   TRANSPORT_ERROR_CODE,
   USED_TOKENS_SOURCE,
 } from '../../core/model/enums.mjs';
+
+const ANSI_ESCAPE_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-Z\\-_]/g;
+const UNSAFE_TEXT_CHARS_RE = /[\x00-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+function sanitizeDisplayText(value) {
+  if (typeof value !== 'string') return '';
+  return value.replace(ANSI_ESCAPE_RE, '').replace(UNSAFE_TEXT_CHARS_RE, '');
+}
+
+function sanitizeNullableDisplayText(value) {
+  if (typeof value !== 'string') return null;
+  const cleaned = sanitizeDisplayText(value).trim();
+  return cleaned || null;
+}
+
+function writeTelemetryWarning(scope, err) {
+  const raw = err?.message || String(err);
+  const safe = sanitizeDisplayText(raw).slice(0, 300);
+  process.stderr.write(`[telemetry-mapper] ${scope}: ${safe}\n`);
+}
 
 const TOKEN_GROUP_LABELS = Object.freeze({
   TOKEN_GROUP_SYSTEM_PROMPT: 'System Prompt',
@@ -42,7 +63,7 @@ function formatTokenGroupLabel(rawType) {
   if (typeof rawType !== 'string' || !rawType.trim()) return 'Other';
   const trimmed = rawType.trim();
   if (Object.hasOwn(TOKEN_GROUP_LABELS, trimmed)) return TOKEN_GROUP_LABELS[trimmed];
-  // NB2: Preserve human-readable displayName containing spaces or mixed case verbatim
+  // Preserve human-readable displayName containing spaces or mixed case verbatim
   if (!/^(?:TOKEN_GROUP_|TOKEN_SOURCE_|TOKEN_TYPE_)|^[A-Z0-9_]+$/.test(trimmed)) {
     return trimmed;
   }
@@ -55,7 +76,7 @@ function formatTokenGroupLabel(rawType) {
 }
 
 /**
- * Normalizes a string ISO timestamp or protobuf Timestamp `{ seconds, nanos }` into an ISO-8601 string (F4, NB2).
+ * Normalizes a string ISO timestamp or protobuf Timestamp `{ seconds, nanos }` into an ISO-8601 string.
  *
  * @param {unknown} raw
  * @returns {string | null}
@@ -65,17 +86,30 @@ export function normalizeResetTime(raw) {
     return raw.trim();
   }
   if (raw && typeof raw === 'object' && Object.hasOwn(raw, 'seconds')) {
+    const rawSecs = raw.seconds;
     if (
-      raw.seconds === null ||
-      raw.seconds === undefined ||
-      (typeof raw.seconds === 'string' && raw.seconds.trim() === '')
+      (typeof rawSecs !== 'number' && typeof rawSecs !== 'string') ||
+      (typeof rawSecs === 'string' && rawSecs.trim() === '')
     ) {
       return null;
     }
-    const secs = Number(raw.seconds);
-    const nanos = Number(raw.nanos ?? 0);
+    const secs = Number(rawSecs);
+    let nanos = 0;
+    if (Object.hasOwn(raw, 'nanos') && raw.nanos !== undefined && raw.nanos !== null) {
+      const rawNanos = raw.nanos;
+      if (
+        (typeof rawNanos !== 'number' && typeof rawNanos !== 'string') ||
+        (typeof rawNanos === 'string' && rawNanos.trim() === '')
+      ) {
+        return null;
+      }
+      nanos = Number(rawNanos);
+      if (!Number.isFinite(nanos) || nanos < 0 || nanos >= 1e9) {
+        return null;
+      }
+    }
     if (Number.isFinite(secs) && secs >= 0) {
-      const ms = secs * 1000 + (Number.isFinite(nanos) ? Math.floor(nanos / 1e6) : 0);
+      const ms = secs * 1000 + Math.floor(nanos / 1e6);
       const d = new Date(ms);
       if (!Number.isNaN(d.getTime())) {
         return d.toISOString();
@@ -87,7 +121,7 @@ export function normalizeResetTime(raw) {
 
 /**
  * Unwraps a generatorMetadata item's chatModel payload, supporting both direct `item.chatModel`
- * and protobuf-es oneof `{ metadata: { case: 'chatModel', value } }` (F4).
+ * and protobuf-es oneof `{ metadata: { case: 'chatModel', value } }`.
  *
  * @param {any} item
  */
@@ -200,6 +234,7 @@ function collectMetadataSources(info) {
 }
 
 function readTrimmedString(obj, key) {
+  if (!obj || typeof obj !== 'object' || !Object.hasOwn(obj, key)) return null;
   return typeof obj[key] === 'string' && obj[key].trim() ? obj[key].trim() : null;
 }
 
@@ -274,7 +309,7 @@ export function buildActiveSubagentParentSet(summariesObj) {
     return activeParents;
   }
   for (const [childId, info] of Object.entries(summariesObj)) {
-    if (!childId || !isChildTrajectoryActive(info)) continue;
+    if (!childId || FORBIDDEN_CONFIG_KEYS.has(childId) || !isChildTrajectoryActive(info)) continue;
     const parentId = extractParentSessionId(info, childId);
     if (parentId && parentId !== childId) {
       activeParents.add(parentId);
@@ -326,13 +361,13 @@ export function mapTrajectorySummaries(resp) {
 
   const items = [];
   for (const [sessionId, info] of Object.entries(summariesObj)) {
-    if (!info || typeof info !== 'object') continue;
+    if (!sessionId || FORBIDDEN_CONFIG_KEYS.has(sessionId) || !info || typeof info !== 'object') continue;
     const lastModifiedTime = normalizeResetTime(info.lastModifiedTime) || '';
     const lastModifiedMs = lastModifiedTime ? Date.parse(lastModifiedTime) : 0;
     const isSubagent = isSubagentSummary(info, sessionId);
     items.push({
       sessionId,
-      title: typeof info.summary === 'string' ? info.summary : '',
+      title: typeof info.summary === 'string' ? sanitizeDisplayText(info.summary) : '',
       stepCount: toNonNegativeIntOrNull(info.stepCount),
       status: typeof info.status === 'string' ? info.status : FALLBACK_TOKEN.UNKNOWN,
       isSubagent,
@@ -548,7 +583,7 @@ export function scaleTokenBreakdownGroups(rawGroups, targetPromptTokens, visible
   let floorSum = 0;
   const scaled = entries.map((e, idx) => {
     if (e.raw <= 0) return { idx, group: e.group, tokens: 0, frac: -1 };
-    const exact = (e.raw * target) / rawSum;
+    const exact = (e.raw / rawSum) * target;
     const floored = Math.floor(exact);
     floorSum += floored;
     return { idx, group: e.group, tokens: floored, frac: exact - floored };
@@ -590,7 +625,7 @@ export function scaleTokenBreakdownGroups(rawGroups, targetPromptTokens, visible
 /**
  * Finds the most recent generatorMetadata item with chatModel info (usage, model, or tokenBreakdown).
  * Supports oneof `{ metadata: { case: 'chatModel', value } }`, `startStepIndex`, `modelDisplayName`,
- * and `chatStartMetadata.contextWindowMetadata.tokenBreakdown.groups` (F4).
+ * and `chatStartMetadata.contextWindowMetadata.tokenBreakdown.groups`.
  *
  * Prefers actual conversation turns (non-checkpoint entries carrying `contextWindowMetadata`) for
  * `modelName` so internal `/compact` summarization calls or auxiliary utility calls running on a
@@ -676,12 +711,11 @@ export function extractLatestUsageMetadata(metadataList, opts = {}) {
       : null;
     const hasContextWindow = cwmEst !== null || cwmMax !== null || cwmGroups !== null;
 
-    const candidateModelId =
-      typeof chatModel.model === 'string' && chatModel.model.trim() ? chatModel.model.trim() : null;
+    const candidateModelId = sanitizeNullableDisplayText(chatModel.model);
     const candidateModel =
-      (typeof chatModel.modelDisplayName === 'string' && chatModel.modelDisplayName.trim()) ||
+      sanitizeNullableDisplayText(chatModel.modelDisplayName) ||
       candidateModelId ||
-      (typeof chatModel.modelName === 'string' && chatModel.modelName.trim()) ||
+      sanitizeNullableDisplayText(chatModel.modelName) ||
       null;
     const canTrustModel = !isCheckpointCall && isItemWithinVerifiedSteps(item, verifiedStepBounds);
     if (canTrustModel) {
@@ -734,7 +768,7 @@ export function extractLatestUsageMetadata(metadataList, opts = {}) {
       bestBreakdown = cwmGroups;
     }
 
-    // NB4: Skip empty usage: {} objects so scan continues to an earlier item with actual token counts
+    // Skip empty usage: {} objects so scan continues to an earlier item with actual token counts
     if (bestUsage === null && parsedUsage !== null) {
       bestUsage = parsedUsage;
       bestUsageStepIndex = stepIdx;
@@ -822,17 +856,23 @@ function cloneSafeConfigValue(value, depth = 0) {
 }
 
 function hasValidCascadePlanModel(cfg) {
-  const planner = cfg?.plannerConfig;
+  if (!cfg || typeof cfg !== 'object' || !Object.hasOwn(cfg, 'plannerConfig')) return false;
+  const planner = cfg.plannerConfig;
   if (!planner || typeof planner !== 'object') return false;
-  if (typeof planner.planModel === 'string' && planner.planModel.trim()) return true;
-  if (typeof planner.requestedModel === 'string' && planner.requestedModel.trim()) return true;
-  if (
-    planner.requestedModel &&
-    typeof planner.requestedModel === 'object' &&
-    typeof planner.requestedModel.model === 'string' &&
-    planner.requestedModel.model.trim()
-  ) {
+  if (Object.hasOwn(planner, 'planModel') && typeof planner.planModel === 'string' && planner.planModel.trim()) {
     return true;
+  }
+  if (Object.hasOwn(planner, 'requestedModel')) {
+    if (typeof planner.requestedModel === 'string' && planner.requestedModel.trim()) return true;
+    if (
+      planner.requestedModel &&
+      typeof planner.requestedModel === 'object' &&
+      Object.hasOwn(planner.requestedModel, 'model') &&
+      typeof planner.requestedModel.model === 'string' &&
+      planner.requestedModel.model.trim()
+    ) {
+      return true;
+    }
   }
   return false;
 }
@@ -858,9 +898,7 @@ export function sanitizeCascadeConfig(rawConfig) {
       return null;
     }
   } catch (sizeErr) {
-    process.stderr.write(
-      `[telemetry-mapper] cascadeConfig serialization warning: ${sizeErr?.message || String(sizeErr)}\n`,
-    );
+    writeTelemetryWarning('cascadeConfig serialization warning', sizeErr);
     return null;
   }
   return cloned;
@@ -891,7 +929,9 @@ function extractStepErrorSummary(step) {
     readTrimmedString(errObj, 'shortError') ||
     readTrimmedString(errObj, 'userErrorMessage') ||
     readTrimmedString(errObj, 'modelErrorMessage');
-  return raw ? raw.slice(0, 200) : null;
+  if (!raw) return null;
+  const cleaned = sanitizeDisplayText(raw).trim();
+  return cleaned ? cleaned.slice(0, 200) : null;
 }
 
 function isCompactUserInputStep(step) {
@@ -920,17 +960,49 @@ function isCompactUserInputStep(step) {
   return Boolean(resp && /^\/compact(?:\s|$)/i.test(resp));
 }
 
+function isAutoResumeUserInputStep(step) {
+  const ui = step?.userInput && typeof step.userInput === 'object' ? step.userInput : null;
+  if (!ui) return false;
+  if (typeof ui.userResponse === 'string' && isAutoResumePromptText(ui.userResponse)) {
+    return true;
+  }
+  const items = Array.isArray(ui.items) ? ui.items : [];
+  if (items.length === 0) return false;
+  let sawText = false;
+  for (const entry of items) {
+    if (!entry || typeof entry !== 'object') return false;
+    if (typeof entry.text === 'string' && entry.text.trim()) {
+      sawText = true;
+      if (!isAutoResumePromptText(entry.text)) return false;
+    } else {
+      return false;
+    }
+  }
+  return sawText;
+}
+
 function isNonCompactUserInputStep(step) {
   if (!step || typeof step !== 'object') return false;
   const ui = step.userInput && typeof step.userInput === 'object' ? step.userInput : null;
   if (!ui) return false;
-  if (isCompactUserInputStep(step)) return false;
+  if (isCompactUserInputStep(step) || isAutoResumeUserInputStep(step)) return false;
   const items = Array.isArray(ui.items) ? ui.items : [];
   return items.length > 0 || (typeof ui.userResponse === 'string' && ui.userResponse.trim().length > 0);
 }
 
+function isCheckpointStep(step) {
+  if (!step || typeof step !== 'object') return false;
+  const stepType = String(step.type || '').toUpperCase();
+  return (
+    stepType === 'CORTEX_STEP_TYPE_CHECKPOINT' ||
+    stepType.includes('CHECKPOINT') ||
+    Boolean(step.checkpoint && typeof step.checkpoint === 'object')
+  );
+}
+
 function isInterveningBookkeepingStep(step) {
   if (!step || typeof step !== 'object') return false;
+  if (isCheckpointStep(step)) return false;
   const stepType = String(step.type || '').toUpperCase();
   return (
     stepType === 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE' ||
@@ -950,7 +1022,9 @@ function classifyCheckpointTrigger(tailSteps, checkpointIndex, baseOffset) {
       Boolean(prev.userInput && typeof prev.userInput === 'object');
     if (isUserInput) {
       if (isCompactUserInputStep(prev)) return CHECKPOINT_TRIGGER.COMMAND;
-      if (isNonCompactUserInputStep(prev)) return CHECKPOINT_TRIGGER.HOST;
+      if (isNonCompactUserInputStep(prev) || isAutoResumeUserInputStep(prev)) {
+        return CHECKPOINT_TRIGGER.HOST;
+      }
       return CHECKPOINT_TRIGGER.UNKNOWN;
     }
     return CHECKPOINT_TRIGGER.HOST;
@@ -1010,11 +1084,7 @@ function inspectTailCheckpointStep(state, tailSteps, i, baseOffset) {
     return;
   }
 
-  const isCheckpoint =
-    stepType === 'CORTEX_STEP_TYPE_CHECKPOINT' ||
-    stepType.includes('CHECKPOINT') ||
-    Boolean(step.checkpoint && typeof step.checkpoint === 'object');
-  if (!isCheckpoint) return;
+  if (!isCheckpointStep(step)) return;
 
   const resolvedStep = resolveCheckpointStepIndex(step, explicitStep, positionalStep);
   if (resolvedStep !== null) {
@@ -1031,7 +1101,11 @@ function inspectTailCheckpointStep(state, tailSteps, i, baseOffset) {
     return;
   }
 
-  if (isCompletedCheckpointStatus(status) && resolvedStep !== null) {
+  if (
+    isCompletedCheckpointStatus(status) &&
+    resolvedStep !== null &&
+    (state.lastCompletedStep === null || state.lastCompactCommandCompletedStep === null)
+  ) {
     const trigger = classifyCheckpointTrigger(tailSteps, i, baseOffset);
     if (state.lastCompletedStep === null) {
       state.lastCompletedStep = resolvedStep;
@@ -1323,9 +1397,9 @@ function isUsageAlignedWithCwm(latestUsage, reportedPromptTokens) {
  * into a vendor-neutral ContextTelemetry DTO.
  *
  * Enforces:
- * - F1 / D-0033 Fail-Closed: NEVER falls back to requestedSessionId when update.conversationId is missing.
- * - F1 repeated-compact guard: requires lastCompactedStep >= latestActivityStep in BOTH boolean and numeric branches.
- * - F4 real LS schema: compactedAtStepIndices[], oneof chatModel, startStepIndex, modelDisplayName,
+ * - Fail-Closed: NEVER falls back to requestedSessionId when update.conversationId is missing.
+ * - Repeated-compact guard: requires lastCompactedStep >= latestActivityStep in BOTH boolean and numeric branches.
+ * - Real LS schema: compactedAtStepIndices[], oneof chatModel, startStepIndex, modelDisplayName,
  *   tokenBreakdown.groups[].source & numTokens.
  * - Oversized >4MB stream post-compaction sync: detects CORTEX_STEP_TYPE_CHECKPOINT in tailSteps so
  *   usedTokens, lastCompactedStep, and compaction state update immediately after /compact completes.
@@ -1381,7 +1455,7 @@ export function mapSessionTelemetry({
 }) {
   const update = streamFrame?.update ?? streamFrame ?? {};
 
-  // F1 / D-0033 Fail-Closed: Missing conversationId must NOT fall back to requestedSessionId.
+  // Fail-Closed: Missing conversationId must NOT fall back to requestedSessionId.
   const reportedId = readTrimmedString(update, 'conversationId') || '';
 
   const cwu = update.contextWindowUsage && typeof update.contextWindowUsage === 'object'
@@ -1417,7 +1491,7 @@ export function mapSessionTelemetry({
   const calibratedFallbackTokens = isUsageAlignedWithCwm(latestUsage, reportedPromptTokens)
     ? reportedPromptTokens + visibleResponseTokens
     : null;
-  // F2: Fallback to calibrated model usage (matching LS computeContextWindowUsage) or pre-call cwm estimate
+  // Fallback to calibrated model usage (matching LS computeContextWindowUsage) or pre-call cwm estimate
   const estimatedUsed =
     streamEstimatedUsed ??
     calibratedFallbackTokens ??
@@ -1444,7 +1518,7 @@ export function mapSessionTelemetry({
     lastStepIndex ?? -1,
   );
 
-  // F1: Require lastCompactedStep >= latestActivityStep in BOTH boolean and numeric branches
+  // Require lastCompactedStep >= latestActivityStep in BOTH boolean and numeric branches
   const compactionIsCurrent =
     lastCompactedStep !== null &&
     lastCompactedStep >= 0 &&
@@ -1545,12 +1619,12 @@ export function mapSessionTelemetry({
       update?.hasActiveSubagents === true,
   );
   const fallbackModelName =
-    (typeof update.modelDisplayName === 'string' && update.modelDisplayName.trim()) ||
-    (typeof update.modelName === 'string' && update.modelName.trim()) ||
-    (typeof update.model === 'string' && update.model.trim()) ||
-    (typeof trajectorySummary?.modelDisplayName === 'string' && trajectorySummary.modelDisplayName.trim()) ||
-    (typeof trajectorySummary?.modelName === 'string' && trajectorySummary.modelName.trim()) ||
-    (typeof trajectorySummary?.model === 'string' && trajectorySummary.model.trim()) ||
+    sanitizeNullableDisplayText(update.modelDisplayName) ||
+    sanitizeNullableDisplayText(update.modelName) ||
+    sanitizeNullableDisplayText(update.model) ||
+    sanitizeNullableDisplayText(trajectorySummary?.modelDisplayName) ||
+    sanitizeNullableDisplayText(trajectorySummary?.modelName) ||
+    sanitizeNullableDisplayText(trajectorySummary?.model) ||
     null;
 
   const tailStepsInspected = Array.isArray(tailSteps) && tailSteps.length > 0;
@@ -1558,12 +1632,17 @@ export function mapSessionTelemetry({
   const knownCmdCpStep = toNonNegativeIntOrNull(knownCheckpoint?.lastCompactCommandCompletedStep);
   let lastCompactedTrigger = null;
   if (lastCompactedStep !== null) {
-    if (
+    const tailMatches =
       tailCheckpoint.lastCompletedStep === lastCompactedStep &&
-      tailCheckpoint.lastCompletedTrigger !== null
-    ) {
+      tailCheckpoint.lastCompletedTrigger !== null;
+    const knownMatches = knownCpStep === lastCompactedStep && knownCpTrigger !== null;
+    if (tailMatches && tailCheckpoint.lastCompletedTrigger !== CHECKPOINT_TRIGGER.UNKNOWN) {
       lastCompactedTrigger = tailCheckpoint.lastCompletedTrigger;
-    } else if (knownCpStep === lastCompactedStep && knownCpTrigger !== null) {
+    } else if (knownMatches && knownCpTrigger !== CHECKPOINT_TRIGGER.UNKNOWN) {
+      lastCompactedTrigger = knownCpTrigger;
+    } else if (tailMatches) {
+      lastCompactedTrigger = tailCheckpoint.lastCompletedTrigger;
+    } else if (knownMatches) {
       lastCompactedTrigger = knownCpTrigger;
     }
   }
@@ -1574,11 +1653,11 @@ export function mapSessionTelemetry({
 
   return {
     sessionId: reportedId,
-    title: typeof trajectorySummary?.summary === 'string' ? trajectorySummary.summary : '',
+    title: typeof trajectorySummary?.summary === 'string' ? sanitizeDisplayText(trajectorySummary.summary) : '',
     status,
     isSubagent,
     hasActiveSubagents: activeSubagents,
-    modelName: latestUsage?.modelName ?? fallbackModelName,
+    modelName: sanitizeNullableDisplayText(latestUsage?.modelName) ?? fallbackModelName,
     stepCount:
       toNonNegativeIntOrNull(trajectorySummary?.stepCount) ??
       (lastStepIndex !== null ? lastStepIndex + 1 : null),
@@ -1604,7 +1683,7 @@ export function mapSessionTelemetry({
 
 /**
  * Maps RetrieveUserQuotaSummary response to vendor-neutral QuotaSummary.
- * F4: Supports `data.response.groups`, `displayName`, `remaining.case === 'remainingFraction'`,
+ * Supports `data.response.groups`, `displayName`, `remaining.case === 'remainingFraction'`,
  * and protobuf Timestamp `{ seconds, nanos }` resetTime.
  *
  * @param {{ data: any, stale: boolean, fetchedAt: number }} rawResult
@@ -1751,9 +1830,10 @@ export function createAntigravityTelemetryAdapter(
   }
 
   function extractMatchingStreamUpdate(frame, sid) {
-    const upd = frame?.update ?? frame ?? null;
+    const upd =
+      frame && typeof frame === 'object' && Object.hasOwn(frame, 'update') ? frame.update : frame ?? null;
     if (!upd || typeof upd !== 'object') return null;
-    const reportedId = typeof upd.conversationId === 'string' ? upd.conversationId.trim() : '';
+    const reportedId = readTrimmedString(upd, 'conversationId') || '';
     return reportedId === sid ? upd : null;
   }
 
@@ -1803,9 +1883,7 @@ export function createAntigravityTelemetryAdapter(
       const extracted = extractLatestCascadeConfig(resp?.steps);
       return extracted ? sanitizeCascadeConfig(rememberCascadeConfig(sid, extracted)) : null;
     } catch (cfgErr) {
-      process.stderr.write(
-        `[telemetry-mapper] last user input config warning: ${cfgErr?.message || String(cfgErr)}\n`,
-      );
+      writeTelemetryWarning('last user input config warning', cfgErr);
       return null;
     }
   }
@@ -1827,9 +1905,7 @@ export function createAntigravityTelemetryAdapter(
         steps,
       };
     } catch (tailErr) {
-      process.stderr.write(
-        `[telemetry-mapper] tail steps warning: ${tailErr?.message || String(tailErr)}\n`,
-      );
+      writeTelemetryWarning('tail steps warning', tailErr);
       return { ok: false, stepOffset: 0, steps: [] };
     }
   }
@@ -1900,15 +1976,15 @@ export function createAntigravityTelemetryAdapter(
       rememberRawModelId(sid, latest.modelId);
       return latest.modelId;
     } catch (fbErr) {
-      process.stderr.write(
-        `[telemetry-mapper] fallback model id warning: ${fbErr?.message || String(fbErr)}\n`,
-      );
+      writeTelemetryWarning('fallback model id warning', fbErr);
       return null;
     }
   }
 
   let trajectoriesCache = null; // { resp, activeParents, expiresAt }
   let trajectoriesInFlight = null;
+  let trajectoriesReqSeq = 0;
+  let latestCachedTrajectoriesSeq = 0;
 
   async function fetchTrajectories({ forceFresh = false } = {}) {
     const now = clock();
@@ -1923,6 +1999,7 @@ export function createAntigravityTelemetryAdapter(
     if (!forceFresh && trajectoriesInFlight) {
       return trajectoriesInFlight;
     }
+    const reqSeq = ++trajectoriesReqSeq;
     const reqPromise = lsTransport
       .callUnaryRpc('GetAllCascadeTrajectories', {})
       .then((resp) => {
@@ -1935,7 +2012,8 @@ export function createAntigravityTelemetryAdapter(
           activeParents: buildActiveSubagentParentSet(summariesObj),
           expiresAt: clock() + trajectoriesCacheTtlMs,
         };
-        if (trajectoriesCacheTtlMs > 0) {
+        if (trajectoriesCacheTtlMs > 0 && reqSeq >= latestCachedTrajectoriesSeq) {
+          latestCachedTrajectoriesSeq = reqSeq;
           trajectoriesCache = entry;
         }
         return entry;
@@ -1983,14 +2061,20 @@ export function createAntigravityTelemetryAdapter(
     } else if (prevCp && prevCp.lastCompletedStep === nextStep) {
       nextSummaryChars = prevCp.summaryChars;
     }
+    const liveTriggerForStep =
+      liveTailCheckpoint.lastCompletedStep === nextStep
+        ? (liveTailCheckpoint.lastCompletedTrigger ?? null)
+        : null;
+    const prevTriggerForStep =
+      prevCp && prevCp.lastCompletedStep === nextStep
+        ? (prevCp.lastCompletedTrigger ?? null)
+        : null;
     const nextTrigger =
-      liveTailCheckpoint.lastCompletedStep === nextStep &&
-      liveTailCheckpoint.lastCompletedTrigger &&
-      liveTailCheckpoint.lastCompletedTrigger !== CHECKPOINT_TRIGGER.UNKNOWN
-        ? liveTailCheckpoint.lastCompletedTrigger
-        : prevCp && prevCp.lastCompletedStep === nextStep
-          ? (prevCp.lastCompletedTrigger ?? liveTailCheckpoint.lastCompletedTrigger ?? null)
-          : (liveTailCheckpoint.lastCompletedTrigger ?? null);
+      liveTriggerForStep && liveTriggerForStep !== CHECKPOINT_TRIGGER.UNKNOWN
+        ? liveTriggerForStep
+        : prevTriggerForStep && prevTriggerForStep !== CHECKPOINT_TRIGGER.UNKNOWN
+          ? prevTriggerForStep
+          : (liveTriggerForStep ?? prevTriggerForStep ?? null);
     const prevCmdStep = toNonNegativeIntOrNull(prevCp?.lastCompactCommandCompletedStep);
     const liveCmdStep = toNonNegativeIntOrNull(liveTailCheckpoint.lastCompactCommandCompletedStep);
     const nextCmdStep =
@@ -2067,7 +2151,7 @@ export function createAntigravityTelemetryAdapter(
       let trajectoriesEntry = null;
 
       const warnFetch = (scope) => (err) => {
-        process.stderr.write(`[telemetry-mapper] ${scope}: ${err?.message || String(err)}\n`);
+        writeTelemetryWarning(scope, err);
         return null;
       };
       if (idleTelemetryCacheTtlMs > 0 && !forceFresh) {
@@ -2092,7 +2176,7 @@ export function createAntigravityTelemetryAdapter(
       } else if (trajectorySummary) {
         // Large trajectories can exceed StreamAgentStateUpdates frame cap (e.g., >4MB).
         // Fall back to verified trajectorySummary + bounded tail generatorMetadata while
-        // preserving strict sessionId verification (D-0033).
+        // preserving strict sessionId verification.
         streamFrame = {
           update: {
             conversationId: sessionId,
@@ -2111,7 +2195,7 @@ export function createAntigravityTelemetryAdapter(
         ? matchingStreamUpdate
         : (streamFrame?.update ?? null);
 
-      // F4: Read total generator metadata length from verified stream update or trajectorySummary only
+      // Read total generator metadata length from verified stream update or trajectorySummary only
       const totalMetaLen = toNonNegativeIntOrNull(
         trustedStreamUpdate?.trajectorySlice?.totalGeneratorMetadataLength ??
           trustedStreamUpdate?.mainTrajectoryUpdate?.generatorMetadatasUpdate?.totalLength ??
@@ -2123,7 +2207,7 @@ export function createAntigravityTelemetryAdapter(
 
       const [generatorMetadata, tailStepsResult] = await Promise.all([
         lsTransport.getTailGeneratorMetadata(sessionId, totalMetaLen).catch((metaErr) => {
-          process.stderr.write(`[telemetry-mapper] tail metadata warning: ${metaErr?.message || String(metaErr)}\n`);
+          writeTelemetryWarning('tail metadata warning', metaErr);
           return [];
         }),
         needTailSteps
@@ -2191,7 +2275,7 @@ export function createAntigravityTelemetryAdapter(
       if (typeof sessionId !== 'string' || !sessionId.trim()) return null;
       const sid = sessionId.trim();
       const trajectoriesEntry = await fetchTrajectories({ forceFresh: false }).catch((trajErr) => {
-        process.stderr.write(`[telemetry-mapper] cascade config trajectories warning: ${trajErr?.message || String(trajErr)}\n`);
+        writeTelemetryWarning('cascade config trajectories warning', trajErr);
         return null;
       });
       const summary = getOwnTrajectorySummary(trajectoriesEntry?.resp, sid);

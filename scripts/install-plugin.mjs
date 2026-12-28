@@ -23,7 +23,7 @@ const [
   { RENDERER_BUNDLE_ROOT_DIR, renderAddonRendererBundleFiles },
   { resolveConfinedRendererTarget },
   { assertNoSymlinkAncestors, resolveSafeLocalPath },
-  { INSTALL_MODE },
+  { FS_ERROR_CODE, INSTALL_MODE },
 ] = await Promise.all([
   import('../src/adapters/storage/fs-atomic-lock.mjs'),
   import('../src/adapters/antigravity/addon/bundle-builder.mjs'),
@@ -46,8 +46,22 @@ const INCLUDE_ENTRIES = [
   'README.md',
   'README.ko.md',
 ];
-const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
-const FALLBACK_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'EXDEV']);
+const RETRYABLE_RENAME_CODES = new Set([
+  FS_ERROR_CODE.EPERM,
+  FS_ERROR_CODE.EBUSY,
+  FS_ERROR_CODE.EACCES,
+]);
+const FALLBACK_RENAME_CODES = new Set([
+  FS_ERROR_CODE.EPERM,
+  FS_ERROR_CODE.EBUSY,
+  FS_ERROR_CODE.EACCES,
+  FS_ERROR_CODE.EXDEV,
+]);
+const UNSUPPORTED_CHMOD_CODES = new Set([
+  FS_ERROR_CODE.ENOSYS,
+  FS_ERROR_CODE.EOPNOTSUPP,
+  FS_ERROR_CODE.EINVAL,
+]);
 const RENAME_MAX_TOTAL_MS = 2_500;
 const MAX_SOURCE_TREE_DEPTH = 64;
 const RM_CLEANUP_OPTIONS = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 };
@@ -104,7 +118,7 @@ export async function resolveInstallWorkParent(
   try {
     parentStat = await statFn(resolvedParent);
   } catch (parentErr) {
-    if (parentErr?.code !== 'ENOENT') {
+    if (parentErr?.code !== FS_ERROR_CODE.ENOENT) {
       process.stderr.write(`[install-plugin] parent stat warning: ${parentErr?.code || parentErr?.message || String(parentErr)}\n`);
     }
     parentStat = null;
@@ -118,7 +132,7 @@ export async function resolveInstallWorkParent(
         return resolvedTmp;
       }
     } catch (tmpErr) {
-      if (tmpErr?.code !== 'ENOENT') {
+      if (tmpErr?.code !== FS_ERROR_CODE.ENOENT) {
         process.stderr.write(`[install-plugin] tmpDir probe warning: ${tmpErr?.code || tmpErr?.message || String(tmpErr)}\n`);
       }
     }
@@ -137,7 +151,7 @@ export async function resolveInstallWorkParent(
         return grandParent;
       }
     } catch (gpErr) {
-      if (gpErr?.code !== 'ENOENT') {
+      if (gpErr?.code !== FS_ERROR_CODE.ENOENT) {
         process.stderr.write(`[install-plugin] grandparent probe warning: ${gpErr?.code || gpErr?.message || String(gpErr)}\n`);
       }
     }
@@ -229,7 +243,7 @@ async function assertNotSymlinkIfExists(
     }
     return true;
   } catch (err) {
-    if (err?.code === 'ENOENT') return false;
+    if (err?.code === FS_ERROR_CODE.ENOENT) return false;
     throw err;
   }
 }
@@ -259,7 +273,7 @@ async function assertSafeDirectoryTarget(
     }
     return true;
   } catch (err) {
-    if (err?.code === 'ENOENT') return false;
+    if (err?.code === FS_ERROR_CODE.ENOENT) return false;
     throw err;
   }
 }
@@ -312,7 +326,7 @@ async function assertSafePreservedDataDir(
   try {
     dataStat = await lstatFn(preservedDataDir);
   } catch (statErr) {
-    if (statErr?.code === 'ENOENT') {
+    if (statErr?.code === FS_ERROR_CODE.ENOENT) {
       return false;
     }
     throw statErr;
@@ -414,8 +428,8 @@ export async function installPlugin({
   try {
     repoStat = await lstatFn(safeRepoRoot);
   } catch (err) {
-    if (err?.code === 'ENOENT') {
-      throw new Error(`Source repository directory not found: ${safeRepoRoot}`);
+    if (err?.code === FS_ERROR_CODE.ENOENT) {
+      throw new Error(`Source repository directory not found: ${safeRepoRoot}`, { cause: err });
     }
     throw err;
   }
@@ -444,7 +458,7 @@ export async function installPlugin({
     try {
       entryStat = await lstatFn(full);
     } catch (err) {
-      if (err?.code === 'ENOENT') {
+      if (err?.code === FS_ERROR_CODE.ENOENT) {
         // Optional entry not present in source repo (e.g. LICENSE in minimal fixture)
         continue;
       }
@@ -507,6 +521,13 @@ export async function installPlugin({
         encoding: 'utf8',
         mode: 0o644,
       });
+      try {
+        await fs.chmod(stagedFile, 0o644);
+      } catch (chmodErr) {
+        if (!UNSUPPORTED_CHMOD_CODES.has(chmodErr?.code)) {
+          throw chmodErr;
+        }
+      }
     }
 
     // Re-verify destination directory immediately before preserving data/ and swapping (TOCTOU)
@@ -566,13 +587,23 @@ export async function installPlugin({
       const backedUpSet = new Set();
       const createdEntries = [];
       const fallbackBundleDir = resolveConfinedRendererTarget(safeDestDir, RENDERER_BUNDLE_ROOT_DIR);
+      const runtimeParentRel = RENDERER_BUNDLE_ROOT_DIR.split('/')[0];
+      const runtimeParentPath = path.join(safeDestDir, runtimeParentRel);
+      const hadRuntimeDir = await lstatFn(runtimeParentPath).then(
+        () => true,
+        (err) => {
+          if (err?.code === FS_ERROR_CODE.ENOENT) return false;
+          throw err;
+        },
+      );
       const backupItems = [...plannedFiles, RENDERER_BUNDLE_ROOT_DIR];
+      let mutationStarted = false;
       try {
         await fs.mkdir(inPlaceBackupDir, { recursive: true });
         for (const rel of backupItems) {
           const srcItem = path.join(safeDestDir, rel);
           const itemStat = await lstatFn(srcItem).catch((err) => {
-            if (err?.code === 'ENOENT') return null;
+            if (err?.code === FS_ERROR_CODE.ENOENT) return null;
             throw err;
           });
           if (!itemStat) continue;
@@ -582,9 +613,20 @@ export async function installPlugin({
           backedUpEntries.push(rel);
           backedUpSet.add(rel);
         }
+        mutationStarted = true;
         for (const rel of plannedFiles) {
-          if (!backedUpSet.has(rel)) createdEntries.push(rel);
-          await copySafe(path.join(safeRepoRoot, rel), path.join(safeDestDir, rel));
+          const srcEntry = path.join(safeRepoRoot, rel);
+          const destEntry = path.join(safeDestDir, rel);
+          if (!backedUpSet.has(rel)) {
+            createdEntries.push(rel);
+          } else {
+            const srcSt = await lstatFn(srcEntry);
+            if (typeof srcSt.isDirectory === 'function' && srcSt.isDirectory()) {
+              await assertNotSymlinkIfExists(destEntry);
+              await fs.rm(destEntry, RM_CLEANUP_OPTIONS);
+            }
+          }
+          await copySafe(srcEntry, destEntry);
         }
         // Atomically write every file of the deterministic modular renderer bundle into confined runtime/renderer/.
         await assertSafeDirectoryTarget(
@@ -603,7 +645,7 @@ export async function installPlugin({
               `${RENDERER_BUNDLE_ROOT_DIR}/${existingName}`,
             );
             await assertNotSymlinkIfExists(staleFile, 'Refusing to remove symlink renderer entry');
-            await fs.rm(staleFile, { recursive: true, force: true });
+            await fs.rm(staleFile, RM_CLEANUP_OPTIONS);
           }
         }
         for (const [relKey, content] of staticBundleFiles.entries()) {
@@ -620,7 +662,7 @@ export async function installPlugin({
               throw new Error(`Refusing to overwrite non-file renderer: ${fallbackFilePath}`);
             }
           } catch (rErr) {
-            if (rErr?.code !== 'ENOENT') throw rErr;
+            if (rErr?.code !== FS_ERROR_CODE.ENOENT) throw rErr;
           }
           await writeFileAtomic(fallbackFilePath, content, {
             encoding: 'utf8',
@@ -632,18 +674,28 @@ export async function installPlugin({
           try {
             await fs.rm(path.join(safeDestDir, legacyRel), { force: true });
           } catch (rmErr) {
-            if (rmErr?.code !== 'ENOENT') {
+            if (rmErr?.code !== FS_ERROR_CODE.ENOENT) {
               process.stderr.write(`[install-plugin] legacy cleanup warning (${legacyRel}): ${rmErr?.code || rmErr?.message || String(rmErr)}\n`);
             }
           }
         }
       } catch (fallbackErr) {
+        if (!mutationStarted) {
+          if (!hadExisting) {
+            await fs.rm(safeDestDir, RM_CLEANUP_OPTIONS).catch((rmEmptyErr) => {
+              if (rmEmptyErr?.code !== FS_ERROR_CODE.ENOENT) {
+                process.stderr.write(`[install-plugin] empty dest cleanup warning: ${rmEmptyErr?.code || rmEmptyErr?.message || String(rmEmptyErr)}\n`);
+              }
+            });
+          }
+          throw fallbackErr;
+        }
         let rollbackFailed = false;
         for (const rel of createdEntries) {
           try {
-            await fs.rm(path.join(safeDestDir, rel), { recursive: true, force: true });
+            await fs.rm(path.join(safeDestDir, rel), RM_CLEANUP_OPTIONS);
           } catch (rmNewErr) {
-            if (rmNewErr?.code !== 'ENOENT') {
+            if (rmNewErr?.code !== FS_ERROR_CODE.ENOENT) {
               rollbackFailed = true;
               process.stderr.write(`[install-plugin] in-place rollback cleanup warning (${rel}): ${rmNewErr?.code || rmNewErr?.message || String(rmNewErr)}\n`);
             }
@@ -652,11 +704,29 @@ export async function installPlugin({
         for (const rel of backedUpEntries) {
           try {
             const destItem = path.join(safeDestDir, rel);
-            await fs.rm(destItem, { recursive: true, force: true });
+            await fs.rm(destItem, RM_CLEANUP_OPTIONS);
             await copySafe(path.join(inPlaceBackupDir, rel), destItem);
           } catch (rbErr) {
             rollbackFailed = true;
             process.stderr.write(`[install-plugin] in-place rollback warning (${rel}): ${rbErr?.code || rbErr?.message || String(rbErr)}\n`);
+          }
+        }
+        if (!hadRuntimeDir) {
+          try {
+            await fs.rmdir(runtimeParentPath);
+          } catch (rmRtErr) {
+            if (rmRtErr?.code !== FS_ERROR_CODE.ENOENT && rmRtErr?.code !== FS_ERROR_CODE.ENOTEMPTY) {
+              process.stderr.write(`[install-plugin] runtime dir cleanup warning: ${rmRtErr?.code || rmRtErr?.message || String(rmRtErr)}\n`);
+            }
+          }
+        }
+        if (!hadExisting && !rollbackFailed) {
+          try {
+            await fs.rmdir(safeDestDir);
+          } catch (rmDestErr) {
+            if (rmDestErr?.code !== FS_ERROR_CODE.ENOENT && rmDestErr?.code !== FS_ERROR_CODE.ENOTEMPTY) {
+              process.stderr.write(`[install-plugin] dest dir cleanup warning: ${rmDestErr?.code || rmDestErr?.message || String(rmDestErr)}\n`);
+            }
           }
         }
         if (rollbackFailed) {
@@ -681,7 +751,7 @@ export async function installPlugin({
       try {
         await fs.rm(workRoot, RM_CLEANUP_OPTIONS);
       } catch (cleanErr) {
-        if (cleanErr?.code !== 'ENOENT') {
+        if (cleanErr?.code !== FS_ERROR_CODE.ENOENT) {
           process.stderr.write(`[install-plugin] temp cleanup warning: ${cleanErr?.code || cleanErr?.message || String(cleanErr)}\n`);
         }
       }
