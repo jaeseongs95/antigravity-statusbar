@@ -73,20 +73,28 @@ export function createAddonRegistry({ api, onChange }) {
 
   function register(def) {
     if (!def || typeof def !== 'object') return false;
-    const id = typeof def.id === 'string' ? def.id.trim() : '';
-    const label = typeof def.label === 'string' ? def.label.trim() : '';
+    const rawId = Object.hasOwn(def, 'id') ? def.id : '';
+    const rawLabel = Object.hasOwn(def, 'label') ? def.label : '';
+    const rawOnClick = Object.hasOwn(def, 'onClick') ? def.onClick : null;
+    const rawOwnerToken = Object.hasOwn(def, 'ownerToken') ? def.ownerToken : null;
+    const rawTitle = Object.hasOwn(def, 'title') ? def.title : '';
+    const rawDesc = Object.hasOwn(def, 'description') ? def.description : '';
+    const rawOrder = Object.hasOwn(def, 'order') ? def.order : 100;
+    const rawSource = Object.hasOwn(def, 'source') ? def.source : '';
+    const id = typeof rawId === 'string' ? rawId.trim() : '';
+    const label = typeof rawLabel === 'string' ? rawLabel.trim() : '';
     if (
       !id ||
       FORBIDDEN_IDS.has(id) ||
       !RUNTIME_ID_RE.test(id) ||
       !label ||
-      typeof def.onClick !== 'function'
+      typeof rawOnClick !== 'function'
     ) {
       return false;
     }
     const existing = runtimeButtons.get(id);
     if (existing) {
-      if (!def.ownerToken || def.ownerToken !== existing.ownerToken) {
+      if (!rawOwnerToken || rawOwnerToken !== existing.ownerToken) {
         return false;
       }
     } else if (runtimeButtons.size >= MAX_RUNTIME_BUTTONS) {
@@ -96,14 +104,14 @@ export function createAddonRegistry({ api, onChange }) {
     runtimeButtons.set(id, {
       id,
       label: label.slice(0, 24),
-      title: typeof def.title === 'string' ? def.title.slice(0, 200) : '',
-      description: typeof def.description === 'string' ? def.description.slice(0, 120) : '',
-      order: typeof def.order === 'number' && Number.isFinite(def.order) ? def.order : 100,
+      title: typeof rawTitle === 'string' ? rawTitle.slice(0, 200) : '',
+      description: typeof rawDesc === 'string' ? rawDesc.slice(0, 120) : '',
+      order: typeof rawOrder === 'number' && Number.isFinite(rawOrder) ? rawOrder : 100,
       source:
-        typeof def.source === 'string' && def.source.trim()
-          ? def.source.trim().slice(0, 32)
+        typeof rawSource === 'string' && rawSource.trim()
+          ? rawSource.trim().slice(0, 32)
           : E.AS.P,
-      onClick: def.onClick,
+      onClick: rawOnClick,
       ownerToken,
     });
     notify();
@@ -140,15 +148,25 @@ export function createAddonRegistry({ api, onChange }) {
     if (!spec || typeof spec !== 'object') {
       throw new Error('ERR_INVALID_STATUS_ITEM_SPEC');
     }
-    const pluginId = typeof spec.pluginId === 'string' ? spec.pluginId.trim() : '';
-    const id = typeof spec.id === 'string' ? spec.id.trim() : '';
+    const rawPluginId = Object.hasOwn(spec, 'pluginId') ? spec.pluginId : '';
+    const rawId = Object.hasOwn(spec, 'id') ? spec.id : '';
+    const rawOwnerToken = Object.hasOwn(spec, 'ownerToken') ? spec.ownerToken : null;
+    const rawPriority = Object.hasOwn(spec, 'priority') ? spec.priority : 100;
+    const rawLabel = Object.hasOwn(spec, 'label') ? spec.label : '';
+    const rawIcon = Object.hasOwn(spec, 'icon') ? spec.icon : '';
+    const rawTooltip = Object.hasOwn(spec, 'tooltip') ? spec.tooltip : '';
+    const rawBadge = Object.hasOwn(spec, 'badge') ? spec.badge : undefined;
+    const rawAlign = Object.hasOwn(spec, 'align') ? spec.align : undefined;
+    const rawOnClick = Object.hasOwn(spec, 'onClick') ? spec.onClick : null;
+    const pluginId = typeof rawPluginId === 'string' ? rawPluginId.trim() : '';
+    const id = typeof rawId === 'string' ? rawId.trim() : '';
     if (!isValidDelegatedSegment(pluginId) || !isValidDelegatedSegment(id)) {
       throw new Error('ERR_INVALID_STATUS_ITEM_ID');
     }
     const key = `${pluginId}:${id}`;
     const existing = delegatedItems.get(key);
     if (existing) {
-      if (!spec.ownerToken || spec.ownerToken !== existing.ownerToken) {
+      if (!rawOwnerToken || rawOwnerToken !== existing.ownerToken) {
         throw new Error('ERR_STATUS_ITEM_OWNERSHIP_DENIED');
       }
     } else if (
@@ -158,18 +176,18 @@ export function createAddonRegistry({ api, onChange }) {
       throw new Error('ERR_STATUS_ITEM_LIMIT_EXCEEDED');
     }
     const ownerToken = existing ? existing.ownerToken : Symbol(`statusbar-item:${key}`);
-    const priorityNum = Number(spec.priority);
+    const priorityNum = Number(rawPriority);
     delegatedItems.set(key, {
       key,
       pluginId,
       id,
-      label: String(spec.label || id).slice(0, 48),
-      icon: typeof spec.icon === 'string' ? spec.icon.slice(0, 8) : '',
-      tooltip: typeof spec.tooltip === 'string' ? spec.tooltip.slice(0, 200) : '',
-      badge: spec.badge !== undefined && spec.badge !== null ? String(spec.badge).slice(0, 16) : '',
-      align: spec.align === E.SL.L ? E.SL.L : E.SL.R,
+      label: String(rawLabel || id).slice(0, 48),
+      icon: typeof rawIcon === 'string' ? rawIcon.slice(0, 8) : '',
+      tooltip: typeof rawTooltip === 'string' ? rawTooltip.slice(0, 200) : '',
+      badge: rawBadge !== undefined && rawBadge !== null ? String(rawBadge).slice(0, 16) : '',
+      align: rawAlign === E.SL.L ? E.SL.L : E.SL.R,
       priority: Number.isFinite(priorityNum) ? priorityNum : 100,
-      onClick: typeof spec.onClick === 'function' ? spec.onClick : null,
+      onClick: typeof rawOnClick === 'function' ? rawOnClick : null,
       ownerToken,
     });
     notify();
@@ -194,13 +212,19 @@ export function createAddonRegistry({ api, onChange }) {
     const existing = delegatedItems.get(key);
     if (!existing || !patch || typeof patch !== 'object') return false;
     if (!ownerToken || existing.ownerToken !== ownerToken) return false;
-    if (patch.label !== undefined) existing.label = String(patch.label || existing.id).slice(0, 48);
-    if (patch.icon !== undefined) existing.icon = typeof patch.icon === 'string' ? patch.icon.slice(0, 8) : '';
-    if (patch.tooltip !== undefined) existing.tooltip = typeof patch.tooltip === 'string' ? patch.tooltip.slice(0, 200) : '';
-    if (patch.badge !== undefined) {
+    if (Object.hasOwn(patch, 'label') && patch.label !== undefined) {
+      existing.label = String(patch.label || existing.id).slice(0, 48);
+    }
+    if (Object.hasOwn(patch, 'icon') && patch.icon !== undefined) {
+      existing.icon = typeof patch.icon === 'string' ? patch.icon.slice(0, 8) : '';
+    }
+    if (Object.hasOwn(patch, 'tooltip') && patch.tooltip !== undefined) {
+      existing.tooltip = typeof patch.tooltip === 'string' ? patch.tooltip.slice(0, 200) : '';
+    }
+    if (Object.hasOwn(patch, 'badge') && patch.badge !== undefined) {
       existing.badge = patch.badge === null ? '' : String(patch.badge).slice(0, 16);
     }
-    if (patch.priority !== undefined) {
+    if (Object.hasOwn(patch, 'priority') && patch.priority !== undefined) {
       const p = Number(patch.priority);
       if (Number.isFinite(p)) existing.priority = p;
     }
@@ -238,10 +262,10 @@ export function createAddonRegistry({ api, onChange }) {
   function list() {
     return [
       ...customButtons.map((b) => ({
-        id: b.id,
-        label: b.label,
-        source: b.source || E.AS.A,
-        enabled: b.enabled !== false,
+        id: Object.hasOwn(b, 'id') ? b.id : '',
+        label: Object.hasOwn(b, 'label') ? b.label : '',
+        source: (Object.hasOwn(b, 'source') && b.source) || E.AS.A,
+        enabled: Object.hasOwn(b, 'enabled') ? b.enabled !== false : true,
         runtime: false,
         delegated: false,
       })),
@@ -267,11 +291,14 @@ export function createAddonRegistry({ api, onChange }) {
   function applyPersistedSettings(settings) {
     if (!settings || typeof settings !== 'object') return;
     let changed = false;
-    if (Array.isArray(settings.customButtons)) {
+    if (Object.hasOwn(settings, 'customButtons') && Array.isArray(settings.customButtons)) {
       customButtons = settings.customButtons;
       changed = true;
     }
-    if (Array.isArray(settings.disabledRuntimeAddonIds)) {
+    if (
+      Object.hasOwn(settings, 'disabledRuntimeAddonIds') &&
+      Array.isArray(settings.disabledRuntimeAddonIds)
+    ) {
       disabledRuntimeAddonIds = new Set(settings.disabledRuntimeAddonIds);
       changed = true;
     }
@@ -302,9 +329,11 @@ export function createAddonRegistry({ api, onChange }) {
   }
 
   function getSortedPersisted() {
-    return customButtons.toSorted(
-      (a, b) => (a.order ?? 100) - (b.order ?? 100) || a.id.localeCompare(b.id),
-    );
+    return customButtons.toSorted((a, b) => {
+      const ao = Object.hasOwn(a, 'order') && typeof a.order === 'number' ? a.order : 100;
+      const bo = Object.hasOwn(b, 'order') && typeof b.order === 'number' ? b.order : 100;
+      return ao - bo || String(a.id || '').localeCompare(String(b.id || ''));
+    });
   }
 
   function getSortedRuntime() {

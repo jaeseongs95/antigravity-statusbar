@@ -212,6 +212,11 @@ body {
   font-family: var(--mono), monospace;
 }
 
+.text-input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
 .btn {
   border: 1px solid var(--border-control);
   border-radius: 6px;
@@ -284,6 +289,15 @@ body {
   justify-content: space-between;
   gap: 8px;
   font-size: 12px;
+}
+
+.breakdown-item > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.breakdown-item > .muted {
+  flex-shrink: 0;
 }
 
 .quota-groups {

@@ -109,6 +109,9 @@ export function createStatusbarApp({
   let quotaEpoch = 0;
   let localeUpdateEpoch = 0;
   let activeLocaleUpdates = 0;
+  let isSwitchingLocale = false;
+  let isApplyingLimit = false;
+  let compactingRequestSessionId = null;
   let snapshotController = null;
   let pollTimer = null;
   let quotaTimer = null;
@@ -316,7 +319,10 @@ export function createStatusbarApp({
       el.softLimitBanner.classList.add('hidden');
     }
 
-    const isCompacting = Boolean(snap.compaction?.inProgress);
+    const isCompacting = Boolean(
+      snap.compaction?.inProgress ||
+        (compactingRequestSessionId !== null && compactingRequestSessionId === state.selectedSessionId),
+    );
     setTextIfChanged(el.btnCompact, isCompacting ? t.compactingBtn : t.compactBtn);
     el.btnCompact.disabled = isCompacting || !state.selectedSessionId;
 
@@ -349,7 +355,9 @@ export function createStatusbarApp({
     setTextIfChanged(el.detailModel, snap.modelName ? snap.modelName : t.modelUnavailable);
     setTextIfChanged(
       el.detailSteps,
-      typeof snap.stepCount === 'number' ? `${snap.stepCount} ${t.stepsLabel}` : '--',
+      typeof snap.stepCount === 'number' && Number.isFinite(snap.stepCount) && snap.stepCount >= 0
+        ? `${Math.floor(snap.stepCount)} ${t.stepsLabel}`
+        : '--',
     );
 
     clearChildren(el.breakdownList);
@@ -581,6 +589,9 @@ export function createStatusbarApp({
     el.btnLocale.addEventListener(
       'click',
       async () => {
+        if (isSwitchingLocale || state.disposed) return;
+        isSwitchingLocale = true;
+        el.btnLocale.disabled = true;
         const nextLocale = state.locale === UI_LOCALE.KO ? UI_LOCALE.EN : UI_LOCALE.KO;
         state.locale = nextLocale;
         localeUpdateEpoch += 1;
@@ -592,6 +603,10 @@ export function createStatusbarApp({
           warnUi('updateLocale', err);
         } finally {
           activeLocaleUpdates = Math.max(0, activeLocaleUpdates - 1);
+          isSwitchingLocale = false;
+          if (!state.disposed) {
+            el.btnLocale.disabled = false;
+          }
         }
       },
       { signal: sig },
@@ -639,6 +654,7 @@ export function createStatusbarApp({
     el.btnApplyLimit.addEventListener(
       'click',
       async () => {
+        if (isApplyingLimit || state.disposed) return;
         const targetSessionId = state.selectedSessionId;
         const t = getStrings(state.locale);
         if (el.limitCustomInput?.validity?.badInput) {
@@ -667,6 +683,8 @@ export function createStatusbarApp({
               ? { sessionLimit: { sessionId: targetSessionId, limit } }
               : { defaultCustomLimit: limit };
 
+        isApplyingLimit = true;
+        el.btnApplyLimit.disabled = true;
         try {
           const updatedSettings = await bridge.updateSettings(patch);
           if (
@@ -678,7 +696,7 @@ export function createStatusbarApp({
           } else if (scope === UI_ENUMS.LIMIT_SOURCE.DEFAULT) {
             state.defaultCustomLimit = limit;
           }
-          // F3: Guard against session switch during async settings update
+          // Guard against session switch during async settings update
           if (state.disposed || (scope !== UI_ENUMS.LIMIT_SOURCE.DEFAULT && state.selectedSessionId !== targetSessionId)) {
             return;
           }
@@ -696,6 +714,11 @@ export function createStatusbarApp({
           warnUi('saveLimit', err);
           setTextIfChanged(el.limitFeedback, getStrings(state.locale).limitSaveFailed);
           el.limitFeedback.classList.remove('hidden');
+        } finally {
+          isApplyingLimit = false;
+          if (!state.disposed) {
+            el.btnApplyLimit.disabled = false;
+          }
         }
       },
       { signal: sig },
@@ -705,8 +728,9 @@ export function createStatusbarApp({
       'click',
       async () => {
         const targetSessionId = state.selectedSessionId;
-        if (!targetSessionId) return;
+        if (!targetSessionId || compactingRequestSessionId === targetSessionId || state.disposed) return;
         const t = getStrings(state.locale);
+        compactingRequestSessionId = targetSessionId;
         el.btnCompact.disabled = true;
         setTextIfChanged(el.btnCompact, t.compactingBtn);
         setTextIfChanged(el.compactStatus, t.compactAccepted);
@@ -714,20 +738,29 @@ export function createStatusbarApp({
 
         try {
           await bridge.requestCompaction(targetSessionId);
-          // F5: Guard against session switch during async compaction request
+          // Guard against session switch during async compaction request
           if (state.disposed || state.selectedSessionId !== targetSessionId) return;
           state.burstUntil = Date.now() + MAX_BURST_MS;
           state.sawRunningDuringBurst = false;
           scheduleNextPoll();
           await refreshSnapshot(targetSessionId);
         } catch (err) {
-          // F5: Guard against session switch on async failure so target session error never contaminates another session
+          // Guard against session switch on async failure so target session error never contaminates another session
           if (state.disposed || state.selectedSessionId !== targetSessionId) return;
           const msg = err?.code === UI_ENUMS.ERROR_CODE.COMPACTION_IN_PROGRESS ? t.compactInProgress : t.compactFailed;
           setTextIfChanged(el.compactStatus, msg);
           el.compactStatus.classList.remove('hidden');
           el.btnCompact.disabled = false;
           setTextIfChanged(el.btnCompact, t.compactBtn);
+        } finally {
+          if (compactingRequestSessionId === targetSessionId) {
+            compactingRequestSessionId = null;
+          }
+          if (!state.disposed && state.snapshot && state.selectedSessionId === targetSessionId) {
+            const stillCompacting = Boolean(state.snapshot.compaction?.inProgress);
+            el.btnCompact.disabled = stillCompacting || !state.selectedSessionId;
+            setTextIfChanged(el.btnCompact, stillCompacting ? getStrings(state.locale).compactingBtn : getStrings(state.locale).compactBtn);
+          }
         }
       },
       { signal: sig },

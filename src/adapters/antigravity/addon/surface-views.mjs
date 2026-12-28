@@ -152,6 +152,18 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     }
   }
 
+  let imeComposing = false;
+  let lastCompositionEndAt = 0;
+
+  function onCompositionStart() {
+    imeComposing = true;
+  }
+
+  function onCompositionEnd() {
+    imeComposing = false;
+    lastCompositionEndAt = Date.now();
+  }
+
   function isTrustedEvent(ev) {
     return Boolean(ev && ev.isTrusted === true);
   }
@@ -159,7 +171,8 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
   function isTrustedEnter(ev) {
     if (!isTrustedEvent(ev)) return false;
     if (ev.key !== 'Enter') return false;
-    return !(ev.isComposing || ev.keyCode === 229);
+    if (ev.isComposing || ev.keyCode === 229 || imeComposing) return false;
+    return Date.now() - lastCompositionEndAt >= 50;
   }
 
   function formatCompactPresetLabel(value) {
@@ -781,6 +794,8 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     defaultInput.addEventListener('input', () => {
       if (isFn(onDefaultInput)) onDefaultInput(defaultInput.value);
     });
+    defaultInput.addEventListener('compositionstart', onCompositionStart);
+    defaultInput.addEventListener('compositionend', onCompositionEnd);
     defaultInput.addEventListener('keydown', (ev) => {
       if (!isTrustedEnter(ev)) return;
       ev.preventDefault?.();
@@ -835,6 +850,8 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     modelLimitInput.addEventListener('input', () => {
       if (isFn(onModelLimitInput)) onModelLimitInput(modelLimitInput.value);
     });
+    modelLimitInput.addEventListener('compositionstart', onCompositionStart);
+    modelLimitInput.addEventListener('compositionend', onCompositionEnd);
     modelLimitInput.addEventListener('keydown', (ev) => {
       if (!isTrustedEnter(ev)) return;
       ev.preventDefault?.();
@@ -1017,10 +1034,13 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     const labelEl = createEl('span', 'agy-muted');
     const stepSession = createEl('span', 'agy-priority-step');
     const sep1 = createEl('span', 'agy-priority-sep', '›');
+    sep1.setAttribute('aria-hidden', 'true');
     const stepModel = createEl('span', 'agy-priority-step');
     const sep2 = createEl('span', 'agy-priority-sep', '›');
+    sep2.setAttribute('aria-hidden', 'true');
     const stepDefault = createEl('span', 'agy-priority-step');
     const sep3 = createEl('span', 'agy-priority-sep', '›');
+    sep3.setAttribute('aria-hidden', 'true');
     const stepHost = createEl('span', 'agy-priority-step');
     bar.appendChild(labelEl);
     bar.appendChild(stepSession);
@@ -1160,6 +1180,8 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     customInput.addEventListener('input', () => {
       if (isFn(handlers.onCustomLimitInput)) handlers.onCustomLimitInput(customInput.value);
     });
+    customInput.addEventListener('compositionstart', onCompositionStart);
+    customInput.addEventListener('compositionend', onCompositionEnd);
     customInput.addEventListener('keydown', (ev) => {
       if (!isTrustedEnter(ev)) return;
       ev.preventDefault?.();
@@ -1284,7 +1306,13 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
         (snap && typeof snap.modelName === 'string' && snap.modelName) ||
         '--';
       const runtimeName = typeof data?.runtimeModelName === 'string' ? data.runtimeModelName : '';
-      const stepCount = snap && typeof snap.stepCount === 'number' ? snap.stepCount.toLocaleString() : '--';
+      const stepCount =
+        snap &&
+        typeof snap.stepCount === 'number' &&
+        Number.isFinite(snap.stepCount) &&
+        snap.stepCount >= 0
+          ? Math.floor(snap.stepCount).toLocaleString()
+          : '--';
       setText(modelBadge, displayName);
       if (runtimeName) {
         const runtimeText = i18n.formatTemplate(tr.runtimeModelLabel, { model: runtimeName });
@@ -1306,15 +1334,18 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
         setText(limitStatusText, '');
         return;
       }
-      const rawPct =
-        typeof snap.usagePercent === 'number' && Number.isFinite(snap.usagePercent)
-          ? Math.max(0, snap.usagePercent)
-          : 0;
+      const hasUsagePct =
+        typeof snap.usagePercent === 'number' &&
+        Number.isFinite(snap.usagePercent) &&
+        snap.usagePercent >= 0;
+      const rawPct = hasUsagePct ? snap.usagePercent : 0;
       const isSoftExceeded = Boolean(snap.exceededSoftLimit || snap.softLimitExceeded);
-      const displayPct = !isSoftExceeded && rawPct >= 99.5 && rawPct < 100 ? Math.floor(rawPct) : Math.round(rawPct);
-      setText(heroPct, `${displayPct}%`);
+      const displayPctText = hasUsagePct
+        ? `${!isSoftExceeded && rawPct >= 99.5 && rawPct < 100 ? Math.floor(rawPct) : Math.round(rawPct)}%`
+        : '--%';
+      setText(heroPct, displayPctText);
       setText(heroTokens, `${i18n.formatTokens(snap.usedTokens)} / ${i18n.formatTokens(snap.effectiveLimit)}`);
-      meterFill.style.width = `${Math.min(100, rawPct)}%`;
+      meterFill.style.width = `${hasUsagePct ? Math.min(100, rawPct) : 0}%`;
       meterFill.className =
         'agy-meter-fill' +
         (isSoftExceeded || rawPct >= 90 ? ' agy-meter-fill--danger' : rawPct >= 75 ? ' agy-meter-fill--warn' : '');

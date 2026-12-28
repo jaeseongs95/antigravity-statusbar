@@ -145,15 +145,16 @@ export function createSidecarApiClient({
   }
 
   async function resolveStrictJson(loadFn, isOkStatus, status) {
+    let parsed;
     try {
-      const parsed = await loadFn();
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
-      if (isOkStatus) throw invalidJsonErr(status);
-      return {};
+      parsed = await loadFn();
     } catch (parseErr) {
       if (isOkStatus) throw invalidJsonErr(status, parseErr);
       return {};
     }
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+    if (isOkStatus) throw invalidJsonErr(status);
+    return {};
   }
 
   function parseStrictJsonObject(rawText, isOkStatus, status) {
@@ -173,11 +174,24 @@ export function createSidecarApiClient({
       e.name = E.EN.ABORT;
       throw e;
     }
-    const status = typeof resp?.status === 'number' ? resp.status : 0;
-    const isOkStatus = Boolean(resp && resp.ok !== false && !(status > 0 && (status < 200 || status >= 300)));
+    const hasRawStatus =
+      Boolean(resp && typeof resp === 'object' && Object.hasOwn(resp, 'status')) &&
+      resp.status !== undefined;
+    const validStatus =
+      !hasRawStatus || (Number.isInteger(resp.status) && resp.status > 0);
+    const status = hasRawStatus && validStatus ? resp.status : 0;
+    const isOkStatus = Boolean(
+      resp &&
+        resp.ok !== false &&
+        validStatus &&
+        !(status > 0 && (status < 200 || status >= 300)),
+    );
     let json = {};
     if (typeof resp?.json === 'function') {
-      json = await resolveStrictJson(() => resp.json(), isOkStatus, status);
+      json =
+        isOkStatus && status === 204
+          ? {}
+          : await resolveStrictJson(() => resp.json(), isOkStatus, status);
     } else if (typeof resp?.bodyText === 'string') {
       json = await parseStrictJsonObject(resp.bodyText, isOkStatus, status);
     } else if (isOkStatus && status !== 204) {
@@ -185,7 +199,7 @@ export function createSidecarApiClient({
     }
     if (!isOkStatus) {
       if (status === 0 || status >= 500 || status === 401 || status === 403) connected = false;
-      const reason = resp?.reason || json?.error?.code || 'HTTP_ERROR';
+      const reason = resp?.reason || json?.error?.code || E.RE.HE;
       const e = new Error(json?.error?.message || resp?.reason || `HTTP ${status}`);
       if (status > 0) e.status = status;
       e.code = reason;
@@ -239,14 +253,16 @@ export function createSidecarApiClient({
         signal: sig,
       });
       const json =
-        typeof res.text === 'function'
-          ? await parseStrictJsonObject(await res.text(), res.ok, res.status)
-          : await resolveStrictJson(() => res.json(), res.ok, res.status);
+        res.status === 204
+          ? {}
+          : typeof res.text === 'function'
+            ? await parseStrictJsonObject(await res.text(), res.ok, res.status)
+            : await resolveStrictJson(() => res.json(), res.ok, res.status);
       if (!res.ok) {
         if (res.status >= 500 || res.status === 401 || res.status === 403) connected = false;
         const e = new Error(json?.error?.message || `HTTP ${res.status}`);
         e.status = res.status;
-        e.code = json?.error?.code || 'HTTP_ERROR';
+        e.code = json?.error?.code || E.RE.HE;
         throw e;
       }
       connected = true;

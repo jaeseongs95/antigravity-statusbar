@@ -76,7 +76,7 @@ export function getStrings(locale) {
  * @returns {string}
  */
 export function formatTokenCount(value) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
     return '--';
   }
   if (value >= 1_000_000) {

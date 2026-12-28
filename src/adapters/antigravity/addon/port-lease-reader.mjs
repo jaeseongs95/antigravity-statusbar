@@ -19,6 +19,7 @@ import {
   isUnsafeWindowsOrUncPath,
   isWindowsReservedDeviceSegment,
 } from '../../shared/fs-safety.mjs';
+import { COMMON_ERROR_CODE } from './enums.mjs';
 
 export const PORT_LEASES_DIRNAME = 'port-leases';
 export const DEFAULT_PLUGIN_ID = 'antigravity-statusbar';
@@ -37,7 +38,7 @@ function lstatSyncOrNull(targetPath, fsApi) {
   try {
     return fsApi.lstatSync(targetPath);
   } catch (err) {
-    if (err && err.code === 'ENOENT') return null;
+    if (err && err.code === COMMON_ERROR_CODE.ENOENT) return null;
     throw err;
   }
 }
@@ -46,9 +47,16 @@ async function lstatAsyncOrNull(targetPath, fspApi) {
   try {
     return await fspApi.lstat(targetPath);
   } catch (err) {
-    if (err && err.code === 'ENOENT') return null;
+    if (err && err.code === COMMON_ERROR_CODE.ENOENT) return null;
     throw err;
   }
+}
+
+function logLeaseReadWarning(scope, err) {
+  if (err?.code === COMMON_ERROR_CODE.ENOENT) return;
+  process.stderr.write(
+    `[port-lease-reader] ${scope} warning: ${err?.code || err?.message || String(err)}\n`,
+  );
 }
 
 function validateSafeIdentifier(value, pattern, errorCode) {
@@ -79,14 +87,14 @@ export function resolveConfinedPortLeaseFile(
   fsApi = fs,
 ) {
   if (isUnsafeWindowsOrUncPath(hostDataDir)) {
-    throw new Error('ERR_INVALID_HOST_DATA_DIR');
+    throw new Error(COMMON_ERROR_CODE.INVALID_HOST_DATA_DIR);
   }
-  const safePluginId = validateSafeIdentifier(pluginId, PLUGIN_ID_RE, 'ERR_INVALID_PLUGIN_ID');
+  const safePluginId = validateSafeIdentifier(pluginId, PLUGIN_ID_RE, COMMON_ERROR_CODE.INVALID_PLUGIN_ID);
   const fileName = `${safePluginId}.json`;
 
   const resolvedBase = path.resolve(hostDataDir);
   if (isUnsafeWindowsOrUncPath(resolvedBase)) {
-    throw new Error('ERR_INVALID_HOST_DATA_DIR');
+    throw new Error(COMMON_ERROR_CODE.INVALID_HOST_DATA_DIR);
   }
   assertNoSymlinkAncestors(resolvedBase, fsApi);
 
@@ -94,23 +102,23 @@ export function resolveConfinedPortLeaseFile(
   if (!baseStat) {
     return { exists: false, filePath: path.join(resolvedBase, PORT_LEASES_DIRNAME, fileName) };
   }
-  if (baseStat.isSymbolicLink()) throw new Error('ERR_SYMLINK_FORBIDDEN');
-  if (!baseStat.isDirectory()) throw new Error('ERR_INVALID_HOST_DATA_DIR');
+  if (baseStat.isSymbolicLink()) throw new Error(COMMON_ERROR_CODE.SYMLINK_FORBIDDEN);
+  if (!baseStat.isDirectory()) throw new Error(COMMON_ERROR_CODE.INVALID_HOST_DATA_DIR);
 
   const realBase = fsApi.realpathSync(resolvedBase);
-  if (isUnsafeWindowsOrUncPath(realBase)) throw new Error('ERR_INVALID_HOST_DATA_DIR');
+  if (isUnsafeWindowsOrUncPath(realBase)) throw new Error(COMMON_ERROR_CODE.INVALID_HOST_DATA_DIR);
 
   const leasesDir = path.resolve(realBase, PORT_LEASES_DIRNAME);
   const dirStat = lstatSyncOrNull(leasesDir, fsApi);
   if (!dirStat) {
     return { exists: false, filePath: path.join(leasesDir, fileName) };
   }
-  if (dirStat.isSymbolicLink()) throw new Error('ERR_SYMLINK_FORBIDDEN');
-  if (!dirStat.isDirectory()) throw new Error('ERR_INVALID_PORT_LEASES_DIR');
+  if (dirStat.isSymbolicLink()) throw new Error(COMMON_ERROR_CODE.SYMLINK_FORBIDDEN);
+  if (!dirStat.isDirectory()) throw new Error(COMMON_ERROR_CODE.INVALID_PORT_LEASES_DIR);
 
   const realLeasesDir = fsApi.realpathSync(leasesDir);
   if (isUnsafeWindowsOrUncPath(realLeasesDir) || path.dirname(realLeasesDir) !== realBase) {
-    throw new Error('ERR_PORT_LEASE_ESCAPES_HOST_DATA_DIR');
+    throw new Error(COMMON_ERROR_CODE.PORT_LEASE_ESCAPES_HOST_DATA_DIR);
   }
 
   const leaseFilePath = path.resolve(realLeasesDir, fileName);
@@ -118,13 +126,13 @@ export function resolveConfinedPortLeaseFile(
   if (!fileStat) {
     return { exists: false, filePath: leaseFilePath };
   }
-  if (fileStat.isSymbolicLink()) throw new Error('ERR_SYMLINK_FORBIDDEN');
-  if (!fileStat.isFile()) throw new Error('ERR_INVALID_PORT_LEASE_FILE');
-  if (fileStat.size > MAX_LEASE_FILE_BYTES) throw new Error('ERR_PORT_LEASE_FILE_TOO_LARGE');
+  if (fileStat.isSymbolicLink()) throw new Error(COMMON_ERROR_CODE.SYMLINK_FORBIDDEN);
+  if (!fileStat.isFile()) throw new Error(COMMON_ERROR_CODE.INVALID_PORT_LEASE_FILE);
+  if (fileStat.size > MAX_LEASE_FILE_BYTES) throw new Error(COMMON_ERROR_CODE.PORT_LEASE_FILE_TOO_LARGE);
 
   const realFile = fsApi.realpathSync(leaseFilePath);
   if (isUnsafeWindowsOrUncPath(realFile) || path.dirname(realFile) !== realLeasesDir) {
-    throw new Error('ERR_PORT_LEASE_ESCAPES_HOST_DATA_DIR');
+    throw new Error(COMMON_ERROR_CODE.PORT_LEASE_ESCAPES_HOST_DATA_DIR);
   }
 
   return {
@@ -142,8 +150,11 @@ function parseValidatedLeaseDocument(rawText, pluginId, target) {
   let parsed;
   try {
     parsed = JSON.parse(rawText);
-  } catch {
-    return null;
+  } catch (parseErr) {
+    if (parseErr instanceof SyntaxError) {
+      return null;
+    }
+    throw parseErr;
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
   if (parsed.schemaVersion !== 1 || parsed.pluginId !== pluginId) return null;
@@ -213,13 +224,14 @@ export function readHostPortLease({
   fsApi = fs,
 } = {}) {
   try {
-    const safeTarget = validateSafeIdentifier(target, TARGET_NAME_RE, 'ERR_INVALID_LOOPBACK_TARGET');
-    const safePluginId = validateSafeIdentifier(pluginId, PLUGIN_ID_RE, 'ERR_INVALID_PLUGIN_ID');
+    const safeTarget = validateSafeIdentifier(target, TARGET_NAME_RE, COMMON_ERROR_CODE.INVALID_LOOPBACK_TARGET);
+    const safePluginId = validateSafeIdentifier(pluginId, PLUGIN_ID_RE, COMMON_ERROR_CODE.INVALID_PLUGIN_ID);
     const resolved = resolveConfinedPortLeaseFile(hostDataDir, safePluginId, fsApi);
     if (!resolved.exists) return null;
     const rawText = fsApi.readFileSync(resolved.filePath, 'utf8');
     return parseValidatedLeaseDocument(rawText, safePluginId, safeTarget);
-  } catch {
+  } catch (err) {
+    logLeaseReadWarning('readHostPortLease', err);
     return null;
   }
 }
@@ -240,7 +252,8 @@ export function statHostPortLeaseFingerprint({
     const resolved = resolveConfinedPortLeaseFile(hostDataDir, pluginId, fsApi);
     if (!resolved.exists) return null;
     return `${resolved.mtimeMs}:${resolved.size}`;
-  } catch {
+  } catch (err) {
+    logLeaseReadWarning('statHostPortLeaseFingerprint', err);
     return null;
   }
 }
@@ -259,14 +272,14 @@ export async function resolveConfinedPortLeaseFileAsync(
   fspApi = fs.promises,
 ) {
   if (isUnsafeWindowsOrUncPath(hostDataDir)) {
-    throw new Error('ERR_INVALID_HOST_DATA_DIR');
+    throw new Error(COMMON_ERROR_CODE.INVALID_HOST_DATA_DIR);
   }
-  const safePluginId = validateSafeIdentifier(pluginId, PLUGIN_ID_RE, 'ERR_INVALID_PLUGIN_ID');
+  const safePluginId = validateSafeIdentifier(pluginId, PLUGIN_ID_RE, COMMON_ERROR_CODE.INVALID_PLUGIN_ID);
   const fileName = `${safePluginId}.json`;
 
   const resolvedBase = path.resolve(hostDataDir);
   if (isUnsafeWindowsOrUncPath(resolvedBase)) {
-    throw new Error('ERR_INVALID_HOST_DATA_DIR');
+    throw new Error(COMMON_ERROR_CODE.INVALID_HOST_DATA_DIR);
   }
   await assertNoSymlinkAncestorsAsync(resolvedBase, fspApi);
 
@@ -274,23 +287,23 @@ export async function resolveConfinedPortLeaseFileAsync(
   if (!baseStat) {
     return { exists: false, filePath: path.join(resolvedBase, PORT_LEASES_DIRNAME, fileName) };
   }
-  if (baseStat.isSymbolicLink()) throw new Error('ERR_SYMLINK_FORBIDDEN');
-  if (!baseStat.isDirectory()) throw new Error('ERR_INVALID_HOST_DATA_DIR');
+  if (baseStat.isSymbolicLink()) throw new Error(COMMON_ERROR_CODE.SYMLINK_FORBIDDEN);
+  if (!baseStat.isDirectory()) throw new Error(COMMON_ERROR_CODE.INVALID_HOST_DATA_DIR);
 
   const realBase = await fspApi.realpath(resolvedBase);
-  if (isUnsafeWindowsOrUncPath(realBase)) throw new Error('ERR_INVALID_HOST_DATA_DIR');
+  if (isUnsafeWindowsOrUncPath(realBase)) throw new Error(COMMON_ERROR_CODE.INVALID_HOST_DATA_DIR);
 
   const leasesDir = path.resolve(realBase, PORT_LEASES_DIRNAME);
   const dirStat = await lstatAsyncOrNull(leasesDir, fspApi);
   if (!dirStat) {
     return { exists: false, filePath: path.join(leasesDir, fileName) };
   }
-  if (dirStat.isSymbolicLink()) throw new Error('ERR_SYMLINK_FORBIDDEN');
-  if (!dirStat.isDirectory()) throw new Error('ERR_INVALID_PORT_LEASES_DIR');
+  if (dirStat.isSymbolicLink()) throw new Error(COMMON_ERROR_CODE.SYMLINK_FORBIDDEN);
+  if (!dirStat.isDirectory()) throw new Error(COMMON_ERROR_CODE.INVALID_PORT_LEASES_DIR);
 
   const realLeasesDir = await fspApi.realpath(leasesDir);
   if (isUnsafeWindowsOrUncPath(realLeasesDir) || path.dirname(realLeasesDir) !== realBase) {
-    throw new Error('ERR_PORT_LEASE_ESCAPES_HOST_DATA_DIR');
+    throw new Error(COMMON_ERROR_CODE.PORT_LEASE_ESCAPES_HOST_DATA_DIR);
   }
 
   const leaseFilePath = path.resolve(realLeasesDir, fileName);
@@ -298,13 +311,13 @@ export async function resolveConfinedPortLeaseFileAsync(
   if (!fileStat) {
     return { exists: false, filePath: leaseFilePath };
   }
-  if (fileStat.isSymbolicLink()) throw new Error('ERR_SYMLINK_FORBIDDEN');
-  if (!fileStat.isFile()) throw new Error('ERR_INVALID_PORT_LEASE_FILE');
-  if (fileStat.size > MAX_LEASE_FILE_BYTES) throw new Error('ERR_PORT_LEASE_FILE_TOO_LARGE');
+  if (fileStat.isSymbolicLink()) throw new Error(COMMON_ERROR_CODE.SYMLINK_FORBIDDEN);
+  if (!fileStat.isFile()) throw new Error(COMMON_ERROR_CODE.INVALID_PORT_LEASE_FILE);
+  if (fileStat.size > MAX_LEASE_FILE_BYTES) throw new Error(COMMON_ERROR_CODE.PORT_LEASE_FILE_TOO_LARGE);
 
   const realFile = await fspApi.realpath(leaseFilePath);
   if (isUnsafeWindowsOrUncPath(realFile) || path.dirname(realFile) !== realLeasesDir) {
-    throw new Error('ERR_PORT_LEASE_ESCAPES_HOST_DATA_DIR');
+    throw new Error(COMMON_ERROR_CODE.PORT_LEASE_ESCAPES_HOST_DATA_DIR);
   }
 
   return {
@@ -333,13 +346,14 @@ export async function readHostPortLeaseAsync({
   fspApi = fs.promises,
 } = {}) {
   try {
-    const safeTarget = validateSafeIdentifier(target, TARGET_NAME_RE, 'ERR_INVALID_LOOPBACK_TARGET');
-    const safePluginId = validateSafeIdentifier(pluginId, PLUGIN_ID_RE, 'ERR_INVALID_PLUGIN_ID');
+    const safeTarget = validateSafeIdentifier(target, TARGET_NAME_RE, COMMON_ERROR_CODE.INVALID_LOOPBACK_TARGET);
+    const safePluginId = validateSafeIdentifier(pluginId, PLUGIN_ID_RE, COMMON_ERROR_CODE.INVALID_PLUGIN_ID);
     const resolved = await resolveConfinedPortLeaseFileAsync(hostDataDir, safePluginId, fspApi);
     if (!resolved.exists) return null;
     const rawText = await fspApi.readFile(resolved.filePath, 'utf8');
     return parseValidatedLeaseDocument(rawText, safePluginId, safeTarget);
-  } catch {
+  } catch (err) {
+    logLeaseReadWarning('readHostPortLeaseAsync', err);
     return null;
   }
 }
@@ -359,7 +373,8 @@ export async function statHostPortLeaseFingerprintAsync({
     const resolved = await resolveConfinedPortLeaseFileAsync(hostDataDir, pluginId, fspApi);
     if (!resolved.exists) return null;
     return `${resolved.mtimeMs}:${resolved.size}`;
-  } catch {
+  } catch (err) {
+    logLeaseReadWarning('statHostPortLeaseFingerprintAsync', err);
     return null;
   }
 }

@@ -472,7 +472,7 @@ export function startAddonStatusbar({
     brTok = '';
     hostOrig = '';
     verifiedOrig = '';
-    rotTries = 0;
+    if (!rotFlight) rotTries = 0;
     sh.fallbackSessionId = '';
     if (!hasStatInit && isFn(api.clearConnection)) {
       if (api.clearConnection() && isFn(controller.resetConnectionState)) controller.resetConnectionState();
@@ -574,35 +574,35 @@ export function startAddonStatusbar({
             }
           }
         }
-        while (!disposed && rotTries < MAX_ROT) {
+        while (!disposed && brUrl && rotTries < MAX_ROT) {
           if (lastRotAt > 0) {
             const el = Date.now() - lastRotAt;
             if (el < COOL_MS) {
               await waitRot(COOL_MS - el);
-              if (disposed) return false;
+              if (disposed || !brUrl) return false;
             }
           }
-          if (disposed || rotTries >= MAX_ROT) return false;
+          if (disposed || !brUrl || rotTries >= MAX_ROT) return false;
           rotTries += 1;
           lastRotAt = Date.now();
           const rot = await hp.allocatePort(TARGET, { forceRotate: true });
-          if (disposed) return false;
+          if (disposed || !brUrl) return false;
           const nextO = rot?.ok && typeof rot.origin === 'string' ? rot.origin.trim() : '';
           await waitRot(REBIND_MS);
-          if (disposed) return false;
+          if (disposed || !brUrl) return false;
           if (nextO) {
             hostOrig = nextO;
             applyConn({ triggerPoll: false });
           }
           readBridgeSnap({ triggerPoll: false });
-          if (disposed) return false;
+          if (disposed || !brUrl) return false;
           if (isFn(hp.resolvePort)) await resolveOrigin({ triggerPoll: false });
-          if (disposed) return false;
+          if (disposed || !brUrl) return false;
           if (!canPoll()) return Boolean(nextO);
           try {
             return await probeRecoveredOrig({ requireLsProofOnMismatch: true });
           } catch (probeErr) {
-            if (disposed || checkRemDisc(probeErr?.code) || !isLeaseErr(probeErr)) return false;
+            if (disposed || !brUrl || checkRemDisc(probeErr?.code) || !isLeaseErr(probeErr)) return false;
           }
         }
         return false;
@@ -711,17 +711,22 @@ export function startAddonStatusbar({
 
   function applyBridgeSnap(snap, { triggerPoll = true } = {}) {
     if (disposed || !snap || typeof snap !== 'object') return;
-    if (isRem && snap.persistence === E.BS.PI) return;
-    const data = snap.data && typeof snap.data === 'object' ? snap.data : null;
-    if (snap.status === E.BS.M) {
+    const snapPersistence = Object.hasOwn(snap, 'persistence') ? snap.persistence : undefined;
+    if (isRem && snapPersistence === E.BS.PI) return;
+    const rawData = Object.hasOwn(snap, 'data') ? snap.data : null;
+    const data = rawData && typeof rawData === 'object' ? rawData : null;
+    const snapStatus = Object.hasOwn(snap, 'status') ? snap.status : undefined;
+    const snapReason = Object.hasOwn(snap, 'reason') ? snap.reason : undefined;
+    const snapDiagnostic = Object.hasOwn(snap, 'diagnostic') ? snap.diagnostic : undefined;
+    if (snapStatus === E.BS.M) {
       setBridgeErr(null);
       clearConn();
       controller.render();
       return;
     }
-    if (snap.status !== E.BS.OK || !data) {
+    if (snapStatus !== E.BS.OK || !data) {
       clearConn();
-      if (snap.status !== E.BS.OK || snap.reason || snap.diagnostic) {
+      if (snapStatus !== E.BS.OK || snapReason || snapDiagnostic) {
         setBridgeErr(cleanErr(snap, E.RE.SB));
       } else {
         setBridgeErr(null);
@@ -731,9 +736,12 @@ export function startAddonStatusbar({
     }
 
     setBridgeErr(null);
-    const nUrl = typeof data.baseUrl === 'string' ? data.baseUrl.trim() : '';
-    const nTok = typeof data.token === 'string' ? data.token.trim() : '';
-    if (data.mode === E.SB.ACTIVE && nUrl && (nTok || hasBroker()) && isFn(api.configure)) {
+    const rawUrl = Object.hasOwn(data, 'baseUrl') ? data.baseUrl : '';
+    const rawTok = Object.hasOwn(data, 'token') ? data.token : '';
+    const rawMode = Object.hasOwn(data, 'mode') ? data.mode : undefined;
+    const nUrl = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+    const nTok = typeof rawTok === 'string' ? rawTok.trim() : '';
+    if (rawMode === E.SB.ACTIVE && nUrl && (nTok || hasBroker()) && isFn(api.configure)) {
       const brChanged = Boolean(brUrl && nUrl !== brUrl);
       if (brChanged) {
         verifiedOrig = '';
@@ -758,7 +766,7 @@ export function startAddonStatusbar({
         }
         if (hasRP && triggerPoll) void resolveOrigin({ triggerPoll: true });
       }
-    } else if (data.mode === E.SB.STANDBY && !hasStatInit) {
+    } else if (rawMode === E.SB.STANDBY && !hasStatInit) {
       clearConn();
     }
     controller.render();
@@ -972,10 +980,10 @@ export function startAddonStatusbar({
     if (boxes.length === 0) {
       if (isFn(hp.queryAnchor)) {
         try {
-          const ac = hp.queryAnchor('active-composer');
+          const ac = hp.queryAnchor(E.DA.AC);
           if (ac) return ac;
         } catch (ancErr) {
-          logWarn('queryAnchor(active-composer)', ancErr);
+          logWarn('queryAnchor', ancErr);
         }
       }
       return null;
@@ -1467,6 +1475,11 @@ export function startAddonStatusbar({
   }
   hp.onDispose(dispose);
 
+  if (hp.lifecycleSignal?.aborted) {
+    dispose();
+    return createNoopStatusbarHandle();
+  }
+
   mountToActiveBox();
   syncPortAndPoll();
   schedPoll();
@@ -1510,8 +1523,16 @@ export function startStandbyStatusbar({
   cssText,
   styleId = 'statusbar-main',
 }) {
+  const createStandbyNoopHandle = () =>
+    Object.freeze({
+      mountIfFound() {
+        return false;
+      },
+      dispose() {},
+    });
+
   if (hp?.lifecycleSignal?.aborted) {
-    return createNoopStatusbarHandle();
+    return createStandbyNoopHandle();
   }
 
   const isFn = (v) => typeof v === 'function';
@@ -1521,12 +1542,7 @@ export function startStandbyStatusbar({
     }
   };
   if (hp && hp.surface === E.HS.REMOTE_WEB) {
-    return Object.freeze({
-      mountIfFound() {
-        return false;
-      },
-      dispose() {},
-    });
+    return createStandbyNoopHandle();
   }
 
   let disposed = false;
@@ -1611,6 +1627,7 @@ export function startStandbyStatusbar({
         reloadBtn.textContent = i18n.t().reloadNow;
       });
       if (isFn(unsub)) unsubscribeI18n = unsub;
+      else if (unsub && isFn(unsub.dispose)) unsubscribeI18n = () => unsub.dispose();
     } catch (subErr) {
       logWarn('standby.hostI18n.onDidChange', subErr);
     }
@@ -1622,7 +1639,7 @@ export function startStandbyStatusbar({
     let boxEl = boxes.length > 0 ? boxes[boxes.length - 1] : null;
     if (!boxEl && isFn(hp.queryAnchor)) {
       try {
-        boxEl = hp.queryAnchor('active-composer') || null;
+        boxEl = hp.queryAnchor(E.DA.AC) || null;
       } catch (ancErr) {
         logWarn('standby.queryAnchor', ancErr);
       }
@@ -1664,6 +1681,13 @@ export function startStandbyStatusbar({
   function dispose() {
     if (disposed) return;
     disposed = true;
+    if (hp.lifecycleSignal && isFn(hp.lifecycleSignal.removeEventListener)) {
+      try {
+        hp.lifecycleSignal.removeEventListener('abort', dispose);
+      } catch (sigErr) {
+        logWarn('standby.lifecycleSignal.removeEventListener', sigErr);
+      }
+    }
     if (observer) observer.disconnect();
     if (isFn(unsubscribeI18n)) {
       try {
@@ -1690,7 +1714,16 @@ export function startStandbyStatusbar({
     }
   }
 
+  if (hp.lifecycleSignal && isFn(hp.lifecycleSignal.addEventListener)) {
+    hp.lifecycleSignal.addEventListener('abort', dispose, { once: true });
+  }
   hp.onDispose(dispose);
+
+  if (hp.lifecycleSignal?.aborted) {
+    dispose();
+    return createStandbyNoopHandle();
+  }
+
   mountIfFound();
 
   return Object.freeze({

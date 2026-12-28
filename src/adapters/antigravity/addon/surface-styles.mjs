@@ -620,15 +620,22 @@ export const OVERLAY_SURFACE_STYLES = `
   color: var(--agy-text-muted);
 }
 
-.agy-input:hover:not(:disabled) {
-  border-color: rgba(148, 163, 184, 0.34);
+.agy-input:hover:not(:disabled):not(:focus) {
+  border-color: var(--agy-text-sec);
 }
 
 .agy-input:focus {
-  outline: 2px solid transparent;
+  outline: 2px solid var(--agy-accent);
   outline-offset: 1px;
   border-color: var(--agy-accent);
   box-shadow: 0 0 0 2.5px var(--agy-focus);
+}
+
+.agy-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .agy-btn {
@@ -653,7 +660,7 @@ export const OVERLAY_SURFACE_STYLES = `
 
 .agy-btn:hover:not(:disabled) {
   background: var(--agy-surface-hover);
-  border-color: rgba(148, 163, 184, 0.34);
+  border-color: var(--agy-text-sec);
 }
 
 .agy-btn:disabled {

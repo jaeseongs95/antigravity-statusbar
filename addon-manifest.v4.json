@@ -30,7 +30,7 @@
     "mainHookScript": null
   },
   "integrity": {
-    "rendererBundleSha256": "0ce80b1df13e9d4dbee40f8452c3470293ad94c8fac0debbd88114f98ad473ae"
+    "rendererBundleSha256": "b0ed812b94d96d0522bdb322c43db29832e4bd094a9b4d8327ea3e39989cdadf"
   },
   "permissions": {
     "ui": {

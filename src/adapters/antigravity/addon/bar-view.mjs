@@ -275,19 +275,19 @@ export function createBarView({ doc, i18n }) {
 
     ctxBtn.title = '';
 
-    const rawPct =
-      typeof snap.usagePercent === 'number' && Number.isFinite(snap.usagePercent)
-        ? Math.max(0, snap.usagePercent)
-        : 0;
+    const hasUsagePct =
+      typeof snap.usagePercent === 'number' &&
+      Number.isFinite(snap.usagePercent) &&
+      snap.usagePercent >= 0;
+    const rawPct = hasUsagePct ? snap.usagePercent : 0;
     const isSoftExceeded = Boolean(snap.exceededSoftLimit || snap.softLimitExceeded);
-    const displayPct =
-      !isSoftExceeded && rawPct >= 99.5 && rawPct < 100
-        ? Math.floor(rawPct)
-        : Math.round(rawPct);
-    const barPct = Math.min(100, rawPct);
+    const displayPctText = hasUsagePct
+      ? `${!isSoftExceeded && rawPct >= 99.5 && rawPct < 100 ? Math.floor(rawPct) : Math.round(rawPct)}%`
+      : '--%';
+    const barPct = hasUsagePct ? Math.min(100, rawPct) : 0;
     const usedStr = i18n.formatTokens(snap.usedTokens);
     const limitStr = i18n.formatTokens(snap.effectiveLimit);
-    setText(ctxTextEl, `${tr.ctx} ${displayPct}% (${usedStr} / ${limitStr})`);
+    setText(ctxTextEl, `${tr.ctx} ${displayPctText} (${usedStr} / ${limitStr})`);
 
     fillEl.style.width = `${barPct}%`;
     fillEl.className =

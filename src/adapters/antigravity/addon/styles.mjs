@@ -153,7 +153,7 @@ export const STATUSBAR_STYLES = `
   justify-content: center;
   gap: 4px;
   background: var(--ag-surface-alt, var(--ag-surface-elevated, rgba(255, 255, 255, 0.06)));
-  border: 1px solid color-mix(in srgb, var(--ag-text-muted, #64748b) 72%, transparent);
+  border: 1px solid var(--ag-text-muted, #757575);
   border-radius: 6px;
   color: var(--ag-text, rgba(255, 255, 255, 0.88));
   font: inherit;
@@ -167,7 +167,7 @@ export const STATUSBAR_STYLES = `
 }
 .agy-inline-btn:hover:not(:disabled) {
   background: var(--ag-hover-bg, rgba(255, 255, 255, 0.13));
-  border-color: var(--ag-border-strong, var(--ag-border, rgba(148, 163, 184, 0.34)));
+  border-color: var(--ag-text, #757575);
 }
 .agy-inline-btn:focus-visible:not(:disabled) {
   background: var(--ag-hover-bg, rgba(255, 255, 255, 0.13));
@@ -176,7 +176,7 @@ export const STATUSBAR_STYLES = `
 }
 .agy-inline-btn[aria-expanded="true"] {
   background: var(--ag-accent-subtle, rgba(59, 130, 246, 0.18));
-  border-color: var(--ag-accent-border, rgba(59, 130, 246, 0.45));
+  border-color: var(--ag-accent, #2563eb);
   color: var(--ag-text, #f3f4f6);
 }
 .agy-inline-btn:disabled {

@@ -110,7 +110,7 @@ function lstatSyncOrNull(targetPath, fsApi = fs) {
   try {
     return fsApi.lstatSync(targetPath);
   } catch (err) {
-    if (err && err.code === 'ENOENT') {
+    if (err && err.code === COMMON_ERROR_CODE.ENOENT) {
       return null;
     }
     throw err;
@@ -121,7 +121,7 @@ async function lstatAsyncOrNull(targetPath, fspApi = fs.promises) {
   try {
     return await fspApi.lstat(targetPath);
   } catch (err) {
-    if (err && err.code === 'ENOENT') {
+    if (err && err.code === COMMON_ERROR_CODE.ENOENT) {
       return null;
     }
     throw err;
@@ -342,7 +342,7 @@ export function createSettingsBridgePublisher({
     try {
       return parseActiveState(fs.readFileSync(verifiedTarget, 'utf8'));
     } catch (readErr) {
-      if (readErr?.code === 'ENOENT') return null;
+      if (readErr?.code === COMMON_ERROR_CODE.ENOENT) return null;
       throw readErr;
     }
   }
@@ -357,7 +357,7 @@ export function createSettingsBridgePublisher({
     try {
       return parseActiveState(await fs.promises.readFile(verifiedTarget, 'utf8'));
     } catch (readErr) {
-      if (readErr?.code === 'ENOENT') return null;
+      if (readErr?.code === COMMON_ERROR_CODE.ENOENT) return null;
       throw readErr;
     }
   }

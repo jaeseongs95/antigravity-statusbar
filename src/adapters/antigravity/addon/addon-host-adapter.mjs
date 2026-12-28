@@ -21,7 +21,7 @@ import { RENDERER_ENUMS as E } from './enums.mjs';
  */
 export function createAddonHostAdapter(addonHost, slotSpec = 'antigravity-statusbar.root') {
   if (!addonHost || typeof addonHost !== 'object') {
-    throw new Error('ERR_MISSING_ADDON_HOST_CAPABILITY_HANDLE');
+    throw new Error(E.CE.MCH);
   }
 
   let rootSlotId = '';
@@ -50,7 +50,7 @@ export function createAddonHostAdapter(addonHost, slotSpec = 'antigravity-status
     typeof addonHost.ui.removeStyle !== 'function' ||
     typeof addonHost.lifecycle.onDispose !== 'function'
   ) {
-    throw new Error('ERR_MISSING_ADDON_HOST_CAPABILITY_HANDLE');
+    throw new Error(E.CE.MCH);
   }
 
   const envObj = addonHost.env && typeof addonHost.env === 'object' ? addonHost.env : {};

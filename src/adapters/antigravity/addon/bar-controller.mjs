@@ -201,8 +201,28 @@ export function createBarController({
   }
 
   function logWarn(scope, err) {
-    if (typeof console !== 'undefined' && typeof console.warn === 'function') {
-      console.warn(`[statusbar] ${scope}:`, err?.message || String(err));
+    if (typeof console === 'undefined' || typeof console.warn !== 'function') return;
+    let safeDetail = 'ERR_UNKNOWN';
+    try {
+      if (typeof err === 'string') {
+        const trimmed = err.trim();
+        safeDetail = /^[A-Z][A-Z0-9_]{1,63}$/.test(trimmed) ? trimmed : 'ERR_UNKNOWN';
+      } else if (err && typeof err === 'object') {
+        const rawCode = err.code;
+        const rawName = err.name;
+        if (typeof rawCode === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(rawCode.trim())) {
+          safeDetail = rawCode.trim();
+        } else if (typeof rawName === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(rawName.trim())) {
+          safeDetail = rawName.trim();
+        }
+      }
+    } catch {
+      safeDetail = 'ERR_UNREADABLE';
+    }
+    try {
+      console.warn(`[statusbar] ${scope}:`, safeDetail);
+    } catch {
+      // Never propagate console logging errors across UI boundaries
     }
   }
 
@@ -268,13 +288,21 @@ export function createBarController({
   }
 
   function redactUiText(text) {
-    const raw = text ? String(text) : '';
-    if (!raw || !isFn(hp?.redactText)) return raw;
+    const fallback = i18n.t().redactedFallback || '[REDACTED]';
     try {
-      return String(hp.redactText(raw));
+      const raw = text ? String(text) : '';
+      if (!raw) return '';
+      const redactFn = hp ? hp.redactText : null;
+      if (!isFn(redactFn)) return raw;
+      const out = redactFn(raw);
+      if (typeof out !== 'string') {
+        logWarn('redactText', 'ERR_REDACT_NON_STRING');
+        return fallback;
+      }
+      return out;
     } catch (redactErr) {
       logWarn('redactText', redactErr);
-      return i18n.t().redactedFallback || '[REDACTED]';
+      return fallback;
     }
   }
 
@@ -302,6 +330,7 @@ export function createBarController({
   }
 
   function showNote(text, durationMs = 4000, toastVariant = null) {
+    if (st.disposed) return;
     const safeText = redactUiText(text);
     if (timers.note) {
       cancelTimeout(timers.note);
@@ -333,6 +362,7 @@ export function createBarController({
   }
 
   function setDraftFeedback(kind, text, isErr = false, action = null) {
+    if (st.disposed) return;
     const safeText = redactUiText(text);
     const isModal = kind === E.FT.M;
     const isSettings = kind === E.FT.S;
@@ -878,13 +908,14 @@ export function createBarController({
       };
     }
     if (!u.ok && u.reason) {
+      const safeReason = redactUiText(u.reason);
       return {
         ...base,
         badgeText: tr.updateBadgeError,
         badgeVariant: E.UV.D,
         summaryText:
           resolveUpdateFailureMessage(tr, u.reason) ||
-          fmt(tr.updateSummaryError, { reason: u.reason }),
+          fmt(tr.updateSummaryError, { reason: safeReason }),
       };
     }
     if (u.appliedVersion) {
@@ -1156,6 +1187,7 @@ export function createBarController({
       logWarn('writeClipboardText', clipErr);
       res = { ok: false };
     }
+    if (st.disposed) return false;
     const ok = Boolean(res && res.ok !== false);
     const msg = ok ? tr.summaryCopied : tr.summaryCopyFailed;
     if (ov.popH) setPf(msg, !ok);
@@ -1195,13 +1227,14 @@ export function createBarController({
       logWarn('exportText', expErr);
       res = { ok: false };
     }
+    if (st.disposed) return false;
     const ok = Boolean(res && res.ok !== false);
     setSf(ok ? tr.settingsExported : tr.settingsExportFailed, !ok);
     return ok;
   }
 
   async function handleImportSettings() {
-    if (st.disposed || locks.importingSettings || !isFn(hp?.importText)) return false;
+    if (st.disposed || locks.importingSettings || locks.savingLimit || !isFn(hp?.importText)) return false;
     locks.importingSettings = true;
     const tr = i18n.t();
     try {
@@ -1210,10 +1243,10 @@ export function createBarController({
         res = await hp.importText({ accept: '.json,application/json', maxBytes: 16384 });
       } catch (impErr) {
         logWarn('importText', impErr);
-        setSf(tr.settingsImportFailed, true);
+        if (!st.disposed) setSf(tr.settingsImportFailed, true);
         return false;
       }
-      if (!res || res.cancelled) return false;
+      if (st.disposed || !res || res.cancelled) return false;
       if (res.ok === false || typeof res.text !== 'string') {
         setSf(tr.settingsImportFailed, true);
         return false;
@@ -1266,16 +1299,16 @@ export function createBarController({
         setSf(tr.settingsImportInvalid, true);
         return false;
       }
-      const latest = await api.post(E.AP.SETTINGS_UPDATE, patch);
+      if (st.disposed || locks.savingLimit) return false;
+      const latest = await postLockedSettingsUpdate(patch, { resetModalDefault: true });
+      if (st.disposed) return false;
       if (latest) {
-        if (isFn(onSettingsChanged)) onSettingsChanged(latest);
-        await finSetMut({ resetModalDefault: true });
+        setSf(tr.settingsImported, false);
+        render();
       }
-      setSf(tr.settingsImported, false);
-      render();
       return true;
     } catch (err) {
-      setSf(formatSafeErr(err, tr.settingsImportFailed), true);
+      if (!st.disposed) setSf(formatSafeErr(err, tr.settingsImportFailed), true);
       return false;
     } finally {
       locks.importingSettings = false;
@@ -1852,14 +1885,17 @@ export function createBarController({
   }
 
   async function handleCustomCommand(btnDef, btnEl) {
+    if (st.disposed) return;
     const sid = getSessionId();
     if (!sid || !btnDef?.command) return;
     if (btnEl) btnEl.disabled = true;
     try {
-      await api.post(E.AP.COMMAND, { sessionId: sid, command: btnDef.command });
+      await api.post(E.AP.COMMAND, { sessionId: sid, command: btnDef.command }, hp?.lifecycleSignal || undefined);
+      if (st.disposed) return;
       showNote(`${btnDef.label}: ${i18n.t().cmdSent}`, 4000, E.UV.S);
       if (isFn(onBurstRequested)) onBurstRequested();
     } catch (cmdErr) {
+      if (st.disposed) return;
       logWarn('customCommand', cmdErr);
       if (isFn(onSidecarRequestError)) onSidecarRequestError(cmdErr);
       const code = formatSafeErr(cmdErr, i18n.t().genericError);
@@ -1870,22 +1906,29 @@ export function createBarController({
   }
 
   async function handleToggleAddon(id, enabled, isRuntime) {
+    if (st.disposed) return;
     const key = `${isRuntime ? 'r' : 'p'}:${id}`;
     if (locks.togglingAddons.has(key)) return;
     locks.togglingAddons.add(key);
     try {
-      const updated = await api.post(E.AP.ADDONS_TOGGLE, { id, enabled, runtime: isRuntime });
+      const updated = await api.post(
+        E.AP.ADDONS_TOGGLE,
+        { id, enabled, runtime: isRuntime },
+        hp?.lifecycleSignal || undefined,
+      );
+      if (st.disposed) return;
       addons.applyPersistedSettings(updated);
       setSf(i18n.t().applied, false);
       render();
     } catch (err) {
-      setSf(formatSafeErr(err, i18n.t().genericError), true);
+      if (!st.disposed) setSf(formatSafeErr(err, i18n.t().genericError), true);
     } finally {
       locks.togglingAddons.delete(key);
     }
   }
 
   async function handleRemoveAddon(id, isRuntime) {
+    if (st.disposed) return;
     if (isRuntime) {
       addons.removeRuntime(id);
       render();
@@ -1920,12 +1963,13 @@ export function createBarController({
         }
         if (!confirmed || st.disposed) return;
       }
-      const updated = await api.post(E.AP.ADDONS_REMOVE, { id });
+      const updated = await api.post(E.AP.ADDONS_REMOVE, { id }, hp?.lifecycleSignal || undefined);
+      if (st.disposed) return;
       addons.applyPersistedSettings(updated);
       setSf(i18n.t().applied, false);
       render();
     } catch (err) {
-      setSf(formatSafeErr(err, i18n.t().genericError), true);
+      if (!st.disposed) setSf(formatSafeErr(err, i18n.t().genericError), true);
     } finally {
       locks.removingAddons.delete(id);
     }
@@ -2144,33 +2188,39 @@ export function createBarController({
   }
 
   async function handleCompact() {
+    if (st.disposed) return;
     const sid = getSessionId();
     if (!sid || locks.compacting || st.snapshot?.compaction?.inProgress) return;
     locks.compacting = true;
     barView.compactBtn.disabled = true;
     render();
     try {
-      await api.post(E.AP.COMPACT, { sessionId: sid });
+      await api.post(E.AP.COMPACT, { sessionId: sid }, hp?.lifecycleSignal || undefined);
+      if (st.disposed) return;
       showNote(i18n.t().compactSent, 4000, E.UV.S);
       if (isFn(onBurstRequested)) onBurstRequested();
       void refreshSnapshot();
     } catch (err) {
-      showNote(
-        err?.code === E.SE.CIP ? i18n.t().compactInProgress : i18n.t().compactFail,
-        4000,
-        E.UV.E,
-      );
+      if (!st.disposed) {
+        showNote(
+          err?.code === E.SE.CIP ? i18n.t().compactInProgress : i18n.t().compactFail,
+          4000,
+          E.UV.E,
+        );
+      }
     } finally {
       locks.compacting = false;
-      render();
+      if (!st.disposed) render();
     }
   }
 
   async function finSetMut({ resetModalDefault = false } = {}) {
+    if (st.disposed) return;
     popupDraft.dirty = false;
     popupDraft.syncedKey = '';
     if (resetModalDefault) modalDraft.defaultDirty = false;
     await refreshSnapshot({ waitForFresh: true });
+    if (st.disposed) return;
     syncPopDraft(true);
     if (resetModalDefault) syncModDraft(true);
   }
@@ -2178,17 +2228,18 @@ export function createBarController({
   async function postLockedSettingsUpdate(payload, finOpts) {
     locks.savingLimit = true;
     try {
-      const updated = await api.post(E.AP.SETTINGS_UPDATE, payload);
+      const updated = await api.post(E.AP.SETTINGS_UPDATE, payload, hp?.lifecycleSignal || undefined);
+      if (st.disposed) return null;
       if (isFn(onSettingsChanged)) onSettingsChanged(updated);
       await finSetMut(finOpts);
-      return updated;
+      return st.disposed ? null : updated;
     } finally {
       locks.savingLimit = false;
     }
   }
 
   async function handleApplyLimit() {
-    if (locks.savingLimit) return;
+    if (st.disposed || locks.savingLimit) return;
     const tr = i18n.t();
     const parsedLimit = parseStrictLimitInput(popupDraft.customLimit, { allowBlank: true });
     if (!parsedLimit.ok) {
@@ -2208,6 +2259,7 @@ export function createBarController({
         : { sessionLimit: { sessionId: sid, limit: limitVal } };
     try {
       await postLockedSettingsUpdate(payload);
+      if (st.disposed) return;
       const hostMax = st.snapshot?.maxContextTokens || 0;
       const sessionOverrideVal = getSavedLimitForScope(E.LS.SESSION);
       if (scope === E.LS.DEFAULT && limitVal !== null && typeof sessionOverrideVal === 'number') {
@@ -2230,12 +2282,12 @@ export function createBarController({
         setPf(tr.applied, false);
       }
     } catch (err) {
-      setPf(formatSafeErr(err, tr.genericError), true);
+      if (!st.disposed) setPf(formatSafeErr(err, tr.genericError), true);
     }
   }
 
   async function handleSaveGlobalDefault(rawInputValue) {
-    if (locks.savingLimit) return;
+    if (st.disposed || locks.savingLimit) return;
     const tr = i18n.t();
     const parsedLimit = parseStrictLimitInput(rawInputValue, { allowBlank: true });
     if (!parsedLimit.ok) {
@@ -2245,6 +2297,7 @@ export function createBarController({
     const limitVal = parsedLimit.value;
     try {
       await postLockedSettingsUpdate({ defaultCustomLimit: limitVal }, { resetModalDefault: true });
+      if (st.disposed) return;
       const sessionOverrideVal = getSavedLimitForScope(E.LS.SESSION);
       if (limitVal !== null && typeof sessionOverrideVal === 'number') {
         setMf(
@@ -2258,12 +2311,12 @@ export function createBarController({
         setMf(tr.applied, false);
       }
     } catch (err) {
-      setMf(formatSafeErr(err, tr.genericError), true);
+      if (!st.disposed) setMf(formatSafeErr(err, tr.genericError), true);
     }
   }
 
   async function handleSaveModelLimit(rawModelName, rawLimitValue) {
-    if (locks.savingLimit) return;
+    if (st.disposed || locks.savingLimit) return;
     const tr = i18n.t();
     const model = String(rawModelName || '').trim();
     if (!model || model.length > 128) {
@@ -2281,6 +2334,7 @@ export function createBarController({
     }
     try {
       await postLockedSettingsUpdate({ modelLimit: { model, limit: limitVal } });
+      if (st.disposed) return;
       if (limitVal !== null) {
         modalDraft.modelNameInput = '';
         modalDraft.modelLimitInput = '';
@@ -2288,12 +2342,12 @@ export function createBarController({
       }
       setMf(tr.applied, false);
     } catch (err) {
-      setMf(formatSafeErr(err, tr.genericError), true);
+      if (!st.disposed) setMf(formatSafeErr(err, tr.genericError), true);
     }
   }
 
   async function handleClearCurrentSessionLimit() {
-    if (locks.savingLimit) return;
+    if (st.disposed || locks.savingLimit) return;
     const tr = i18n.t();
     const sid = getSessionId();
     if (!sid) {
@@ -2302,34 +2356,42 @@ export function createBarController({
     }
     try {
       await postLockedSettingsUpdate({ sessionLimit: { sessionId: sid, limit: null } });
+      if (st.disposed) return;
       setMf(tr.applied, false);
     } catch (err) {
-      setMf(formatSafeErr(err, tr.genericError), true);
+      if (!st.disposed) setMf(formatSafeErr(err, tr.genericError), true);
     }
   }
 
   async function handleToggleAutoCompact(nextValue) {
-    if (st.savingAutoCompact) return;
+    if (st.disposed || st.savingAutoCompact) return;
     st.savingAutoCompact = true;
     const prev = sh.autoCompactEnabled;
     const next = typeof nextValue === 'boolean' ? nextValue : !prev;
     sh.autoCompactEnabled = next;
     render();
     try {
-      const updated = await api.post(E.AP.SETTINGS_UPDATE, { autoCompact: next });
+      const updated = await api.post(
+        E.AP.SETTINGS_UPDATE,
+        { autoCompact: next },
+        hp?.lifecycleSignal || undefined,
+      );
+      if (st.disposed) return;
       if (isFn(onSettingsChanged)) onSettingsChanged(updated);
       setSf(i18n.t().applied, false);
     } catch (err) {
       sh.autoCompactEnabled = prev;
-      render();
-      setSf(formatSafeErr(err, i18n.t().genericError), true);
+      if (!st.disposed) {
+        render();
+        setSf(formatSafeErr(err, i18n.t().genericError), true);
+      }
     } finally {
       st.savingAutoCompact = false;
     }
   }
 
   async function handleSetAutoCompactWhileRunning(nextMode) {
-    if (st.savingAutoCompactMode) return;
+    if (st.disposed || st.savingAutoCompactMode) return;
     const prev = sh.autoCompactWhileRunning === E.AC.DEFER ? E.AC.DEFER : E.AC.RESUME;
     const next = nextMode === E.AC.DEFER ? E.AC.DEFER : E.AC.RESUME;
     if (next === prev) return;
@@ -2337,7 +2399,12 @@ export function createBarController({
     sh.autoCompactWhileRunning = next;
     render();
     try {
-      const updated = await api.post(E.AP.SETTINGS_UPDATE, { autoCompactWhileRunning: next });
+      const updated = await api.post(
+        E.AP.SETTINGS_UPDATE,
+        { autoCompactWhileRunning: next },
+        hp?.lifecycleSignal || undefined,
+      );
+      if (st.disposed) return;
       if (st.snapshot && typeof st.snapshot === 'object') {
         st.snapshot.autoCompactWhileRunning = next;
       }
@@ -2345,8 +2412,10 @@ export function createBarController({
       setSf(i18n.t().applied, false);
     } catch (err) {
       sh.autoCompactWhileRunning = prev;
-      render();
-      setSf(formatSafeErr(err, i18n.t().genericError), true);
+      if (!st.disposed) {
+        render();
+        setSf(formatSafeErr(err, i18n.t().genericError), true);
+      }
     } finally {
       st.savingAutoCompactMode = false;
     }
@@ -2380,6 +2449,8 @@ export function createBarController({
       });
       if (isFn(unsub)) {
         st.updUnsub = unsub;
+      } else if (unsub && isFn(unsub.dispose)) {
+        st.updUnsub = () => unsub.dispose();
       }
     } catch (updErr) {
       logWarn('onUpdateStatusChange', updErr);
