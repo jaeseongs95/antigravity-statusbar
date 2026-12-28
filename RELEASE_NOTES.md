@@ -40,7 +40,7 @@ Minor release aligning `antigravity-statusbar` with **Extenra `v6.1.0`** (`Addon
 ## Compatibility & Verification
 - **Supported Environments**: Windows / macOS / Linux, Node.js `>= 24.0.0`, Extenra `>= 6.1.0`
 - **Manifest Contract**: `AddonManifest.v4` (`schemaVersion: 4`, `apiVersion: 3`, `minHostVersion: "6.1.0"`)
-- **Modular Renderer Bundle Merkle SHA-256**: `3d0630f0896a8f79f1a1cb9841658d11d3d7b0ef57f23a1d0347ef6ec7c96420` (13 files)
+- **Modular Renderer Bundle Merkle SHA-256**: `39ee4154910c91d91dfa0ec1c60255b24e9c30c11f4f15743c03201920d04f77` (13 files)
 - **Release Assets**: `antigravity-statusbar-v6.1.0.tar.gz`, `SHA256SUMS.txt`
 - **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v6.0.1...v6.1.0
 
@@ -88,7 +88,7 @@ Minor release aligning `antigravity-statusbar` with **Extenra `v6.1.0`** (`Addon
 ## 호환성 및 배포 정보
 - **지원 환경**: Windows / macOS / Linux, Node.js `>= 24.0.0`, Extenra `>= 6.1.0`
 - **매니페스트 규격**: `AddonManifest.v4` (`schemaVersion: 4`, `apiVersion: 3`, `minHostVersion: "6.1.0"`)
-- **모듈형 렌더러 번들 Merkle SHA-256**: `3d0630f0896a8f79f1a1cb9841658d11d3d7b0ef57f23a1d0347ef6ec7c96420` (13파일)
+- **모듈형 렌더러 번들 Merkle SHA-256**: `39ee4154910c91d91dfa0ec1c60255b24e9c30c11f4f15743c03201920d04f77` (13파일)
 - **릴리즈 자산**: `antigravity-statusbar-v6.1.0.tar.gz`, `SHA256SUMS.txt`
 - **전체 변경 이력**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v6.0.1...v6.1.0
 

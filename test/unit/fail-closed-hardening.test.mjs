@@ -756,20 +756,12 @@ test(
     await fsp.writeFile(path.join(srcRepo, 'addon-manifest.v4.json'), '{"version":"6.1.0"}\n', 'utf8');
     const observedBundleModes = [];
     const origWriteFile = fsp.writeFile;
-    const origChmod = fsp.chmod;
     fsp.writeFile = async (targetPath, data, options) => {
       const normalized = String(targetPath).replace(/\\/g, '/');
       if (normalized.includes('/runtime/renderer/')) {
         observedBundleModes.push({ op: 'writeFile', file: path.basename(normalized), mode: options?.mode });
       }
       return origWriteFile.call(fsp, targetPath, data, options);
-    };
-    fsp.chmod = async (targetPath, mode) => {
-      const normalized = String(targetPath).replace(/\\/g, '/');
-      if (normalized.includes('/runtime/renderer/')) {
-        observedBundleModes.push({ op: 'chmod', file: path.basename(normalized), mode });
-      }
-      return origChmod.call(fsp, targetPath, mode);
     };
     try {
       const res = await installPlugin({ repoRoot: srcRepo, destDir: dstDir });
@@ -785,10 +777,8 @@ test(
       assert.equal(resExdev.mode, 'in-place-fallback');
     } finally {
       fsp.writeFile = origWriteFile;
-      fsp.chmod = origChmod;
     }
-    const writeEntries = observedBundleModes.filter((e) => e.op === 'writeFile');
-    assert.ok(writeEntries.length >= 26, `expected >= 26 renderer bundle writes across atomic+fallback, got ${writeEntries.length}`);
+    assert.ok(observedBundleModes.length >= 26, `expected >= 26 renderer bundle writes across atomic+fallback, got ${observedBundleModes.length}`);
     for (const entry of observedBundleModes) {
       assert.equal(entry.mode, 0o644, `install-plugin ${entry.op} for ${entry.file} must enforce mode 0o644`);
     }

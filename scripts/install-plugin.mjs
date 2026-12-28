@@ -57,11 +57,6 @@ const FALLBACK_RENAME_CODES = new Set([
   FS_ERROR_CODE.EACCES,
   FS_ERROR_CODE.EXDEV,
 ]);
-const UNSUPPORTED_CHMOD_CODES = new Set([
-  FS_ERROR_CODE.ENOSYS,
-  FS_ERROR_CODE.EOPNOTSUPP,
-  FS_ERROR_CODE.EINVAL,
-]);
 const RENAME_MAX_TOTAL_MS = 2_500;
 const MAX_SOURCE_TREE_DEPTH = 64;
 const RM_CLEANUP_OPTIONS = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 };
@@ -521,13 +516,6 @@ export async function installPlugin({
         encoding: 'utf8',
         mode: 0o644,
       });
-      try {
-        await fs.chmod(stagedFile, 0o644);
-      } catch (chmodErr) {
-        if (!UNSUPPORTED_CHMOD_CODES.has(chmodErr?.code)) {
-          throw chmodErr;
-        }
-      }
     }
 
     // Re-verify destination directory immediately before preserving data/ and swapping (TOCTOU)

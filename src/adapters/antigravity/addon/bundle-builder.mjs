@@ -33,6 +33,8 @@ import {
   assertAddonRegistryPort,
   assertRendererHostPort,
   assertStatusbarApiPort,
+  safeLogWarn,
+  trimSafe,
 } from './ports.mjs';
 import { STATUSBAR_STYLE_ID, STATUSBAR_STYLES } from './styles.mjs';
 import { OVERLAY_SURFACE_STYLES } from './surface-styles.mjs';
@@ -625,7 +627,7 @@ export function renderAddonRendererBundleFiles(opts = {}) {
     [
       'addon-host-adapter.js',
       buildCjsModuleSource(
-        ["const E = require('./enums.json');"],
+        ["const E = require('./enums.json');", "const { trimSafe } = require('./ports.js');"],
         [createAddonHostAdapter.toString()],
         ['createAddonHostAdapter'],
       ),
@@ -633,14 +635,18 @@ export function renderAddonRendererBundleFiles(opts = {}) {
     [
       'api-client.js',
       buildCjsModuleSource(
-        ["const E = require('./enums.json');"],
+        ["const E = require('./enums.json');", "const { trimSafe } = require('./ports.js');"],
         [createSidecarApiClient.toString()],
         ['createSidecarApiClient'],
       ),
     ],
     [
       'bar-controller.js',
-      buildCjsModuleSource(["const E = require('./enums.json');"], [createBarController.toString()], ['createBarController']),
+      buildCjsModuleSource(
+        ["const E = require('./enums.json');", "const { trimSafe } = require('./ports.js');"],
+        [createBarController.toString()],
+        ['createBarController'],
+      ),
     ],
     [
       'bar-view.js',
@@ -649,7 +655,7 @@ export function renderAddonRendererBundleFiles(opts = {}) {
     [
       'bootstrap.js',
       buildCjsModuleSource(
-        ["const E = require('./enums.json');"],
+        ["const E = require('./enums.json');", "const { trimSafe, safeLogWarn: logWarn } = require('./ports.js');"],
         [createBodyMutationObserver.toString(), startAddonStatusbar.toString()],
         ['createBodyMutationObserver', 'startAddonStatusbar'],
       ),
@@ -666,8 +672,14 @@ export function renderAddonRendererBundleFiles(opts = {}) {
       'ports.js',
       buildCjsModuleSource(
         [],
-        [assertRendererHostPort.toString(), assertStatusbarApiPort.toString(), assertAddonRegistryPort.toString()],
-        ['assertRendererHostPort', 'assertStatusbarApiPort', 'assertAddonRegistryPort'],
+        [
+          assertRendererHostPort.toString(),
+          assertStatusbarApiPort.toString(),
+          assertAddonRegistryPort.toString(),
+          trimSafe.toString(),
+          safeLogWarn.toString(),
+        ],
+        ['assertRendererHostPort', 'assertStatusbarApiPort', 'assertAddonRegistryPort', 'trimSafe', 'safeLogWarn'],
       ),
     ],
     [

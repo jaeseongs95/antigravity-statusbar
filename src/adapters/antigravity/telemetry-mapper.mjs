@@ -16,12 +16,56 @@ import {
   USED_TOKENS_SOURCE,
 } from '../../core/model/enums.mjs';
 
-const ANSI_ESCAPE_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-Z\\-_]/g;
-const UNSAFE_TEXT_CHARS_RE = /[\x00-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+function isUnsafeDisplayCodePoint(code) {
+  return (
+    code <= 0x1f ||
+    code === 0x7f ||
+    code === 0x200e ||
+    code === 0x200f ||
+    (code >= 0x202a && code <= 0x202e) ||
+    (code >= 0x2066 && code <= 0x2069)
+  );
+}
+
+function skipAnsiEscapeAt(value, index) {
+  const next = index + 1;
+  if (next >= value.length) return index;
+  const nextCode = value.charCodeAt(next);
+  if (nextCode === 0x5b) {
+    let j = next + 1;
+    while (j < value.length) {
+      const c = value.charCodeAt(j);
+      if ((c >= 0x30 && c <= 0x3f) || (c >= 0x20 && c <= 0x2f)) {
+        j += 1;
+      } else {
+        break;
+      }
+    }
+    if (j < value.length) {
+      const term = value.charCodeAt(j);
+      if (term >= 0x40 && term <= 0x7e) return j;
+    }
+    return index;
+  }
+  if (nextCode >= 0x40 && nextCode <= 0x5f) {
+    return next;
+  }
+  return index;
+}
 
 function sanitizeDisplayText(value) {
   if (typeof value !== 'string') return '';
-  return value.replace(ANSI_ESCAPE_RE, '').replace(UNSAFE_TEXT_CHARS_RE, '');
+  let out = '';
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code === 0x1b) {
+      i = skipAnsiEscapeAt(value, i);
+      continue;
+    }
+    if (isUnsafeDisplayCodePoint(code)) continue;
+    out += value[i];
+  }
+  return out;
 }
 
 function sanitizeNullableDisplayText(value) {

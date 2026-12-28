@@ -1,4 +1,5 @@
 import { RENDERER_ENUMS as E } from './enums.mjs';
+import { trimSafe } from './ports.mjs';
 
 /**
  * Adapter translating the Antigravity `AddonContextV3` capability handle (`addonHost`)
@@ -25,25 +26,6 @@ export function createAddonHostAdapter(addonHost, slotSpec = 'antigravity-status
   }
   const ownHas = Object.hasOwn;
   const hasOwn = (obj, key) => obj !== null && (typeof obj === 'object' || typeof obj === 'function') && ownHas(obj, key);
-  const trimSafe = (raw) => {
-    if (typeof raw !== 'string') return '';
-    let s = 0;
-    let e = raw.length;
-    while (s < e) {
-      const ch = raw[s];
-      if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f' || ch === '\v' || ch === '\u00a0' || ch === '\ufeff') s += 1;
-      else break;
-    }
-    while (e > s) {
-      const ch = raw[e - 1];
-      if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f' || ch === '\v' || ch === '\u00a0' || ch === '\ufeff') e -= 1;
-      else break;
-    }
-    if (s === 0 && e === raw.length) return raw;
-    let out = '';
-    for (let i = s; i < e; i += 1) out += raw[i];
-    return out;
-  };
 
   let rootSlotId = '';
   if (typeof slotSpec === 'string') {

@@ -1,4 +1,5 @@
 import { RENDERER_ENUMS as E } from './enums.mjs';
+import { safeLogWarn as logWarn, trimSafe } from './ports.mjs';
 
 /**
  * AddonManifest.v4 / AddonContextV3 lifecycle bootstrap & host integration coordinator (SRP / DIP).
@@ -149,52 +150,7 @@ export function startAddonStatusbar({
 
   const ownHas = Object.hasOwn;
   const hasOwn = (obj, key) => obj !== null && (typeof obj === 'object' || typeof obj === 'function') && ownHas(obj, key);
-  const trimSafe = (raw) => {
-    if (typeof raw !== 'string') return '';
-    let s = 0;
-    let e = raw.length;
-    while (s < e) {
-      const ch = raw[s];
-      if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f' || ch === '\v' || ch === '\u00a0' || ch === '\ufeff') s += 1;
-      else break;
-    }
-    while (e > s) {
-      const ch = raw[e - 1];
-      if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f' || ch === '\v' || ch === '\u00a0' || ch === '\ufeff') e -= 1;
-      else break;
-    }
-    if (s === 0 && e === raw.length) return raw;
-    let out = '';
-    for (let i = s; i < e; i += 1) out += raw[i];
-    return out;
-  };
   const isFn = (v) => typeof v === 'function';
-  const logWarn = (scope, err) => {
-    if (typeof console === 'undefined' || typeof console.warn !== 'function') return;
-    let safeDetail = 'ERR_UNKNOWN';
-    try {
-      if (typeof err === 'string') {
-        safeDetail = trimSafe(err) || 'ERR_UNKNOWN';
-      } else if (err && typeof err === 'object') {
-        const msg = (hasOwn(err, 'message') ? err.message : undefined);
-        const code = (hasOwn(err, 'code') ? err.code : undefined);
-        const name = (hasOwn(err, 'name') ? err.name : undefined);
-        if (typeof msg === 'string' && trimSafe(msg)) safeDetail = trimSafe(msg);
-        else if (typeof code === 'string' && trimSafe(code)) safeDetail = trimSafe(code);
-        else if (typeof name === 'string' && trimSafe(name)) safeDetail = trimSafe(name);
-        else safeDetail = String(err);
-      } else if (err !== undefined && err !== null) {
-        safeDetail = String(err);
-      }
-    } catch {
-      safeDetail = 'ERR_UNSERIALIZABLE_ERROR';
-    }
-    try {
-      console.warn(`[statusbar] ${scope}:`, safeDetail);
-    } catch {
-      // Never propagate console failures across lifecycle teardown
-    }
-  };
   const isRem = Boolean(hp && hp.surface === E.HS.REMOTE_WEB);
   const hasStatInit = hasStaticInitialConnection;
   const NORM_MS = (hasOwn(pollConfig, 'normalPollMs') ? pollConfig.normalPollMs : undefined) || 1000;
@@ -1734,34 +1690,6 @@ export function startStandbyStatusbar({
   }
 
   const isFn = (v) => typeof v === 'function';
-  const ownHas = Object.hasOwn;
-  const hasOwn = (obj, key) => obj !== null && (typeof obj === 'object' || typeof obj === 'function') && ownHas(obj, key);
-  const logWarn = (scope, err) => {
-    if (typeof console === 'undefined' || typeof console.warn !== 'function') return;
-    let safeDetail = 'ERR_UNKNOWN';
-    try {
-      if (typeof err === 'string') {
-        safeDetail = err || 'ERR_UNKNOWN';
-      } else if (err && typeof err === 'object') {
-        const msg = (hasOwn(err, 'message') ? err.message : undefined);
-        const code = (hasOwn(err, 'code') ? err.code : undefined);
-        const name = (hasOwn(err, 'name') ? err.name : undefined);
-        if (typeof msg === 'string' && msg) safeDetail = msg;
-        else if (typeof code === 'string' && code) safeDetail = code;
-        else if (typeof name === 'string' && name) safeDetail = name;
-        else safeDetail = String(err);
-      } else if (err !== undefined && err !== null) {
-        safeDetail = String(err);
-      }
-    } catch {
-      safeDetail = 'ERR_UNSERIALIZABLE_ERROR';
-    }
-    try {
-      console.warn(`[statusbar] ${scope}:`, safeDetail);
-    } catch {
-      // Never propagate console errors across standby lifecycle
-    }
-  };
   const isIgnNode = (node) => {
     if (!node || !isFn(hp.isElementInsideIgnored)) return false;
     try {
