@@ -7,10 +7,11 @@ import {
 import {
   CHECKPOINT_STATUS_KEYWORD,
   CHECKPOINT_TRIGGER,
+  CORE_TIMEOUT_ERROR_CODES,
   FALLBACK_TOKEN,
-  QUOTA_WINDOW,
   TOKEN_GROUP_KEY,
   TRAJECTORY_STATUS_KEYWORD,
+  TRANSPORT_ERROR_CODE,
   USED_TOKENS_SOURCE,
 } from '../../core/model/enums.mjs';
 
@@ -154,27 +155,35 @@ export function buildStreamAgentStatePayload(conversationId) {
 
 function isStreamSchemaRejectionError(error) {
   if (!error || typeof error !== 'object') return false;
-  if (error.details?.reason === 'ERR_STREAM_FRAME_TOO_LARGE') return false;
-  const status = typeof error.httpStatus === 'number' ? error.httpStatus : typeof error.status === 'number' ? error.status : 0;
-  if (status >= 500) return false;
-  const code = typeof error.code === 'string' ? error.code.toUpperCase() : '';
-  if (code === 'ETIMEDOUT' || code === 'TIMEOUT' || code === 'ERR_TIMEOUT' || code === 'DEADLINE_EXCEEDED') {
+  if (
+    error.details?.reason === TRANSPORT_ERROR_CODE.STREAM_FRAME_TOO_LARGE ||
+    error.details?.reason === TRANSPORT_ERROR_CODE.RESPONSE_CAP_EXCEEDED
+  ) {
     return false;
   }
-  if (status === 400 || code === 'INVALID_ARGUMENT') {
+  const code = typeof error.code === 'string' ? error.code.toUpperCase() : '';
+  if (CORE_TIMEOUT_ERROR_CODES.includes(code)) {
+    return false;
+  }
+  const status =
+    typeof error.httpStatus === 'number'
+      ? error.httpStatus
+      : typeof error.status === 'number'
+        ? error.status
+        : 0;
+  const upstreamStatus =
+    typeof error.details?.upstreamStatus === 'number' ? error.details.upstreamStatus : 0;
+  const grpcCode =
+    typeof error.details?.grpcCode === 'string' ? error.details.grpcCode.toUpperCase() : '';
+
+  if (
+    upstreamStatus === 400 ||
+    grpcCode === TRANSPORT_ERROR_CODE.INVALID_ARGUMENT ||
+    code === TRANSPORT_ERROR_CODE.INVALID_ARGUMENT
+  ) {
     return true;
   }
-  const msg = typeof error.message === 'string' ? error.message.toLowerCase() : '';
-  if (!msg || msg.includes('exceeds 4mb cap') || msg.includes('timed out')) {
-    return false;
-  }
-  return (
-    msg.includes('invalid status/content-type (400') ||
-    msg.includes('http 400') ||
-    msg.includes('unknown field') ||
-    msg.includes('unmarshal') ||
-    msg.includes('invalid_argument')
-  );
+  return status === 400;
 }
 
 function collectMetadataSources(info) {
@@ -1513,7 +1522,7 @@ export function mapSessionTelemetry({
 
   const tokenBreakdown = normalizeTokenGroups(
     rawGroups.map((g) => ({
-      key: pickTokenGroupField(g, ['source', 'groupType', 'type', 'name', 'category']) ?? QUOTA_WINDOW.OTHER,
+      key: pickTokenGroupField(g, ['source', 'groupType', 'type', 'name', 'category']) ?? TOKEN_GROUP_KEY.OTHER,
       label: formatTokenGroupLabel(
         pickTokenGroupField(g, ['displayName', 'source', 'groupType', 'type', 'name', 'category']),
       ),
@@ -1773,8 +1782,8 @@ export function createAntigravityTelemetryAdapter(
         }
       }
       if (
-        error?.details?.reason === 'ERR_STREAM_FRAME_TOO_LARGE' ||
-        (typeof error?.message === 'string' && error.message.includes('exceeds 4MB cap'))
+        error?.details?.reason === TRANSPORT_ERROR_CODE.STREAM_FRAME_TOO_LARGE ||
+        error?.details?.reason === TRANSPORT_ERROR_CODE.RESPONSE_CAP_EXCEEDED
       ) {
         oversizedStreamUntil.set(sid, now + OVERSIZED_STREAM_SKIP_MS);
         pruneBoundedMap(oversizedStreamUntil, MAX_TRACKED_SESSIONS);

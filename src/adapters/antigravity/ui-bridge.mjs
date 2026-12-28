@@ -1,12 +1,12 @@
 /**
  * Generates the virtual `/bridge.js` served to the UI webview.
  *
- * Security & Lifecycle (F2, F8, F9):
+ * Security & Lifecycle:
  * - Captures `?token=` from the initial URL into module closure + sessionStorage
- *   so webview reloads after `history.replaceState` retain authentication (F9).
+ *   so webview reloads after `history.replaceState` retain authentication.
  * - Immediately strips `?token=` from the URL via `history.replaceState`.
  * - Sends all API calls as `POST /api/*` with `X-Statusbar-Token` header.
- * - Keeps `src/ui/` 100% vendor-neutral without needing `/preload.js` (F2).
+ * - Keeps `src/ui/` 100% vendor-neutral without needing `/preload.js`.
  *
  * @param {Window | Record<string, any>} win
  * @param {typeof URL} [URLImpl]
@@ -16,6 +16,10 @@ export function installUiBridge(win, URLImpl) {
   'use strict';
   const UrlCtor = URLImpl || URL;
   const STORAGE_KEY = '__statusbar_sidecar_token__';
+  const BRIDGE_ERROR_CODE = Object.freeze({
+    INVALID_JSON_RESPONSE: 'ERR_INVALID_JSON_RESPONSE',
+    HTTP_ERROR: 'HTTP_ERROR',
+  });
 
   const logWarn = (scope, err) => {
     if (win && win.console && typeof win.console.warn === 'function') {
@@ -92,9 +96,9 @@ export function installUiBridge(win, URLImpl) {
         data = await res.json();
       } catch (parseErr) {
         if (res.ok) {
-          const err = new Error('ERR_INVALID_JSON_RESPONSE', { cause: parseErr });
+          const err = new Error(BRIDGE_ERROR_CODE.INVALID_JSON_RESPONSE, { cause: parseErr });
           err.status = res.status;
-          err.code = 'ERR_INVALID_JSON_RESPONSE';
+          err.code = BRIDGE_ERROR_CODE.INVALID_JSON_RESPONSE;
           throw err;
         }
         data = null;
@@ -103,13 +107,13 @@ export function installUiBridge(win, URLImpl) {
     if (!res.ok) {
       const err = new Error(data?.error?.message || ('HTTP ' + res.status));
       err.status = res.status;
-      err.code = data?.error?.code || 'HTTP_ERROR';
+      err.code = data?.error?.code || BRIDGE_ERROR_CODE.HTTP_ERROR;
       throw err;
     }
     if (res.status !== 204 && (!data || typeof data !== 'object' || Array.isArray(data))) {
-      const err = new Error('ERR_INVALID_JSON_RESPONSE');
+      const err = new Error(BRIDGE_ERROR_CODE.INVALID_JSON_RESPONSE);
       err.status = res.status;
-      err.code = 'ERR_INVALID_JSON_RESPONSE';
+      err.code = BRIDGE_ERROR_CODE.INVALID_JSON_RESPONSE;
       throw err;
     }
     return data === null ? {} : data;

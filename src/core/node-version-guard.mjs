@@ -130,8 +130,10 @@ export function isCliEntrypoint(
   const canonicalize = (target) => {
     const resolved = resolvePath(target);
     if (typeof realpathSync === 'function') {
+      const nativeRealpath =
+        typeof realpathSync.native === 'function' ? realpathSync.native : realpathSync;
       try {
-        return realpathSync(resolved);
+        return nativeRealpath(resolved);
       } catch {
         return resolved;
       }

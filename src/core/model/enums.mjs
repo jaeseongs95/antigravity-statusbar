@@ -148,15 +148,16 @@ export const CHECKPOINT_TRIGGER = Object.freeze({
 
 /**
  * Canonical fallback token group keys synthesized during telemetry mapping.
- * @type {Readonly<{ SYSTEM: 'TOKEN_SOURCE_SYSTEM', CHAT_MESSAGES: 'TOKEN_TYPE_CHAT_MESSAGES' }>}
+ * @type {Readonly<{ SYSTEM: 'TOKEN_SOURCE_SYSTEM', CHAT_MESSAGES: 'TOKEN_TYPE_CHAT_MESSAGES', OTHER: 'other' }>}
  */
 export const TOKEN_GROUP_KEY = Object.freeze({
   SYSTEM: 'TOKEN_SOURCE_SYSTEM',
   CHAT_MESSAGES: 'TOKEN_TYPE_CHAT_MESSAGES',
+  OTHER: 'other',
 });
 
 /**
- * Shared filesystem safety error codes across storage, adapters, and scripts.
+ * Shared filesystem safety and OS error codes across storage, adapters, and scripts.
  * @type {Readonly<Record<string, string>>}
  */
 export const FS_ERROR_CODE = Object.freeze({
@@ -164,4 +165,53 @@ export const FS_ERROR_CODE = Object.freeze({
   PATH_TOO_DEEP: 'ERR_PATH_TOO_DEEP',
   SYMLINK_FORBIDDEN: 'ERR_SYMLINK_FORBIDDEN',
   NOT_A_DIRECTORY: 'ERR_NOT_A_DIRECTORY',
+  ENOENT: 'ENOENT',
+  ENOTDIR: 'ENOTDIR',
+  EEXIST: 'EEXIST',
+  ELOCKED: 'ELOCKED',
 });
+
+/**
+ * Shared transport and RPC error codes/names across LS transport, telemetry, compaction, and bridges.
+ * @type {Readonly<Record<string, string>>}
+ */
+export const TRANSPORT_ERROR_CODE = Object.freeze({
+  ABORT_ERROR: 'AbortError',
+  TIMEOUT_ERROR: 'TimeoutError',
+  STREAM_FRAME_TOO_LARGE: 'ERR_STREAM_FRAME_TOO_LARGE',
+  RESPONSE_CAP_EXCEEDED: 'RESPONSE_CAP_EXCEEDED',
+  INVALID_JSON_RESPONSE: 'ERR_INVALID_JSON_RESPONSE',
+  INVALID_ARGUMENT: 'INVALID_ARGUMENT',
+  HTTP_ERROR: 'HTTP_ERROR',
+  ETIMEDOUT: 'ETIMEDOUT',
+  TIMEOUT: 'TIMEOUT',
+  ERR_TIMEOUT: 'ERR_TIMEOUT',
+  RPC_TIMEOUT: 'RPC_TIMEOUT',
+  DEADLINE_EXCEEDED: 'DEADLINE_EXCEEDED',
+  UND_ERR_HEADERS_TIMEOUT: 'UND_ERR_HEADERS_TIMEOUT',
+  UND_ERR_BODY_TIMEOUT: 'UND_ERR_BODY_TIMEOUT',
+  UND_ERR_CONNECT_TIMEOUT: 'UND_ERR_CONNECT_TIMEOUT',
+});
+
+/**
+ * Canonical timeout error codes shared across telemetry schema guards and compaction fallback guards.
+ * @type {readonly string[]}
+ */
+export const CORE_TIMEOUT_ERROR_CODES = Object.freeze([
+  TRANSPORT_ERROR_CODE.ETIMEDOUT,
+  TRANSPORT_ERROR_CODE.TIMEOUT,
+  TRANSPORT_ERROR_CODE.ERR_TIMEOUT,
+  TRANSPORT_ERROR_CODE.DEADLINE_EXCEEDED,
+]);
+
+/**
+ * Full set of ambiguous timeout codes where an RPC may have already been accepted by the host.
+ * @type {readonly string[]}
+ */
+export const AMBIGUOUS_TIMEOUT_ERROR_CODES = Object.freeze([
+  ...CORE_TIMEOUT_ERROR_CODES,
+  TRANSPORT_ERROR_CODE.RPC_TIMEOUT,
+  TRANSPORT_ERROR_CODE.UND_ERR_HEADERS_TIMEOUT,
+  TRANSPORT_ERROR_CODE.UND_ERR_BODY_TIMEOUT,
+  TRANSPORT_ERROR_CODE.UND_ERR_CONNECT_TIMEOUT,
+]);

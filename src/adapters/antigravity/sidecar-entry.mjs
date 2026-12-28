@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { createStatusbarService } from '../../core/app/statusbar-service.mjs';
 import { DomainError } from '../../core/i18n/error-codes.mjs';
+import { FS_ERROR_CODE } from '../../core/model/enums.mjs';
 import { assertSupportedNodeVersion } from '../../core/node-version-guard.mjs';
 import { createJsonSettingsStore } from '../storage/json-settings-store.mjs';
 import { COMMON_ERROR_CODE, SIDECAR_API_PATH, SIDECAR_ERROR_CODE } from './addon/enums.mjs';
@@ -753,7 +754,10 @@ export function createSidecarServer({
     const { pathname } = parsedUrl;
 
     if (pathname === '/api' || pathname.startsWith('/api/')) {
-      handleApiRequest(req, res, pathname).catch(() => {
+      handleApiRequest(req, res, pathname).catch((err) => {
+        process.stderr.write(
+          `[statusbar-sidecar] unhandled API request error (${pathname}): ${err?.message || String(err)}\n`,
+        );
         if (!res.headersSent) {
           sendJson(res, 500, {
             error: { code: SIDECAR_ERROR_CODE.INTERNAL_ERROR, message: 'Unhandled error.' },
@@ -763,7 +767,10 @@ export function createSidecarServer({
       return;
     }
 
-    handleStaticRequest(req, res, pathname).catch(() => {
+    handleStaticRequest(req, res, pathname).catch((err) => {
+      process.stderr.write(
+        `[statusbar-sidecar] unhandled static request error (${pathname}): ${err?.message || String(err)}\n`,
+      );
       if (!res.headersSent) {
         sendJson(res, 500, {
           error: { code: SIDECAR_ERROR_CODE.INTERNAL_ERROR, message: 'Unhandled error.' },
@@ -1199,6 +1206,9 @@ export async function startSidecar(env = process.env, deps = {}) {
     COMMON_ERROR_CODE.RESERVED_SETTINGS_BRIDGE_FILE,
     COMMON_ERROR_CODE.SETTINGS_BRIDGE_ESCAPES_HOST_DATA_DIR,
     COMMON_ERROR_CODE.INVALID_SETTINGS_BRIDGE_FILE,
+    COMMON_ERROR_CODE.INVALID_HOST_DATA_DIR,
+    FS_ERROR_CODE.ENOTDIR,
+    FS_ERROR_CODE.PATH_TOO_DEEP,
   ]);
 
   async function checkSuperseded({ awaitStop = true } = {}) {
@@ -1282,6 +1292,15 @@ export async function startSidecar(env = process.env, deps = {}) {
   runtimeState.port = initialBind.info.port;
   runtimeState.url = initialBind.info.url;
   runtimeState.lease = initialBind.lease;
+  if (shuttingDown) {
+    try {
+      await runtimeState.sidecar.close();
+    } catch (lateCloseErr) {
+      process.stderr.write(
+        `[statusbar-sidecar] late shutdown server close warning: ${lateCloseErr?.message || String(lateCloseErr)}\n`,
+      );
+    }
+  }
 
   // v6.0.0 (trusted, settingsBridge.rejectSecrets: true default-deny): Publish secret-free Desktop loopback discovery metadata
   // (`HOST_DATA_DIR/antigravity-statusbar-runtime.json`) so `runtime/renderer/` stays 100% immutable.

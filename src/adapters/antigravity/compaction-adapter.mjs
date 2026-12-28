@@ -1,13 +1,19 @@
 import { spawn } from 'node:child_process';
-import { COMPACTION_METHOD } from '../../core/model/enums.mjs';
+import {
+  AMBIGUOUS_TIMEOUT_ERROR_CODES,
+  COMPACTION_METHOD,
+  FS_ERROR_CODE,
+  TRANSPORT_ERROR_CODE,
+} from '../../core/model/enums.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
 import { isUnsafeWindowsOrUncPath } from '../shared/fs-safety.mjs';
 
-const MAX_STDIO_BYTES = 64 * 1024; // 64KB bounded stream drain (F6)
+const MAX_STDIO_BYTES = 64 * 1024; // 64KB bounded stream drain
 const DEFAULT_FALLBACK_TIMEOUT_MS = 15_000;
 const COMPACT_RPC_TIMEOUT_MS = 20_000;
+const LEADING_UNICODE_DASH_RE = /^[\p{Pd}\u2212]/u;
 
 /**
  * Returns true when an error represents an ambiguous timeout where the host may
@@ -19,19 +25,10 @@ const COMPACT_RPC_TIMEOUT_MS = 20_000;
 function isAmbiguousTimeoutError(err) {
   if (!err || typeof err !== 'object') return false;
   if (err.httpStatus === 504) return true;
-  if (err.name === 'AbortError') return true;
-  if (err.name === 'TimeoutError') return true;
+  if (err.name === TRANSPORT_ERROR_CODE.ABORT_ERROR) return true;
+  if (err.name === TRANSPORT_ERROR_CODE.TIMEOUT_ERROR) return true;
   const code = typeof err.code === 'string' ? err.code.toUpperCase() : '';
-  return (
-    code === 'ETIMEDOUT' ||
-    code === 'TIMEOUT' ||
-    code === 'ERR_TIMEOUT' ||
-    code === 'RPC_TIMEOUT' ||
-    code === 'DEADLINE_EXCEEDED' ||
-    code === 'UND_ERR_HEADERS_TIMEOUT' ||
-    code === 'UND_ERR_BODY_TIMEOUT' ||
-    code === 'UND_ERR_CONNECT_TIMEOUT'
-  );
+  return AMBIGUOUS_TIMEOUT_ERROR_CODES.includes(code);
 }
 
 /**
@@ -59,7 +56,11 @@ export function resolveSafeAgentApiExe(rawPath, fsApi = fs) {
   }
 
   try {
-    const real = fsApi.realpathSync(resolved);
+    const realpathFn =
+      typeof fsApi.realpathSync?.native === 'function'
+        ? fsApi.realpathSync.native
+        : fsApi.realpathSync;
+    const real = realpathFn(resolved);
     if (isUnsafeWindowsOrUncPath(real)) {
       return null;
     }
@@ -67,7 +68,7 @@ export function resolveSafeAgentApiExe(rawPath, fsApi = fs) {
     if (!stat.isFile()) return null;
     return real;
   } catch (exeErr) {
-    if (exeErr?.code !== 'ENOENT') {
+    if (exeErr?.code !== FS_ERROR_CODE.ENOENT) {
       process.stderr.write(
         `[compaction-adapter] agentapi path check warning: ${exeErr?.message || String(exeErr)}\n`,
       );
@@ -169,7 +170,7 @@ export function createAntigravityCompactionAdapter({
     return (
       typeof messageText === 'string' &&
       messageText.length > 0 &&
-      !/^[-\u2013-\u2015\u2212]/.test(messageText)
+      !LEADING_UNICODE_DASH_RE.test(messageText)
     );
   }
 
@@ -221,7 +222,7 @@ export function createAntigravityCompactionAdapter({
       };
 
       child.on('error', (err) => {
-        const timedOut = err?.name === 'AbortError';
+        const timedOut = err?.name === TRANSPORT_ERROR_CODE.ABORT_ERROR;
         finish({
           accepted: false,
           method: COMPACTION_METHOD.AGENTAPI,

@@ -245,7 +245,10 @@ async function tryReapStaleLockDir(lockPath, staleMs, nowFn, fsOps) {
   try {
     st = await fsOps.lstat(lockPath);
   } catch (err) {
-    return err?.code === 'ENOENT';
+    if (err?.code === FS_ERROR_CODE.ENOENT) {
+      return true;
+    }
+    throw err;
   }
   if (st.isSymbolicLink()) {
     throw new Error(FS_ERROR_CODE.SYMLINK_FORBIDDEN);
@@ -328,13 +331,31 @@ function createLockReleaser(lockPath, ownerToken, staleMs, nowFn, fsOps) {
     }
     if (currentOwner !== ownerToken) return;
     const relPath = `${lockPath}.rel.${process.pid}.${crypto.randomBytes(6).toString('hex')}`;
+    let moved = false;
     try {
       await fsOps.rename(lockPath, relPath);
-      await fsOps.rm(relPath, { recursive: true, force: true });
-    } catch (err) {
-      if (err?.code !== 'ENOENT') {
-        await fsOps.unlink(ownerFile).catch((unlinkErr) => ignoreIfEnoent(unlinkErr, 'lock owner cleanup failed'));
-        await fsOps.rmdir(lockPath).catch((rmdirErr) => ignoreIfEnoent(rmdirErr, 'lock dir cleanup failed'));
+      moved = true;
+    } catch (renameErr) {
+      if (renameErr?.code !== FS_ERROR_CODE.ENOENT) {
+        await fsOps
+          .unlink(ownerFile)
+          .catch((unlinkErr) => ignoreIfEnoent(unlinkErr, 'lock owner cleanup failed'));
+        await fsOps
+          .rmdir(lockPath)
+          .catch((rmdirErr) => ignoreIfEnoent(rmdirErr, 'lock dir cleanup failed'));
+      }
+      return;
+    }
+    if (moved) {
+      try {
+        await fsOps.rm(relPath, { recursive: true, force: true });
+      } catch (rmErr) {
+        if (rmErr?.code !== FS_ERROR_CODE.ENOENT) {
+          process.stderr.write(
+            `[fs-atomic-lock] lock release directory cleanup failed: ${rmErr?.message || String(rmErr)}\n`,
+          );
+          throw rmErr;
+        }
       }
     }
   };

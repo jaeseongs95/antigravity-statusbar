@@ -203,13 +203,11 @@ export function createStatusbarService({
     const currentCompactedStep =
       typeof telemetry.lastCompactedStep === 'number' ? telemetry.lastCompactedStep : null;
 
-    if (telemetry.tailStepsInspected === true) {
-      if (resolveCommandCompletedStep(telemetry, baseline) !== null) {
-        return true;
-      }
-      if (telemetry.lastCompactedTrigger === CHECKPOINT_TRIGGER.HOST) {
-        return false;
-      }
+    if (resolveCommandCompletedStep(telemetry, baseline) !== null) {
+      return true;
+    }
+    if (telemetry.lastCompactedTrigger === CHECKPOINT_TRIGGER.HOST) {
+      return false;
     }
 
     return isBaselineStepAdvanced(
@@ -269,7 +267,7 @@ export function createStatusbarService({
     return runningElapsedMs >= AUTO_RESUME_RUNNING_GRACE_MS;
   }
 
-  function dispatchSingleShotAutoResume(sessionId, resumeEntry, now) {
+  function dispatchSingleShotAutoResume(sessionId, resumeEntry, now, telemetry) {
     const circuit = autoResumeCircuit.get(sessionId);
     const inWindow = Boolean(circuit && now - circuit.windowStartedAt < AUTO_RESUME_CIRCUIT_WINDOW_MS);
     const circuitCount = inWindow ? circuit.count : 0;
@@ -285,9 +283,16 @@ export function createStatusbarService({
     ) {
       return false;
     }
+    const dispatchedAtStep =
+      typeof telemetry?.lastNonCompactUserInputStep === 'number'
+        ? telemetry.lastNonCompactUserInputStep
+        : typeof telemetry?.stepCount === 'number'
+          ? telemetry.stepCount
+          : null;
     autoResumeCircuit.set(sessionId, {
       count: circuitCount + 1,
       windowStartedAt: circuitWindowStart,
+      dispatchedAtStep,
     });
     while (autoResumeCircuit.size > MAX_SESSION_OVERRIDES) {
       const oldestKey = autoResumeCircuit.keys().next().value;
@@ -370,7 +375,7 @@ export function createStatusbarService({
     }
 
     if (!isRunning && isIdleStatus(telemetry.status)) {
-      return dispatchSingleShotAutoResume(sessionId, resumeEntry, now);
+      return dispatchSingleShotAutoResume(sessionId, resumeEntry, now, telemetry);
     }
     return false;
   }
@@ -422,6 +427,16 @@ export function createStatusbarService({
     }
   }
 
+  function addDeferredAutoCompactSession(sessionId) {
+    deferredAutoCompactSessions.delete(sessionId);
+    deferredAutoCompactSessions.add(sessionId);
+    while (deferredAutoCompactSessions.size > MAX_SESSION_OVERRIDES) {
+      const oldestDeferred = deferredAutoCompactSessions.values().next().value;
+      if (oldestDeferred === undefined) break;
+      deferredAutoCompactSessions.delete(oldestDeferred);
+    }
+  }
+
   function reconcileAutoCompactSkip(sessionId, resumeAttemptToken, triggerRecord, res) {
     if (!res || res.skipped !== true) return;
     if (resumeAttemptToken && pendingAutoResume.get(sessionId)?.attemptToken === resumeAttemptToken) {
@@ -435,13 +450,7 @@ export function createStatusbarService({
       }
     }
     if (res.deferred === true) {
-      deferredAutoCompactSessions.delete(sessionId);
-      deferredAutoCompactSessions.add(sessionId);
-      while (deferredAutoCompactSessions.size > MAX_SESSION_OVERRIDES) {
-        const oldestDeferred = deferredAutoCompactSessions.values().next().value;
-        if (oldestDeferred === undefined) break;
-        deferredAutoCompactSessions.delete(oldestDeferred);
-      }
+      addDeferredAutoCompactSession(sessionId);
     }
   }
 
@@ -481,6 +490,40 @@ export function createStatusbarService({
       if (oldestKey === undefined) break;
       compactingSessions.delete(oldestKey);
     }
+  }
+
+  function peekCompactionState(sessionId, telemetry) {
+    const hostRunning = telemetry?.hostCompactionInProgress === true;
+    const entry = compactingSessions.get(sessionId);
+    const lastError = lastAutoCompactErrors.get(sessionId) ?? null;
+    if (!entry) {
+      if (hostRunning) {
+        return {
+          inProgress: true,
+          status: COMPACTION_STATUS.RUNNING,
+          startedAt: null,
+          method: COMPACTION_METHOD.HOST,
+          trigger: COMPACTION_TRIGGER.MANUAL,
+          lastError,
+        };
+      }
+      return {
+        inProgress: false,
+        status: COMPACTION_STATUS.IDLE,
+        startedAt: null,
+        method: null,
+        trigger: null,
+        lastError,
+      };
+    }
+    return {
+      inProgress: true,
+      status: hostRunning ? COMPACTION_STATUS.RUNNING : entry.status,
+      startedAt: entry.startedAt,
+      method: entry.method,
+      trigger: entry.trigger,
+      lastError,
+    };
   }
 
   function getCompactionState(sessionId, telemetry, now) {
@@ -642,8 +685,6 @@ export function createStatusbarService({
       });
 
       const now = clock();
-      const compaction = getCompactionState(sessionId, telemetry, now);
-      // A-4: Keep autoCompact default consistent with getSettings() (enabled unless explicitly false)
       const autoCompactEnabled = settings.autoCompact !== false;
       const autoCompactWhileRunning =
         settings.autoCompactWhileRunning === AUTO_COMPACT_WHILE_RUNNING_MODE.DEFER ? AUTO_COMPACT_WHILE_RUNNING_MODE.DEFER : AUTO_COMPACT_WHILE_RUNNING_MODE.RESUME;
@@ -657,9 +698,10 @@ export function createStatusbarService({
       const incomingStepCount =
         typeof telemetry.stepCount === 'number' ? telemetry.stepCount : null;
 
-      // Monotonic progress + per-session sequence epoch guard: out-of-order stale polls
-      // (older request sequence, regressed stepCount, or regressed/dropped lastCompactedStep)
-      // must never overwrite state or re-trigger auto-compaction.
+      // Monotonic progress + per-session sequence epoch guard BEFORE any state mutation:
+      // out-of-order stale polls (older request sequence, regressed stepCount, or
+      // regressed/dropped lastCompactedStep) must never mutate compaction locks,
+      // pending auto-resume state, or re-trigger auto-compaction.
       const prevCompletedSeq = latestCompletedSnapshotSeq.get(sessionId) ?? 0;
       const isStaleSnapshot = reqSeq < prevCompletedSeq;
       if (!isStaleSnapshot) {
@@ -707,6 +749,10 @@ export function createStatusbarService({
           observedProgress.delete(oldestObs);
         }
       }
+
+      const compaction = isStaleSnapshot
+        ? peekCompactionState(sessionId, telemetry)
+        : getCompactionState(sessionId, telemetry, now);
 
       // Guarded single-shot Auto-Resume for RUNNING sessions interrupted by auto-compact
       if (!isStaleSnapshot) {
@@ -781,7 +827,17 @@ export function createStatusbarService({
 
       if (!isStaleSnapshot && typeof telemetry.usedTokens === 'number' && !threshold.exceededSoftLimit) {
         deferredAutoCompactSessions.delete(sessionId);
-        autoResumeCircuit.delete(sessionId);
+        const existingCircuit = autoResumeCircuit.get(sessionId);
+        if (existingCircuit) {
+          const circuitExpired = now - existingCircuit.windowStartedAt >= AUTO_RESUME_CIRCUIT_WINDOW_MS;
+          const manualUserProgressed =
+            typeof telemetry.lastNonCompactUserInputStep === 'number' &&
+            existingCircuit.dispatchedAtStep !== null &&
+            telemetry.lastNonCompactUserInputStep > existingCircuit.dispatchedAtStep;
+          if (circuitExpired || manualUserProgressed) {
+            autoResumeCircuit.delete(sessionId);
+          }
+        }
         const shouldClearCooldown = !isSyntheticAfterCompaction && prevAuto.cooldownUntil > 0;
         if (prevAuto.waitingForDrop || prevAuto.failedWhileRunning || shouldClearCooldown) {
           prevAuto.waitingForDrop = false;
@@ -836,7 +892,7 @@ export function createStatusbarService({
           ) {
             // Defer auto-compaction cleanly while child subagents are actively running
             // or when autoCompactWhileRunning='defer' is enabled for a RUNNING turn.
-            deferredAutoCompactSessions.add(sessionId);
+            addDeferredAutoCompactSession(sessionId);
             autoCompactDeferred = true;
           } else {
             deferredAutoCompactSessions.delete(sessionId);
@@ -1477,6 +1533,8 @@ export function createStatusbarService({
           ERROR_CODES.COMPACTION_FAILED,
           502,
           err?.message || 'Compaction request failed.',
+          undefined,
+          { cause: err },
         );
       }
     },
