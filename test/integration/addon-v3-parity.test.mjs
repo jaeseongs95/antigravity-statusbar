@@ -11,6 +11,9 @@ import { promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
 
 import { setupStatusbarV3 } from '../../src/adapters/antigravity/addon/bundle-builder.mjs';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-tags.mjs';
+
+veridgerKind('INT');
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const MANIFEST_PATH = path.join(REPO_ROOT, 'addon-manifest.v4.json');
@@ -294,12 +297,12 @@ test('TC-V3-PARITY-01 (Desktop): @extenra/sdk createTestHost({ surface: "desktop
       });
     });
 
-    assert.equal(peerHasDirectService, false, 'SEC-02: peer plugin must NOT have direct service access to host.statusbar');
+    assert.equal(peerHasDirectService, false, 'Peer plugin must NOT have direct service access to host.statusbar');
     assert.match(String(peerDirectCallError || ''), /ERR_SERVICE_CALLER_FORBIDDEN|ERR_SERVICE_CONSUME_NOT_DECLARED/);
     assert.equal(
-      host.doc.querySelector('[data-addon-host-fallback-statusbar="1"]'),
-      null,
-      'Host must delegate to host.statusbar instead of creating fallback bar',
+      host.getStatusItems({ pluginId: 'peer-translator' })[0]?.delegated,
+      true,
+      'Host must delegate to host.statusbar instead of creating fallback bar items',
     );
     const delegatedBtn = queryDeep(host.doc.body, '[data-status-plugin-id="peer-translator"]');
     assert.ok(delegatedBtn, 'Peer plugin status item must render inside statusbar ShadowRoot via host.statusbar service');
@@ -312,11 +315,11 @@ test('TC-V3-PARITY-01 (Desktop): @extenra/sdk createTestHost({ surface: "desktop
     assert.ok(updatedBtn.textContent.includes('번역:DeepL'));
     assert.ok(updatedBtn.textContent.includes('EN'));
 
-    // Trusted click forwards modifiers back to peer plugin WITHOUT leaking raw Shadow DOM anchorEl (SEC-01)
+    // Trusted click forwards modifiers back to peer plugin WITHOUT leaking raw Shadow DOM anchorEl
     updatedBtn.click({ shiftKey: true });
     assert.ok(peerClickPayload, 'Clicking delegated status item must invoke peer plugin onClick');
     assert.equal(peerClickPayload.shiftKey, true);
-    assert.equal(peerClickPayload.anchorEl, null, 'SEC-01: peer plugin must NEVER receive raw Shadow DOM anchorEl');
+    assert.equal(peerClickPayload.anchorEl, null, 'Peer plugin must NEVER receive raw Shadow DOM anchorEl');
 
     // Dispose peer status item removes it from statusbar
     peerItemHandle.dispose();
@@ -604,7 +607,10 @@ test('TC-V3-PARITY-02 (Remote Web, Host Bridge Disconnected): @extenra/sdk v3.1.
     await host.mountPlugin(peerManifest, (peerCtx) => {
       peerCtx.ui.registerStatusItem({ id: 'ping', label: 'Ping', badge: 'OK' });
     });
-    assert.equal(host.doc.querySelector('[data-addon-host-fallback-statusbar="1"]'), null);
+    assert.equal(
+      host.getStatusItems({ pluginId: 'remote-peer-offline' })[0]?.delegated,
+      true,
+    );
     assert.ok(queryDeep(host.doc.body, '[data-status-plugin-id="remote-peer-offline"]'));
 
     host.disposePlugin('antigravity-statusbar');
@@ -1625,13 +1631,13 @@ test('TC-V3-PARITY-09 (Extenra v3.9.3): uses ctx.dom.observeMutations (IME defer
     assert.equal(capturedObserveOpts?.maxPendingRecords, 1000);
     assert.equal(capturedObserveOpts?.maxWaitMs, 250);
     assert.equal(
-      Boolean(decoyBox.querySelector('[data-addon-host-owner="antigravity-statusbar"]')),
-      false,
+      decoyBox.childNodes.length,
+      0,
       'Host-ignored overlay decoy input box must never be mounted',
     );
-    assert.equal(
-      Boolean(realBox.querySelector('[data-addon-host-owner="antigravity-statusbar"]')),
-      true,
+    assert.ok(
+      realBox.childNodes.length > 0 &&
+        host.getMountedArtifactSummary('antigravity-statusbar').slotCount >= 1,
       'Real conversation input box must host the statusbar',
     );
 
@@ -1714,7 +1720,10 @@ test('TC-V3-PARITY-09 (Extenra v3.9.3): uses ctx.dom.observeMutations (IME defer
     });
     await flush(30);
     assert.equal(fallbackMoObserveCalls, 1, 'Must fall back to MutationObserver when observeMutations throws');
-    assert.equal(Boolean(fbBox.querySelector('[data-addon-host-owner="antigravity-statusbar"]')), true);
+    assert.ok(
+      fbBox.childNodes.length > 0 &&
+        fallbackHost.getMountedArtifactSummary('antigravity-statusbar').slotCount >= 1,
+    );
   } finally {
     fallbackHost.disposePlugin('antigravity-statusbar');
   }
@@ -1763,7 +1772,10 @@ test('TC-V3-PARITY-09 (Extenra v3.9.3): uses ctx.dom.observeMutations (IME defer
     resolveDomReady(true);
     await flush(30);
     assert.equal(deferredObserveCalls, 1, 'Observer must attach once whenDomReady resolves');
-    assert.equal(Boolean(lateBox.querySelector('[data-addon-host-owner="antigravity-statusbar"]')), true);
+    assert.ok(
+      lateBox.childNodes.length > 0 &&
+        earlyHost.getMountedArtifactSummary('antigravity-statusbar').slotCount >= 1,
+    );
   } finally {
     earlyHost.doc.body = savedBody;
     earlyHost.disposePlugin('antigravity-statusbar');
@@ -3356,6 +3368,8 @@ test('TC-V3-PARITY-16 (Extenra v5.0.0): settingsBridge default-deny rejectSecret
               leaseToken: 'v500-lease-token-rotated-fedcba9876543210',
             };
             writeLease(activeLeaseRecord.port, activeLeaseRecord.leaseId, activeLeaseRecord.leaseToken);
+            // Deterministically await Sidecar hot-rebind so recovery does not race on fixed sleep timing
+            await started.reconcileHostLease();
           }
           return sdkLease;
         },
@@ -3498,7 +3512,7 @@ test('TC-V3-PARITY-16 (Extenra v5.0.0): settingsBridge default-deny rejectSecret
   }
 });
 
-test('TC-V6-PARITY-01 (Extenra v6.1.0): createTestHost().mountPluginDir() loads modular runtime/renderer/ bundle with TestHarnessV1 zero-leak disposal and AnalyzerPolicyV1 check', async (t) => {
+test('TC-V6-PARITY-01 (Extenra v6.1.0): createTestHost().mountPluginDir() loads modular runtime/renderer/ bundle with TestHarnessV1 zero-leak disposal and AnalyzerPolicyV1 check', veridgerCase('ANTIGRAVITY_STATUSBAR-TC-INT-0001', async (t) => {
   const sdk = loadAddonsSdk();
   if (!sdk || typeof sdk.createTestHost !== 'function') {
     if (process.env.REQUIRE_ADDONS_SDK === '1') {
@@ -3664,4 +3678,4 @@ test('TC-V6-PARITY-01 (Extenra v6.1.0): createTestHost().mountPluginDir() loads 
       'Unsupported --policy version must fail closed with ERR_SDK_UNSUPPORTED_POLICY_VERSION',
     );
   }
-});
+}));

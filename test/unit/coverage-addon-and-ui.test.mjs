@@ -30,6 +30,9 @@ import { createSurfaceViews } from '../../src/adapters/antigravity/addon/surface
 import { createStatusbarApp } from '../../src/ui/app.js';
 import { createHostBridgeClient } from '../../src/ui/bridge/host-bridge.mjs';
 import { formatResetTime, formatTokenCount, getStrings } from '../../src/ui/i18n.mjs';
+import { veridgerKind } from '../helpers/veridger-tags.mjs';
+
+veridgerKind('UNIT');
 
 const flush = async (n = 4) => {
   for (let i = 0; i < n; i += 1) {
@@ -455,7 +458,7 @@ test('COV-PORTS-HOST: ports assertions, addon-host-adapter, api-client, addon-br
   assert.equal(reg.register({ id: 'bad id!', label: 'x', onClick() {} }), false);
   const rtHandle = reg.register({ id: 'rt1', label: 'RT1', title: 'T', description: 'D', order: 5, source: 'ext', onClick() {} });
   assert.ok(rtHandle && typeof rtHandle.ownerToken === 'symbol');
-  assert.equal('publicApi' in reg, false, 'W6-01/W6-02: registry must not expose unauthenticated publicApi');
+  assert.equal('publicApi' in reg, false, 'Registry must not expose unauthenticated publicApi');
   assert.throws(() => reg.statusbarService.registerItem(null), /ERR_INVALID_STATUS_ITEM_SPEC/);
   assert.throws(() => reg.statusbarService.registerItem({ pluginId: '', id: '' }), /ERR_INVALID_STATUS_ITEM_ID/);
   const d1 = reg.statusbarService.registerItem({ pluginId: 'b-plug', id: 'i1', label: 'B1', priority: 10, align: 'left', badge: 2 });
@@ -1875,7 +1878,7 @@ test('TC-COV-V410-01: bootstrap handles settingsBridge error/missing via hp.sani
     appThrow.dispose();
   }
 
-  // I-0150: High-frequency concurrent pollers during persistent 403 must preserve single-flight lock
+  // High-frequency concurrent pollers during persistent 403 must preserve single-flight lock
   // (allocatePort <= 2, 2nd gap >= COOL_MS) and leave ZERO active wait timers after dispose()
   const activeTimers = new Map();
   let nextTimerId = 1;
@@ -1939,7 +1942,7 @@ test('TC-COV-V410-01: bootstrap handles settingsBridge error/missing via hp.sani
   }
   assert.equal(activeTimers.size, 0, 'dispose() must clear 100% of tracked rotation/poll timers');
 
-  // I-0154: Production default REBIND_MS (>1000ms) and COOL_MS (>=2000ms) without pollConfig override
+  // Production default REBIND_MS (>1000ms) and COOL_MS (>=2000ms) without pollConfig override
   const recordedDelays = [];
   let defRotCount = 0;
   const hpDefaults = {
@@ -1993,7 +1996,7 @@ test('TC-COV-V410-01: bootstrap handles settingsBridge error/missing via hp.sani
     appDef.dispose();
   }
 
-  // I-0158: On 403 FORBIDDEN_LEASE, if resolvePort already returns a fresh working origin, probe it first with 0 forceRotates
+  // On 403 FORBIDDEN_LEASE, if resolvePort already returns a fresh working origin, probe it first with 0 forceRotates
   let rot403Fresh = 0;
   let port403Fresh = 18910;
   const hp403Fresh = {
@@ -2044,7 +2047,7 @@ test('TC-COV-V410-01: bootstrap handles settingsBridge error/missing via hp.sani
     app403Fresh.dispose();
   }
 
-  // I-0159: Synchronous hp.getSettings() exception must NOT be swallowed silently; surfaces sanitized error on bar
+  // Synchronous hp.getSettings() exception must NOT be swallowed silently; surfaces sanitized error on bar
   const syncThrowSlot = doc.createElement('div');
   doc.body.appendChild(syncThrowSlot);
   const hpSyncThrow = {
@@ -2084,7 +2087,7 @@ test('TC-COV-V410-01: bootstrap handles settingsBridge error/missing via hp.sani
     syncThrowSlot.remove();
   }
 
-  // I-0155: barView ctxBtn.title clears cleanly across error -> standby -> active snap transitions
+  // barView ctxBtn.title clears cleanly across error -> standby -> active snap transitions
   const bvTest = createBarView({ doc, i18n: createInlineI18n('en') });
   bvTest.renderSnapshot({
     snap: null,

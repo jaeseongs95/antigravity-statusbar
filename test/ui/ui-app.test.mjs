@@ -11,6 +11,9 @@ import test from 'node:test';
 import { createSidecarServer } from '../../src/adapters/antigravity/sidecar-entry.mjs';
 import { installUiBridge, renderUiBridgeScript } from '../../src/adapters/antigravity/ui-bridge.mjs';
 import { createStatusbarApp } from '../../src/ui/app.js';
+import { veridgerKind } from '../helpers/veridger-tags.mjs';
+
+veridgerKind('UI');
 
 function findHeadlessBrowser() {
   const candidates = [
@@ -749,5 +752,85 @@ test('R2-F6: interactive Headless Chromium/Edge CDP E2E verifies load, session s
     });
     await sidecar.close();
     await fsp.rm(userDataDir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test('TC-UI-CONCURRENCY-01: Standalone UI locks duplicate submissions for apply-limit, locale, and compact across background polling and sanitizes NaN stepCount', async () => {
+  const doc = createMockDocument();
+  const win = createMockElement('window');
+  const updateResolvers = [];
+  const compactResolvers = [];
+  let updateCalls = 0;
+  let compactCalls = 0;
+
+  const bridge = {
+    async listSessions() {
+      return { sessions: [{ sessionId: 'sess-ui-1', title: 'S1', status: 'IDLE' }] };
+    },
+    async getSessionSnapshot(sessionId) {
+      return {
+        sessionId,
+        title: 'S1',
+        status: 'IDLE',
+        modelName: 'Gemini',
+        stepCount: Number.NaN,
+        usedTokens: 50_000,
+        effectiveLimit: 200_000,
+        usagePercent: 25,
+        limitSource: 'host',
+        thresholdLevel: 'normal',
+        exceededSoftLimit: false,
+        compaction: { inProgress: false, status: 'idle' },
+        tokenBreakdown: [],
+      };
+    },
+    async getSettings() {
+      return { locale: 'en', defaultCustomLimit: null };
+    },
+    async getQuotaSummary() {
+      return { available: false, groups: [] };
+    },
+    updateSettings() {
+      updateCalls += 1;
+      return new Promise((resolve) => updateResolvers.push(resolve));
+    },
+    requestCompaction() {
+      compactCalls += 1;
+      return new Promise((resolve) => compactResolvers.push(resolve));
+    },
+  };
+
+  const app = createStatusbarApp({ doc, win, bridge });
+  await app.start();
+  try {
+    assert.equal(doc.byId.get('detail-steps').textContent, '--', 'NaN stepCount must fall back to --');
+
+    // 1. Duplicate #btn-apply-limit clicks send only 1 POST
+    doc.byId.get('limit-custom-input').value = '120000';
+    const pApply1 = doc.byId.get('btn-apply-limit').dispatch('click');
+    const pApply2 = doc.byId.get('btn-apply-limit').dispatch('click');
+    assert.equal(updateCalls, 1);
+    updateResolvers.shift()({ defaultCustomLimit: null });
+    await Promise.all([pApply1, pApply2]);
+
+    // 2. Duplicate #btn-locale clicks send only 1 POST
+    updateCalls = 0;
+    const pLoc1 = doc.byId.get('btn-locale').dispatch('click');
+    const pLoc2 = doc.byId.get('btn-locale').dispatch('click');
+    assert.equal(updateCalls, 1);
+    updateResolvers.shift()({ locale: 'ko' });
+    await Promise.all([pLoc1, pLoc2]);
+
+    // 3. #btn-compact stays disabled even if background poll refreshSnapshot() runs mid-flight
+    const pCmp1 = doc.byId.get('btn-compact').dispatch('click');
+    assert.equal(doc.byId.get('btn-compact').disabled, true);
+    await app.refreshSnapshot('sess-ui-1');
+    assert.equal(doc.byId.get('btn-compact').disabled, true, 'background poll must not re-enable btn-compact while request is in flight');
+    const pCmp2 = doc.byId.get('btn-compact').dispatch('click');
+    assert.equal(compactCalls, 1);
+    compactResolvers.shift()({ accepted: true });
+    await Promise.all([pCmp1, pCmp2]);
+  } finally {
+    app.dispose();
   }
 });

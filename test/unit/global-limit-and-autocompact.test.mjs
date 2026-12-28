@@ -22,6 +22,9 @@ import {
   validateModelName,
 } from '../../src/core/model/context-policy.mjs';
 import { createStatusbarApp } from '../../src/ui/app.js';
+import { veridgerKind } from '../helpers/veridger-tags.mjs';
+
+veridgerKind('UNIT');
 
 const TEST_TOKEN = 'global-limit-autocompact-token32';
 

@@ -10,6 +10,9 @@ import { createInlineI18n } from '../../src/adapters/antigravity/addon/i18n.mjs'
 import { STATUSBAR_STYLE_ID, STATUSBAR_STYLES } from '../../src/adapters/antigravity/addon/styles.mjs';
 import { OVERLAY_SURFACE_STYLES } from '../../src/adapters/antigravity/addon/surface-styles.mjs';
 import { createSurfaceViews } from '../../src/adapters/antigravity/addon/surface-views.mjs';
+import { veridgerKind } from '../helpers/veridger-tags.mjs';
+
+veridgerKind('UNIT');
 
 const TEST_TOKEN = 'unit-ui-modules-token-32-chars-ok';
 
@@ -471,7 +474,7 @@ test('TC-UNIT-03: bar-view.mjs renders thresholds (warn/danger/unclamped>100%), 
   // Untrusted click ignored
   leftBtn.click({ isTrusted: false });
   assert.equal(delegatedClicks.length, 0);
-  // Trusted click delivers modifiers + frozen anchorRect (never raw Shadow DOM anchorEl, SEC-01)
+  // Trusted click delivers modifiers + frozen anchorRect (never raw Shadow DOM anchorEl)
   leftBtn.click({ isTrusted: true, altKey: true });
   assert.equal(delegatedClicks.length, 1);
   assert.equal(delegatedClicks[0][1].altKey, true);
@@ -1288,7 +1291,7 @@ test('TC-UNIT-06: bootstrap.mjs picks visible input box, provides host.statusbar
   try {
     await flush(30);
     assert.equal(slotEl.parentNode, bVis);
-    assert.equal('statusbarAddons' in win, false, 'W6-01/W6-02: must never expose window.statusbarAddons global');
+    assert.equal('statusbarAddons' in win, false, 'Must never expose window.statusbarAddons global');
     assert.ok(fakeHost.services.has('host.statusbar'), 'Must provide host.statusbar service');
     assert.deepEqual(fakeHost.services.get('host.statusbar').opts, {
       allowedCallers: [],

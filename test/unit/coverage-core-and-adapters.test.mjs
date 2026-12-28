@@ -41,6 +41,9 @@ import {
   validateDisabledAddonIds,
   validateSessionId,
 } from '../../src/core/model/context-policy.mjs';
+import { veridgerKind } from '../helpers/veridger-tags.mjs';
+
+veridgerKind('UNIT');
 
 const TEST_TOKEN = 'a'.repeat(32);
 
@@ -1294,7 +1297,9 @@ test('COV-TELEMETRY-MAPPER: custom token labels, normalizeResetTime, quota fallb
     async readFirstStreamFrame(_method, payload) {
       const sid = payload.conversationId;
       streamCallCounts.set(sid, (streamCallCounts.get(sid) || 0) + 1);
-      throw new Error('frame length exceeds 4MB cap');
+      throw Object.assign(new Error('frame length exceeds 4MB cap'), {
+        details: { reason: 'ERR_STREAM_FRAME_TOO_LARGE' },
+      });
     },
     async callUnaryRpc() {
       const trajectorySummaries = {};

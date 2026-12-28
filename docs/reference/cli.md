@@ -29,12 +29,14 @@ node scripts/install-plugin.mjs [--target <dir>] [--dry-run]
 Generates or verifies the deterministic, credential-free `AddonManifest.v4` modular renderer bundle (`runtime/renderer/`) and synchronizes `addon-manifest.v4.json` `integrity.rendererBundleSha256`.
 
 ```bash
-node scripts/build-renderer.mjs [--out <dir>] [--check]
+node scripts/build-renderer.mjs [--out <dir> | --out-dir <dir>] [--manifest <file>] [--no-sync-manifest] [--check]
 ```
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--out <dir>` | path | `runtime/renderer` | Output directory path; rejects values starting with `-`, null bytes, unsafe Windows/UNC paths, or symlink/junction ancestors. |
+| `--out <dir>` / `--out-dir <dir>` | path | `runtime/renderer` | Output directory path; rejects values starting with `-`, null bytes, unsafe Windows/UNC paths, or symlink/junction ancestors. |
+| `--manifest <file>` | path | `addon-manifest.v4.json` | Manifest file to sync or verify `integrity.rendererBundleSha256` against. |
+| `--no-sync-manifest` | boolean | `false` | Writes the deterministic renderer bundle without modifying `addon-manifest.v4.json`. |
 | `--check` | boolean | `false` | Verifies deterministic output, on-disk file parity, and `addon-manifest.v4.json` Merkle SHA-256 without writing to disk. |
 
 ### Exit codes
@@ -42,7 +44,7 @@ node scripts/build-renderer.mjs [--out <dir>] [--check]
 | Code | Meaning |
 | :---: | --- |
 | `0` | Bundle built or verified; JSON metadata (`ok`, `check`, `outDir`, `fileCount`, `bytes`, `sha256`, `rendererBundleSha256`, `files`) written to `stdout`. |
-| `1` | Invalid flag, non-deterministic output (`ERR_NON_DETERMINISTIC_RENDERER_BUNDLE`), out-of-sync disk/manifest drift (`ERR_RENDERER_BUNDLE_OUT_OF_SYNC` / `ERR_RENDERER_BUNDLE_SHA256_MISMATCH`), or write failure. |
+| `1` | Invalid flag, non-deterministic output (`ERR_NON_DETERMINISTIC_RENDERER_BUNDLE`), missing bundle directory (`ERR_RENDERER_BUNDLE_MISSING`), out-of-sync disk/manifest drift (`ERR_RENDERER_BUNDLE_OUT_OF_SYNC` / `ERR_MANIFEST_INTEGRITY_DRIFT`), or write failure. |
 
 ## `scripts/pack-release.mjs`
 
@@ -86,7 +88,7 @@ node scripts/statusbar-addon.mjs <action> [flags]
 | Flag | Type | Default | Constraints |
 | --- | --- | --- | --- |
 | `--data-dir <dir>` | path | `$ANTIGRAVITY_PLUGIN_DATA_DIR` or `~/.gemini/config/plugins/antigravity-statusbar/data` | Non-empty path without null bytes. |
-| `--id <id>` | string | — | Matches `/^[A-Za-z0-9_-]{1,48}$/`; prototype keys rejected. |
+| `--id <id>` | string | — | Matches `/^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/`; leading `-`/`_` and prototype keys rejected. |
 | `--label <text>` | string | — | 1–24 characters displayed on the button. |
 | `--command <cmd>` | string | — | 1–500 characters sent when the button is clicked. |
 | `--description <text>` | string | `""` | Up to 120 characters for tooltip and Settings detail. |

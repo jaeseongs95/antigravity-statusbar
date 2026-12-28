@@ -9,6 +9,10 @@ on:
   pull_request:
     branches: [main, develop]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: Test (${{ matrix.os }}, Node ${{ matrix.node }})
@@ -85,7 +89,7 @@ jobs:
       - name: Install dependencies
         env:
           NEXUS_NPM_TOKEN: ${{ secrets.NEXUS_NPM_TOKEN }}
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Run static vendor-neutral boundary checks
         run: npm run test:static
@@ -111,6 +115,9 @@ jobs:
 
       - name: Run UI controller & DOM tests
         run: npm run test:ui
+
+      - name: Run packaging E2E tests
+        run: npm run test:e2e
 
       - name: Verify official plugin installer dry-run
         run: node scripts/install-plugin.mjs --dry-run

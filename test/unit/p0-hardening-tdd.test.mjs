@@ -29,6 +29,9 @@ import { buildAutoResumePrompt } from '../../src/core/model/context-policy.mjs';
 import { createStatusbarApp } from '../../src/ui/app.js';
 import { installPlugin, resolveInstallWorkParent } from '../../scripts/install-plugin.mjs';
 import { runAddonCli } from '../../scripts/statusbar-addon.mjs';
+import { veridgerKind } from '../helpers/veridger-tags.mjs';
+
+veridgerKind('UNIT');
 
 function flush() {
   return new Promise((resolve) => setImmediate(resolve));
@@ -954,10 +957,10 @@ test('TC-P0-06 (ISS-06): install-plugin refuses symlinked data directory instead
     await fs.mkdir(outsideDir, { recursive: true });
     await fs.writeFile(path.join(outsideDir, 'settings.json'), '{"locale":"ko"}', 'utf8');
     try {
-      await fs.symlink(outsideDir, path.join(destDir, 'data'), process.platform === 'win32' ? 'junction' : 'dir');
+      await fs.symlink(outsideDir, path.join(destDir, 'data'), 'junction');
     } catch (err) {
-      if (process.platform === 'win32' && err?.code === 'EPERM') {
-        t.skip('Symlink/junction creation not permitted in this Windows environment');
+      if (err?.code === 'EPERM') {
+        t.skip('Symlink/junction creation not permitted in this environment');
         return;
       }
       throw err;
@@ -1457,7 +1460,9 @@ test('TC-P0-12a (v3.1.2): oversized >4MB tail probe widens to 40 steps and telem
       },
     }),
     readFirstStreamFrame: async () => {
-      throw new Error('StreamAgentStateUpdates response exceeds 4MB cap');
+      throw Object.assign(new Error('StreamAgentStateUpdates response exceeds 4MB cap'), {
+        details: { reason: 'ERR_STREAM_FRAME_TOO_LARGE' },
+      });
     },
     getTailGeneratorMetadata: async () => currentGeneratorMetadata,
     getTailTrajectorySteps: async () => currentTailSteps,

@@ -52,6 +52,9 @@ import {
 } from '../../src/core/node-version-guard.mjs';
 import { createStatusbarApp } from '../../src/ui/app.js';
 import { createHostBridgeClient } from '../../src/ui/bridge/host-bridge.mjs';
+import { veridgerKind } from '../helpers/veridger-tags.mjs';
+
+veridgerKind('UNIT');
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -1401,7 +1404,7 @@ test('TC-V400-04: all 5 ESM CLI/Sidecar entrypoints defer implementation imports
     );
 
     const repoJunction = path.join(tmpDir, 'repo-alias');
-    fs.symlinkSync(REPO_ROOT, repoJunction, process.platform === 'win32' ? 'junction' : 'dir');
+    fs.symlinkSync(REPO_ROOT, repoJunction, 'junction');
 
     const juncBuild = await execFileAsync(
       process.execPath,

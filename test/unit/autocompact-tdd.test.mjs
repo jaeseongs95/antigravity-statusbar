@@ -3,6 +3,9 @@ import test from 'node:test';
 
 import { mapSessionTelemetry } from '../../src/adapters/antigravity/telemetry-mapper.mjs';
 import { createStatusbarService } from '../../src/core/app/statusbar-service.mjs';
+import { veridgerKind } from '../helpers/veridger-tags.mjs';
+
+veridgerKind('UNIT');
 
 function flush() {
   return new Promise((resolve) => setImmediate(resolve));

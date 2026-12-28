@@ -53,6 +53,9 @@ import { installUiBridge, renderUiBridgeScript } from '../../src/adapters/antigr
 import { acquireDirLock, writeFileAtomic } from '../../src/adapters/storage/fs-atomic-lock.mjs';
 import { createAddonHostAdapter } from '../../src/adapters/antigravity/addon/addon-host-adapter.mjs';
 import { isCliEntrypoint } from '../../src/core/node-version-guard.mjs';
+import { veridgerKind } from '../helpers/veridger-tags.mjs';
+
+veridgerKind('UNIT');
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -302,10 +305,11 @@ test('TC-V501-02: bootstrap recoverLease does not wedge rotFlight when allocateP
     theme: { getMode: () => 'dark', onChange: () => () => {} },
     capabilities: { net: true, hasLocalLoopback: true, overlays: true, settingsBridge: true, updates: false },
     injectStyle() {},
-    mountRootSlot: () => ({ shadowRoot: makeMiniEl('div'), container: makeMiniEl('div'), dispose() {} }),
+    mountSlot: () => makeMiniEl('div'),
+    unmountSlot() {},
     getSettings: () => ({ status: 'ok', data: { mode: 'active', baseUrl: `http://127.0.0.1:${currentPort}`, instanceId: 'inst-1' } }),
-    onSettingsBridgeChanged: () => () => {},
-    netFetch: async () => ({ ok: true, status: 200, text: '{}' }),
+    onSettingsChange: () => () => {},
+    netFetch: async () => ({ ok: true, status: 200, bodyText: '{}' }),
     allocatePort: (_target, _opts) => {
       allocateCalls += 1;
       if (failSyncFirst) {
@@ -316,18 +320,13 @@ test('TC-V501-02: bootstrap recoverLease does not wedge rotFlight when allocateP
       return Promise.resolve({ ok: true, origin: `http://127.0.0.1:${currentPort}`, baseUrl: `http://127.0.0.1:${currentPort}`, port: currentPort });
     },
     sanitizeError: (err, fallback) => ({ code: err?.code || fallback, safeSummary: 'safe' }),
-    whenDomReady: (cb) => {
-      cb();
-      return () => {};
-    },
+    whenDomReady: () => Promise.resolve(true),
     observeMutations: () => () => {},
     isElementInsideIgnored: () => false,
-    provideService: () => () => {},
-    registerSettingsPage: () => () => {},
+    registerStatusbarService: () => () => {},
+    registerSettingsPage: () => ({ open() { return { close() {} }; }, dispose() {} }),
     registerCommand: () => () => {},
     showToast() {},
-    openOverlay: () => ({ close() {}, getElementById: () => null }),
-    onEvent: () => () => {},
     onDispose: () => () => {},
   };
 
@@ -343,7 +342,7 @@ test('TC-V501-02: bootstrap recoverLease does not wedge rotFlight when allocateP
     isConfigured: () => true,
     isConnected: () => true,
     async post(pathname) {
-      if (pathname === '/api/settings') return { locale: 'en', autoCompact: true };
+      if (pathname === '/api/settings/get') return { locale: 'en', autoCompact: true };
       if (failFirstReq) {
         failFirstReq = false;
         const err = new Error('connection refused');

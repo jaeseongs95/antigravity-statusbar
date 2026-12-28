@@ -34,13 +34,16 @@ import {
   scaleTokenBreakdownGroups,
 } from '../../src/adapters/antigravity/telemetry-mapper.mjs';
 import { createStatusbarService } from '../../src/core/app/statusbar-service.mjs';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-tags.mjs';
+
+veridgerKind('INT');
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 async function stopSidecarChildGracefully(child) {
   if (!child || child.exitCode !== null || child.signalCode !== null) return;
   const exitPromise = new Promise((resolve) => child.once('exit', resolve));
-  if (process.platform === 'win32' && child.stdin && !child.stdin.destroyed) {
+  if (child.stdin && !child.stdin.destroyed) {
     child.stdin.end();
   } else {
     child.kill('SIGTERM');
@@ -247,7 +250,7 @@ test('compaction-adapter rejects UNC exe paths and runs bounded spawn fallback o
   await adapter.dispose();
 });
 
-test('I-0042: compaction-adapter always sends pure /compact with zero trailing text in RPC and agentapi fallback', async () => {
+test('compaction-adapter always sends pure /compact with zero trailing text in RPC and agentapi fallback', async () => {
   const rpcCalls = [];
   let rpcShouldFail = false;
   const fakeTransport = {
@@ -2159,12 +2162,16 @@ test('TC-COMPACT-CFG-02: telemetryAdapter.getCascadeConfig resolves via lastUser
             ],
           };
         }
-        throw new Error('LS RPC GetCascadeTrajectorySteps exceeded 4MB response cap.');
+        throw Object.assign(new Error('LS RPC GetCascadeTrajectorySteps exceeded 4MB response cap.'), {
+          details: { reason: 'RESPONSE_CAP_EXCEEDED' },
+        });
       }
       return {};
     },
     readFirstStreamFrame: async () => {
-      throw new Error('exceeds 4MB cap');
+      throw Object.assign(new Error('exceeds 4MB cap'), {
+        details: { reason: 'ERR_STREAM_FRAME_TOO_LARGE' },
+      });
     },
     getTailTrajectorySteps: async (cid) => {
       if (cid === 'sess-tail') {
@@ -2397,7 +2404,11 @@ test('TC-COMPACT-CFG-03: cold getCascadeConfig fails closed when tail steps fail
       throw new Error('oversize');
     },
     readFirstStreamFrame: async (_method, payload) => {
-      if (streamMode === 'throw-4mb') throw new Error('exceeds 4MB cap');
+      if (streamMode === 'throw-4mb') {
+        throw Object.assign(new Error('exceeds 4MB cap'), {
+          details: { reason: 'ERR_STREAM_FRAME_TOO_LARGE' },
+        });
+      }
       if (streamMode === 'mismatch') {
         return { update: { conversationId: 'other-session', status: 'CASCADE_RUN_STATUS_IDLE' } };
       }
@@ -2650,13 +2661,21 @@ test('TC-CTX-CAL-01 (v3.11.9): StreamAgentStateUpdates sends empty page bounds +
     readFirstStreamFrame: async (_method, payload) => {
       seenStreamPayloads.push(payload);
       if (payload?.conversationId === 'sess-legacy' && payload.initialStepsPageBounds) {
-        throw new Error('LS stream StreamAgentStateUpdates invalid status/content-type (400, application/json).');
+        throw Object.assign(
+          new Error('LS stream StreamAgentStateUpdates invalid status/content-type (400, application/json).'),
+          { details: { upstreamStatus: 400 } },
+        );
       }
       if (payload?.conversationId === 'sess-legacy-fail') {
         if (payload.initialStepsPageBounds) {
-          throw new Error('unknown field "initialStepsPageBounds"');
+          throw Object.assign(new Error('unknown field "initialStepsPageBounds"'), {
+            details: { grpcCode: 'INVALID_ARGUMENT' },
+          });
         }
-        throw new Error('LS stream StreamAgentStateUpdates frame length 5000000 exceeds 4MB cap.');
+        throw Object.assign(
+          new Error('LS stream StreamAgentStateUpdates frame length 5000000 exceeds 4MB cap.'),
+          { details: { reason: 'ERR_STREAM_FRAME_TOO_LARGE' } },
+        );
       }
       return {
         update: {
@@ -3297,7 +3316,9 @@ test('TC-TELEM-ISOLATION-01 (v3.11.11): mismatched stream frame never contaminat
           },
         };
       }
-      const err = new Error('Stream frame exceeds 4MB cap');
+      const err = Object.assign(new Error('Stream frame exceeds 4MB cap'), {
+        details: { reason: 'ERR_STREAM_FRAME_TOO_LARGE' },
+      });
       err.code = 'RESPONSE_CAP_EXCEEDED';
       throw err;
     },
@@ -3770,7 +3791,7 @@ test('TC-TELEM-BREAKDOWN-01 (v3.11.11): scaleTokenBreakdownGroups targets chat b
   assert.equal(unclamped.tokenBreakdown.find((g) => g.key === 'TOKEN_TYPE_CHAT_MESSAGES')?.tokens, 5_000);
 });
 
-test('TC-ADAPTER-CHECKPOINT-TRIGGER-01: extractTailCheckpoint and telemetryAdapter distinguish host-native checkpoints from /compact checkpoints and track manual user input', async () => {
+test('TC-ADAPTER-CHECKPOINT-TRIGGER-01: extractTailCheckpoint and telemetryAdapter distinguish host-native checkpoints from /compact checkpoints and track manual user input', veridgerCase('ANTIGRAVITY_STATUSBAR-TC-INT-0002', async () => {
   // 1. Host-native checkpoint preceded by tool + SYSTEM_MESSAGE -> trigger='host'
   const hostOnly = extractTailCheckpoint(
     [
@@ -3899,7 +3920,9 @@ test('TC-ADAPTER-CHECKPOINT-TRIGGER-01: extractTailCheckpoint and telemetryAdapt
       },
     }),
     readFirstStreamFrame: async () => {
-      throw new Error('LS stream exceeded 4MB cap');
+      throw Object.assign(new Error('LS stream exceeded 4MB cap'), {
+        details: { reason: 'ERR_STREAM_FRAME_TOO_LARGE' },
+      });
     },
     getTailGeneratorMetadata: async () => [],
     getTailTrajectorySteps: async () =>
@@ -3950,4 +3973,4 @@ test('TC-ADAPTER-CHECKPOINT-TRIGGER-01: extractTailCheckpoint and telemetryAdapt
   assert.equal(t2.lastCompactedStep, 26484);
   assert.equal(t2.lastCompactedTrigger, 'command');
   assert.equal(t2.lastCompactCommandCompletedStep, 26484);
-});
+}));

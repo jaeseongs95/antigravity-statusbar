@@ -185,7 +185,7 @@ export function parseArgs(argv) {
       dryRun = true;
     } else if (arg === '--target') {
       const next = argv[i + 1];
-      // NB3: Reject missing, single/double-dash flag-like, UNC/device, or null-byte --target values
+      // Reject missing, single/double-dash flag-like, UNC/device, or null-byte --target values
       if (!next || next.startsWith('-')) {
         throw new Error('--target requires a valid destination directory path.');
       }
@@ -336,7 +336,7 @@ async function assertSafePreservedDataDir(
 
 /**
  * Copies files/directories using Node 24 built-in `fs.cp` with explicit symlink refusal
- * on both source and destination sides (ISS-06).
+ * on both source and destination sides.
  *
  * @param {string} src
  * @param {string} dest
@@ -543,6 +543,7 @@ export async function installPlugin({
           preserveWorkRoot = true;
           throw new Error(
             `Install swap failed (${renameErr?.message || renameErr}) and restoring backup failed (${restoreErr?.message || restoreErr}). Your preserved plugin data remains at: ${backupDir}`,
+            { cause: restoreErr },
           );
         }
       }
@@ -562,6 +563,8 @@ export async function installPlugin({
       await fs.mkdir(safeDestDir, { recursive: true });
       const inPlaceBackupDir = path.join(workRoot, 'in-place-backup');
       const backedUpEntries = [];
+      const backedUpSet = new Set();
+      const createdEntries = [];
       const fallbackBundleDir = resolveConfinedRendererTarget(safeDestDir, RENDERER_BUNDLE_ROOT_DIR);
       const backupItems = [...plannedFiles, RENDERER_BUNDLE_ROOT_DIR];
       try {
@@ -577,25 +580,20 @@ export async function installPlugin({
           await fs.mkdir(path.dirname(bakItem), { recursive: true });
           await copySafe(srcItem, bakItem);
           backedUpEntries.push(rel);
+          backedUpSet.add(rel);
         }
         for (const rel of plannedFiles) {
+          if (!backedUpSet.has(rel)) createdEntries.push(rel);
           await copySafe(path.join(safeRepoRoot, rel), path.join(safeDestDir, rel));
-        }
-        // Remove obsolete legacy manifests & monolithic renderer script when upgrading in-place
-        for (const legacyRel of ['addon-manifest.v2.json', 'addon-manifest.v3.json', path.join('runtime', 'statusbar-renderer.js')]) {
-          try {
-            await fs.rm(path.join(safeDestDir, legacyRel), { force: true });
-          } catch (rmErr) {
-            if (rmErr?.code !== 'ENOENT') {
-              process.stderr.write(`[install-plugin] legacy cleanup warning (${legacyRel}): ${rmErr?.code || rmErr?.message || String(rmErr)}\n`);
-            }
-          }
         }
         // Atomically write every file of the deterministic modular renderer bundle into confined runtime/renderer/.
         await assertSafeDirectoryTarget(
           fallbackBundleDir,
           'Refusing to overwrite non-directory renderer bundle',
         );
+        if (!backedUpSet.has(RENDERER_BUNDLE_ROOT_DIR)) {
+          createdEntries.push(RENDERER_BUNDLE_ROOT_DIR);
+        }
         await fs.mkdir(fallbackBundleDir, { recursive: true });
         const existingFallbackEntries = await fs.readdir(fallbackBundleDir);
         for (const existingName of existingFallbackEntries) {
@@ -629,11 +627,33 @@ export async function installPlugin({
             mode: 0o644,
           });
         }
+        // Only remove obsolete legacy manifests & monolithic renderer script AFTER all new files & bundle succeeded
+        for (const legacyRel of ['addon-manifest.v2.json', 'addon-manifest.v3.json', path.join('runtime', 'statusbar-renderer.js')]) {
+          try {
+            await fs.rm(path.join(safeDestDir, legacyRel), { force: true });
+          } catch (rmErr) {
+            if (rmErr?.code !== 'ENOENT') {
+              process.stderr.write(`[install-plugin] legacy cleanup warning (${legacyRel}): ${rmErr?.code || rmErr?.message || String(rmErr)}\n`);
+            }
+          }
+        }
       } catch (fallbackErr) {
         let rollbackFailed = false;
+        for (const rel of createdEntries) {
+          try {
+            await fs.rm(path.join(safeDestDir, rel), { recursive: true, force: true });
+          } catch (rmNewErr) {
+            if (rmNewErr?.code !== 'ENOENT') {
+              rollbackFailed = true;
+              process.stderr.write(`[install-plugin] in-place rollback cleanup warning (${rel}): ${rmNewErr?.code || rmNewErr?.message || String(rmNewErr)}\n`);
+            }
+          }
+        }
         for (const rel of backedUpEntries) {
           try {
-            await copySafe(path.join(inPlaceBackupDir, rel), path.join(safeDestDir, rel));
+            const destItem = path.join(safeDestDir, rel);
+            await fs.rm(destItem, { recursive: true, force: true });
+            await copySafe(path.join(inPlaceBackupDir, rel), destItem);
           } catch (rbErr) {
             rollbackFailed = true;
             process.stderr.write(`[install-plugin] in-place rollback warning (${rel}): ${rbErr?.code || rbErr?.message || String(rbErr)}\n`);
@@ -643,6 +663,7 @@ export async function installPlugin({
           preserveWorkRoot = true;
           throw new Error(
             `In-place install failed (${fallbackErr?.message || fallbackErr}) and rollback was incomplete. Backup remains at: ${inPlaceBackupDir}`,
+            { cause: fallbackErr },
           );
         }
         throw fallbackErr;

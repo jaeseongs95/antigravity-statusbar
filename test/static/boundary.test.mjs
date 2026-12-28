@@ -3,6 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-tags.mjs';
+
+veridgerKind('SEC');
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -118,7 +121,7 @@ test('no runtime source code touches app.asar, hooks.json, SetMendelFlagOverride
   }
 });
 
-test('TC-ADDON-06: addon renderer modules obey v3 API-First invariants (zero HTML sinks, zero raw <style>, zero hostProfileId, zero GM_xmlhttpRequest, zero manual overlay positioning)', () => {
+test('TC-ADDON-06: addon renderer modules obey v3 API-First invariants (zero HTML sinks, zero raw <style>, zero hostProfileId, zero GM_xmlhttpRequest, zero manual overlay positioning)', veridgerCase('ANTIGRAVITY_STATUSBAR-TC-SEC-0001', () => {
   const addonDir = path.join(REPO_ROOT, 'src', 'adapters', 'antigravity', 'addon');
   const files = walkFiles(addonDir);
   assert.ok(files.length >= 10, `Expected SOLID addon modules in ${addonDir}, got ${files.length}`);
@@ -155,9 +158,9 @@ test('TC-ADDON-06: addon renderer modules obey v3 API-First invariants (zero HTM
       );
     }
   }
-});
+}));
 
-test('json-settings-store.mjs has zero direct process.env reads (F10)', () => {
+test('json-settings-store.mjs has zero direct process.env reads', () => {
   const storeFile = path.join(REPO_ROOT, 'src', 'adapters', 'storage', 'json-settings-store.mjs');
   const content = fs.readFileSync(storeFile, 'utf8');
   assert.equal(/process\.env/.test(content), false, 'json-settings-store.mjs must inject dataDir');

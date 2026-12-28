@@ -24,6 +24,9 @@ import {
   resolveConfinedRendererTarget,
   resolveConfinedSettingsBridgeTarget,
 } from '../../src/adapters/antigravity/addon/runtime-publisher.mjs';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-tags.mjs';
+
+veridgerKind('UNIT');
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const TEST_TOKEN = 'addon-unit-test-token-32-chars-ok';
@@ -743,7 +746,7 @@ test('TC-ADDON-05: i18n.mjs, api-client.mjs (ctx.net.fetch + fetchImpl), and add
   assert.equal(
     registry.statusbarService.updateItem('peer-translator', 'mode', { label: 'Spoofed' }),
     false,
-    'W6-03: updateItem without ownerToken must fail closed',
+    'updateItem without ownerToken must fail closed',
   );
   assert.equal(
     registry.statusbarService.updateItem(
@@ -766,7 +769,7 @@ test('TC-ADDON-05: i18n.mjs, api-client.mjs (ctx.net.fetch + fetchImpl), and add
   leftHandle.dispose();
 });
 
-test('TC-ADDON-13 (v6.0.0): build-renderer.mjs emits deterministic credential-free AddonManifest.v4 modular runtime/renderer/ bundle', async () => {
+test('TC-ADDON-13 (v6.0.0): build-renderer.mjs emits deterministic credential-free AddonManifest.v4 modular runtime/renderer/ bundle', veridgerCase('ANTIGRAVITY_STATUSBAR-TC-UNIT-0001', async () => {
   assert.throws(() => parseBuildArgs(['--out']), /valid output directory path/);
   assert.throws(() => parseBuildArgs(['--manifest']), /valid manifest file path/);
   const parsed = parseBuildArgs(['--check', '--out', 'runtime/test-out']);
@@ -848,7 +851,7 @@ test('TC-ADDON-13 (v6.0.0): build-renderer.mjs emits deterministic credential-fr
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
-});
+}));
 
 test('TC-ADDON-14 (v3.10.0): addon-host-adapter forwards ctx.net port allocation APIs, ports.mjs validates them, and runtime-publisher teardown is race-safe across live Sidecar instances', async () => {
   // 1. addon-host-adapter forwards Extenra v3.9.0 ctx.net port allocation methods & ports.mjs enforces function types

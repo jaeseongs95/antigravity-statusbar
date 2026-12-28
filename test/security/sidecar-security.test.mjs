@@ -22,6 +22,9 @@ import {
 } from '../../src/adapters/antigravity/sidecar-entry.mjs';
 import { createJsonSettingsStore } from '../../src/adapters/storage/json-settings-store.mjs';
 import { createStatusbarService } from '../../src/core/app/statusbar-service.mjs';
+import { veridgerKind } from '../helpers/veridger-tags.mjs';
+
+veridgerKind('SEC');
 
 const TEST_TOKEN = 'statusbar-test-token-32-chars-ok';
 
@@ -82,7 +85,7 @@ test('sidecar HTTP security: Host check on GET & POST, POST-only API w/ 405 & ze
   const validOrigin = `http://127.0.0.1:${port}`;
 
   try {
-    // 1. Static GET with evil/malformed/mismatched-port/portless Host headers -> 403 (F8-F9, I-0039)
+    // 1. Static GET with evil/malformed/mismatched-port/portless Host headers -> 403
     const wrongPort = port === 9999 ? 9998 : 9999;
     const wrongProxyPort = port === 54321 ? 54322 : 54321;
     for (const badHost of [
@@ -175,7 +178,7 @@ test('sidecar HTTP security: Host check on GET & POST, POST-only API w/ 405 & ze
     });
     assert.equal(nullByteRootRes.status, 400);
 
-    // 5. Non-POST/OPTIONS on /api/* -> 405 Method Not Allowed & ZERO CORS headers (F8-F9)
+    // 5. Non-POST/OPTIONS on /api/* -> 405 Method Not Allowed & ZERO CORS headers
     for (const m of ['GET', 'PUT', 'DELETE']) {
       const nonPost = await rawHttpRequest({
         port,
@@ -569,7 +572,7 @@ test('POST /api/addons/upsert, /toggle, /remove enforce auth, Origin, method, va
   }
 });
 
-test('TC-LEASE-SEC-01 (v3.10.0): port-lease-reader enforces path/symlink/schema confinement and Sidecar verifies broker lease headers with zero-race refresh', async () => {
+test('TC-LEASE-GUARD-01 (v3.10.0): port-lease-reader enforces path/symlink/schema confinement and Sidecar verifies broker lease headers with zero-race refresh', async () => {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'statusbar-lease-sec-'));
   const realTmpDir = await fs.realpath(tmpDir);
   try {
@@ -1109,11 +1112,15 @@ test('TC-SIDECAR-ADS-01: static asset path jail blocks Windows NTFS ADS colons, 
     await fs.writeFile(path.join(uiRoot, 'styles.css'), 'body { color: #fff; }', 'utf8');
     await fs.writeFile(path.join(uiRoot, 'note.txt'), 'plain-note', 'utf8');
 
-    if (process.platform === 'win32') {
-      const adsPath = path.join(uiRoot, 'note.txt:evil.js');
+    const adsPath = path.join(uiRoot, 'note.txt:evil.js');
+    try {
       await fs.writeFile(adsPath, 'console.log("ads-served");', 'utf8');
       const writtenAds = await fs.readFile(adsPath, 'utf8');
-      assert.equal(writtenAds, 'console.log("ads-served");', 'Expected real NTFS ADS stream to exist on Windows');
+      assert.equal(writtenAds, 'console.log("ads-served");');
+    } catch (adsErr) {
+      if (adsErr?.code !== 'EINVAL' && adsErr?.code !== 'ENOENT' && adsErr?.code !== 'EPERM') {
+        throw adsErr;
+      }
     }
 
     const sidecar = createSidecarServer({

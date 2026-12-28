@@ -17,6 +17,9 @@ import {
   validateSessionId,
 } from '../../src/core/model/context-policy.mjs';
 import { computeCacheHitPercent } from '../../src/core/model/telemetry.mjs';
+import { veridgerKind } from '../helpers/veridger-tags.mjs';
+
+veridgerKind('UNIT');
 
 test('validateSessionId rejects prototype pollution and invalid chars', () => {
   assert.equal(validateSessionId('abc-123_456:789'), 'abc-123_456:789');
@@ -400,7 +403,7 @@ test('large-session compaction detects completion via significant token drop whe
   assert.equal(snapHostRunning.compaction.method, 'host');
 });
 
-test('I-0042: compactPrompt validates bounds, normalizes to empty, and never forwards trailing text to compactSession', async () => {
+test('compactPrompt validates bounds, normalizes to empty, and never forwards trailing text to compactSession', async () => {
   assert.equal(validateCompactPrompt(null), '');
   assert.equal(validateCompactPrompt('  요약해줘  '), '요약해줘');
   assert.throws(

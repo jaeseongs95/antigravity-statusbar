@@ -11,6 +11,9 @@ import { buildStaticRenderer, parseBuildArgs } from '../../scripts/build-rendere
 import { installPlugin, parseArgs, resolveInstallWorkParent } from '../../scripts/install-plugin.mjs';
 import { createDeterministicTarGz, packRelease, parsePackArgs } from '../../scripts/pack-release.mjs';
 import { runAddonCli } from '../../scripts/statusbar-addon.mjs';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-tags.mjs';
+
+veridgerKind('CLI');
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -25,7 +28,7 @@ async function createMinimalInstallRepo(rootDir) {
   await fs.writeFile(path.join(rootDir, 'package.json'), '{"name":"antigravity-statusbar"}\n', 'utf8');
 }
 
-test('COV-SCRIPTS-01: scripts/build-renderer.mjs args, check/write modes, and CLI output', async () => {
+test('COV-SCRIPTS-01: scripts/build-renderer.mjs args, check/write modes, and CLI output', veridgerCase('ANTIGRAVITY_STATUSBAR-TC-CLI-0001', async () => {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ag-sb-build-'));
   try {
     const outDir = path.join(tmpDir, 'nested', 'renderer');
@@ -90,7 +93,7 @@ test('COV-SCRIPTS-01: scripts/build-renderer.mjs args, check/write modes, and CL
     const symOutTarget = path.join(tmpDir, 'sym-out-target');
     await fs.mkdir(symOutTarget, { recursive: true });
     const symOutPath = path.join(tmpDir, 'sym-out-link');
-    await fs.symlink(symOutTarget, symOutPath, process.platform === 'win32' ? 'junction' : 'dir');
+    await fs.symlink(symOutTarget, symOutPath, 'junction');
     for (const checkMode of [true, false]) {
       await assert.rejects(
         () => buildStaticRenderer({ outDir: symOutPath, check: checkMode }),
@@ -115,7 +118,7 @@ test('COV-SCRIPTS-01: scripts/build-renderer.mjs args, check/write modes, and CL
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
-});
+}));
 
 test('COV-SCRIPTS-02: scripts/install-plugin.mjs parseArgs, resolveInstallWorkParent, symlink guards, retries, and CLI', async () => {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ag-sb-install-'));
@@ -234,7 +237,7 @@ test('COV-SCRIPTS-02: scripts/install-plugin.mjs parseArgs, resolveInstallWorkPa
     );
 
     // 4b. Symlinked destination & symlinked data/ -> rejected (junction works without admin on Windows)
-    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    const linkType = 'junction';
     const realTarget = path.join(tmpDir, 'real-target');
     await fs.mkdir(realTarget, { recursive: true });
 
@@ -317,13 +320,9 @@ test('COV-SCRIPTS-02: scripts/install-plugin.mjs parseArgs, resolveInstallWorkPa
     const danglingRepo = path.join(tmpDir, 'dangling-src-repo');
     await createMinimalInstallRepo(danglingRepo);
     const danglingTarget = path.join(tmpDir, 'dangling-target-dir');
-    if (process.platform === 'win32') {
-      await fs.mkdir(danglingTarget, { recursive: true });
-      await fs.symlink(danglingTarget, path.join(danglingRepo, 'src'), 'junction');
-      await fs.rm(danglingTarget, { recursive: true, force: true });
-    } else {
-      await fs.symlink(danglingTarget, path.join(danglingRepo, 'src'), 'dir');
-    }
+    await fs.mkdir(danglingTarget, { recursive: true });
+    await fs.symlink(danglingTarget, path.join(danglingRepo, 'src'), 'junction');
+    await fs.rm(danglingTarget, { recursive: true, force: true });
     const danglingStat = await fs.lstat(path.join(danglingRepo, 'src'));
     assert.equal(danglingStat.isSymbolicLink(), true, 'Fixture src must be a real dangling symlink/junction');
     await assert.rejects(
@@ -377,13 +376,9 @@ test('COV-SCRIPTS-02: scripts/install-plugin.mjs parseArgs, resolveInstallWorkPa
     await createMinimalInstallRepo(nestedDanglingRepo);
     await fs.mkdir(path.join(nestedDanglingRepo, 'scripts'), { recursive: true });
     const nestedDanglingTarget = path.join(tmpDir, 'nested-dangling-target');
-    if (process.platform === 'win32') {
-      await fs.mkdir(nestedDanglingTarget, { recursive: true });
-      await fs.symlink(nestedDanglingTarget, path.join(nestedDanglingRepo, 'scripts', 'broken-junc'), 'junction');
-      await fs.rm(nestedDanglingTarget, { recursive: true, force: true });
-    } else {
-      await fs.symlink(nestedDanglingTarget, path.join(nestedDanglingRepo, 'scripts', 'broken-junc'), 'dir');
-    }
+    await fs.mkdir(nestedDanglingTarget, { recursive: true });
+    await fs.symlink(nestedDanglingTarget, path.join(nestedDanglingRepo, 'scripts', 'broken-junc'), 'junction');
+    await fs.rm(nestedDanglingTarget, { recursive: true, force: true });
     assert.equal((await fs.lstat(path.join(nestedDanglingRepo, 'scripts', 'broken-junc'))).isSymbolicLink(), true);
     await assert.rejects(
       () => installPlugin({ repoRoot: nestedDanglingRepo, destDir: path.join(tmpDir, 'dest-ndang-dry'), dryRun: true }),
@@ -437,7 +432,7 @@ test('COV-SCRIPTS-02: scripts/install-plugin.mjs parseArgs, resolveInstallWorkPa
     const externalDataTarget = path.join(tmpDir, 'external-data-target');
     await fs.mkdir(externalDataTarget, { recursive: true });
     await fs.writeFile(path.join(externalDataTarget, 'secret.json'), '{"secret":true}\n', 'utf8');
-    const juncType = process.platform === 'win32' ? 'junction' : 'dir';
+    const juncType = 'junction';
 
     // 4i-1. Top-level destDir/data is an NTFS junction / symlink
     const destDataJunc = path.join(tmpDir, 'dest-data-junc');
@@ -934,7 +929,7 @@ test('COV-SCRIPTS-04: scripts/pack-release.mjs determinism, PAX long paths, CLI 
     await fs.symlink(
       outsideDir,
       path.join(symRepo, 'src', 'escape-link'),
-      process.platform === 'win32' ? 'junction' : 'dir',
+      'junction',
     );
     await assert.rejects(
       () => packRelease({ repoRoot: symRepo, outDir, check: true }),
@@ -947,14 +942,14 @@ test('COV-SCRIPTS-04: scripts/pack-release.mjs determinism, PAX long paths, CLI 
     await fs.symlink(
       outsideDir,
       path.join(symOutDir, checkRes.archiveName),
-      process.platform === 'win32' ? 'junction' : 'dir',
+      'junction',
     );
     const symChecksumOutDir = path.join(tmpDir, 'sym-checksum-out');
     await fs.mkdir(symChecksumOutDir, { recursive: true });
     await fs.symlink(
       outsideDir,
       path.join(symChecksumOutDir, checkRes.checksumName),
-      process.platform === 'win32' ? 'junction' : 'dir',
+      'junction',
     );
     for (const checkMode of [true, false]) {
       await assert.rejects(

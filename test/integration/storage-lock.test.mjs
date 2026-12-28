@@ -16,6 +16,9 @@ import {
   writeFileAtomicSync,
 } from '../../src/adapters/storage/fs-atomic-lock.mjs';
 import { createJsonSettingsStore } from '../../src/adapters/storage/json-settings-store.mjs';
+import { veridgerKind } from '../helpers/veridger-tags.mjs';
+
+veridgerKind('INT');
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -128,7 +131,7 @@ test('TC-FS-ATOMIC-01: writeFileAtomic & writeFileAtomicSync enforce symlink ref
     const outsideDir = path.join(dir, 'outside');
     await fs.mkdir(outsideDir, { recursive: true });
     const linkDir = path.join(dir, 'linked-dir');
-    await fs.symlink(outsideDir, linkDir, process.platform === 'win32' ? 'junction' : 'dir');
+    await fs.symlink(outsideDir, linkDir, 'junction');
     await assert.rejects(() => writeFileAtomic(path.join(linkDir, 'x.json'), '{}'), /ERR_SYMLINK_FORBIDDEN/);
     assert.throws(() => writeFileAtomicSync(path.join(linkDir, 'x.json'), '{}'), /ERR_SYMLINK_FORBIDDEN/);
     assert.deepEqual(await fs.readdir(outsideDir), []);
@@ -329,7 +332,7 @@ test('TC-FS-LOCK-01: acquireDirLock handles ELOCKED, idempotent release, stale r
     // 3. Symlinked lock path is refused (ERR_SYMLINK_FORBIDDEN)
     const outsideDir = path.join(dir, 'outside-lock-target');
     await fs.mkdir(outsideDir, { recursive: true });
-    await fs.symlink(outsideDir, lockPath, process.platform === 'win32' ? 'junction' : 'dir');
+    await fs.symlink(outsideDir, lockPath, 'junction');
     await assert.rejects(
       () => acquireDirLock(targetDir, { staleMs: 100, retries: 0 }),
       /ERR_SYMLINK_FORBIDDEN/,

@@ -47,6 +47,9 @@ import {
 import { createAntigravityTelemetryAdapter } from '../../src/adapters/antigravity/telemetry-mapper.mjs';
 import { createJsonSettingsStore } from '../../src/adapters/storage/json-settings-store.mjs';
 import { validateSessionId } from '../../src/core/model/context-policy.mjs';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-tags.mjs';
+
+veridgerKind('SEC');
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -159,7 +162,7 @@ function createTinyDocument() {
   };
 }
 
-test('TC-SEC-01 (I-0045 / AUD-STATUSBAR-02): delegated onClick exposes frozen anchorRect only and ALL 8 privileged click handlers fail-closed on missing/forged/untrusted events', async () => {
+test('TC-TRUST-01: delegated onClick exposes frozen anchorRect only and ALL 8 privileged click handlers fail-closed on missing/forged/untrusted events', async () => {
   const doc = createTinyDoc();
   const i18n = createInlineI18n('en');
   const barView = createBarView({ doc, i18n });
@@ -400,7 +403,7 @@ test('TC-SEC-01 (I-0045 / AUD-STATUSBAR-02): delegated onClick exposes frozen an
   standby.dispose();
 });
 
-test('TC-SEC-02 & W6-03 (I-0045): removes publicApi, bounds title/source, and strictly requires ownerToken on runtime & delegated host.statusbar items', () => {
+test('TC-TRUST-02: removes publicApi, bounds title/source, and strictly requires ownerToken on runtime & delegated host.statusbar items', () => {
   const reg = createAddonRegistry({
     api: { async post() { return {}; } },
     onChange() {},
@@ -420,8 +423,8 @@ test('TC-SEC-02 & W6-03 (I-0045): removes publicApi, bounds title/source, and st
   });
   assert.ok(h1 && typeof h1.ownerToken === 'symbol');
   const storedBtn = reg.getSortedRuntime()[0];
-  assert.equal(storedBtn.title.length, 200, 'W6-02: runtime title must be capped at 200 chars');
-  assert.equal(storedBtn.source.length, 32, 'W6-02: runtime source must be capped at 32 chars');
+  assert.equal(storedBtn.title.length, 200, 'Runtime title must be capped at 200 chars');
+  assert.equal(storedBtn.source.length, 32, 'Runtime source must be capped at 32 chars');
   assert.equal(reg.register({ id: 'btn-1', label: 'Hijack', onClick() {} }), false);
   assert.equal(reg.register({ id: 'a:b', label: 'Colon', onClick() {} }), false);
   assert.equal(reg.register({ id: '__proto__', label: 'Proto', onClick() {} }), false);
@@ -439,7 +442,7 @@ test('TC-SEC-02 & W6-03 (I-0045): removes publicApi, bounds title/source, and st
   assert.equal(reg.register({ id: 'rt-overflow', label: 'Overflow', onClick() {} }), false);
   for (const h of rtHandles) h.dispose();
 
-  // 3. Delegated host.statusbar items: strict regex (forbids ':'), strict ownerToken on update & remove (W6-03), per-plugin cap (8), total cap (32)
+  // 3. Delegated host.statusbar items: strict regex (forbids ':'), strict ownerToken on update & remove, per-plugin cap (8), total cap (32)
   assert.throws(() => reg.statusbarService.registerItem({ pluginId: 'a:b', id: 'c', label: 'X' }), /ERR_INVALID_STATUS_ITEM_ID/);
   assert.throws(() => reg.statusbarService.registerItem({ pluginId: 'a', id: 'b:c', label: 'X' }), /ERR_INVALID_STATUS_ITEM_ID/);
   assert.throws(() => reg.statusbarService.registerItem({ pluginId: '__proto__', id: 'x', label: 'X' }), /ERR_INVALID_STATUS_ITEM_ID/);
@@ -451,7 +454,7 @@ test('TC-SEC-02 & W6-03 (I-0045): removes publicApi, bounds title/source, and st
   );
   assert.equal(reg.statusbarService.removeItem('peer-a', 'mode'), false);
   assert.equal(reg.statusbarService.removeItem('peer-a', 'mode', Symbol('wrong')), false);
-  assert.equal(reg.statusbarService.updateItem('peer-a', 'mode', { label: 'NoToken' }), false, 'W6-03: undefined ownerToken must be rejected');
+  assert.equal(reg.statusbarService.updateItem('peer-a', 'mode', { label: 'NoToken' }), false, 'Undefined ownerToken must be rejected');
   assert.equal(reg.statusbarService.updateItem('peer-a', 'mode', { label: 'Bad' }, Symbol('wrong')), false);
   assert.equal(d1.update({ label: 'Mode A+' }), true);
   assert.equal(reg.getSortedDelegatedItems().right[0].label, 'Mode A+');
@@ -483,7 +486,7 @@ test('TC-SEC-02 & W6-03 (I-0045): removes publicApi, bounds title/source, and st
   assert.equal(reg.getSortedDelegatedItems().right.length, 0);
 });
 
-test('TC-W6-01 & TC-W6-02 (I-0045): bootstrap never defines window.statusbarAddons and runtime onClick never leaks active sessionId', () => {
+test('TC-ISOLATION-01: bootstrap never defines window.statusbarAddons and runtime onClick never leaks active sessionId', () => {
   const doc = createTinyDocument();
   const win = { location: { reload() {} } };
   const slotEl = createTinyElement('div');
@@ -550,20 +553,20 @@ test('TC-W6-01 & TC-W6-02 (I-0045): bootstrap never defines window.statusbarAddo
   });
 
   try {
-    // W6-01 / W6-02: World 998 global window.statusbarAddons must NEVER be defined
+    // World 998 global window.statusbarAddons must NEVER be defined
     assert.equal('statusbarAddons' in win, false);
     assert.equal(Object.getOwnPropertyDescriptor(win, 'statusbarAddons'), undefined);
 
-    // W6-02: Clicking a runtime button must NEVER leak active sessionId
+    // Clicking a runtime button must NEVER leak active sessionId
     const rtBtn = findAll(slotEl, (n) => n.className === 'agy-inline-btn' && n.textContent === 'Sec')[0];
     assert.ok(rtBtn);
     rtBtn.click({ isTrusted: true });
     assert.ok(runtimeClickArg && typeof runtimeClickArg === 'object');
     assert.equal(Object.isFrozen(runtimeClickArg), true);
     assert.equal(runtimeClickArg.id, 'rt-sec');
-    assert.equal('sessionId' in runtimeClickArg, false, 'W6-02: runtime onClick must never leak sessionId');
+    assert.equal('sessionId' in runtimeClickArg, false, 'Runtime onClick must never leak sessionId');
 
-    // W6-03: host.statusbar broker must not expose ownerToken and must reject direct removeItem without ownerToken
+    // host.statusbar broker must not expose ownerToken and must reject direct removeItem without ownerToken
     const broker = providedServices.get('host.statusbar')?.impl;
     assert.ok(broker);
     const bh = broker.registerItem({ pluginId: 'ext-peer', id: 'btn', label: 'A' });
@@ -576,7 +579,7 @@ test('TC-W6-01 & TC-W6-02 (I-0045): bootstrap never defines window.statusbarAddo
   }
 });
 
-test('TC-W6-04 (I-0045): bundle-builder and setupStatusbarV3 fail closed when ctx.net.fetch is absent (zero window.fetch fallback or token leak)', async () => {
+test('TC-ISOLATION-02: bundle-builder and setupStatusbarV3 fail closed when ctx.net.fetch is absent (zero window.fetch fallback or token leak)', async () => {
   const token = 'w6-secret-sidecar-token-32-chars-ok';
   let globalFetchCalls = 0;
   let leakedToken = false;
@@ -666,14 +669,14 @@ test('TC-W6-04 (I-0045): bundle-builder and setupStatusbarV3 fail closed when ct
   }
   try {
     await new Promise((r) => setTimeout(r, 30));
-    assert.equal(globalFetchCalls, 0, 'W6-04: bundle must never fall back to global window.fetch');
-    assert.equal(leakedToken, false, 'W6-04: x-statusbar-token must never reach global fetch');
+    assert.equal(globalFetchCalls, 0, 'Bundle must never fall back to global window.fetch');
+    assert.equal(leakedToken, false, 'x-statusbar-token must never reach global fetch');
   } finally {
     if (typeof vmDispose === 'function') vmDispose();
   }
 });
 
-test('TC-SEC-03 (I-0045 / CWE-88): leading-dash sessionId rejected and leading-dash commandText forced to structured RPC (never spawned)', async () => {
+test('TC-TRUST-03: leading-dash sessionId rejected and leading-dash commandText forced to structured RPC (never spawned)', async () => {
   assert.throws(() => validateSessionId('-flag'), /Session ID format is invalid/);
   assert.throws(() => validateSessionId('--help'), /Session ID format is invalid/);
   assert.throws(() => validateSessionId('.leading-dot'), /Session ID format is invalid/);
@@ -713,7 +716,7 @@ test('TC-SEC-03 (I-0045 / CWE-88): leading-dash sessionId rejected and leading-d
   await adapter.dispose();
 });
 
-test('TC-SEC-04 (I-0045): telemetry-mapper ignores inherited prototype properties on trajectorySummaries', async () => {
+test('TC-TRUST-04: telemetry-mapper ignores inherited prototype properties on trajectorySummaries', async () => {
   const adapter = createAntigravityTelemetryAdapter(
     {
       async callUnaryRpc() {
@@ -734,7 +737,7 @@ test('TC-SEC-04 (I-0045): telemetry-mapper ignores inherited prototype propertie
   await assert.rejects(() => adapter.getSessionTelemetry('constructor'), /stream failed/);
 });
 
-test('TC-SEC-05 (I-0045 / Rule 7): runtime-publisher unconditionally rejects broken/dangling symlinks on all OSes (deterministic + real OS symlink/junction)', async () => {
+test('TC-TRUST-05: runtime-publisher unconditionally rejects broken/dangling symlinks on all OSes (deterministic + real OS symlink/junction)', async () => {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agy-sec05-'));
   try {
     const realTmpDir = fsSync.realpathSync(tmpDir);
@@ -836,7 +839,7 @@ test('TC-SEC-05 (I-0045 / Rule 7): runtime-publisher unconditionally rejects bro
   }
 });
 
-test('TC-SEC-06 (I-0045): .github/workflows/ci.yml declares least-privilege permissions and pins external refs to 40-char commit SHAs', async () => {
+test('TC-TRUST-06: .github/workflows/ci.yml declares least-privilege permissions and pins external refs to 40-char commit SHAs', async () => {
   const yml = await fs.readFile(path.join(REPO_ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
   assert.match(yml, /^permissions:\r?\n\s+contents:\s+read/m);
   const usesMatches = [...yml.matchAll(/uses:\s+([^\s#]+)/g)].map((m) => m[1]);
@@ -849,7 +852,7 @@ test('TC-SEC-06 (I-0045): .github/workflows/ci.yml declares least-privilege perm
   assert.match(extenraRefMatch[1], /^[a-f0-9]{40}$/, 'jaeseongs95/extenra ref must be pinned to a 40-char commit SHA');
 });
 
-test('TC-SEC-07 (I-0047 / AUD-STATUSBAR-01): resolveSafeAgentApiExe blocks mixed-slash UNC, device paths, reserved DOS names, and post-realpath UNC escapes', () => {
+test('TC-TRUST-07: resolveSafeAgentApiExe blocks mixed-slash UNC, device paths, reserved DOS names, and post-realpath UNC escapes', () => {
   const blockedInputs = [
     '',
     '   ',
@@ -909,7 +912,7 @@ test('TC-SEC-07 (I-0047 / AUD-STATUSBAR-01): resolveSafeAgentApiExe blocks mixed
   assert.equal(resolveSafeAgentApiExe(process.execPath), fsSync.realpathSync(process.execPath));
 });
 
-test('TC-SEC-08 (I-0048 / AUD-STATUSBAR-03): runtime-publisher blocks Windows UNC, mixed-slash, device paths, reserved DOS names, and post-realpath UNC escapes', async () => {
+test('TC-TRUST-08: runtime-publisher blocks Windows UNC, mixed-slash, device paths, reserved DOS names, and post-realpath UNC escapes', async () => {
   const blockedDirs = [
     '\\\\attacker\\share\\host-data',
     '//attacker/share/host-data',
@@ -1004,7 +1007,7 @@ test('TC-SEC-08 (I-0048 / AUD-STATUSBAR-03): runtime-publisher blocks Windows UN
   }
 });
 
-test('TC-SEC-09: ancestor symlink/junction confinement and safe local path enforcement across runtime-publisher, json-settings-store, and fs-safety', async () => {
+test('TC-TRUST-09: ancestor symlink/junction confinement and safe local path enforcement across runtime-publisher, json-settings-store, and fs-safety', async () => {
   // 1. resolveSafeLocalPath: pre-resolve rejection, post-resolve escape rejection, and valid pass
   assert.throws(() => resolveSafeLocalPath('\\\\attacker\\share\\dir', 'ERR_CUSTOM_UNSAFE'), /ERR_CUSTOM_UNSAFE/);
   assert.throws(
@@ -1063,7 +1066,7 @@ test('TC-SEC-09: ancestor symlink/junction confinement and safe local path enfor
     const outsideDir = path.join(realTmpDir, 'outside-target');
     await fs.mkdir(outsideDir, { recursive: true });
     const junctionPath = path.join(realTmpDir, 'host-junction');
-    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    const linkType = 'junction';
     await fs.symlink(outsideDir, junctionPath, linkType);
 
     const nestedUnderJunction = path.join(junctionPath, 'nested-sub', 'deep');
@@ -1137,13 +1140,13 @@ test('TC-SEC-09: ancestor symlink/junction confinement and safe local path enfor
   }
 });
 
-test('TC-SEC-10: pack-release confinement (outDir/repoRoot ancestors, checksumAsset traversal, rendererScript TarSlip, direct-API path/symlink guards), GZIP OS-byte determinism, and docs/hygiene sync', async () => {
+test('TC-TRUST-10: pack-release confinement (outDir/repoRoot ancestors, checksumAsset traversal, rendererScript TarSlip, direct-API path/symlink guards), GZIP OS-byte determinism, and docs/hygiene sync', veridgerCase('ANTIGRAVITY_STATUSBAR-TC-SEC-0002', async () => {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agy-sec10-'));
   try {
     const realTmpDir = fsSync.realpathSync(tmpDir);
     const outsideDir = path.join(realTmpDir, 'outside-victim');
     await fs.mkdir(outsideDir, { recursive: true });
-    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    const linkType = 'junction';
 
     // 1. outDir itself and nonexistent nested subdir under junction must fail closed with ZERO writes outside
     const outJunction = path.join(realTmpDir, 'out-junction');
@@ -1422,15 +1425,15 @@ test('TC-SEC-10: pack-release confinement (outDir/repoRoot ancestors, checksumAs
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
-});
+}));
 
-test('TC-SEC-11: install-plugin & build-renderer ancestor/leaf symlink confinement, pack-release checksum collision & trailing-dot guards, and build-renderer/configuration docs parity', async () => {
+test('TC-TRUST-11: install-plugin & build-renderer ancestor/leaf symlink confinement, pack-release checksum collision & trailing-dot guards, and build-renderer/configuration docs parity', async () => {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agy-sec11-'));
   try {
     const realTmpDir = fsSync.realpathSync(tmpDir);
     const outsideDir = path.join(realTmpDir, 'outside-target');
     await fs.mkdir(outsideDir, { recursive: true });
-    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    const linkType = 'junction';
 
     // 1. Minimal valid repo for installPlugin
     const miniRepo = path.join(realTmpDir, 'mini-repo');
@@ -1602,7 +1605,7 @@ test('TC-SEC-11: install-plugin & build-renderer ancestor/leaf symlink confineme
   }
 });
 
-test('TC-SEC-12 (v3.9.0): NTFS ADS colon rejection, trailing-space DOS device bypass guard, case-insensitive rendererScript duplicate check, UNC tmpDir stat guard, and bundle-builder host version parity', async () => {
+test('TC-TRUST-12 (v3.9.0): NTFS ADS colon rejection, trailing-space DOS device bypass guard, case-insensitive rendererScript duplicate check, UNC tmpDir stat guard, and bundle-builder host version parity', async () => {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'statusbar-sec12-'));
   const realTmpDir = await fs.realpath(tmpDir);
   try {
@@ -1742,7 +1745,7 @@ test('TC-SEC-12 (v3.9.0): NTFS ADS colon rejection, trailing-space DOS device by
   }
 });
 
-test('TC-SEC-16 (v3.11.1): leaf settings.json symlink/junction confinement, archive path collision checks, and leading-separator colon rejection', async () => {
+test('TC-TRUST-16 (v3.11.1): leaf settings.json symlink/junction confinement, archive path collision checks, and leading-separator colon rejection', async () => {
   // 1. fs-safety: leading-separator /C:/, \C:\, and single-backslash NT namespace \??\... forms must be rejected while C:\ and POSIX paths remain valid
   assert.equal(isUnsafeWindowsOrUncPath('/C:/tmp/out.js'), true);
   assert.equal(isUnsafeWindowsOrUncPath('\\C:\\tmp\\out.js'), true);

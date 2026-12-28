@@ -14,6 +14,9 @@ import { OVERLAY_SURFACE_STYLES } from '../../src/adapters/antigravity/addon/sur
 import { RENDERER_ENUMS } from '../../src/adapters/antigravity/addon/enums.mjs';
 import { createSurfaceViews } from '../../src/adapters/antigravity/addon/surface-views.mjs';
 import { createSidecarServer } from '../../src/adapters/antigravity/sidecar-entry.mjs';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-tags.mjs';
+
+veridgerKind('UI');
 
 function findHeadlessBrowser() {
   const candidates = [
@@ -131,7 +134,7 @@ function connectCdpWebSocket(wsUrl) {
   });
 }
 
-test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies credential-free static bundle via settingsBridge + resolvePort, subagent model pill, 99.7% rounding, localized 5h/weekly quota, host.statusbar delegation, focus stability, header locale switch, and disconnect indicator', async (t) => {
+test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies credential-free static bundle via settingsBridge + resolvePort, subagent model pill, 99.7% rounding, localized 5h/weekly quota, host.statusbar delegation, focus stability, header locale switch, and disconnect indicator', veridgerCase('ANTIGRAVITY_STATUSBAR-TC-UI-0001', async (t) => {
   const browserPath = findHeadlessBrowser();
   if (!browserPath) {
     if (process.env.CI === 'true') {
@@ -956,7 +959,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
       throw new Error(`Timed out waiting for condition: ${description}`);
     };
 
-    // SEC-01: Dispatch real browser-trusted mouse clicks via CDP Input.dispatchMouseEvent (ev.isTrusted === true)
+    // Dispatch real browser-trusted mouse clicks via CDP Input.dispatchMouseEvent (ev.isTrusted === true)
     const trustedClick = async (elementExpr) => {
       const rect = await evalExpr(`(() => {
         const el = (${elementExpr});
@@ -1078,7 +1081,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
       `Expected 5h quota tooltip to include localized dtWeekly (${expectedBrowserQuota.dtWeekly}), got: ${quotaTooltips.fiveHourTitle}`,
     );
     assert.equal(quotaTooltips.weeklyTitle, quotaTooltips.fiveHourTitle);
-    // SEC-01: Untrusted programmatic .click() on quota refresh MUST be ignored
+    // Untrusted programmatic .click() on quota refresh MUST be ignored
     const quotaReqsBeforeUntrusted = quotaRequests.filter((req) => req && req.forceRefresh === true).length;
     await evalExpr(`(() => {
       const metrics = Array.from(window.__e2eShadows.root.querySelectorAll('.agy-inline-metric'));
@@ -1088,7 +1091,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
     assert.equal(
       quotaRequests.filter((req) => req && req.forceRefresh === true).length,
       quotaReqsBeforeUntrusted,
-      'SEC-01: untrusted .click() on quota metric must NOT trigger Sidecar forceRefresh',
+      'Untrusted .click() on quota metric must NOT trigger Sidecar forceRefresh',
     );
     const quotaDoneBeforeClick = await evalExpr('window.__e2eQuotaCompleted');
     await trustedClick("Array.from(window.__e2eShadows.root.querySelectorAll('.agy-inline-metric')).slice(-2)[0]");
@@ -1173,7 +1176,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
     );
     await waitFor(`window.__e2eQuotaCompleted > ${quotaDoneBeforeSpace}`);
 
-    // 2b. World 998 global window.statusbarAddons is NOT exposed (W6-01/W6-02) & window.fetch is never called (W6-04)
+    // 2b. World 998 global window.statusbarAddons is NOT exposed & window.fetch is never called
     const addonsGlobalCheck = await evalExpr(`(() => ({
       hasOwn: Object.prototype.hasOwnProperty.call(window, 'statusbarAddons'),
       valueIsUndefined: window.statusbarAddons === undefined,
@@ -1195,20 +1198,20 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
     })()`);
     assert.equal(peerDelegatedOk, true);
 
-    // 4. Tier-3 Quick Popover: untrusted .click() blocked (SEC-01), trusted click opens 2-tab popover, invalid 'abc' rejected, '32,000' saves cleanly
+    // 4. Tier-3 Quick Popover: untrusted .click() blocked, trusted click opens 2-tab popover, invalid 'abc' rejected, '32,000' saves cleanly
     await evalExpr("window.__e2eShadows.root.querySelector('.agy-inline-metric-btn').click()");
     await new Promise((r) => setTimeout(r, 150));
     assert.equal(
       await evalExpr("window.__e2eShadows.popover === null"),
       true,
-      'SEC-01: untrusted .click() on ctxBtn must NOT open context popup',
+      'Untrusted .click() on ctxBtn must NOT open context popup',
     );
     await trustedClick("window.__e2eShadows.root.querySelector('.agy-inline-metric-btn')");
     await waitFor("Boolean(window.__e2eShadows.popover?.querySelector('[data-ag-node-id=\"ctx-custom-input\"]'))");
     const inputType = await evalExpr("window.__e2eShadows.popover.querySelector('[data-ag-node-id=\"ctx-custom-input\"]').type");
     assert.equal(inputType, 'text');
 
-    // SEC-01: untrusted .click() inside Tier-3 popover MUST be ignored
+    // Untrusted .click() inside Tier-3 popover MUST be ignored
     await evalExpr(`(() => {
       const inp = window.__e2eShadows.popover.querySelector('[data-ag-node-id="ctx-custom-input"]');
       inp.focus();
@@ -1220,7 +1223,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
     assert.equal(
       await evalExpr("window.__e2eShadows.popover.querySelector('[data-ag-node-id=\"ctx-feedback\"]').hidden"),
       true,
-      'SEC-01: untrusted .click() on ctx-apply-btn must be ignored',
+      'Untrusted .click() on ctx-apply-btn must be ignored',
     );
 
     await trustedClick("window.__e2eShadows.popover.querySelector('[data-ag-node-id=\"ctx-apply-btn\"]')");
@@ -1324,7 +1327,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
     await sidecar.close();
     await fsp.rm(userDataDir, { recursive: true, force: true }).catch(() => {});
   }
-});
+}));
 
 test('TC-UI-INLINE-01: real Headless Chromium verifies inline Settings Shadow DOM dark/light scrollbar color-scheme, symmetric card layout, inline title, and bottom scroll padding', async (t) => {
   const browserPath = findHeadlessBrowser();

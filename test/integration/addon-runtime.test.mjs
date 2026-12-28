@@ -33,6 +33,9 @@ import {
   renderAddonStandbyStub,
   renderAddonStaticBundle,
 } from '../../src/adapters/antigravity/addon/bundle-builder.mjs';
+import { veridgerKind } from '../helpers/veridger-tags.mjs';
+
+veridgerKind('INT');
 
 const TEST_TOKEN = 'addon-runtime-secret-token-32-ok';
 
@@ -729,7 +732,7 @@ test('TC-ADDON-06, TC-ADDON-07 & TC-ADDON-08: bundled v3 renderer uses AddonCont
     assert.equal(autoCompactSwitch.getAttribute('aria-checked'), 'true', 'Failed autoCompact update must roll back');
 
     assert.ok(settingsPage.bodyEl.querySelector('[data-ag-node-id="set-compact-silent-note"]'), 'Settings must show pure /compact silent note');
-    assert.equal(settingsPage.bodyEl.querySelector('[data-ag-node-id="set-compact-prompt"]'), null, 'Compaction prompt editor must be omitted (I-0042)');
+    assert.equal(settingsPage.bodyEl.querySelector('[data-ag-node-id="set-compact-prompt"]'), null, 'Compaction prompt editor must be omitted');
 
     // 5. Manual compact request
     const compactBtn = activeRootRec.rootEl.querySelectorAll('.agy-inline-btn').find((b) => b.textContent === 'compact');
@@ -1030,7 +1033,7 @@ test('TC-ADDON-12 (v3.3.0): bundled v3 renderer pins subagent-tab-conversation, 
     await flushMicrotasks();
     assert.equal(host.slots.get('antigravity-statusbar.root').container, subBox);
     assert.equal(subModelPill.style.display, '');
-    assert.equal(forbiddenGlobalFetchCalls, 0, 'W6-04: bundled v3 renderer must never fall back to global fetch');
+    assert.equal(forbiddenGlobalFetchCalls, 0, 'Bundled v3 renderer must never fall back to global fetch');
   } finally {
     host.ctx.lifecycle.dispose();
   }

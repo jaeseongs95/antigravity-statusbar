@@ -28,6 +28,9 @@ import {
   mapTrajectorySummaries,
 } from '../../src/adapters/antigravity/telemetry-mapper.mjs';
 import { createJsonSettingsStore } from '../../src/adapters/storage/json-settings-store.mjs';
+import { veridgerKind } from '../helpers/veridger-tags.mjs';
+
+veridgerKind('UNIT');
 
 function flush() {
   return new Promise((resolve) => setImmediate(resolve));

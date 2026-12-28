@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Deterministic release archive (.tar.gz) & SHA256SUMS.txt packager for Extenra v6.0.0+.
+ * Deterministic release archive (.tar.gz) & SHA256SUMS.txt packager for Extenra v6.1.0+.
  *
  * Produces:
  *   - `<outDir>/antigravity-statusbar-v<version>.tar.gz`
@@ -45,9 +45,11 @@ const [
     renderAddonRendererBundleFiles,
   },
   { assertNoSymlinkAncestors, resolveSafeLocalPath, WINDOWS_DOS_DEVICE_RE },
+  { writeFileAtomic },
 ] = await Promise.all([
   import('../src/adapters/antigravity/addon/bundle-builder.mjs'),
   import('../src/adapters/shared/fs-safety.mjs'),
+  import('../src/adapters/storage/fs-atomic-lock.mjs'),
 ]);
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -482,8 +484,8 @@ export async function packRelease({
     // Re-validate immediately prior to writes (TOCTOU defense)
     await assertSafeOutputFile(archivePath);
     await assertSafeOutputFile(checksumPath);
-    await fs.writeFile(archivePath, archiveBuffer);
-    await fs.writeFile(checksumPath, checksumContent, 'utf8');
+    await writeFileAtomic(archivePath, archiveBuffer, { mode: 0o644 });
+    await writeFileAtomic(checksumPath, checksumContent, { encoding: 'utf8', mode: 0o644 });
   }
 
   return {
