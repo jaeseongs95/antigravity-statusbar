@@ -106,6 +106,7 @@ body {
 
 .metric-strong {
   font-family: var(--mono), monospace;
+  font-variant-numeric: tabular-nums;
   font-weight: 700;
   font-size: 14px;
 }
@@ -113,6 +114,7 @@ body {
 .muted {
   color: var(--muted);
   font-family: var(--mono), monospace;
+  font-variant-numeric: tabular-nums;
   font-size: 12px;
 }
 
@@ -323,6 +325,7 @@ body {
   gap: 8px;
   font-size: 12px;
   font-family: var(--mono), monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 .hidden {

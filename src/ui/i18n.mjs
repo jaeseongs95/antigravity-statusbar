@@ -1,6 +1,6 @@
 /**
  * Self-contained UI localization dictionary (en / ko).
- * Separated from core error codes (F2) with zero vendor references.
+ * Separated from core error codes with zero vendor references.
  */
 const RAW_UI_STRINGS = `
 title|Statusbar|상태바
@@ -43,6 +43,13 @@ compactInProgress|Compaction already in progress.|이미 압축이 진행 중입
 compactFailed|Compaction failed.|컨텍스트 압축 요청 실패.
 toggleLocaleLabel|KO|EN
 resetPrefix|resets|초기화
+ariaSession|Session selector|세션 선택
+ariaContext|Context usage|컨텍스트 사용량
+ariaBreakdown|Context breakdown|컨텍스트 상세 내역
+ariaCustomLimit|Custom context limit|소프트 컨텍스트 한도 설정
+ariaLimitScope|Limit scope|한도 적용 범위
+ariaCache|Prompt cache|프롬프트 캐시
+ariaQuota|Account quota|계정 할당량
 `.trim();
 
 const uiEn = {};

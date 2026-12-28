@@ -172,32 +172,66 @@ export function createBarController({
     return null;
   }
 
+  const ownHas = Object.hasOwn;
+  const hasOwn = (obj, key) => obj !== null && (typeof obj === 'object' || typeof obj === 'function') && ownHas(obj, key);
+  const clampPct = (v) => Math.max(0, Math.min(100, Math.round(v)));
+  const trimSafe = (raw) => {
+    if (typeof raw !== 'string') return '';
+    let s = 0;
+    let e = raw.length;
+    while (s < e) {
+      const ch = raw[s];
+      if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f' || ch === '\v' || ch === '\u00a0' || ch === '\ufeff') s += 1;
+      else break;
+    }
+    while (e > s) {
+      const ch = raw[e - 1];
+      if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f' || ch === '\v' || ch === '\u00a0' || ch === '\ufeff') e -= 1;
+      else break;
+    }
+    if (s === 0 && e === raw.length) return raw;
+    let out = '';
+    for (let i = s; i < e; i += 1) out += raw[i];
+    return out;
+  };
+  let settingsMutEpoch = 0;
+
   const hasUpdatesApi = Boolean(
     hp &&
-      (isFn(hp.getUpdateStatus) ||
-        isFn(hp.checkForUpdate) ||
-        isFn(hp.requestPluginUpdate)),
+      ((hasOwn(hp, 'getUpdateStatus') && typeof hp.getUpdateStatus === 'function' ? hp.getUpdateStatus : null) ||
+        (hasOwn(hp, 'checkForUpdate') && typeof hp.checkForUpdate === 'function' ? hp.checkForUpdate : null) ||
+        (hasOwn(hp, 'requestPluginUpdate') && typeof hp.requestPluginUpdate === 'function' ? hp.requestPluginUpdate : null)),
   );
 
   function formatSafeErr(err, fallback = E.RE.RF) {
-    if (isFn(hp?.sanitizeError)) {
+    const sanitizeFn = (hasOwn(hp, 'sanitizeError') && typeof hp.sanitizeError === 'function' ? hp.sanitizeError : null);
+    if (sanitizeFn) {
       try {
-        const sanitized = hp.sanitizeError(err, { fallbackCode: fallback });
-        if (sanitized && typeof sanitized.safeSummary === 'string' && sanitized.safeSummary) {
-          return sanitized.safeSummary;
+        const sanitized = sanitizeFn(err, { fallbackCode: fallback });
+        const safeSummary = (hasOwn(sanitized, 'safeSummary') ? sanitized.safeSummary : undefined);
+        if (typeof safeSummary === 'string' && safeSummary) {
+          return safeSummary;
         }
-        if (sanitized && typeof sanitized.code === 'string' && sanitized.code) {
-          return sanitized.code;
+        const safeCode = (hasOwn(sanitized, 'code') ? sanitized.code : undefined);
+        if (typeof safeCode === 'string' && safeCode) {
+          return safeCode;
         }
       } catch (sanErr) {
         logWarn('sanitizeError', sanErr);
       }
     }
-    const raw = err?.diagnostic?.code || err?.code || err?.reason || '';
-    const match = typeof raw === 'string' ? /^([A-Z][A-Z0-9_]{1,63})(?::|$)/.exec(String(raw).trim()) : null;
-    if (match) return match[1];
-    const msgCode = typeof err?.message === 'string' ? String(err.message).trim() : '';
-    return /^[A-Z][A-Z0-9_]{1,63}$/.test(msgCode) ? msgCode : fallback;
+    try {
+      const diag = (hasOwn(err, 'diagnostic') ? err.diagnostic : undefined);
+      const raw = (hasOwn(diag, 'code') ? diag.code : undefined) || (hasOwn(err, 'code') ? err.code : undefined) || (hasOwn(err, 'reason') ? err.reason : undefined) || '';
+      const match = typeof raw === 'string' ? /^([A-Z][A-Z0-9_]{1,63})(?::|$)/.exec(trimSafe(raw)) : null;
+      if (match) return match[1];
+      const errMsg = (hasOwn(err, 'message') ? err.message : undefined);
+      const msgCode = typeof errMsg === 'string' ? trimSafe(errMsg) : '';
+      return /^[A-Z][A-Z0-9_]{1,63}$/.test(msgCode) ? msgCode : fallback;
+    } catch (readErr) {
+      logWarn('formatSafeErr', readErr);
+      return fallback;
+    }
   }
 
   function logWarn(scope, err) {
@@ -292,8 +326,8 @@ export function createBarController({
     try {
       const raw = text ? String(text) : '';
       if (!raw) return '';
-      const redactFn = hp ? hp.redactText : null;
-      if (!isFn(redactFn)) return raw;
+      const redactFn = (hasOwn(hp, 'redactText') && typeof hp.redactText === 'function' ? hp.redactText : null);
+      if (!redactFn) return raw;
       const out = redactFn(raw);
       if (typeof out !== 'string') {
         logWarn('redactText', 'ERR_REDACT_NON_STRING');
@@ -332,7 +366,7 @@ export function createBarController({
   function showNote(text, durationMs = 4000, toastVariant = null) {
     if (st.disposed) return;
     const safeText = redactUiText(text);
-    if (timers.note) {
+    if (timers.note !== null && timers.note !== undefined) {
       cancelTimeout(timers.note);
       timers.note = null;
     }
@@ -376,7 +410,7 @@ export function createBarController({
       } else patchPopup();
     };
     const prevTimer = getFeedbackTimer(kind);
-    if (prevTimer) {
+    if (prevTimer !== null && prevTimer !== undefined) {
       cancelTimeout(prevTimer);
       setFeedbackTimer(kind, null);
     }
@@ -451,11 +485,18 @@ export function createBarController({
     if (isConvEl(viewEl) && viewEl.childNodes) {
       let foundId = '';
       let ambiguous = false;
-      const walk = (node) => {
-        if (ambiguous || !node || !node.childNodes) return;
-        for (let i = 0; i < node.childNodes.length; i += 1) {
-          const ch = node.childNodes[i];
+      const stack = [viewEl];
+      let visited = 0;
+      const MAX_DOM_WALK_NODES = 5000;
+      while (stack.length > 0 && !ambiguous && visited < MAX_DOM_WALK_NODES) {
+        const node = stack.pop();
+        if (!node || !node.childNodes) continue;
+        const kids = node.childNodes;
+        for (let i = kids.length - 1; i >= 0; i -= 1) {
+          const ch = kids[i];
           if (!ch || ch.nodeType !== 1) continue;
+          visited += 1;
+          if (visited > MAX_DOM_WALK_NODES) break;
           // Never descend into nested conversation/subagent views when resolving the parent's ID.
           if (isConvEl(ch)) continue;
           const cid = readCascadeId(ch);
@@ -463,13 +504,14 @@ export function createBarController({
             if (!foundId) foundId = cid;
             else if (cid !== foundId) {
               ambiguous = true;
-              return;
+              break;
             }
           }
-          walk(ch);
+          if (ch.childNodes && ch.childNodes.length > 0) {
+            stack.push(ch);
+          }
         }
-      };
-      walk(viewEl);
+      }
       if (!ambiguous && foundId) return foundId;
     }
     return '';
@@ -785,17 +827,17 @@ export function createBarController({
       ...persistedSorted.map((b) => ({
         id: b.id,
         label: b.label,
-        source: b.source || E.AS.A,
-        detail: b.description || b.command,
-        enabled: b.enabled !== false,
+        source: (hasOwn(b, 'source') ? b.source : undefined) || E.AS.A,
+        detail: (hasOwn(b, 'description') ? b.description : undefined) || b.command,
+        enabled: (hasOwn(b, 'enabled') ? b.enabled : undefined) !== false,
         runtime: false,
         delegated: false,
       })),
       ...runtimeSorted.map((r) => ({
         id: r.id,
         label: r.label,
-        source: r.source || E.AS.P,
-        detail: r.description || r.title || r.id,
+        source: (hasOwn(r, 'source') ? r.source : undefined) || E.AS.P,
+        detail: (hasOwn(r, 'description') ? r.description : undefined) || (hasOwn(r, 'title') ? r.title : undefined) || r.id,
         enabled: !addons.isRuntimeDisabled(r.id),
         runtime: true,
         delegated: false,
@@ -804,7 +846,7 @@ export function createBarController({
         id: d.key,
         label: d.label,
         source: d.pluginId,
-        detail: d.tooltip || d.id,
+        detail: (hasOwn(d, 'tooltip') ? d.tooltip : undefined) || d.id,
         enabled: true,
         runtime: true,
         delegated: true,
@@ -819,44 +861,55 @@ export function createBarController({
 
   function applyUpdateStatusPayload(rawPayload) {
     if (!rawPayload || typeof rawPayload !== 'object') return;
-    const isKernelEvent = Object.hasOwn(rawPayload, 'plugin');
+    const isKernelEvent = ownHas(rawPayload, 'plugin');
     const payload = isKernelEvent ? rawPayload.plugin : rawPayload;
     if (!payload || typeof payload !== 'object') return;
     const u = updateState;
     u.loaded = true;
-    if (typeof payload.supported === 'boolean') u.supported = payload.supported;
-    if (typeof payload.ok === 'boolean') u.ok = payload.ok;
-    if (typeof payload.currentVersion === 'string' && payload.currentVersion.trim()) {
-      u.currentVersion = payload.currentVersion.trim();
+    const pSupported = (hasOwn(payload, 'supported') ? payload.supported : undefined);
+    const pOk = (hasOwn(payload, 'ok') ? payload.ok : undefined);
+    const pCurVer = (hasOwn(payload, 'currentVersion') ? payload.currentVersion : undefined);
+    const pLatVer = (hasOwn(payload, 'latestVersion') ? payload.latestVersion : undefined);
+    const pUpdAvail = (hasOwn(payload, 'updateAvailable') ? payload.updateAvailable : undefined);
+    const pRelTag = (hasOwn(payload, 'releaseTag') ? payload.releaseTag : undefined);
+    const pRelUrl = (hasOwn(payload, 'releaseUrl') ? payload.releaseUrl : undefined);
+    const pCheckedAt = (hasOwn(payload, 'checkedAt') ? payload.checkedAt : undefined);
+    const pPendingTrust = (hasOwn(payload, 'pendingTrustApproval') ? payload.pendingTrustApproval : undefined);
+    const pReqHost = (hasOwn(payload, 'requiresHostApproval') ? payload.requiresHostApproval : undefined);
+    const pReason = (hasOwn(payload, 'reason') ? payload.reason : undefined);
+    if (typeof pSupported === 'boolean') u.supported = pSupported;
+    if (typeof pOk === 'boolean') u.ok = pOk;
+    if (typeof pCurVer === 'string' && trimSafe(pCurVer)) {
+      u.currentVersion = trimSafe(pCurVer);
     }
-    if (typeof payload.latestVersion === 'string') {
-      u.latestVersion = payload.latestVersion.trim();
+    if (typeof pLatVer === 'string') {
+      u.latestVersion = trimSafe(pLatVer);
     }
-    if (typeof payload.updateAvailable === 'boolean') {
-      u.updateAvailable = payload.updateAvailable;
+    if (typeof pUpdAvail === 'boolean') {
+      u.updateAvailable = pUpdAvail;
     }
-    if (typeof payload.releaseTag === 'string') {
-      u.releaseTag = payload.releaseTag.trim();
+    if (typeof pRelTag === 'string') {
+      u.releaseTag = trimSafe(pRelTag);
     }
-    if (typeof payload.releaseUrl === 'string') {
-      u.releaseUrl = payload.releaseUrl.trim();
+    if (typeof pRelUrl === 'string') {
+      u.releaseUrl = trimSafe(pRelUrl);
     }
-    if (typeof payload.checkedAt === 'string') {
-      u.checkedAt = payload.checkedAt.trim();
+    if (typeof pCheckedAt === 'string') {
+      u.checkedAt = trimSafe(pCheckedAt);
     }
-    if (typeof payload.pendingTrustApproval === 'boolean') {
-      u.pendingTrustApproval = payload.pendingTrustApproval;
+    if (typeof pPendingTrust === 'boolean') {
+      u.pendingTrustApproval = pPendingTrust;
     }
-    if (typeof payload.requiresHostApproval === 'boolean') {
-      u.requiresHostApproval = payload.requiresHostApproval;
+    if (typeof pReqHost === 'boolean') {
+      u.requiresHostApproval = pReqHost;
     } else if (!u.updateAvailable) {
       u.requiresHostApproval = false;
     }
-    u.reason = typeof payload.reason === 'string' ? payload.reason.trim() : '';
+    u.reason = typeof pReason === 'string' ? trimSafe(pReason) : '';
     if (u.updateAvailable && u.appliedVersion && u.latestVersion !== u.appliedVersion) {
       u.appliedVersion = '';
       u.requiresTrustApproval = false;
-      if (typeof payload.requiresHostApproval !== 'boolean') {
+      if (typeof pReqHost !== 'boolean') {
         u.requiresHostApproval = false;
       }
     }
@@ -866,7 +919,7 @@ export function createBarController({
   function buildUpdateSummary() {
     const tr = i18n.t();
     const u = updateState;
-    const hasHttpsRelease = Boolean(u.releaseUrl && u.releaseUrl.startsWith('https://'));
+    const hasHttpsRelease = Boolean(u.releaseUrl && /^https:\/\//.test(u.releaseUrl));
     const canOpenReleaseNotes = Boolean(hasHttpsRelease && isFn(hp?.openExternal));
     const curVer = u.currentVersion || '--';
     const metaText = u.checkedAt
@@ -987,37 +1040,44 @@ export function createBarController({
   }
 
   async function handleCheckUpdates({ notify = true } = {}) {
-    if (!hasUpdatesApi || !isFn(hp?.checkForUpdate) || st.disposed) {
+    const checkFn = (hasOwn(hp, 'checkForUpdate') && typeof hp.checkForUpdate === 'function' ? hp.checkForUpdate : null);
+    if (!hasUpdatesApi || !checkFn || st.disposed) {
       return null;
     }
     if (updateState.checking || updateState.applying) return null;
     updateState.checking = true;
     refreshUpdateSurfaces();
     try {
-      const res = await hp.checkForUpdate();
+      const res = await checkFn();
       if (st.disposed) return null;
       applyUpdateStatusPayload(res);
       if (notify) {
         const tr = i18n.t();
-        if (res && (res.supported === false || res.reason === E.UE.D)) {
+        const rSupported = (hasOwn(res, 'supported') ? res.supported : undefined);
+        const rReason = (hasOwn(res, 'reason') ? res.reason : undefined);
+        const rOk = (hasOwn(res, 'ok') ? res.ok : undefined);
+        const rAvail = (hasOwn(res, 'updateAvailable') ? res.updateAvailable : undefined);
+        const rLatest = (hasOwn(res, 'latestVersion') ? res.latestVersion : undefined);
+        const rCur = (hasOwn(res, 'currentVersion') ? res.currentVersion : undefined);
+        if (res && (rSupported === false || rReason === E.UE.D)) {
           setSf(tr.updateSummaryDesktopOnly, true);
-        } else if (!res || res.ok === false) {
+        } else if (!res || rOk === false) {
           setSf(
             fmt(tr.updateSummaryError, {
-              reason: (res && res.reason) || E.UE.C,
+              reason: (typeof rReason === 'string' && rReason) || E.UE.C,
             }),
             true,
           );
-        } else if (res.updateAvailable && res.latestVersion) {
+        } else if (rAvail && rLatest) {
           setSf(
-            fmt(tr.updateCheckDoneAvailable, { ver: res.latestVersion }),
+            fmt(tr.updateCheckDoneAvailable, { ver: rLatest }),
             false,
             { label: tr.settingsTitle, onClick: () => openSettings() },
           );
         } else {
           setSf(
             fmt(tr.updateCheckDoneUpToDate, {
-              ver: res.currentVersion || updateState.currentVersion || '--',
+              ver: rCur || updateState.currentVersion || '--',
             }),
             false,
           );
@@ -1025,11 +1085,14 @@ export function createBarController({
       }
       return res;
     } catch (err) {
-      if (!st.disposed && notify) {
+      logWarn('checkUpdates', err);
+      if (!st.disposed) {
         const reason = formatSafeErr(err, E.UE.C);
         updateState.ok = false;
         updateState.reason = reason;
-        setSf(fmt(i18n.t().updateSummaryError, { reason }), true);
+        if (notify) {
+          setSf(fmt(i18n.t().updateSummaryError, { reason }), true);
+        }
       }
       return null;
     } finally {
@@ -1039,29 +1102,37 @@ export function createBarController({
   }
 
   async function handleRequestUpdate() {
-    if (!hasUpdatesApi || !isFn(hp?.requestPluginUpdate) || st.disposed) {
+    const reqUpdFn = (hasOwn(hp, 'requestPluginUpdate') && typeof hp.requestPluginUpdate === 'function' ? hp.requestPluginUpdate : null);
+    if (!hasUpdatesApi || !reqUpdFn || st.disposed) {
       return null;
     }
     if (updateState.checking || updateState.applying) return null;
     updateState.applying = true;
     refreshUpdateSurfaces();
     try {
-      const res = await hp.requestPluginUpdate();
+      const res = await reqUpdFn();
       if (st.disposed) return null;
       const tr = i18n.t();
-      if (res && (res.supported === false || res.reason === E.UE.D)) {
+      const rSupported = (hasOwn(res, 'supported') ? res.supported : undefined);
+      const rReason = (hasOwn(res, 'reason') ? res.reason : undefined);
+      const rOk = (hasOwn(res, 'ok') ? res.ok : undefined);
+      const rApplied = (hasOwn(res, 'applied') ? res.applied : undefined);
+      const rVersion = (hasOwn(res, 'version') ? res.version : undefined);
+      const rNeedsTrust = (hasOwn(res, 'requiresTrustApproval') ? res.requiresTrustApproval : undefined);
+      const rReqHost = (hasOwn(res, 'requiresHostApproval') ? res.requiresHostApproval : undefined);
+      if (res && (rSupported === false || rReason === E.UE.D)) {
         updateState.supported = false;
         updateState.reason = E.UE.D;
         setSf(tr.updateSummaryDesktopOnly, true);
         return res;
       }
-      if (res && res.ok && res.applied) {
+      if (res && rOk && rApplied) {
         const ver =
-          (typeof res.version === 'string' && res.version.trim()) ||
+          (typeof rVersion === 'string' && trimSafe(rVersion)) ||
           updateState.latestVersion ||
           updateState.currentVersion ||
           '';
-        const needsTrust = Boolean(res.requiresTrustApproval);
+        const needsTrust = Boolean(rNeedsTrust);
         updateState.appliedVersion = ver;
         updateState.requiresTrustApproval = needsTrust;
         updateState.pendingTrustApproval = needsTrust;
@@ -1077,8 +1148,8 @@ export function createBarController({
         );
         return res;
       }
-      const failReason = (res && res.reason) || E.UE.A;
-      if ((res && res.requiresHostApproval === true) || HOST_APPROVAL_UPDATE_REASONS.has(failReason)) {
+      const failReason = (typeof rReason === 'string' && rReason) || E.UE.A;
+      if (rReqHost === true || HOST_APPROVAL_UPDATE_REASONS.has(failReason)) {
         updateState.requiresHostApproval = true;
         updateState.ok = true;
         updateState.reason = failReason;
@@ -1114,7 +1185,7 @@ export function createBarController({
 
   function handleOpenReleaseNotes() {
     const url = updateState.releaseUrl;
-    if (!url || !url.startsWith('https://') || !isFn(hp?.openExternal)) return;
+    if (!url || !/^https:\/\//.test(url) || !isFn(hp?.openExternal)) return;
     try {
       void Promise.resolve(hp.openExternal(url)).catch((openErr) => logWarn('openExternal', openErr));
     } catch (openErr) {
@@ -1153,11 +1224,11 @@ export function createBarController({
       `Antigravity Statusbar v${hp.pluginVersion || '--'} (${hp.surface || E.HS.DESKTOP})`,
       `Model: ${modelSummary}`,
       s
-        ? `Context: ${Number.isFinite(s.usagePercent) ? Math.round(s.usagePercent) : 0}% (${i18n.formatTokens(s.usedTokens)} / ${i18n.formatTokens(s.effectiveLimit)})`
+        ? `Context: ${Number.isFinite(s.usagePercent) ? clampPct(s.usagePercent) : 0}% (${i18n.formatTokens(s.usedTokens)} / ${i18n.formatTokens(s.effectiveLimit)})`
         : 'Context: --',
     ];
     if (s && typeof s.cacheHitPercent === 'number' && Number.isFinite(s.cacheHitPercent)) {
-      parts.push(`Cache: ${Math.round(s.cacheHitPercent)}%`);
+      parts.push(`Cache: ${clampPct(s.cacheHitPercent)}%`);
     }
     const q = sh.quotaState;
     if (q && q.available && Array.isArray(q.groups) && q.groups.length > 0) {
@@ -1176,8 +1247,8 @@ export function createBarController({
           }
         }
       }
-      if (min5h !== null) parts.push(`5h: ${Math.round(min5h)}%`);
-      if (minWk !== null) parts.push(`Weekly: ${Math.round(minWk)}%`);
+      if (min5h !== null) parts.push(`5h: ${clampPct(min5h)}%`);
+      if (minWk !== null) parts.push(`Weekly: ${clampPct(minWk)}%`);
     }
     const summaryText = redactUiText(parts.join(' | '));
     let res;
@@ -1212,8 +1283,8 @@ export function createBarController({
         id: b.id,
         label: b.label,
         command: b.command,
-        description: b.description || '',
-        enabled: b.enabled !== false,
+        description: (hasOwn(b, 'description') ? b.description : undefined) || '',
+        enabled: (hasOwn(b, 'enabled') ? b.enabled : undefined) !== false,
       })),
     };
     let res;
@@ -1228,32 +1299,44 @@ export function createBarController({
       res = { ok: false };
     }
     if (st.disposed) return false;
-    const ok = Boolean(res && res.ok !== false);
+    const ok = Boolean(res && (hasOwn(res, 'ok') ? res.ok : undefined) !== false);
     setSf(ok ? tr.settingsExported : tr.settingsExportFailed, !ok);
     return ok;
   }
 
   async function handleImportSettings() {
-    if (st.disposed || locks.importingSettings || locks.savingLimit || !isFn(hp?.importText)) return false;
+    const importFn = (hasOwn(hp, 'importText') && typeof hp.importText === 'function' ? hp.importText : null);
+    if (
+      st.disposed ||
+      locks.importingSettings ||
+      locks.savingLimit ||
+      st.savingAutoCompact ||
+      st.savingAutoCompactMode ||
+      !importFn
+    ) {
+      return false;
+    }
     locks.importingSettings = true;
     const tr = i18n.t();
     try {
       let res;
       try {
-        res = await hp.importText({ accept: '.json,application/json', maxBytes: 16384 });
+        res = await importFn({ accept: '.json,application/json', maxBytes: 16384 });
       } catch (impErr) {
         logWarn('importText', impErr);
         if (!st.disposed) setSf(tr.settingsImportFailed, true);
         return false;
       }
-      if (st.disposed || !res || res.cancelled) return false;
-      if (res.ok === false || typeof res.text !== 'string') {
+      if (st.disposed || !res || (hasOwn(res, 'cancelled') ? res.cancelled : undefined) === true) return false;
+      const resOk = (hasOwn(res, 'ok') ? res.ok : undefined);
+      const resText = (hasOwn(res, 'text') ? res.text : undefined);
+      if (resOk === false || typeof resText !== 'string') {
         setSf(tr.settingsImportFailed, true);
         return false;
       }
       let parsed;
       try {
-        parsed = JSON.parse(res.text);
+        parsed = JSON.parse(resText);
       } catch (parseErr) {
         logWarn('importSettings.parse', parseErr);
         setSf(tr.settingsImportInvalid, true);
@@ -1264,42 +1347,52 @@ export function createBarController({
         return false;
       }
       const patch = {};
-      if (Object.hasOwn(parsed, 'defaultCustomLimit')) {
+      if (ownHas(parsed, 'defaultCustomLimit')) {
         const v = parsed.defaultCustomLimit;
         if (v === null || (typeof v === 'number' && Number.isInteger(v) && v >= MIN_LIMIT && v <= MAX_LIMIT)) {
           patch.defaultCustomLimit = v;
         }
       }
-      if (typeof parsed.autoCompact === 'boolean') patch.autoCompact = parsed.autoCompact;
-      if (parsed.autoCompactWhileRunning === E.AC.DEFER || parsed.autoCompactWhileRunning === E.AC.RESUME) {
-        patch.autoCompactWhileRunning = parsed.autoCompactWhileRunning;
+      const pAutoCompact = (hasOwn(parsed, 'autoCompact') ? parsed.autoCompact : undefined);
+      if (typeof pAutoCompact === 'boolean') patch.autoCompact = pAutoCompact;
+      const pRunningMode = (hasOwn(parsed, 'autoCompactWhileRunning') ? parsed.autoCompactWhileRunning : undefined);
+      if (pRunningMode === E.AC.DEFER || pRunningMode === E.AC.RESUME) {
+        patch.autoCompactWhileRunning = pRunningMode;
       }
-      if (Array.isArray(parsed.customButtons)) patch.customButtons = parsed.customButtons;
-      if (Array.isArray(parsed.disabledRuntimeAddonIds)) {
-        patch.disabledRuntimeAddonIds = parsed.disabledRuntimeAddonIds;
+      const pCustomButtons = (hasOwn(parsed, 'customButtons') ? parsed.customButtons : undefined);
+      if (Array.isArray(pCustomButtons)) patch.customButtons = pCustomButtons;
+      const pDisabledAddons = (hasOwn(parsed, 'disabledRuntimeAddonIds') ? parsed.disabledRuntimeAddonIds : undefined);
+      if (Array.isArray(pDisabledAddons)) {
+        patch.disabledRuntimeAddonIds = pDisabledAddons;
       }
-      const validModelLimits = Array.isArray(parsed.modelLimits)
-        ? parsed.modelLimits
-            .filter(
-              (m) =>
-                m &&
-                typeof m.model === 'string' &&
-                m.model.trim() &&
-                typeof m.limit === 'number' &&
-                Number.isInteger(m.limit) &&
-                m.limit >= MIN_LIMIT &&
-                m.limit <= MAX_LIMIT,
-            )
+      const pModelLimits = (hasOwn(parsed, 'modelLimits') ? parsed.modelLimits : undefined);
+      const validModelLimits = Array.isArray(pModelLimits)
+        ? pModelLimits
+            .filter((m) => {
+              const mName = (hasOwn(m, 'model') ? m.model : undefined);
+              const mLim = (hasOwn(m, 'limit') ? m.limit : undefined);
+              return (
+                typeof mName === 'string' &&
+                trimSafe(mName) &&
+                typeof mLim === 'number' &&
+                Number.isInteger(mLim) &&
+                mLim >= MIN_LIMIT &&
+                mLim <= MAX_LIMIT
+              );
+            })
             .slice(0, 32)
         : [];
       if (validModelLimits.length > 0) {
-        patch.modelLimits = validModelLimits.map((ml) => ({ model: ml.model.trim(), limit: ml.limit }));
+        patch.modelLimits = validModelLimits.map((ml) => ({
+          model: trimSafe(ml.model),
+          limit: ml.limit,
+        }));
       }
       if (Object.keys(patch).length === 0) {
         setSf(tr.settingsImportInvalid, true);
         return false;
       }
-      if (st.disposed || locks.savingLimit) return false;
+      if (st.disposed || locks.savingLimit || st.savingAutoCompact || st.savingAutoCompactMode) return false;
       const latest = await postLockedSettingsUpdate(patch, { resetModalDefault: true });
       if (st.disposed) return false;
       if (latest) {
@@ -1660,6 +1753,7 @@ export function createBarController({
     if (anchorRect) {
       placement.anchorRect = anchorRect;
     }
+    let skipFocusRestore = false;
     const handle = hp.openPopup({
       title: i18n.t().settingsTitle,
       getTitle: () => i18n.t().settingsTitle,
@@ -1679,6 +1773,21 @@ export function createBarController({
           }
         }
         syncBar();
+        if (
+          !skipFocusRestore &&
+          !st.disposed &&
+          !ov.modH &&
+          !ov.setOpen &&
+          resolvedAnchor &&
+          resolvedAnchor.isConnected !== false &&
+          isFn(resolvedAnchor.focus)
+        ) {
+          try {
+            resolvedAnchor.focus();
+          } catch (focErr) {
+            logWarn('openContextPopup.restoreFocus', focErr);
+          }
+        }
       },
     });
     if (!handle || !handle.bodyEl || !surfaceViews) {
@@ -1719,6 +1828,7 @@ export function createBarController({
         },
         onApplyLimit: () => void handleApplyLimit(),
         onOpenFullSettings: () => {
+          skipFocusRestore = true;
           closeContextPopup();
           openSettings();
         },
@@ -1741,6 +1851,17 @@ export function createBarController({
       void loadUpdateStatus();
     }
     syncBar();
+    const initialFocusEl = isFn(view.getElementById)
+      ? view.getElementById(requestedTab === E.PT.SETTINGS ? 'pop-tab-settings' : 'pop-tab-context') ||
+        view.getElementById('pop-tab-context')
+      : null;
+    if (initialFocusEl && isFn(initialFocusEl.focus)) {
+      try {
+        initialFocusEl.focus();
+      } catch (focErr) {
+        logWarn('openContextPopup.initialFocus', focErr);
+      }
+    }
     return popOut;
   }
 
@@ -1876,8 +1997,13 @@ export function createBarController({
     modalDraft.feedback = '';
     modalDraft.feedbackIsErr = false;
     if (ov.setH && isFn(ov.setH.open)) {
-      ov.setOpen = true;
       const handle = ov.setH.open();
+      if (!handle) {
+        ov.setOpen = false;
+        syncBar();
+        return null;
+      }
+      ov.setOpen = true;
       syncBar();
       return buildWrappedCanvasHandle(handle, ov.setV);
     }
@@ -2038,16 +2164,18 @@ export function createBarController({
     }
     if (snap) {
       syncPopDraft(false);
-      const compactErr = snap.compaction?.lastError;
-      if (compactErr && typeof compactErr.at === 'number' && compactErr.at > st.lastAutoErrAt) {
-        st.lastAutoErrAt = compactErr.at;
+      const snapCompaction = (hasOwn(snap, 'compaction') ? snap.compaction : undefined);
+      const compactErr = (hasOwn(snapCompaction, 'lastError') ? snapCompaction.lastError : undefined);
+      const compactErrAt = (hasOwn(compactErr, 'at') ? compactErr.at : undefined);
+      if (compactErr && typeof compactErrAt === 'number' && compactErrAt > st.lastAutoErrAt) {
+        st.lastAutoErrAt = compactErrAt;
         const errTpl =
-          (compactErr.trigger || snap.compaction?.trigger) === E.CT.MANUAL
+          ((hasOwn(compactErr, 'trigger') ? compactErr.trigger : undefined) || (hasOwn(snapCompaction, 'trigger') ? snapCompaction.trigger : undefined)) === E.CT.MANUAL
             ? i18n.t().compactError
             : i18n.t().autoCompactError;
         showNote(
           fmt(errTpl, {
-            msg: compactErr.message || compactErr.code || i18n.t().genericError,
+            msg: (hasOwn(compactErr, 'message') ? compactErr.message : undefined) || (hasOwn(compactErr, 'code') ? compactErr.code : undefined) || i18n.t().genericError,
           }),
           6000,
           E.UV.E,
@@ -2110,7 +2238,13 @@ export function createBarController({
       popupDraft.dirty = false;
       popupDraft.syncedKey = '';
       render();
-      if (st.abortCtrl) st.abortCtrl.abort();
+      if (st.abortCtrl) {
+        try {
+          st.abortCtrl.abort();
+        } catch (abErr) {
+          logWarn('refreshSnapshot.abort', abErr);
+        }
+      }
     } else if (st.inFlight) {
       st.pendingRefresh = true;
       if (waitForFresh && st.inFlightPromise) {
@@ -2202,8 +2336,10 @@ export function createBarController({
       void refreshSnapshot();
     } catch (err) {
       if (!st.disposed) {
+        logWarn('handleCompact', err);
+        if (isFn(onSidecarRequestError)) onSidecarRequestError(err);
         showNote(
-          err?.code === E.SE.CIP ? i18n.t().compactInProgress : i18n.t().compactFail,
+          (hasOwn(err, 'code') ? err.code : undefined) === E.SE.CIP ? i18n.t().compactInProgress : i18n.t().compactFail,
           4000,
           E.UV.E,
         );
@@ -2230,6 +2366,7 @@ export function createBarController({
     try {
       const updated = await api.post(E.AP.SETTINGS_UPDATE, payload, hp?.lifecycleSignal || undefined);
       if (st.disposed) return null;
+      settingsMutEpoch += 1;
       if (isFn(onSettingsChanged)) onSettingsChanged(updated);
       await finSetMut(finOpts);
       return st.disposed ? null : updated;
@@ -2364,8 +2501,9 @@ export function createBarController({
   }
 
   async function handleToggleAutoCompact(nextValue) {
-    if (st.disposed || st.savingAutoCompact) return;
+    if (st.disposed || st.savingAutoCompact || locks.savingLimit || locks.importingSettings) return;
     st.savingAutoCompact = true;
+    const reqEpoch = settingsMutEpoch;
     const prev = sh.autoCompactEnabled;
     const next = typeof nextValue === 'boolean' ? nextValue : !prev;
     sh.autoCompactEnabled = next;
@@ -2377,10 +2515,13 @@ export function createBarController({
         hp?.lifecycleSignal || undefined,
       );
       if (st.disposed) return;
+      settingsMutEpoch += 1;
       if (isFn(onSettingsChanged)) onSettingsChanged(updated);
       setSf(i18n.t().applied, false);
     } catch (err) {
-      sh.autoCompactEnabled = prev;
+      if (settingsMutEpoch === reqEpoch) {
+        sh.autoCompactEnabled = prev;
+      }
       if (!st.disposed) {
         render();
         setSf(formatSafeErr(err, i18n.t().genericError), true);
@@ -2391,11 +2532,12 @@ export function createBarController({
   }
 
   async function handleSetAutoCompactWhileRunning(nextMode) {
-    if (st.disposed || st.savingAutoCompactMode) return;
+    if (st.disposed || st.savingAutoCompactMode || locks.savingLimit || locks.importingSettings) return;
     const prev = sh.autoCompactWhileRunning === E.AC.DEFER ? E.AC.DEFER : E.AC.RESUME;
     const next = nextMode === E.AC.DEFER ? E.AC.DEFER : E.AC.RESUME;
     if (next === prev) return;
     st.savingAutoCompactMode = true;
+    const reqEpoch = settingsMutEpoch;
     sh.autoCompactWhileRunning = next;
     render();
     try {
@@ -2405,13 +2547,16 @@ export function createBarController({
         hp?.lifecycleSignal || undefined,
       );
       if (st.disposed) return;
+      settingsMutEpoch += 1;
       if (st.snapshot && typeof st.snapshot === 'object') {
         st.snapshot.autoCompactWhileRunning = next;
       }
       if (isFn(onSettingsChanged)) onSettingsChanged(updated);
       setSf(i18n.t().applied, false);
     } catch (err) {
-      sh.autoCompactWhileRunning = prev;
+      if (settingsMutEpoch === reqEpoch) {
+        sh.autoCompactWhileRunning = prev;
+      }
       if (!st.disposed) {
         render();
         setSf(formatSafeErr(err, i18n.t().genericError), true);
@@ -2522,10 +2667,10 @@ export function createBarController({
   function destroy() {
     if (st.disposed) return;
     st.disposed = true;
-    if (timers.note) cancelTimeout(timers.note);
-    if (timers.pop) cancelTimeout(timers.pop);
-    if (timers.mod) cancelTimeout(timers.mod);
-    if (timers.set) cancelTimeout(timers.set);
+    if (timers.note !== null && timers.note !== undefined) cancelTimeout(timers.note);
+    if (timers.pop !== null && timers.pop !== undefined) cancelTimeout(timers.pop);
+    if (timers.mod !== null && timers.mod !== undefined) cancelTimeout(timers.mod);
+    if (timers.set !== null && timers.set !== undefined) cancelTimeout(timers.set);
     if (isFn(st.updUnsub)) {
       try {
         st.updUnsub();
@@ -2534,7 +2679,13 @@ export function createBarController({
       }
       st.updUnsub = null;
     }
-    if (st.abortCtrl) st.abortCtrl.abort();
+    if (st.abortCtrl) {
+      try {
+        st.abortCtrl.abort();
+      } catch (abErr) {
+        logWarn('destroy.abort', abErr);
+      }
+    }
     closeGlobalModal();
     closeContextPopup();
     if (ov.setV) {

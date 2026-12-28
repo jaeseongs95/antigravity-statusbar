@@ -167,9 +167,11 @@ export const COMMON_ERROR_CODE = Object.freeze({
   SIDECAR_SUPERSEDED: 'ERR_SIDECAR_SUPERSEDED',
 });
 
-/** @type {Readonly<{ ACTIVE_COMPOSER: 'active-composer' }>} */
+/** @type {Readonly<{ ACTIVE_COMPOSER: 'active-composer', CONVERSATION_VIEW: 'conversation-view', STATUS_BAR: 'status-bar' }>} */
 export const DOM_ANCHOR_KEY = Object.freeze({
   ACTIVE_COMPOSER: 'active-composer',
+  CONVERSATION_VIEW: 'conversation-view',
+  STATUS_BAR: 'status-bar',
 });
 
 /** @type {Readonly<{ CONVERSATION_VIEW: 'conversation-view', TAB_CONVERSATION_SUFFIX: '-tab-conversation', AGENT_INPUT_BOX: 'agent-input-box' }>} */
@@ -261,6 +263,7 @@ export const RENDERER_ENUMS = Object.freeze({
   SS: Object.freeze({ RS: SESSION_SENTINEL.REMOTE_SESSION }),
   AP: SIDECAR_API_PATH,
   CT: COMPACTION_TRIGGER,
+  TL: THRESHOLD_LEVEL,
   AC: AUTO_COMPACT_WHILE_RUNNING_MODE,
   AM: AUTH_MODE,
   SB: SETTINGS_BRIDGE_MODE,
@@ -311,6 +314,8 @@ export const RENDERER_ENUMS = Object.freeze({
   }),
   DA: Object.freeze({
     AC: DOM_ANCHOR_KEY.ACTIVE_COMPOSER,
+    CV: DOM_ANCHOR_KEY.CONVERSATION_VIEW,
+    SB: DOM_ANCHOR_KEY.STATUS_BAR,
   }),
   TD: Object.freeze({
     CV: DOM_TEST_ID.CONVERSATION_VIEW,

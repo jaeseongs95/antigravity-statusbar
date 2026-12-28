@@ -33,6 +33,10 @@ import { RENDERER_ENUMS as E } from './enums.mjs';
 export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = null }) {
 
   const isFn = (v) => typeof v === 'function';
+  const ownHas = Object.hasOwn;
+  const hasOwn = (obj, key) => obj !== null && (typeof obj === 'object' || typeof obj === 'function') && ownHas(obj, key);
+  const isPosFinite = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
+  const isNonNegFinite = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
   const PRESETS =
     Array.isArray(presets) && presets.length > 0
       ? presets
@@ -152,27 +156,45 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     }
   }
 
-  let imeComposing = false;
-  let lastCompositionEndAt = 0;
-
-  function onCompositionStart() {
-    imeComposing = true;
-  }
-
-  function onCompositionEnd() {
-    imeComposing = false;
-    lastCompositionEndAt = Date.now();
-  }
-
   function isTrustedEvent(ev) {
     return Boolean(ev && ev.isTrusted === true);
   }
 
-  function isTrustedEnter(ev) {
-    if (!isTrustedEvent(ev)) return false;
-    if (ev.key !== 'Enter') return false;
-    if (ev.isComposing || ev.keyCode === 229 || imeComposing) return false;
-    return Date.now() - lastCompositionEndAt >= 50;
+  function bindTrustedEnterInput(inputEl, onEnter, resetters) {
+    let composing = false;
+    let lastEndAt = 0;
+    const reset = () => {
+      composing = false;
+      lastEndAt = 0;
+    };
+    if (Array.isArray(resetters)) resetters.push(reset);
+    inputEl.addEventListener('compositionstart', (ev) => {
+      if (!isTrustedEvent(ev)) return;
+      composing = true;
+    });
+    inputEl.addEventListener('compositionend', (ev) => {
+      if (!isTrustedEvent(ev)) return;
+      composing = false;
+      lastEndAt = Date.now();
+    });
+    inputEl.addEventListener('blur', reset);
+    inputEl.addEventListener('keydown', (ev) => {
+      if (!isTrustedEvent(ev)) return;
+      if (ev.key !== 'Enter') return;
+      if (ev.isComposing || ev.keyCode === 229 || composing) return;
+      if (Date.now() - lastEndAt < 50) return;
+      ev.preventDefault?.();
+      if (isFn(onEnter)) onEnter();
+    });
+    return reset;
+  }
+
+  function resolvePillVariantClass(variant) {
+    if (variant === E.UV.S) return 'agy-pill agy-pill--success';
+    if (variant === E.UV.D || variant === E.UV.E) return 'agy-pill agy-pill--danger';
+    if (variant === E.UV.W || variant === E.UV.WN) return 'agy-pill agy-pill--warn';
+    if (variant === E.UV.A) return 'agy-pill agy-pill--accent';
+    return 'agy-pill';
   }
 
   function formatCompactPresetLabel(value) {
@@ -183,10 +205,12 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
   function buildLimitStatusText(snap) {
     if (!snap) return '';
     const tr = i18n.t();
-    const maxTokens = typeof snap.maxContextTokens === 'number' ? snap.maxContextTokens : 0;
-    if (snap.isClampedByHost && typeof snap.customLimit === 'number') {
+    const rawMax = (hasOwn(snap, 'maxContextTokens') ? snap.maxContextTokens : undefined);
+    const maxTokens = isPosFinite(rawMax) ? rawMax : 0;
+    const rawCustom = (hasOwn(snap, 'customLimit') ? snap.customLimit : undefined);
+    if ((hasOwn(snap, 'isClampedByHost') ? snap.isClampedByHost : undefined) && isPosFinite(rawCustom) && maxTokens > 0) {
       return i18n.formatTemplate(tr.limitStatusClamped, {
-        custom: i18n.formatTokens(snap.customLimit),
+        custom: i18n.formatTokens(rawCustom),
         max: i18n.formatTokens(maxTokens),
       });
     }
@@ -200,9 +224,10 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
   function resolveSourceLabel(snap, tr) {
     if (!snap) return tr.sourceHost;
-    if (snap.limitSource === E.LS.SESSION) return tr.sourceSession;
-    if (snap.limitSource === E.LS.MODEL) return tr.sourceModel;
-    if (snap.limitSource === E.LS.DEFAULT) return tr.sourceDefault;
+    const src = (hasOwn(snap, 'limitSource') ? snap.limitSource : undefined);
+    if (src === E.LS.SESSION) return tr.sourceSession;
+    if (src === E.LS.MODEL) return tr.sourceModel;
+    if (src === E.LS.DEFAULT) return tr.sourceDefault;
     return tr.sourceHost;
   }
 
@@ -217,17 +242,19 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       setHidden(el, !hasText);
       if (!hasText) return;
       setText(textEl, text);
+      const isDanger = variant === E.UV.D || variant === E.UV.E;
+      const isWarn = variant === E.UV.W || variant === E.UV.WN;
+      const isSuccess = variant === E.UV.S;
       el.setAttribute('data-variant', variant);
-      el.setAttribute('role', variant === E.UV.D || variant === E.UV.W ? 'alert' : 'status');
-      el.setAttribute('aria-live', variant === E.UV.D ? 'assertive' : 'polite');
-      const modifier =
-        variant === E.UV.D
-          ? ' agy-banner--danger'
-          : variant === E.UV.W
-            ? ' agy-banner--warn'
-            : variant === E.UV.S
-              ? ' agy-banner--success'
-              : '';
+      el.setAttribute('role', isDanger || isWarn ? 'alert' : 'status');
+      el.setAttribute('aria-live', isDanger ? 'assertive' : 'polite');
+      const modifier = isDanger
+        ? ' agy-banner--danger'
+        : isWarn
+          ? ' agy-banner--warn'
+          : isSuccess
+            ? ' agy-banner--success'
+            : '';
       el.className = `agy-banner${modifier}`;
     }
 
@@ -284,6 +311,8 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
   function createPresetChipRow({ nodeId, includeDefault = true, onPick }) {
     const el = elId('div', 'agy-chips', nodeId);
+    el.setAttribute('role', 'group');
+    el.setAttribute('aria-label', i18n.t().limitTitle || nodeId);
     let defBtn = null;
 
     if (includeDefault) {
@@ -317,6 +346,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
     function sync({ activeValue = '', maxTokens = 0 }) {
       const tr = i18n.t();
+      el.setAttribute('aria-label', tr.limitTitle || nodeId);
       const activeStr = String(activeValue ?? '');
       const kids = el.childNodes;
       if (!kids) return;
@@ -370,15 +400,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       setHidden(badgeEl, !badgeText);
       if (badgeText) {
         setText(badgeEl, badgeText);
-        const mod =
-          badgeVariant === E.UV.S
-            ? ' agy-pill--success'
-            : badgeVariant === E.UV.D
-              ? ' agy-pill--danger'
-              : badgeVariant === E.UV.W
-                ? ' agy-pill--warn'
-                : '';
-        badgeEl.className = `agy-pill${mod}`;
+        badgeEl.className = resolvePillVariantClass(badgeVariant);
       }
       alertBanner.sync({
         text: statusText || tr.remoteBridgeGuideDisconnected,
@@ -526,15 +548,17 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
         delBtn: null,
       };
 
-      if (item.delegated) {
+      if ((hasOwn(item, 'delegated') ? item.delegated : undefined)) {
         ref.badgeEl = createEl('span', 'agy-pill agy-pill--success');
         actions.appendChild(ref.badgeEl);
       } else {
         ref.togBtn = createBtn('agy-btn agy-btn--sm', null, () => {
-          if (isFn(onToggleAddon)) onToggleAddon(ref.item.id, !ref.item.enabled, Boolean(ref.item.runtime));
+          if (isFn(onToggleAddon)) {
+            onToggleAddon((hasOwn(ref.item, 'id') ? ref.item.id : undefined), !(hasOwn(ref.item, 'enabled') ? ref.item.enabled : undefined), Boolean((hasOwn(ref.item, 'runtime') ? ref.item.runtime : undefined)));
+          }
         });
         ref.delBtn = createBtn('agy-btn agy-btn--sm agy-btn--danger', null, () => {
-          if (isFn(onRemoveAddon)) onRemoveAddon(ref.item.id, Boolean(ref.item.runtime));
+          if (isFn(onRemoveAddon)) onRemoveAddon((hasOwn(ref.item, 'id') ? ref.item.id : undefined), Boolean((hasOwn(ref.item, 'runtime') ? ref.item.runtime : undefined)));
         });
         actions.appendChild(ref.togBtn);
         actions.appendChild(ref.delBtn);
@@ -554,7 +578,13 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
       const nextKeys = new Set();
       for (const item of visible) {
-        const key = `${item.delegated ? 'd' : item.runtime ? 'r' : 'p'}:${item.id}`;
+        const isDelegated = Boolean((hasOwn(item, 'delegated') ? item.delegated : undefined));
+        const isRuntime = Boolean((hasOwn(item, 'runtime') ? item.runtime : undefined));
+        const itemId = (hasOwn(item, 'id') ? item.id : undefined);
+        const itemLabel = String((hasOwn(item, 'label') ? item.label : undefined) ?? '');
+        const itemSource = (hasOwn(item, 'source') ? item.source : undefined) || E.AS.P;
+        const itemEnabled = Boolean((hasOwn(item, 'enabled') ? item.enabled : undefined));
+        const key = `${isDelegated ? 'd' : isRuntime ? 'r' : 'p'}:${itemId}`;
         nextKeys.add(key);
         let ref = rowMap.get(key);
         if (!ref) {
@@ -562,19 +592,23 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
           rowMap.set(key, ref);
         }
         ref.item = item;
-        setText(ref.labelEl, item.label);
-        setText(ref.sourceEl, item.source || E.AS.P);
+        setText(ref.labelEl, itemLabel);
+        setText(ref.sourceEl, itemSource);
         if (ref.badgeEl) {
           setText(ref.badgeEl, tr.addonLinked);
         }
         if (ref.togBtn) {
-          setText(ref.togBtn, item.enabled ? tr.addonOn : tr.addonOff);
-          ref.togBtn.className = item.enabled
+          const togLabel = itemEnabled ? tr.addonOn : tr.addonOff;
+          setText(ref.togBtn, togLabel);
+          ref.togBtn.setAttribute('aria-pressed', itemEnabled ? 'true' : 'false');
+          ref.togBtn.setAttribute('aria-label', `${itemLabel}: ${togLabel}`);
+          ref.togBtn.className = itemEnabled
             ? 'agy-btn agy-btn--sm agy-btn--primary'
             : 'agy-btn agy-btn--sm';
         }
         if (ref.delBtn) {
           setText(ref.delBtn, tr.delBtn);
+          ref.delBtn.setAttribute('aria-label', `${itemLabel}: ${tr.delBtn}`);
         }
       }
 
@@ -587,7 +621,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
       let cursorIdx = 0;
       for (const item of visible) {
-        const key = `${item.delegated ? 'd' : item.runtime ? 'r' : 'p'}:${item.id}`;
+        const key = `${(hasOwn(item, 'delegated') ? item.delegated : undefined) ? 'd' : (hasOwn(item, 'runtime') ? item.runtime : undefined) ? 'r' : 'p'}:${(hasOwn(item, 'id') ? item.id : undefined)}`;
         const ref = rowMap.get(key);
         if (!ref) continue;
         const currentAtIdx = listEl.childNodes[cursorIdx] || null;
@@ -644,42 +678,44 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
     function sync(updateInfo) {
       const tr = i18n.t();
-      const visible = Boolean(updateInfo && updateInfo.visible);
+      const visible = Boolean((hasOwn(updateInfo, 'visible') ? updateInfo.visible : undefined));
       setHidden(sec, !visible);
       if (!visible) return;
 
       setText(titleEl, tr.updatesTitle);
-      setText(badgeEl, updateInfo.badgeText || '');
-      const variant = updateInfo.badgeVariant || '';
-      badgeEl.className = variant ? `agy-pill agy-pill--${variant}` : 'agy-pill';
-      setText(summaryEl, updateInfo.summaryText || '');
+      setText(badgeEl, (hasOwn(updateInfo, 'badgeText') ? updateInfo.badgeText : undefined) || '');
+      badgeEl.className = resolvePillVariantClass((hasOwn(updateInfo, 'badgeVariant') ? updateInfo.badgeVariant : undefined));
+      setText(summaryEl, (hasOwn(updateInfo, 'summaryText') ? updateInfo.summaryText : undefined) || '');
 
-      const hasMeta = Boolean(updateInfo.metaText);
+      const metaText = (hasOwn(updateInfo, 'metaText') ? updateInfo.metaText : undefined);
+      const hasMeta = Boolean(metaText);
       setHidden(metaEl, !hasMeta);
-      if (hasMeta) setText(metaEl, updateInfo.metaText);
+      if (hasMeta) setText(metaEl, metaText);
 
-      const supported = Boolean(updateInfo.supported);
-      const busy = Boolean(updateInfo.checking || updateInfo.applying);
+      const supported = Boolean((hasOwn(updateInfo, 'supported') ? updateInfo.supported : undefined));
+      const checking = Boolean((hasOwn(updateInfo, 'checking') ? updateInfo.checking : undefined));
+      const applying = Boolean((hasOwn(updateInfo, 'applying') ? updateInfo.applying : undefined));
+      const busy = Boolean(checking || applying);
 
       setHidden(checkBtn, !supported);
       if (supported) {
-        setText(checkBtn, updateInfo.checking ? tr.updateChecking : tr.updateCheckBtn);
+        setText(checkBtn, checking ? tr.updateChecking : tr.updateCheckBtn);
         checkBtn.disabled = busy;
       }
 
-      const showApply = Boolean(supported && updateInfo.canApply);
+      const showApply = Boolean(supported && (hasOwn(updateInfo, 'canApply') ? updateInfo.canApply : undefined));
       setHidden(applyBtn, !showApply);
       if (showApply) {
         setText(
           applyBtn,
-          updateInfo.applying
+          applying
             ? tr.updateApplying
-            : i18n.formatTemplate(tr.updateApplyBtn, { ver: updateInfo.latestVersion || '' }),
+            : i18n.formatTemplate(tr.updateApplyBtn, { ver: (hasOwn(updateInfo, 'latestVersion') ? updateInfo.latestVersion : undefined) || '' }),
         );
         applyBtn.disabled = busy;
       }
 
-      const showRelease = Boolean(updateInfo.canOpenReleaseNotes);
+      const showRelease = Boolean((hasOwn(updateInfo, 'canOpenReleaseNotes') ? updateInfo.canOpenReleaseNotes : undefined));
       setHidden(releaseBtn, !showRelease);
       if (showRelease) {
         setText(releaseBtn, tr.updateReleaseNotesBtn);
@@ -715,13 +751,17 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
     function sync(snap) {
       const tr = i18n.t();
-      const rawBd = Array.isArray(snap?.tokenBreakdown) ? snap.tokenBreakdown : [];
+      const rawBdVal = (hasOwn(snap, 'tokenBreakdown') ? snap.tokenBreakdown : undefined);
+      const rawBd = Array.isArray(rawBdVal) ? rawBdVal : [];
       const sorted = rawBd
-        .filter((item) => item && typeof item.tokens === 'number' && Number.isFinite(item.tokens) && item.tokens > 0)
-        .sort((a, b) => b.tokens - a.tokens)
+        .filter((item) => {
+          const toks = (hasOwn(item, 'tokens') ? item.tokens : undefined);
+          return isPosFinite(toks);
+        })
+        .sort((a, b) => (hasOwn(b, 'tokens') ? b.tokens : undefined) - (hasOwn(a, 'tokens') ? a.tokens : undefined))
         .slice(0, 8);
-      const rawTotal = sorted.reduce((sum, item) => sum + item.tokens, 0);
-      const total = Number.isFinite(rawTotal) && rawTotal > 0 ? rawTotal : 1;
+      const rawTotal = sorted.reduce((sum, item) => sum + (hasOwn(item, 'tokens') ? item.tokens : undefined), 0);
+      const total = isPosFinite(rawTotal) ? rawTotal : 1;
 
       setText(emptyEl, tr.breakdownEmpty);
       setHidden(emptyEl, sorted.length > 0);
@@ -729,11 +769,12 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
       for (let i = 0; i < sorted.length; i += 1) {
         const item = sorted[i];
-        const pct = Math.min(100, Math.round((item.tokens / total) * 100));
-        const label = i18n.localizeBreakdownLabel(item.label || item.key || 'Other');
+        const toks = (hasOwn(item, 'tokens') ? item.tokens : undefined);
+        const pct = Math.min(100, Math.round((toks / total) * 100));
+        const label = i18n.localizeBreakdownLabel((hasOwn(item, 'label') ? item.label : undefined) || (hasOwn(item, 'key') ? item.key : undefined) || 'Other');
         const ref = ensureRow(i);
         setText(ref.labelEl, label);
-        setText(ref.valEl, `${i18n.formatTokens(item.tokens)} (${pct}%)`);
+        setText(ref.valEl, `${i18n.formatTokens(toks)} (${pct}%)`);
         ref.bar.style.width = `${pct}%`;
         if (ref.row.parentNode !== listEl) {
           listEl.appendChild(ref.row);
@@ -750,6 +791,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
   }
 
   function createGlobalLimitSections({
+    imeResetters,
     onClearSessionLimit,
     onDefaultPreset,
     onDefaultInput,
@@ -765,6 +807,8 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
   }) {
     // 1. Session override warning banner (conditional)
     const overrideSec = elId('div', 'agy-banner agy-banner--warn', 'gm-override-sec');
+    overrideSec.setAttribute('role', 'status');
+    overrideSec.setAttribute('aria-live', 'polite');
     const overrideText = setNodeId(createEl('span'), 'gm-override-alert');
     const clearSessionBtn = createBtn('agy-btn agy-btn--sm', 'gm-clear-session-btn', () => {
       if (isFn(onClearSessionLimit)) onClearSessionLimit();
@@ -794,13 +838,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     defaultInput.addEventListener('input', () => {
       if (isFn(onDefaultInput)) onDefaultInput(defaultInput.value);
     });
-    defaultInput.addEventListener('compositionstart', onCompositionStart);
-    defaultInput.addEventListener('compositionend', onCompositionEnd);
-    defaultInput.addEventListener('keydown', (ev) => {
-      if (!isTrustedEnter(ev)) return;
-      ev.preventDefault?.();
-      if (isFn(onDefaultApply)) onDefaultApply();
-    });
+    bindTrustedEnterInput(defaultInput, onDefaultApply, imeResetters);
     const defaultApplyBtn = createBtn('agy-btn agy-btn--primary', 'gm-default-apply-btn', () => {
       if (isFn(onDefaultApply)) onDefaultApply();
     });
@@ -850,13 +888,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     modelLimitInput.addEventListener('input', () => {
       if (isFn(onModelLimitInput)) onModelLimitInput(modelLimitInput.value);
     });
-    modelLimitInput.addEventListener('compositionstart', onCompositionStart);
-    modelLimitInput.addEventListener('compositionend', onCompositionEnd);
-    modelLimitInput.addEventListener('keydown', (ev) => {
-      if (!isTrustedEnter(ev)) return;
-      ev.preventDefault?.();
-      if (isFn(onModelSave)) onModelSave();
-    });
+    bindTrustedEnterInput(modelLimitInput, onModelSave, imeResetters);
     const modelSaveBtn = createBtn('agy-btn agy-btn--primary', 'gm-model-save-btn', () => {
       if (isFn(onModelSave)) onModelSave();
     });
@@ -902,13 +934,14 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
     function sync(data) {
       const tr = i18n.t();
-      const hasSessionOverride = typeof data.sessionOverrideLimit === 'number';
+      const sessionOverrideLimit = (hasOwn(data, 'sessionOverrideLimit') ? data.sessionOverrideLimit : undefined);
+      const hasSessionOverride = isPosFinite(sessionOverrideLimit);
       setHidden(overrideSec, !hasSessionOverride);
       if (hasSessionOverride) {
         setText(
           overrideText,
           i18n.formatTemplate(tr.sessionOverrideWarning, {
-            val: i18n.formatTokens(data.sessionOverrideLimit),
+            val: i18n.formatTokens(sessionOverrideLimit),
           }),
         );
         setText(clearSessionBtn, tr.clearSessionLimit);
@@ -916,11 +949,12 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
       setText(defaultTitle, tr.globalDefaultCardTitle);
       setText(defaultHint, tr.globalDefaultCardHint);
-      if (typeof data.defaultCustomLimit === 'number') {
+      const defaultCustomLimit = (hasOwn(data, 'defaultCustomLimit') ? data.defaultCustomLimit : undefined);
+      if (isPosFinite(defaultCustomLimit)) {
         setText(
           defaultStatusPill,
           i18n.formatTemplate(tr.globalDefaultCurrent, {
-            val: i18n.formatTokens(data.defaultCustomLimit),
+            val: i18n.formatTokens(defaultCustomLimit),
           }),
         );
         defaultStatusPill.className = 'agy-pill agy-pill--accent';
@@ -928,32 +962,36 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
         setText(defaultStatusPill, tr.globalDefaultUnset);
         defaultStatusPill.className = 'agy-pill';
       }
-      defaultChips.sync({ activeValue: data.defaultPreset || '', maxTokens: 0 });
+      defaultChips.sync({ activeValue: (hasOwn(data, 'defaultPreset') ? data.defaultPreset : undefined) || '', maxTokens: 0 });
       defaultInput.placeholder = tr.limitPlaceholder;
       defaultInput.setAttribute('aria-label', tr.globalDefaultCardTitle);
-      syncInputValue(defaultInput, data.defaultLimitInput || '');
+      syncInputValue(defaultInput, (hasOwn(data, 'defaultLimitInput') ? data.defaultLimitInput : undefined) || '');
       setText(defaultApplyBtn, tr.apply);
       setText(defaultResetBtn, tr.reset);
 
       setText(modelTitle, tr.modelLimitsCardTitle);
       setText(modelHint, tr.modelLimitsCardHint);
       setText(useCurrentBtn, tr.useCurrentModel);
-      useCurrentBtn.disabled = !Boolean(data.currentModelName && String(data.currentModelName).trim());
+      const currentModelName = (hasOwn(data, 'currentModelName') ? data.currentModelName : undefined);
+      useCurrentBtn.disabled = !Boolean(currentModelName && String(currentModelName).trim());
       modelNameInput.placeholder = tr.modelNamePlaceholder;
       modelNameInput.setAttribute('aria-label', tr.model);
-      syncInputValue(modelNameInput, data.modelNameInput || '');
-      modelChips.sync({ activeValue: data.modelPreset || '', maxTokens: 0 });
+      syncInputValue(modelNameInput, (hasOwn(data, 'modelNameInput') ? data.modelNameInput : undefined) || '');
+      modelChips.sync({ activeValue: (hasOwn(data, 'modelPreset') ? data.modelPreset : undefined) || '', maxTokens: 0 });
       modelLimitInput.placeholder = tr.limitPlaceholder;
       modelLimitInput.setAttribute('aria-label', tr.limitTitle);
-      syncInputValue(modelLimitInput, data.modelLimitInput || '');
+      syncInputValue(modelLimitInput, (hasOwn(data, 'modelLimitInput') ? data.modelLimitInput : undefined) || '');
       setText(modelSaveBtn, tr.save);
 
       const sortedModels = [];
-      if (Array.isArray(data.modelLimits)) {
-        for (let i = 0; i < data.modelLimits.length; i += 1) {
-          const m = data.modelLimits[i];
-          if (m && typeof m.model === 'string' && typeof m.limit === 'number') {
-            sortedModels.push({ model: m.model, limit: m.limit });
+      const rawModelLimits = (hasOwn(data, 'modelLimits') ? data.modelLimits : undefined);
+      if (Array.isArray(rawModelLimits)) {
+        for (let i = 0; i < rawModelLimits.length; i += 1) {
+          const m = rawModelLimits[i];
+          const mName = (hasOwn(m, 'model') ? m.model : undefined);
+          const mLim = (hasOwn(m, 'limit') ? m.limit : undefined);
+          if (typeof mName === 'string' && isPosFinite(mLim)) {
+            sortedModels.push({ model: mName, limit: mLim });
           }
         }
         sortedModels.sort((a, b) => a.model.localeCompare(b.model));
@@ -979,7 +1017,9 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
         setText(ref.nameEl, mKey);
         setText(ref.valEl, `${i18n.formatTokens(mLim)} (${mLim.toLocaleString()})`);
         setText(ref.editBtn, tr.editBtn);
+        ref.editBtn.setAttribute('aria-label', `${mKey}: ${tr.editBtn}`);
         setText(ref.delBtn, tr.delBtn);
+        ref.delBtn.setAttribute('aria-label', `${mKey}: ${tr.delBtn}`);
       }
 
       for (const [k, ref] of Array.from(modelRowMap.entries())) {
@@ -1074,10 +1114,15 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
 
     const root = createEl('div', 'agy-surface');
     applyTheme(containerEl, root, themeMode);
+    const imeResetters = [];
+    const resetAllIme = () => {
+      for (let i = 0; i < imeResetters.length; i += 1) imeResetters[i]();
+    };
 
     // 2-Tab Navigation Bar
     const tabList = elId('div', 'agy-tabs', 'pop-tabs');
     tabList.setAttribute('role', 'tablist');
+    tabList.setAttribute('aria-label', i18n.t().settingsTitle || 'Statusbar');
     const tabCtxBtn = elId('button', 'agy-tab', 'pop-tab-context');
     tabCtxBtn.type = 'button';
     tabCtxBtn.setAttribute('id', 'agy-pop-tab-context');
@@ -1118,6 +1163,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     heroStats.appendChild(heroTokens);
 
     const meterTrack = createEl('div', 'agy-meter-track');
+    meterTrack.setAttribute('aria-hidden', 'true');
     const meterFill = createEl('div', 'agy-meter-fill');
     meterTrack.appendChild(meterFill);
 
@@ -1180,13 +1226,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     customInput.addEventListener('input', () => {
       if (isFn(handlers.onCustomLimitInput)) handlers.onCustomLimitInput(customInput.value);
     });
-    customInput.addEventListener('compositionstart', onCompositionStart);
-    customInput.addEventListener('compositionend', onCompositionEnd);
-    customInput.addEventListener('keydown', (ev) => {
-      if (!isTrustedEnter(ev)) return;
-      ev.preventDefault?.();
-      if (isFn(handlers.onApplyLimit)) handlers.onApplyLimit();
-    });
+    bindTrustedEnterInput(customInput, handlers.onApplyLimit, imeResetters);
     const applyBtn = createBtn('agy-btn agy-btn--primary', 'ctx-apply-btn', () => {
       if (isFn(handlers.onApplyLimit)) handlers.onApplyLimit();
     });
@@ -1249,12 +1289,13 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     setPanel.appendChild(setFeedback.el);
     root.appendChild(setPanel);
 
-    containerEl.appendChild(root);
+    if (containerEl) containerEl.appendChild(root);
     const nodeMap = indexSurfaceNodes(root);
 
     let activeTab = initialTab === E.PT.SETTINGS ? E.PT.SETTINGS : E.PT.CONTEXT;
 
     function applyTabState(focusTab = false) {
+      resetAllIme();
       const isCtx = activeTab === E.PT.CONTEXT;
       tabCtxBtn.setAttribute('aria-selected', isCtx ? 'true' : 'false');
       tabCtxBtn.tabIndex = isCtx ? 0 : -1;
@@ -1301,28 +1342,30 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     applyTabState(false);
 
     function syncHero(snap, tr, data) {
+      const dataDisplayName = (hasOwn(data, 'displayModelName') ? data.displayModelName : undefined);
+      const snapModelName = (hasOwn(snap, 'modelName') ? snap.modelName : undefined);
       const displayName =
-        (typeof data?.displayModelName === 'string' && data.displayModelName) ||
-        (snap && typeof snap.modelName === 'string' && snap.modelName) ||
+        (typeof dataDisplayName === 'string' && dataDisplayName) ||
+        (typeof snapModelName === 'string' && snapModelName) ||
         '--';
-      const runtimeName = typeof data?.runtimeModelName === 'string' ? data.runtimeModelName : '';
-      const stepCount =
-        snap &&
-        typeof snap.stepCount === 'number' &&
-        Number.isFinite(snap.stepCount) &&
-        snap.stepCount >= 0
-          ? Math.floor(snap.stepCount).toLocaleString()
-          : '--';
+      const dataRuntimeName = (hasOwn(data, 'runtimeModelName') ? data.runtimeModelName : undefined);
+      const runtimeName = typeof dataRuntimeName === 'string' ? dataRuntimeName : '';
+      const rawStepCount = (hasOwn(snap, 'stepCount') ? snap.stepCount : undefined);
+      const stepCount = isNonNegFinite(rawStepCount) ? Math.floor(rawStepCount).toLocaleString() : '--';
       setText(modelBadge, displayName);
       if (runtimeName) {
         const runtimeText = i18n.formatTemplate(tr.runtimeModelLabel, { model: runtimeName });
         setText(modelRuntimeBadge, runtimeText);
         setHidden(modelRuntimeBadge, false);
-        modelBadge.setAttribute('title', runtimeText);
+        modelBadge.setAttribute('title', displayName !== '--' ? `${displayName} (${runtimeText})` : runtimeText);
       } else {
         setText(modelRuntimeBadge, '');
         setHidden(modelRuntimeBadge, true);
-        if (isFn(modelBadge.removeAttribute)) modelBadge.removeAttribute('title');
+        if (displayName && displayName !== '--') {
+          modelBadge.setAttribute('title', displayName);
+        } else if (isFn(modelBadge.removeAttribute)) {
+          modelBadge.removeAttribute('title');
+        }
       }
       setText(stepsText, `${tr.steps}: ${stepCount}`);
       if (!snap) {
@@ -1334,28 +1377,36 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
         setText(limitStatusText, '');
         return;
       }
-      const hasUsagePct =
-        typeof snap.usagePercent === 'number' &&
-        Number.isFinite(snap.usagePercent) &&
-        snap.usagePercent >= 0;
-      const rawPct = hasUsagePct ? snap.usagePercent : 0;
-      const isSoftExceeded = Boolean(snap.exceededSoftLimit || snap.softLimitExceeded);
+      const rawUsagePct = (hasOwn(snap, 'usagePercent') ? snap.usagePercent : undefined);
+      const hasUsagePct = isNonNegFinite(rawUsagePct);
+      const rawPct = hasUsagePct ? rawUsagePct : 0;
+      const isSoftExceeded = Boolean((hasOwn(snap, 'exceededSoftLimit') ? snap.exceededSoftLimit : undefined) || (hasOwn(snap, 'softLimitExceeded') ? snap.softLimitExceeded : undefined));
       const displayPctText = hasUsagePct
         ? `${!isSoftExceeded && rawPct >= 99.5 && rawPct < 100 ? Math.floor(rawPct) : Math.round(rawPct)}%`
         : '--%';
       setText(heroPct, displayPctText);
-      setText(heroTokens, `${i18n.formatTokens(snap.usedTokens)} / ${i18n.formatTokens(snap.effectiveLimit)}`);
+      const rawUsed = (hasOwn(snap, 'usedTokens') ? snap.usedTokens : undefined);
+      const rawEff = (hasOwn(snap, 'effectiveLimit') ? snap.effectiveLimit : undefined);
+      const effText = isPosFinite(rawEff) ? i18n.formatTokens(rawEff) : '--';
+      setText(heroTokens, `${i18n.formatTokens(rawUsed)} / ${effText}`);
       meterFill.style.width = `${hasUsagePct ? Math.min(100, rawPct) : 0}%`;
+      const thresholdLevel = (hasOwn(snap, 'thresholdLevel') ? snap.thresholdLevel : undefined);
+      const isDanger =
+        isSoftExceeded ||
+        thresholdLevel === E.TL.EXCEEDED ||
+        thresholdLevel === E.TL.CRITICAL ||
+        rawPct >= 90;
+      const isWarn = !isDanger && (thresholdLevel === E.TL.WARNING || rawPct >= 80);
       meterFill.className =
-        'agy-meter-fill' +
-        (isSoftExceeded || rawPct >= 90 ? ' agy-meter-fill--danger' : rawPct >= 75 ? ' agy-meter-fill--warn' : '');
+        'agy-meter-fill' + (isDanger ? ' agy-meter-fill--danger' : isWarn ? ' agy-meter-fill--warn' : '');
       setText(sourcePill, resolveSourceLabel(snap, tr));
       setText(limitStatusText, buildLimitStatusText(snap));
     }
 
     function update(data) {
       const tr = i18n.t();
-      const showCopy = Boolean(data.canCopySummary && isFn(handlers.onCopySummary));
+      tabList.setAttribute('aria-label', tr.settingsTitle || 'Statusbar');
+      const showCopy = Boolean((hasOwn(data, 'canCopySummary') ? data.canCopySummary : undefined) && isFn(handlers.onCopySummary));
       setHidden(copySummaryBtn, !showCopy);
       if (showCopy) setText(copySummaryBtn, tr.copySummaryBtn);
       setText(tabCtxBtn, tr.tabContext);
@@ -1426,6 +1477,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       },
       getElementById: (id) => nodeMap.get(id) || null,
       dispose() {
+        resetAllIme();
         nodeMap.clear();
         if (containerEl) {
           while (containerEl.firstChild) containerEl.removeChild(containerEl.firstChild);
@@ -1446,6 +1498,10 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     const isGlobalOnly = mode === E.CM.G;
     const root = createEl('div', 'agy-surface agy-surface--settings');
     applyTheme(containerEl, root, themeMode);
+    const imeResetters = [];
+    const resetAllIme = () => {
+      for (let i = 0; i < imeResetters.length; i += 1) imeResetters[i]();
+    };
 
     let inlineTitleEl = null;
     if (!isGlobalOnly && isInlineSettings) {
@@ -1462,6 +1518,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     root.appendChild(priorityBar.el);
 
     const globalSections = createGlobalLimitSections({
+      imeResetters,
       onClearSessionLimit: handlers.onClearSessionLimit,
       onDefaultPreset: handlers.onDefaultPreset,
       onDefaultInput: handlers.onDefaultInput,
@@ -1515,7 +1572,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
     const feedbackBanner = createBanner(isGlobalOnly ? 'gm-feedback' : 'set-feedback');
     root.appendChild(feedbackBanner.el);
 
-    containerEl.appendChild(root);
+    if (containerEl) containerEl.appendChild(root);
     const nodeMap = indexSurfaceNodes(root);
 
     function update(data) {
@@ -1571,6 +1628,7 @@ export function createSurfaceViews({ doc, i18n, presets, injectOverlayStyle = nu
       },
       getElementById: (id) => nodeMap.get(id) || null,
       dispose() {
+        resetAllIme();
         nodeMap.clear();
         if (containerEl) {
           while (containerEl.firstChild) containerEl.removeChild(containerEl.firstChild);

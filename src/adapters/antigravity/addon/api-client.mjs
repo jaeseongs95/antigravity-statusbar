@@ -31,32 +31,65 @@ import { RENDERER_ENUMS as E } from './enums.mjs';
  * @param {{ baseUrl?: string | null, token?: string | null, authMode?: 'broker' | 'token', netFetchImpl?: ((url: string, init?: Record<string, unknown>) => Promise<Record<string, unknown>>) | null, fetchImpl?: typeof fetch | null }} [options]
  * @returns {StatusbarApiPort}
  */
-export function createSidecarApiClient({
-  baseUrl = null,
-  token = null,
-  authMode = E.AM.TOKEN,
-  netFetchImpl = null,
-  fetchImpl,
-} = {}) {
+export function createSidecarApiClient(options = {}) {
+  const ownHas = Object.hasOwn;
+  const hasOwn = (obj, key) => obj !== null && (typeof obj === 'object' || typeof obj === 'function') && ownHas(obj, key);
+  const trimSafe = (raw) => {
+    if (typeof raw !== 'string') return '';
+    let s = 0;
+    let e = raw.length;
+    while (s < e) {
+      const ch = raw[s];
+      if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f' || ch === '\v' || ch === '\u00a0' || ch === '\ufeff') s += 1;
+      else break;
+    }
+    while (e > s) {
+      const ch = raw[e - 1];
+      if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f' || ch === '\v' || ch === '\u00a0' || ch === '\ufeff') e -= 1;
+      else break;
+    }
+    if (s === 0 && e === raw.length) return raw;
+    let out = '';
+    for (let i = s; i < e; i += 1) out += raw[i];
+    return out;
+  };
+
+  const optsObj = options && typeof options === 'object' ? options : null;
+  const baseUrl = optsObj && ownHas(optsObj, 'baseUrl') ? optsObj.baseUrl : null;
+  const token = optsObj && ownHas(optsObj, 'token') ? optsObj.token : null;
+  const authMode = optsObj && ownHas(optsObj, 'authMode') ? optsObj.authMode : E.AM.TOKEN;
+  const doNet =
+    optsObj && ownHas(optsObj, 'netFetchImpl') && typeof optsObj.netFetchImpl === 'function'
+      ? optsObj.netFetchImpl
+      : null;
+  const hasFetchOpt = Boolean(optsObj && ownHas(optsObj, 'fetchImpl'));
+  const fetchImpl = hasFetchOpt ? optsObj.fetchImpl : undefined;
 
   const LOOPBACK_RE = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):([1-9]\d{0,4})\/?$/;
 
   function normUrl(raw) {
     if (typeof raw !== 'string') throw new Error(E.CE.IL);
-    const t = raw.trim();
+    const t = trimSafe(raw);
     const m = LOOPBACK_RE.exec(t);
     const p = m ? Number(m[1]) : 0;
     if (!m || !Number.isInteger(p) || p < 1 || p > 65535) {
       throw new Error(E.CE.IL);
     }
-    return t.endsWith('/') ? t.slice(0, -1) : t;
+    if (t.length > 0 && t[t.length - 1] === '/') {
+      let stripped = '';
+      for (let i = 0; i < t.length - 1; i += 1) stripped += t[i];
+      return stripped;
+    }
+    return t;
   }
 
   function normTok(raw) {
-    if (typeof raw !== 'string' || raw.trim().length < 16 || /[\x00-\x1f\x7f]/.test(raw)) {
+    if (typeof raw !== 'string') throw new Error(E.CE.IT);
+    const trimmed = trimSafe(raw);
+    if (trimmed.length < 16 || /[\x00-\x1f\x7f]/.test(raw)) {
       throw new Error(E.CE.IT);
     }
-    return raw.trim();
+    return trimmed;
   }
 
   function normMode(raw) {
@@ -74,7 +107,6 @@ export function createSidecarApiClient({
   let bUrl = '';
   let sTok = null;
   let aMode = normMode(authMode);
-  const doNet = typeof netFetchImpl === 'function' ? netFetchImpl : null;
   const doFetch =
     fetchImpl === null
       ? null
@@ -83,8 +115,31 @@ export function createSidecarApiClient({
         : typeof fetch === 'function'
           ? fetch
           : null;
-  const ctrls = new Set();
+  let ctrlsHead = null;
   let connected = false;
+
+  function addCtrl(ctrl) {
+    const node = Object.create(null);
+    node.ctrl = ctrl;
+    node.next = ctrlsHead;
+    ctrlsHead = node;
+    return node;
+  }
+
+  function removeCtrl(target) {
+    let prev = null;
+    let cur = ctrlsHead;
+    while (cur) {
+      if (cur === target) {
+        if (prev) prev.next = cur.next;
+        else ctrlsHead = cur.next;
+        cur.next = null;
+        return;
+      }
+      prev = cur;
+      cur = cur.next;
+    }
+  }
 
   if (aMode === E.AM.BROKER && !doNet) throw brokerReqErr();
   if ((baseUrl !== null && baseUrl !== undefined) || (aMode === E.AM.TOKEN && token !== null && token !== undefined)) {
@@ -93,19 +148,29 @@ export function createSidecarApiClient({
   }
 
   function abortAll() {
-    for (const c of ctrls) {
+    let cur = ctrlsHead;
+    ctrlsHead = null;
+    while (cur) {
+      const next = cur.next;
+      cur.next = null;
+      const c = cur.ctrl;
+      cur = next;
       try {
         c.abort();
       } catch (err) {
         if (typeof console !== 'undefined' && typeof console.warn === 'function') {
-          console.warn('[statusbar] api.abortAll:', err?.code || err?.name || 'ERR');
+          const errCode = hasOwn(err, 'code') ? err.code : undefined;
+          const errName = hasOwn(err, 'name') ? err.name : undefined;
+          console.warn('[statusbar] api.abortAll:', errCode || errName || 'ERR');
         }
       }
     }
-    ctrls.clear();
   }
 
-  function configure({ baseUrl: nextUrl, token: nextTok = null, authMode: nextMode = E.AM.TOKEN } = {}) {
+  function configure(rawCfg = {}) {
+    const nextUrl = (hasOwn(rawCfg, 'baseUrl') ? rawCfg.baseUrl : undefined);
+    const nextTok = (hasOwn(rawCfg, 'token') ? rawCfg.token : undefined) ?? null;
+    const nextMode = (hasOwn(rawCfg, 'authMode') ? rawCfg.authMode : undefined) ?? E.AM.TOKEN;
     const m = normMode(nextMode);
     if (m === E.AM.BROKER && !doNet) throw brokerReqErr();
     const u = normUrl(nextUrl);
@@ -158,7 +223,7 @@ export function createSidecarApiClient({
   }
 
   function parseStrictJsonObject(rawText, isOkStatus, status) {
-    if (!rawText || !String(rawText).trim()) {
+    if (!rawText || !trimSafe(String(rawText))) {
       if (isOkStatus && status !== 204) return Promise.reject(invalidJsonErr(status));
       return Promise.resolve({});
     }
@@ -169,41 +234,57 @@ export function createSidecarApiClient({
     const headers = { 'content-type': 'application/json' };
     if (m !== E.AM.BROKER && tk) headers['x-statusbar-token'] = tk;
     const resp = await doNet(url, { method: 'POST', headers, body, signal });
-    if (signal?.aborted || resp?.aborted === true || resp?.reason === E.RE.AB) {
+    const respAborted = (hasOwn(resp, 'aborted') ? resp.aborted : undefined) === true;
+    const respReason = (hasOwn(resp, 'reason') ? resp.reason : undefined);
+    if (signal?.aborted || respAborted || respReason === E.RE.AB) {
       const e = new Error(E.EN.ABORT_MSG);
       e.name = E.EN.ABORT;
       throw e;
     }
-    const hasRawStatus =
-      Boolean(resp && typeof resp === 'object' && Object.hasOwn(resp, 'status')) &&
-      resp.status !== undefined;
+    const rawStatus = (hasOwn(resp, 'status') ? resp.status : undefined);
+    const hasRawStatus = rawStatus !== undefined;
     const validStatus =
-      !hasRawStatus || (Number.isInteger(resp.status) && resp.status > 0);
-    const status = hasRawStatus && validStatus ? resp.status : 0;
+      !hasRawStatus || (Number.isInteger(rawStatus) && rawStatus > 0);
+    const status = hasRawStatus && validStatus ? rawStatus : 0;
+    const respOk = (hasOwn(resp, 'ok') ? resp.ok : undefined);
     const isOkStatus = Boolean(
       resp &&
-        resp.ok !== false &&
+        typeof resp === 'object' &&
+        respOk !== false &&
         validStatus &&
         !(status > 0 && (status < 200 || status >= 300)),
     );
+    const respJsonFn = (hasOwn(resp, 'json') ? resp.json : undefined);
+    const respBodyText = (hasOwn(resp, 'bodyText') ? resp.bodyText : undefined);
     let json = {};
-    if (typeof resp?.json === 'function') {
+    if (typeof respJsonFn === 'function') {
       json =
         isOkStatus && status === 204
           ? {}
           : await resolveStrictJson(() => resp.json(), isOkStatus, status);
-    } else if (typeof resp?.bodyText === 'string') {
-      json = await parseStrictJsonObject(resp.bodyText, isOkStatus, status);
+    } else if (typeof respBodyText === 'string') {
+      json = await parseStrictJsonObject(respBodyText, isOkStatus, status);
     } else if (isOkStatus && status !== 204) {
       throw invalidJsonErr(status);
     }
     if (!isOkStatus) {
       if (status === 0 || status >= 500 || status === 401 || status === 403) connected = false;
-      const reason = resp?.reason || json?.error?.code || E.RE.HE;
-      const e = new Error(json?.error?.message || resp?.reason || `HTTP ${status}`);
+      const errObj = (hasOwn(json, 'error') ? json.error : undefined);
+      const jsonErrCode = (hasOwn(errObj, 'code') ? errObj.code : undefined);
+      const jsonErrMsg = (hasOwn(errObj, 'message') ? errObj.message : undefined);
+      const reason =
+        (typeof respReason === 'string' && respReason) ||
+        (typeof jsonErrCode === 'string' && jsonErrCode) ||
+        E.RE.HE;
+      const e = new Error(
+        (typeof jsonErrMsg === 'string' && jsonErrMsg) ||
+          (typeof respReason === 'string' && respReason) ||
+          `HTTP ${status}`,
+      );
       if (status > 0) e.status = status;
       e.code = reason;
-      if (resp?.diagnostic && typeof resp.diagnostic === 'object') e.diagnostic = resp.diagnostic;
+      const respDiag = (hasOwn(resp, 'diagnostic') ? resp.diagnostic : undefined);
+      if (respDiag && typeof respDiag === 'object') e.diagnostic = respDiag;
       throw e;
     }
     connected = true;
@@ -217,13 +298,18 @@ export function createSidecarApiClient({
       e.code = E.RE.SC;
       throw e;
     }
+    if (typeof pathname !== 'string' || pathname.length === 0 || pathname[0] !== '/') {
+      const e = new Error('Invalid API pathname.');
+      e.code = E.CE.IL;
+      throw e;
+    }
     const ctrl = new AbortController();
-    ctrls.add(ctrl);
+    const ctrlNode = addCtrl(ctrl);
     let sig = ctrl.signal;
     let onAbort = null;
     if (externalSignal) {
       if (externalSignal.aborted) {
-        ctrls.delete(ctrl);
+        removeCtrl(ctrlNode);
         const e = new Error(E.EN.ABORT_MSG);
         e.name = E.EN.ABORT;
         throw e;
@@ -260,21 +346,25 @@ export function createSidecarApiClient({
             : await resolveStrictJson(() => res.json(), res.ok, res.status);
       if (!res.ok) {
         if (res.status >= 500 || res.status === 401 || res.status === 403) connected = false;
-        const e = new Error(json?.error?.message || `HTTP ${res.status}`);
+        const errObj = (hasOwn(json, 'error') ? json.error : undefined);
+        const e = new Error((hasOwn(errObj, 'message') ? errObj.message : undefined) || `HTTP ${res.status}`);
         e.status = res.status;
-        e.code = json?.error?.code || E.RE.HE;
+        e.code = (hasOwn(errObj, 'code') ? errObj.code : undefined) || E.RE.HE;
         throw e;
       }
       connected = true;
       return json;
     } catch (err) {
-      const ab = err?.name === E.EN.ABORT || err?.message === E.EN.ABORT_MSG || sig.aborted;
-      if (!ab && (err?.status === undefined || err.status >= 500 || err.status === 401 || err.status === 403)) {
+      const errName = (hasOwn(err, 'name') ? err.name : undefined);
+      const errMsg = (hasOwn(err, 'message') ? err.message : undefined);
+      const errStatus = (hasOwn(err, 'status') ? err.status : undefined);
+      const ab = errName === E.EN.ABORT || errMsg === E.EN.ABORT_MSG || sig.aborted;
+      if (!ab && (errStatus === undefined || errStatus >= 500 || errStatus === 401 || errStatus === 403)) {
         connected = false;
       }
       throw err;
     } finally {
-      ctrls.delete(ctrl);
+      removeCtrl(ctrlNode);
       if (onAbort && externalSignal && typeof externalSignal.removeEventListener === 'function') {
         externalSignal.removeEventListener('abort', onAbort);
       }

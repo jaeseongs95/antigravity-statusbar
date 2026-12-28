@@ -19,23 +19,6 @@ import { RENDERER_ENUMS as E } from './enums.mjs';
  * - Uses `ctx.lifecycle.signal` (`AbortSignal`), `addManagedListener`, and `onDispose` for cleanup.
  */
 
-function createNoopStatusbarHandle() {
-  return Object.freeze({
-    render() {},
-    mountToActiveBox: () => false,
-    openContextPopup: () => null,
-    openSettings: () => null,
-    openGlobalLimits: () => null,
-    openHostBridgeDialog: () => false,
-    copySummary: async () => false,
-    exportSettings: async () => false,
-    importSettings: async () => false,
-    checkUpdates: async () => null,
-    requestUpdate: async () => null,
-    dispose() {},
-  });
-}
-
 /**
  * Observes `document.body` mutations through Extenra's `ctx.dom.observeMutations` when available,
  * falling back to native `MutationObserver` and deferring via `whenDomReady()` if `document.body` is not yet attached.
@@ -144,32 +127,91 @@ export function startAddonStatusbar({
   pollConfig = {},
   hasStaticInitialConnection = false,
 }) {
+  const createNoopStatusbarHandle = () =>
+    Object.freeze({
+      render() {},
+      mountToActiveBox: () => false,
+      openContextPopup: () => null,
+      openSettings: () => null,
+      openGlobalLimits: () => null,
+      openHostBridgeDialog: () => false,
+      copySummary: async () => false,
+      exportSettings: async () => false,
+      importSettings: async () => false,
+      checkUpdates: async () => null,
+      requestUpdate: async () => null,
+      dispose() {},
+    });
 
   if (hp?.lifecycleSignal?.aborted) {
     return createNoopStatusbarHandle();
   }
 
+  const ownHas = Object.hasOwn;
+  const hasOwn = (obj, key) => obj !== null && (typeof obj === 'object' || typeof obj === 'function') && ownHas(obj, key);
+  const trimSafe = (raw) => {
+    if (typeof raw !== 'string') return '';
+    let s = 0;
+    let e = raw.length;
+    while (s < e) {
+      const ch = raw[s];
+      if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f' || ch === '\v' || ch === '\u00a0' || ch === '\ufeff') s += 1;
+      else break;
+    }
+    while (e > s) {
+      const ch = raw[e - 1];
+      if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f' || ch === '\v' || ch === '\u00a0' || ch === '\ufeff') e -= 1;
+      else break;
+    }
+    if (s === 0 && e === raw.length) return raw;
+    let out = '';
+    for (let i = s; i < e; i += 1) out += raw[i];
+    return out;
+  };
   const isFn = (v) => typeof v === 'function';
   const logWarn = (scope, err) => {
-    if (typeof console !== 'undefined' && typeof console.warn === 'function') {
-      console.warn(`[statusbar] ${scope}:`, err?.message || String(err));
+    if (typeof console === 'undefined' || typeof console.warn !== 'function') return;
+    let safeDetail = 'ERR_UNKNOWN';
+    try {
+      if (typeof err === 'string') {
+        safeDetail = trimSafe(err) || 'ERR_UNKNOWN';
+      } else if (err && typeof err === 'object') {
+        const msg = (hasOwn(err, 'message') ? err.message : undefined);
+        const code = (hasOwn(err, 'code') ? err.code : undefined);
+        const name = (hasOwn(err, 'name') ? err.name : undefined);
+        if (typeof msg === 'string' && trimSafe(msg)) safeDetail = trimSafe(msg);
+        else if (typeof code === 'string' && trimSafe(code)) safeDetail = trimSafe(code);
+        else if (typeof name === 'string' && trimSafe(name)) safeDetail = trimSafe(name);
+        else safeDetail = String(err);
+      } else if (err !== undefined && err !== null) {
+        safeDetail = String(err);
+      }
+    } catch {
+      safeDetail = 'ERR_UNSERIALIZABLE_ERROR';
+    }
+    try {
+      console.warn(`[statusbar] ${scope}:`, safeDetail);
+    } catch {
+      // Never propagate console failures across lifecycle teardown
     }
   };
   const isRem = Boolean(hp && hp.surface === E.HS.REMOTE_WEB);
   const hasStatInit = hasStaticInitialConnection;
-  const NORM_MS = pollConfig.normalPollMs || 1000;
-  const BURST_MS = pollConfig.burstPollMs || 400;
-  const Q_MS = pollConfig.quotaPollMs || 15000;
-  const Q_EXP_MS = pollConfig.quotaExpiredRetryMs || 5000;
-  const Q_FOC_MS = pollConfig.quotaFocusThrottleMs || 3000;
-  const SESS_MS = pollConfig.sessionsFallbackPollMs || 15000;
-  const HID_MS = pollConfig.hiddenPollMs || Math.max(NORM_MS * 5, 5000);
-  const MAX_BURST = pollConfig.maxBurstMs || 20000;
-  const DOM_DEB = pollConfig.domDebounceMs || 150;
+  const NORM_MS = (hasOwn(pollConfig, 'normalPollMs') ? pollConfig.normalPollMs : undefined) || 1000;
+  const BURST_MS = (hasOwn(pollConfig, 'burstPollMs') ? pollConfig.burstPollMs : undefined) || 400;
+  const Q_MS = (hasOwn(pollConfig, 'quotaPollMs') ? pollConfig.quotaPollMs : undefined) || 15000;
+  const Q_EXP_MS = (hasOwn(pollConfig, 'quotaExpiredRetryMs') ? pollConfig.quotaExpiredRetryMs : undefined) || 5000;
+  const Q_FOC_MS = (hasOwn(pollConfig, 'quotaFocusThrottleMs') ? pollConfig.quotaFocusThrottleMs : undefined) || 3000;
+  const SESS_MS = (hasOwn(pollConfig, 'sessionsFallbackPollMs') ? pollConfig.sessionsFallbackPollMs : undefined) || 15000;
+  const HID_MS = (hasOwn(pollConfig, 'hiddenPollMs') ? pollConfig.hiddenPollMs : undefined) || Math.max(NORM_MS * 5, 5000);
+  const MAX_BURST = (hasOwn(pollConfig, 'maxBurstMs') ? pollConfig.maxBurstMs : undefined) || 20000;
+  const DOM_DEB = (hasOwn(pollConfig, 'domDebounceMs') ? pollConfig.domDebounceMs : undefined) || 150;
   const TARGET = 'antigravity-sidecar';
-  const PORT_MS = pollConfig.portResolveRetryMs || 2000;
-  const REBIND_MS = typeof pollConfig.leaseRebindWaitMs === 'number' && pollConfig.leaseRebindWaitMs >= 0 ? pollConfig.leaseRebindWaitMs : 1250;
-  const COOL_MS = typeof pollConfig.leaseRotateCooldownMs === 'number' && pollConfig.leaseRotateCooldownMs >= 0 ? pollConfig.leaseRotateCooldownMs : 2000;
+  const PORT_MS = (hasOwn(pollConfig, 'portResolveRetryMs') ? pollConfig.portResolveRetryMs : undefined) || 2000;
+  const rawRebindMs = (hasOwn(pollConfig, 'leaseRebindWaitMs') ? pollConfig.leaseRebindWaitMs : undefined);
+  const rawCoolMs = (hasOwn(pollConfig, 'leaseRotateCooldownMs') ? pollConfig.leaseRotateCooldownMs : undefined);
+  const REBIND_MS = typeof rawRebindMs === 'number' && rawRebindMs >= 0 ? rawRebindMs : 1250;
+  const COOL_MS = typeof rawCoolMs === 'number' && rawCoolMs >= 0 ? rawCoolMs : 2000;
   const MAX_ROT = 2;
 
   let disposed = false;
@@ -184,7 +226,7 @@ export function startAddonStatusbar({
   let obs = null;
   let locAuth = false;
   let syncedLoc = null;
-  const hDisps = [];
+  let hDispsHead = null;
   const dStore = isFn(hp.createDisposableStore) ? hp.createDisposableStore() : null;
   let slotEl = null;
   let activeBox = null;
@@ -199,7 +241,7 @@ export function startAddonStatusbar({
   let rotTries = 0;
   let rotFlight = null;
   let lastRotAt = 0;
-  const rotWaits = new Set();
+  let rotWaitsHead = null;
 
   const setT = (fn, ms) => (isFn(hp.setTimeout) ? hp.setTimeout(() => fn(), ms) : setTimeout(() => fn(), ms));
   const clrT = (id) => {
@@ -210,21 +252,28 @@ export function startAddonStatusbar({
     if (id !== null && id !== undefined) (isFn(hp.clearInterval) ? hp.clearInterval : clearInterval)(id);
   };
 
+  function addDisp(fn) {
+    const node = Object.create(null);
+    node.fn = fn;
+    node.next = hDispsHead;
+    hDispsHead = node;
+  }
+
   function track(item) {
     if (!item) return;
     if (dStore && isFn(dStore.add)) {
       dStore.add(item);
       return;
     }
-    if (isFn(item)) hDisps.push(item);
-    else if (isFn(item.dispose)) hDisps.push(() => item.dispose());
-    else if (isFn(item.unregister)) hDisps.push(() => item.unregister());
+    if (isFn(item)) addDisp(item);
+    else if (isFn(item.dispose)) addDisp(() => item.dispose());
+    else if (isFn(item.unregister)) addDisp(() => item.unregister());
   }
 
   const isHidden = () => (isFn(hp.isVisible) ? !hp.isVisible() : Boolean(doc && doc.hidden === true));
 
   function hasAutoTokens() {
-    const m = /^(\d+)\.(\d+)/.exec(typeof hp.hostVersion === 'string' ? hp.hostVersion.trim() : '');
+    const m = /^(\d+)\.(\d+)/.exec(typeof hp.hostVersion === 'string' ? trimSafe(hp.hostVersion) : '');
     return Boolean(m && (Number(m[1]) > 3 || (Number(m[1]) === 3 && Number(m[2]) >= 5)));
   }
 
@@ -232,8 +281,10 @@ export function startAddonStatusbar({
   if (isRem && isFn(hp.getRemoteBridgeState)) {
     try {
       const b = hp.getRemoteBridgeState();
-      if (b && typeof b.connected === 'boolean') remSt.on = b.connected;
-      if (b && typeof b.baseUrl === 'string') remSt.baseUrl = b.baseUrl.trim();
+      const bConn = (hasOwn(b, 'connected') ? b.connected : undefined);
+      const bBase = (hasOwn(b, 'baseUrl') ? b.baseUrl : undefined);
+      if (typeof bConn === 'boolean') remSt.on = bConn;
+      if (typeof bBase === 'string') remSt.baseUrl = trimSafe(bBase);
     } catch (bridgeErr) {
       logWarn('getRemoteBridgeState', bridgeErr);
     }
@@ -319,8 +370,11 @@ export function startAddonStatusbar({
     try {
       track(
         hp.theme.onDidChange((snap) => {
+          if (disposed) return;
           if (!hasAutoTokens()) applyTheme();
-          if (ctrlRef && isFn(ctrlRef.setTheme)) ctrlRef.setTheme(snap?.mode === E.TM.LIGHT ? E.TM.LIGHT : E.TM.DARK);
+          if (ctrlRef && isFn(ctrlRef.setTheme)) {
+            ctrlRef.setTheme((hasOwn(snap, 'mode') ? snap.mode : undefined) === E.TM.LIGHT ? E.TM.LIGHT : E.TM.DARK);
+          }
         }),
       );
     } catch (themeSubErr) {
@@ -328,31 +382,78 @@ export function startAddonStatusbar({
     }
   }
 
-  const brokerMap = new Map();
+  let brokerHead = null;
+  function findBrokerHandle(k) {
+    let cur = brokerHead;
+    while (cur) {
+      if (cur.key === k) return cur.handle;
+      cur = cur.next;
+    }
+    return null;
+  }
+  function setBrokerHandle(k, h) {
+    let cur = brokerHead;
+    while (cur) {
+      if (cur.key === k) {
+        cur.handle = h;
+        return;
+      }
+      cur = cur.next;
+    }
+    const node = Object.create(null);
+    node.key = k;
+    node.handle = h;
+    node.next = brokerHead;
+    brokerHead = node;
+  }
+  function delBrokerHandle(k, expectedHandle = null) {
+    let prev = null;
+    let cur = brokerHead;
+    while (cur) {
+      if (cur.key === k && (expectedHandle === null || cur.handle === expectedHandle)) {
+        if (prev) prev.next = cur.next;
+        else brokerHead = cur.next;
+        cur.next = null;
+        return;
+      }
+      prev = cur;
+      cur = cur.next;
+    }
+  }
   if (hp.services && isFn(hp.services.provide) && addons.statusbarService) {
     try {
       const broker = Object.freeze({
         registerItem(spec) {
           const h = addons.statusbarService.registerItem(spec);
-          const k = `${String(spec.pluginId).trim()}:${String(spec.id).trim()}`;
-          brokerMap.set(k, h);
+          const rawPid = hasOwn(spec, 'pluginId') ? spec.pluginId : undefined;
+          const rawId = hasOwn(spec, 'id') ? spec.id : undefined;
+          const k = `${trimSafe(String(rawPid ?? ''))}:${trimSafe(String(rawId ?? ''))}`;
+          setBrokerHandle(k, h);
           return Object.freeze({
             update: (p) => h.update(p),
             dispose() {
-              if (brokerMap.get(k) === h) brokerMap.delete(k);
+              delBrokerHandle(k, h);
               return h.dispose();
             },
           });
         },
         updateItem(pid, id, p, tok) {
           if (tok !== undefined) return addons.statusbarService.updateItem(pid, id, p, tok);
-          const h = brokerMap.get(`${String(pid || '').trim()}:${String(id || '').trim()}`);
+          const k = `${trimSafe(String(pid || ''))}:${trimSafe(String(id || ''))}`;
+          const h = findBrokerHandle(k);
           return h ? h.update(p) : false;
         },
         removeItem(pid, id, tok) {
-          const rm = addons.statusbarService.removeItem(pid, id, tok);
-          if (rm) brokerMap.delete(`${String(pid || '').trim()}:${String(id || '').trim()}`);
-          return rm;
+          const k = `${trimSafe(String(pid || ''))}:${trimSafe(String(id || ''))}`;
+          if (tok !== undefined) {
+            const rm = addons.statusbarService.removeItem(pid, id, tok);
+            if (rm) delBrokerHandle(k);
+            return rm;
+          }
+          const h = findBrokerHandle(k);
+          if (!h) return false;
+          delBrokerHandle(k, h);
+          return Boolean(h.dispose());
         },
       });
       track(hp.services.provide('host.statusbar', broker, { allowedCallers: [], visibility: 'host-only' }));
@@ -366,34 +467,45 @@ export function startAddonStatusbar({
 
   function applyCfg(s, { fromUser = false } = {}) {
     if (!s || typeof s !== 'object') return;
-    if (s.locale === E.LOC.KO || s.locale === E.LOC.EN) {
+    const sLocale = (hasOwn(s, 'locale') ? s.locale : undefined);
+    if (sLocale === E.LOC.KO || sLocale === E.LOC.EN) {
       if (locAuth) {
         const hl = i18n.getLocale();
-        if (!fromUser && s.locale !== hl && syncedLoc !== hl && canPoll()) {
+        if (!fromUser && sLocale !== hl && syncedLoc !== hl && canPoll()) {
           syncedLoc = hl;
-          api.post(E.AP.SETTINGS_UPDATE, { locale: hl }, hp.lifecycleSignal || undefined).catch(() => {
+          api.post(E.AP.SETTINGS_UPDATE, { locale: hl }, hp.lifecycleSignal || undefined).catch((locErr) => {
             if (syncedLoc === hl) syncedLoc = null;
+            if ((hasOwn(locErr, 'name') ? locErr.name : undefined) !== E.EN.ABORT) logWarn('applyCfg.localeSync', locErr);
           });
         }
       } else {
-        i18n.setLocale(s.locale);
+        i18n.setLocale(sLocale);
       }
     }
-    if (typeof s.autoCompact === 'boolean') sh.autoCompactEnabled = s.autoCompact;
-    if (s.autoCompactWhileRunning === E.AC.RESUME || s.autoCompactWhileRunning === E.AC.DEFER) {
-      sh.autoCompactWhileRunning = s.autoCompactWhileRunning;
+    const sAutoCompact = (hasOwn(s, 'autoCompact') ? s.autoCompact : undefined);
+    if (typeof sAutoCompact === 'boolean') sh.autoCompactEnabled = sAutoCompact;
+    const sWhileRunning = (hasOwn(s, 'autoCompactWhileRunning') ? s.autoCompactWhileRunning : undefined);
+    if (sWhileRunning === E.AC.RESUME || sWhileRunning === E.AC.DEFER) {
+      sh.autoCompactWhileRunning = sWhileRunning;
     }
-    if (s.defaultCustomLimit === null || typeof s.defaultCustomLimit === 'number') {
-      sh.defaultCustomLimit = s.defaultCustomLimit;
+    const sDefaultLimit = (hasOwn(s, 'defaultCustomLimit') ? s.defaultCustomLimit : undefined);
+    if (sDefaultLimit === null || typeof sDefaultLimit === 'number') {
+      sh.defaultCustomLimit = sDefaultLimit;
     }
-    if (Array.isArray(s.modelLimits)) {
-      sh.modelLimits = s.modelLimits.filter((m) => m && typeof m.model === 'string' && typeof m.limit === 'number');
+    const sModelLimits = (hasOwn(s, 'modelLimits') ? s.modelLimits : undefined);
+    if (Array.isArray(sModelLimits)) {
+      sh.modelLimits = sModelLimits.filter(
+        (m) => m && typeof (hasOwn(m, 'model') ? m.model : undefined) === 'string' && typeof (hasOwn(m, 'limit') ? m.limit : undefined) === 'number',
+      );
     }
-    if (Array.isArray(s.sessions)) {
+    const sSessions = (hasOwn(s, 'sessions') ? s.sessions : undefined);
+    if (Array.isArray(sSessions)) {
       sh.sessionLimits.clear();
-      for (const e of s.sessions) {
-        if (e && typeof e.sessionId === 'string' && typeof e.limit === 'number') {
-          sh.sessionLimits.set(e.sessionId, e.limit);
+      for (const e of sSessions) {
+        const sid = (hasOwn(e, 'sessionId') ? e.sessionId : undefined);
+        const lim = (hasOwn(e, 'limit') ? e.limit : undefined);
+        if (typeof sid === 'string' && typeof lim === 'number') {
+          sh.sessionLimits.set(sid, lim);
         }
       }
     }
@@ -405,8 +517,13 @@ export function startAddonStatusbar({
     if (disposed) return;
     const delay = isHidden() ? HID_MS : Date.now() < burstUntil ? BURST_MS : NORM_MS;
     snapT = setT(async () => {
-      if (!disposed && !isHidden()) await pollSnapSess();
-      schedPoll();
+      try {
+        if (!disposed && !isHidden()) await pollSnapSess();
+      } catch (pollErr) {
+        logWarn('schedPoll', pollErr);
+      } finally {
+        schedPoll();
+      }
     }, delay);
   }
 
@@ -436,26 +553,37 @@ export function startAddonStatusbar({
   ctrlRef = controller;
 
   function cleanErr(inp, fb = E.RE.SB) {
-    if (isFn(hp.sanitizeError)) {
+    const sanFn = (hasOwn(hp, 'sanitizeError') ? hp.sanitizeError : undefined);
+    if (isFn(sanFn)) {
       try {
-        const r = hp.sanitizeError(inp, { fallbackCode: fb });
-        if (r && typeof r.code === 'string' && r.code) {
-          const code = String(r.code);
+        const r = sanFn(inp, { fallbackCode: fb });
+        const rCode = (hasOwn(r, 'code') ? r.code : undefined);
+        if (typeof rCode === 'string' && rCode) {
+          const code = String(rCode);
+          const rReason = (hasOwn(r, 'reason') ? r.reason : undefined);
+          const rSafe = (hasOwn(r, 'safeSummary') ? r.safeSummary : undefined);
           return {
             code,
-            reason: typeof r.reason === 'string' && r.reason ? String(r.reason) : code,
-            safeSummary: typeof r.safeSummary === 'string' && r.safeSummary ? String(r.safeSummary) : code,
+            reason: typeof rReason === 'string' && rReason ? String(rReason) : code,
+            safeSummary: typeof rSafe === 'string' && rSafe ? String(rSafe) : code,
           };
         }
       } catch (sanErr) {
         logWarn('sanitizeError', sanErr);
       }
     }
-    const raw =
-      typeof inp === 'string'
-        ? inp
-        : inp?.diagnostic?.code || inp?.code || inp?.reason || '';
-    const match = typeof raw === 'string' ? /^([A-Z][A-Z0-9_]{1,63})(?::|$)/.exec(String(raw).trim()) : null;
+    let raw = '';
+    try {
+      if (typeof inp === 'string') {
+        raw = inp;
+      } else if (inp && typeof inp === 'object') {
+        const diag = (hasOwn(inp, 'diagnostic') ? inp.diagnostic : undefined);
+        raw = (hasOwn(diag, 'code') ? diag.code : undefined) || (hasOwn(inp, 'code') ? inp.code : undefined) || (hasOwn(inp, 'reason') ? inp.reason : undefined) || '';
+      }
+    } catch {
+      raw = '';
+    }
+    const match = typeof raw === 'string' ? /^([A-Z][A-Z0-9_]{1,63})(?::|$)/.exec(trimSafe(raw)) : null;
     const code = match ? match[1] : fb;
     return { code, reason: code, safeSummary: code };
   }
@@ -479,22 +607,45 @@ export function startAddonStatusbar({
     }
   }
 
+  function removeRotWait(target) {
+    let prev = null;
+    let cur = rotWaitsHead;
+    while (cur) {
+      if (cur === target) {
+        if (prev) prev.next = cur.next;
+        else rotWaitsHead = cur.next;
+        cur.next = null;
+        return;
+      }
+      prev = cur;
+      cur = cur.next;
+    }
+  }
+
   function waitRot(ms) {
     if (disposed || ms <= 0) return Promise.resolve();
     return new Promise((res) => {
-      const entry = { id: null, res };
+      const entry = Object.create(null);
+      entry.id = null;
+      entry.res = res;
+      entry.next = rotWaitsHead;
+      rotWaitsHead = entry;
       entry.id = setT(() => {
-        rotWaits.delete(entry);
+        removeRotWait(entry);
         res();
       }, ms);
-      rotWaits.add(entry);
     });
   }
 
   function isLeaseErr(err) {
     if (!err || typeof err !== 'object') return false;
-    const c = typeof err.code === 'string' ? String(err.code) : '';
-    if (c === E.SE.FL || err.status === 403) return true;
+    const name = (hasOwn(err, 'name') ? err.name : undefined);
+    const cRaw = (hasOwn(err, 'code') ? err.code : undefined);
+    const msg = (hasOwn(err, 'message') ? err.message : undefined);
+    if (name === E.EN.ABORT || cRaw === E.RE.AB || msg === E.EN.ABORT_MSG) return false;
+    const c = typeof cRaw === 'string' ? String(cRaw) : '';
+    const status = (hasOwn(err, 'status') ? err.status : undefined);
+    if (c === E.SE.FL || status === 403) return true;
     if (hostOrig && brUrl && hostOrig !== brUrl && hostOrig !== verifiedOrig) return true;
     return c === E.RE.RF || c === E.RE.CR || String(c).startsWith(E.RE.LP);
   }
@@ -526,11 +677,12 @@ export function startAddonStatusbar({
     if (isMismatched && requireLsProofOnMismatch) {
       const sessRes = await api.post(E.AP.SESSIONS, {}, sig);
       if (disposed) return false;
-      const hasSessions = Array.isArray(sessRes?.sessions) && sessRes.sessions.length > 0;
+      const sessList = (hasOwn(sessRes, 'sessions') ? sessRes.sessions : undefined);
+      const hasSessions = Array.isArray(sessList) && sessList.length > 0;
       if (!hasSessions) {
         const qRes = await api.post(E.AP.QUOTA, {}, sig);
         if (disposed) return false;
-        if (!qRes?.available) {
+        if ((hasOwn(qRes, 'available') ? qRes.available : undefined) !== true) {
           const e = new Error(E.RE.RF);
           e.code = E.RE.RF;
           throw e;
@@ -570,7 +722,7 @@ export function startAddonStatusbar({
             try {
               return await probeRecoveredOrig();
             } catch (e) {
-              if (disposed || checkRemDisc(e?.code) || !isLeaseErr(e)) return false;
+              if (disposed || checkRemDisc((hasOwn(e, 'code') ? e.code : undefined)) || !isLeaseErr(e)) return false;
             }
           }
         }
@@ -587,7 +739,9 @@ export function startAddonStatusbar({
           lastRotAt = Date.now();
           const rot = await hp.allocatePort(TARGET, { forceRotate: true });
           if (disposed || !brUrl) return false;
-          const nextO = rot?.ok && typeof rot.origin === 'string' ? rot.origin.trim() : '';
+          const rotOk = (hasOwn(rot, 'ok') ? rot.ok : undefined) === true;
+          const rotOrig = (hasOwn(rot, 'origin') ? rot.origin : undefined);
+          const nextO = rotOk && typeof rotOrig === 'string' ? trimSafe(rotOrig) : '';
           await waitRot(REBIND_MS);
           if (disposed || !brUrl) return false;
           if (nextO) {
@@ -602,7 +756,7 @@ export function startAddonStatusbar({
           try {
             return await probeRecoveredOrig({ requireLsProofOnMismatch: true });
           } catch (probeErr) {
-            if (disposed || !brUrl || checkRemDisc(probeErr?.code) || !isLeaseErr(probeErr)) return false;
+            if (disposed || !brUrl || checkRemDisc((hasOwn(probeErr, 'code') ? probeErr.code : undefined)) || !isLeaseErr(probeErr)) return false;
           }
         }
         return false;
@@ -670,8 +824,11 @@ export function startAddonStatusbar({
       .then(() => hp.resolvePort(TARGET))
       .then((lease) => {
         if (disposed) return '';
-        if (lease?.ok === false && checkRemDisc(lease.reason)) return '';
-        const nextO = lease?.ok && typeof lease.origin === 'string' ? lease.origin.trim() : '';
+        const leaseOk = (hasOwn(lease, 'ok') ? lease.ok : undefined);
+        const leaseReason = (hasOwn(lease, 'reason') ? lease.reason : undefined);
+        if (leaseOk === false && checkRemDisc(leaseReason)) return '';
+        const leaseOrig = (hasOwn(lease, 'origin') ? lease.origin : undefined);
+        const nextO = leaseOk === true && typeof leaseOrig === 'string' ? trimSafe(leaseOrig) : '';
         if (nextO && nextO !== hostOrig) {
           hostOrig = nextO;
           applyConn({ triggerPoll });
@@ -711,13 +868,13 @@ export function startAddonStatusbar({
 
   function applyBridgeSnap(snap, { triggerPoll = true } = {}) {
     if (disposed || !snap || typeof snap !== 'object') return;
-    const snapPersistence = Object.hasOwn(snap, 'persistence') ? snap.persistence : undefined;
+    const snapPersistence = (hasOwn(snap, 'persistence') ? snap.persistence : undefined);
     if (isRem && snapPersistence === E.BS.PI) return;
-    const rawData = Object.hasOwn(snap, 'data') ? snap.data : null;
+    const rawData = (hasOwn(snap, 'data') ? snap.data : undefined) ?? null;
     const data = rawData && typeof rawData === 'object' ? rawData : null;
-    const snapStatus = Object.hasOwn(snap, 'status') ? snap.status : undefined;
-    const snapReason = Object.hasOwn(snap, 'reason') ? snap.reason : undefined;
-    const snapDiagnostic = Object.hasOwn(snap, 'diagnostic') ? snap.diagnostic : undefined;
+    const snapStatus = (hasOwn(snap, 'status') ? snap.status : undefined);
+    const snapReason = (hasOwn(snap, 'reason') ? snap.reason : undefined);
+    const snapDiagnostic = (hasOwn(snap, 'diagnostic') ? snap.diagnostic : undefined);
     if (snapStatus === E.BS.M) {
       setBridgeErr(null);
       clearConn();
@@ -736,11 +893,11 @@ export function startAddonStatusbar({
     }
 
     setBridgeErr(null);
-    const rawUrl = Object.hasOwn(data, 'baseUrl') ? data.baseUrl : '';
-    const rawTok = Object.hasOwn(data, 'token') ? data.token : '';
-    const rawMode = Object.hasOwn(data, 'mode') ? data.mode : undefined;
-    const nUrl = typeof rawUrl === 'string' ? rawUrl.trim() : '';
-    const nTok = typeof rawTok === 'string' ? rawTok.trim() : '';
+    const rawUrl = (hasOwn(data, 'baseUrl') ? data.baseUrl : undefined) ?? '';
+    const rawTok = (hasOwn(data, 'token') ? data.token : undefined) ?? '';
+    const rawMode = (hasOwn(data, 'mode') ? data.mode : undefined);
+    const nUrl = typeof rawUrl === 'string' ? trimSafe(rawUrl) : '';
+    const nTok = typeof rawTok === 'string' ? trimSafe(rawTok) : '';
     if (rawMode === E.SB.ACTIVE && nUrl && (nTok || hasBroker()) && isFn(api.configure)) {
       const brChanged = Boolean(brUrl && nUrl !== brUrl);
       if (brChanged) {
@@ -774,11 +931,13 @@ export function startAddonStatusbar({
 
   function onRemChange(p) {
     if (disposed || !isRem) return;
+    const pConn = (hasOwn(p, 'connected') ? p.connected : undefined);
+    const pBase = (hasOwn(p, 'baseUrl') ? p.baseUrl : undefined);
     remSt.on =
-      p && typeof p.connected === 'boolean'
-        ? p.connected
+      typeof pConn === 'boolean'
+        ? pConn
         : Boolean(hp.capabilities?.hasRemoteHostBridge || hp.capabilities?.hasLocalLoopback);
-    remSt.baseUrl = p && typeof p.baseUrl === 'string' ? p.baseUrl.trim() : '';
+    remSt.baseUrl = typeof pBase === 'string' ? trimSafe(pBase) : '';
 
     if (isRemOn()) {
       hostOrig = '';
@@ -1083,7 +1242,7 @@ export function startAddonStatusbar({
       const qRes = await api.post(E.AP.QUOTA, forceRefresh ? { forceRefresh: true } : {}, hp.lifecycleSignal || undefined);
       if (disposed) return;
       sh.quotaState = qRes;
-      if (sh.quotaState?.available) {
+      if (hasOwn(sh.quotaState, 'available') && sh.quotaState.available === true) {
         markVerifiedOrig({ allowMismatch: true });
       } else if (hostOrig && brUrl && hostOrig !== brUrl && hostOrig !== verifiedOrig) {
         const e = new Error(E.RE.RF);
@@ -1093,7 +1252,7 @@ export function startAddonStatusbar({
         markVerifiedOrig({ allowMismatch: false });
       }
     } catch (err) {
-      if (!disposed && !checkRemDisc(err?.code)) void recoverLease(err);
+      if (!disposed && !checkRemDisc((hasOwn(err, 'code') ? err.code : undefined))) void recoverLease(err);
     } finally {
       qFlight = false;
       if (!disposed) controller.render();
@@ -1125,11 +1284,13 @@ export function startAddonStatusbar({
         .post(E.AP.SESSIONS, {}, hp.lifecycleSignal || undefined)
         .then((res) => {
           if (disposed) return;
-          if (Array.isArray(res?.sessions) && res.sessions.length > 0) {
+          const sessList = (hasOwn(res, 'sessions') ? res.sessions : undefined);
+          if (Array.isArray(sessList) && sessList.length > 0) {
             markVerifiedOrig({ allowMismatch: true });
-            const pref = res.sessions.find((s) => s?.sessionId && !s.isSubagent) || res.sessions[0];
-            const top = pref?.sessionId || '';
-            if (top && top !== sh.fallbackSessionId) {
+            const pref =
+              sessList.find((s) => (hasOwn(s, 'sessionId') ? s.sessionId : undefined) && !(hasOwn(s, 'isSubagent') ? s.isSubagent : undefined)) || sessList[0];
+            const top = (hasOwn(pref, 'sessionId') ? pref.sessionId : undefined) || '';
+            if (typeof top === 'string' && top && top !== sh.fallbackSessionId) {
               sh.fallbackSessionId = top;
               if (!isFn(controller.hasExplicitSessionId) || !controller.hasExplicitSessionId()) {
                 controller.refreshSnapshot();
@@ -1138,7 +1299,7 @@ export function startAddonStatusbar({
           }
         })
         .catch((err) => {
-          if (!disposed && !checkRemDisc(err?.code)) void recoverLease(err);
+          if (!disposed && !checkRemDisc((hasOwn(err, 'code') ? err.code : undefined))) void recoverLease(err);
         });
     }
     await Promise.all([snapP, sessP]);
@@ -1157,7 +1318,7 @@ export function startAddonStatusbar({
       applyCfg(s);
       controller.render();
     } catch (err) {
-      if (disposed || checkRemDisc(err?.code)) return;
+      if (disposed || checkRemDisc((hasOwn(err, 'code') ? err.code : undefined))) return;
       void recoverLease(err);
     }
     if (disposed) return;
@@ -1203,7 +1364,11 @@ export function startAddonStatusbar({
     if (disposed || !e?.target) return;
     const tgt = e.target.nodeType === 3 ? e.target.parentElement : e.target;
     if (!tgt || tgt.nodeType !== 1 || isOwnNode(tgt) || isIgnNode(tgt)) return;
-    const boxes = queryDocInputBoxes();
+    const rawBoxes = queryDocInputBoxes();
+    const boxes = [];
+    for (const b of rawBoxes) {
+      if (!isIgnNode(b)) boxes.push(b);
+    }
     if (boxes.length === 0) return;
     let tb = isFn(tgt.closest) ? tgt.closest(`[data-testid="${E.TD.IB}"]`) : null;
     if (tb && !boxes.includes(tb)) tb = null;
@@ -1389,8 +1554,9 @@ export function startAddonStatusbar({
           i18n.setLocale(n);
           controller.render();
           if (canPoll()) {
-            api.post(E.AP.SETTINGS_UPDATE, { locale: n }, hp.lifecycleSignal || undefined).catch(() => {
+            api.post(E.AP.SETTINGS_UPDATE, { locale: n }, hp.lifecycleSignal || undefined).catch((locErr) => {
               if (syncedLoc === n) syncedLoc = null;
+              if ((hasOwn(locErr, 'name') ? locErr.name : undefined) !== E.EN.ABORT) logWarn('hostI18n.localeSync', locErr);
             });
           }
         }),
@@ -1429,17 +1595,31 @@ export function startAddonStatusbar({
     if (disposed) return;
     disposed = true;
     if (hp.lifecycleSignal && isFn(hp.lifecycleSignal.removeEventListener)) {
-      hp.lifecycleSignal.removeEventListener('abort', dispose);
+      try {
+        hp.lifecycleSignal.removeEventListener('abort', dispose);
+      } catch (sigErr) {
+        logWarn('lifecycleSignal.removeEventListener', sigErr);
+      }
     }
     clrT(snapT);
     clrT(domT);
-    for (const w of rotWaits) {
-      clrT(w.id);
-      w.res();
+    let rwCur = rotWaitsHead;
+    rotWaitsHead = null;
+    while (rwCur) {
+      const next = rwCur.next;
+      rwCur.next = null;
+      clrT(rwCur.id);
+      rwCur.res();
+      rwCur = next;
     }
-    rotWaits.clear();
     clrI(quotaT);
-    if (obs) obs.disconnect();
+    if (obs) {
+      try {
+        obs.disconnect();
+      } catch (obsErr) {
+        logWarn('obs.disconnect', obsErr);
+      }
+    }
     if (dStore && isFn(dStore.dispose)) {
       try {
         dStore.dispose();
@@ -1447,17 +1627,35 @@ export function startAddonStatusbar({
         logWarn('dStore.dispose', dispErr);
       }
     }
-    while (hDisps.length > 0) {
+    let hdCur = hDispsHead;
+    hDispsHead = null;
+    while (hdCur) {
+      const next = hdCur.next;
+      hdCur.next = null;
+      const fn = hdCur.fn;
+      hdCur = next;
       try {
-        hDisps.pop()();
+        if (isFn(fn)) fn();
       } catch (dispErr) {
         logWarn('hDisps.dispose', dispErr);
       }
     }
-    api.abortAll();
-    controller.destroy();
-    brokerMap.clear();
-    addons.clear();
+    try {
+      api.abortAll();
+    } catch (abErr) {
+      logWarn('api.abortAll', abErr);
+    }
+    try {
+      controller.destroy();
+    } catch (ctrlErr) {
+      logWarn('controller.destroy', ctrlErr);
+    }
+    brokerHead = null;
+    try {
+      addons.clear();
+    } catch (adErr) {
+      logWarn('addons.clear', adErr);
+    }
     try {
       hp.unmountSlot();
     } catch (unmountErr) {
@@ -1536,9 +1734,41 @@ export function startStandbyStatusbar({
   }
 
   const isFn = (v) => typeof v === 'function';
+  const ownHas = Object.hasOwn;
+  const hasOwn = (obj, key) => obj !== null && (typeof obj === 'object' || typeof obj === 'function') && ownHas(obj, key);
   const logWarn = (scope, err) => {
-    if (typeof console !== 'undefined' && typeof console.warn === 'function') {
-      console.warn(`[statusbar] ${scope}:`, err?.message || String(err));
+    if (typeof console === 'undefined' || typeof console.warn !== 'function') return;
+    let safeDetail = 'ERR_UNKNOWN';
+    try {
+      if (typeof err === 'string') {
+        safeDetail = err || 'ERR_UNKNOWN';
+      } else if (err && typeof err === 'object') {
+        const msg = (hasOwn(err, 'message') ? err.message : undefined);
+        const code = (hasOwn(err, 'code') ? err.code : undefined);
+        const name = (hasOwn(err, 'name') ? err.name : undefined);
+        if (typeof msg === 'string' && msg) safeDetail = msg;
+        else if (typeof code === 'string' && code) safeDetail = code;
+        else if (typeof name === 'string' && name) safeDetail = name;
+        else safeDetail = String(err);
+      } else if (err !== undefined && err !== null) {
+        safeDetail = String(err);
+      }
+    } catch {
+      safeDetail = 'ERR_UNSERIALIZABLE_ERROR';
+    }
+    try {
+      console.warn(`[statusbar] ${scope}:`, safeDetail);
+    } catch {
+      // Never propagate console errors across standby lifecycle
+    }
+  };
+  const isIgnNode = (node) => {
+    if (!node || !isFn(hp.isElementInsideIgnored)) return false;
+    try {
+      return Boolean(hp.isElementInsideIgnored(node));
+    } catch (ignErr) {
+      logWarn('standby.isElementInsideIgnored', ignErr);
+      return false;
     }
   };
   if (hp && hp.surface === E.HS.REMOTE_WEB) {
@@ -1635,7 +1865,8 @@ export function startStandbyStatusbar({
 
   function mountIfFound() {
     if (disposed || !doc || !doc.body) return false;
-    const boxes = Array.from(doc.querySelectorAll(`[data-testid="${E.TD.IB}"]`));
+    const rawBoxes = Array.from(doc.querySelectorAll(`[data-testid="${E.TD.IB}"]`));
+    const boxes = rawBoxes.filter((b) => b && !isIgnNode(b));
     let boxEl = boxes.length > 0 ? boxes[boxes.length - 1] : null;
     if (!boxEl && isFn(hp.queryAnchor)) {
       try {

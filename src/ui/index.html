@@ -18,7 +18,7 @@
         </div>
       </header>
 
-      <section class="card" aria-label="Session selector">
+      <section id="sec-session" class="card" aria-label="Session selector">
         <div class="row-between">
           <label id="lbl-session" class="field-label" for="session-select">Session</label>
           <span id="session-mode-badge" class="badge badge-muted">Auto</span>
@@ -26,7 +26,7 @@
         <select id="session-select" class="select-input"></select>
       </section>
 
-      <section class="card" aria-label="Context usage">
+      <section id="sec-context" class="card" aria-label="Context usage">
         <div class="row-between">
           <span id="lbl-context" class="section-label">Context Window</span>
           <span id="context-pct" class="metric-strong">--%</span>
@@ -43,7 +43,7 @@
         </div>
         <div class="action-row">
           <button id="btn-compact" class="btn btn-primary" type="button">compact</button>
-          <button id="btn-context-detail" class="btn btn-secondary" type="button" aria-expanded="false">context</button>
+          <button id="btn-context-detail" class="btn btn-secondary" type="button" aria-expanded="false" aria-controls="context-detail-panel">context</button>
         </div>
         <div id="compact-status" class="status-note hidden" role="status" aria-live="polite"></div>
       </section>
@@ -57,7 +57,7 @@
         <ul id="breakdown-list" class="breakdown-list"></ul>
       </section>
 
-      <section class="card" aria-label="Custom context limit">
+      <section id="sec-limit" class="card" aria-label="Custom context limit">
         <div class="row-between">
           <label id="lbl-custom-limit" class="field-label" for="limit-preset-select">Soft Context Limit</label>
           <select id="limit-scope-select" class="select-compact" aria-label="Limit scope">
@@ -73,7 +73,7 @@
         <div id="limit-feedback" class="status-note hidden" role="status" aria-live="polite"></div>
       </section>
 
-      <section class="card" aria-label="Prompt cache">
+      <section id="sec-cache" class="card" aria-label="Prompt cache">
         <div class="row-between">
           <span id="lbl-cache" class="section-label">Prompt Cache Hit</span>
           <span id="cache-pct" class="metric-strong">--%</span>
@@ -81,7 +81,7 @@
         <div id="cache-detail" class="muted sub-row">--</div>
       </section>
 
-      <section class="card" aria-label="Account quota">
+      <section id="sec-quota" class="card" aria-label="Account quota">
         <div class="row-between">
           <span id="lbl-quota" class="section-label">Account Quota</span>
           <span id="quota-stale-badge" class="badge badge-warn hidden">Stale</span>
