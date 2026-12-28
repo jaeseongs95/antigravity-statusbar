@@ -675,7 +675,7 @@ test('TC-GLOBAL-06: G-2 AUX_PANE app.js syncs global default scope on scope swit
   const app = createStatusbarApp({ doc, win: {}, bridge });
   await app.start();
 
-  // Renders '모델별 전역' source badge without leaking model limit into session input (ISS-09)
+  // Renders '모델별 전역' source badge without leaking model limit into session input
   assert.equal(doc.getElementById('context-limit-tag').textContent, '모델별 전역');
   assert.equal(doc.getElementById('limit-custom-input').value, '');
 

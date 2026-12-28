@@ -35,7 +35,7 @@ async function withTempDir(fn) {
   }
 }
 
-test('json-settings-store supports concurrent field-level merges and monotonic timestamps (F10)', async () => {
+test('json-settings-store supports concurrent field-level merges and monotonic timestamps', async () => {
   await withTempDir(async (dir) => {
     const fixedClock = () => 1_700_000_000_000;
     const store = createJsonSettingsStore({ dataDir: dir, clock: fixedClock });
@@ -74,7 +74,7 @@ test('json-settings-store backs up corrupt settings.json inside lock and recover
   });
 });
 
-test('R2-F2: zero-dependency acquireDirLock + writeFileAtomic prevents lost updates across concurrent child processes', async () => {
+test('zero-dependency acquireDirLock + writeFileAtomic prevents lost updates across concurrent child processes', async () => {
   await withTempDir(async (dir) => {
     const runWorker = (sessionId, limit, locale) =>
       new Promise((resolve, reject) => {

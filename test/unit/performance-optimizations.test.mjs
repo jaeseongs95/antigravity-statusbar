@@ -567,7 +567,7 @@ test('TC-PERF-05 (v3.5.0): bootstrap skips sync remount on text mutations, throt
   box.setAttribute('data-testid', 'agent-input-box');
   view.appendChild(box);
   const slotEl = new MiniEl('div', doc);
-  slotEl.setAttribute('data-addon-host-owner', 'antigravity-statusbar');
+  slotEl.setAttribute('data-mock-host-owner', 'antigravity-statusbar');
   view.appendChild(slotEl);
   doc.body.appendChild(view);
 

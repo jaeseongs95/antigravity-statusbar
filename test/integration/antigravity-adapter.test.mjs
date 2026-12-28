@@ -77,7 +77,7 @@ test('parseLoopbackLsAddress normalizes schemeless loopback and rejects non-loop
   assert.throws(() => parseLoopbackLsAddress('localhost:99999'));
 });
 
-test('Connect 5B stream enforces status===200, 4MB frame cap, and safe early destroy (F3)', async () => {
+test('Connect 5B stream enforces status===200, 4MB frame cap, and safe early destroy', async () => {
   let mode = 'ok';
   const server = http.createServer((req, res) => {
     if (mode === 'bad_status') {
@@ -136,7 +136,7 @@ test('Connect 5B stream enforces status===200, 4MB frame cap, and safe early des
   }
 });
 
-test('mapSessionTelemetry enforces F4 post-compaction guard and Gemini cache formula', () => {
+test('mapSessionTelemetry enforces post-compaction guard and Gemini cache formula', () => {
   // Post-compaction active: lastCompactedStep >= max(lastMetaStepIndex, lastStepIndex) && afterCompact > 0
   const postCompact = mapSessionTelemetry({
     requestedSessionId: 'sess-1',
@@ -193,7 +193,7 @@ test('mapSessionTelemetry enforces F4 post-compaction guard and Gemini cache for
   assert.equal(afterNewTurn.usedTokensSource, 'estimated');
 });
 
-test('compaction-adapter rejects UNC exe paths and runs bounded spawn fallback only on RPC failure (F6)', async () => {
+test('compaction-adapter rejects UNC exe paths and runs bounded spawn fallback only on RPC failure', async () => {
   assert.equal(resolveSafeAgentApiExe('\\\\evil-server\\share\\agentapi.exe'), null);
   assert.equal(resolveSafeAgentApiExe('//evil-server/share/agentapi'), null);
   assert.equal(resolveSafeAgentApiExe('relative/path/agentapi'), null);
@@ -216,7 +216,7 @@ test('compaction-adapter rejects UNC exe paths and runs bounded spawn fallback o
       assert.equal(opts.shell, false);
       assert.equal(opts.windowsHide, true);
       assert.deepEqual(opts.stdio, ['ignore', 'pipe', 'pipe']);
-      // Emit > 64KB to verify F6 bounded drain does not crash or exceed cap
+      // Emit > 64KB to verify bounded drain does not crash or exceed cap
       return spawn(
         process.execPath,
         ['-e', "process.stdout.write('x'.repeat(100000)); process.stderr.write('e'.repeat(100000));"],
@@ -231,7 +231,7 @@ test('compaction-adapter rejects UNC exe paths and runs bounded spawn fallback o
   assert.equal(primaryRes.method, 'rpc');
   assert.equal(spawnCalled, 0);
 
-  // 2. Primary RPC fails -> bounded spawn fallback runs and succeeds even with > 64KB stdio (F6)
+  // 2. Primary RPC fails -> bounded spawn fallback runs and succeeds even with > 64KB stdio
   rpcShouldFail = true;
   const fallbackRes = await adapter.compactSession('sess-1');
   assert.equal(fallbackRes.accepted, true);
@@ -318,7 +318,7 @@ test('compaction-adapter always sends pure /compact with zero trailing text in R
   await adapter.dispose();
 });
 
-test('R4-F1 (D-0020): async dispose() terminates live SIGTERM-trapping child via SIGKILL escalation', async () => {
+test('compaction-adapter async dispose() terminates live SIGTERM-trapping child via SIGKILL escalation', async () => {
   let spawnedChild = null;
   const adapter = createAntigravityCompactionAdapter({
     lsTransport: {
@@ -374,7 +374,7 @@ test('R4-F1 (D-0020): async dispose() terminates live SIGTERM-trapping child via
   assert.equal(compactRes.accepted, false);
 });
 
-test('F1: mapSessionTelemetry is Fail-Closed on missing conversationId and parses real Antigravity LS fields', () => {
+test('mapSessionTelemetry is Fail-Closed on missing conversationId and parses real Antigravity LS fields', () => {
   // 1. Missing conversationId -> sessionId is '' (NOT requestedSessionId!) so statusbar-service rejects 409
   const missingId = mapSessionTelemetry({
     requestedSessionId: 'sess-1',
@@ -434,7 +434,7 @@ test('F1: mapSessionTelemetry is Fail-Closed on missing conversationId and parse
   assert.equal(realSchema.tokenBreakdown[0].tokens, 9_000);
   assert.equal(realSchema.tokenBreakdown[1].tokens, 19_500);
 
-  // 3. R2-F1: estimatedAfterCompaction: true with newer steps (lastStepIndex 18 > lastCompactedStep 14) -> compactionJustCompleted MUST be false
+  // 3. estimatedAfterCompaction: true with newer steps (lastStepIndex 18 > lastCompactedStep 14) -> compactionJustCompleted MUST be false
   const staleAfterCompact = mapSessionTelemetry({
     requestedSessionId: 'sess-1',
     streamFrame: {
@@ -453,7 +453,7 @@ test('F1: mapSessionTelemetry is Fail-Closed on missing conversationId and parse
   assert.equal(staleAfterCompact.compactionJustCompleted, false);
   assert.equal(staleAfterCompact.usedTokensSource, 'estimated');
 
-  // 4. R2-F4 & R3-F2 & NB4: protobuf-es oneof { metadata: { case: 'chatModel', value } },
+  // 4. protobuf-es oneof { metadata: { case: 'chatModel', value } },
   //    chatModel.chatStartMetadata.startStepIndex, stepIndices[last], contextWindowMetadata.{estimatedTokensUsed, maxContextTokens} fallback,
   //    and skipping empty usage: {} to find earlier valid usage
   const oneofSchema = mapSessionTelemetry({
@@ -600,10 +600,10 @@ test('F1: mapSessionTelemetry is Fail-Closed on missing conversationId and parse
   assert.equal(runningCp.lastCompletedStep, null);
 });
 
-test('F1 & R2-F4 & NB2: mapQuotaSummary parses real response.groups, displayName, remaining.case, and protobuf Timestamp resetTime', () => {
+test('mapQuotaSummary parses real response.groups, displayName, remaining.case, and protobuf Timestamp resetTime', () => {
   const isoFromProto = normalizeResetTime({ seconds: '1795070000', nanos: 0 });
   assert.ok(isoFromProto && isoFromProto.endsWith('Z'));
-  // NB2: null/empty seconds must return null (not 1970 epoch)
+  // null/empty seconds must return null (not 1970 epoch)
   assert.equal(normalizeResetTime({ seconds: null }), null);
   assert.equal(normalizeResetTime({ seconds: '' }), null);
   assert.equal(normalizeResetTime({ seconds: '   ' }), null);
@@ -643,7 +643,7 @@ test('F1 & R2-F4 & NB2: mapQuotaSummary parses real response.groups, displayName
   assert.equal(empty.available, false);
 });
 
-test('F4: real sidecars/statusbar/main.mjs (startSidecar + createAntigravityTelemetryAdapter + callUnaryRpc) end-to-end', async () => {
+test('real sidecars/statusbar/main.mjs (startSidecar + createAntigravityTelemetryAdapter + callUnaryRpc) end-to-end', async () => {
   const seenOffsets = [];
   const seenCompactPayloads = [];
   const lsServer = http.createServer((req, res) => {
@@ -816,7 +816,7 @@ test('F4: real sidecars/statusbar/main.mjs (startSidecar + createAntigravityTele
     assert.equal(snap.cacheHitPercent, 90);
     // Partial stream omitting cwu.tokenGroups scales metaGroups to match usedTokens (64_000)
     assert.equal(snap.tokenBreakdown[0].tokens, 64_000);
-    // F1: Verify tail offset used trajectorySlice.totalGeneratorMetadataLength (5100 - 20 = 5080), NOT 0!
+    // Verify tail offset used trajectorySlice.totalGeneratorMetadataLength (5100 - 20 = 5080), NOT 0!
     assert.equal(seenOffsets[0], 5080);
 
     const quotaRes = await fetch(`${origin}/api/quota`, {
@@ -837,7 +837,7 @@ test('F4: real sidecars/statusbar/main.mjs (startSidecar + createAntigravityTele
     assert.equal(compactRes.status, 200);
     const compactData = await compactRes.json();
     assert.equal(compactData.accepted, true);
-    // R3-F1 + v3.11.5: Verify exact structured slashCommand ContextScopeItem + resolved cascadeConfig received by LS
+    // Verify exact structured slashCommand ContextScopeItem + resolved cascadeConfig received by LS
     assert.deepEqual(seenCompactPayloads[0], {
       cascadeId: 'sess-live-1',
       items: [
@@ -884,7 +884,7 @@ test('F4: real sidecars/statusbar/main.mjs (startSidecar + createAntigravityTele
   }
 });
 
-test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writes static credential-free renderer untouched by live Sidecar lifecycle while settingsBridge publishes/tears down', async () => {
+test('v3.2.0 trusted SHA-256 immutability: install-plugin writes static credential-free renderer untouched by live Sidecar lifecycle while settingsBridge publishes/tears down', async () => {
   assert.throws(() => parseArgs(['--target']), /--target requires/);
   assert.throws(() => parseArgs(['--target', '-x']), /--target requires/);
   assert.throws(() => parseArgs(['--target', '--dry-run']), /--target requires/);
@@ -2458,7 +2458,7 @@ test('TC-COMPACT-CFG-03: cold getCascadeConfig fails closed when tail steps fail
     'Degraded getSessionTelemetry without checkpoint evidence must not cache summarizer modelId',
   );
 
-  // 2. Cross-session stream frame mismatch must be rejected (D-0033)
+  // 2. Cross-session stream frame mismatch must be rejected
   streamMode = 'mismatch';
   assert.equal(
     await resilientAdapter.getCascadeConfig('sess-stream-wrong'),

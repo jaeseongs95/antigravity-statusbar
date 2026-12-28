@@ -1,6 +1,6 @@
 # 설치 및 업그레이드 가이드
 
-[English](installation.md) · [문서 목차](../guide.ko.md)
+**한국어** | [English](installation.md) · [문서 목차](../guide.ko.md)
 
 이 가이드는 Antigravity 데스크톱에 `antigravity-statusbar`를 설치하거나 업그레이드하고, Extenra를 통해 원격 웹과 연동하는 절차를 설명합니다.
 

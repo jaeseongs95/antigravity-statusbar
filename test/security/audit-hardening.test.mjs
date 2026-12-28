@@ -566,13 +566,15 @@ test('TC-ISOLATION-01: bootstrap never defines window.statusbarAddons and runtim
     assert.equal(runtimeClickArg.id, 'rt-sec');
     assert.equal('sessionId' in runtimeClickArg, false, 'Runtime onClick must never leak sessionId');
 
-    // host.statusbar broker must not expose ownerToken and must reject direct removeItem without ownerToken
+    // host.statusbar broker must not expose ownerToken, must reject wrong explicit callerToken, and must honor 2-arg host-broker removeItem
     const broker = providedServices.get('host.statusbar')?.impl;
     assert.ok(broker);
     const bh = broker.registerItem({ pluginId: 'ext-peer', id: 'btn', label: 'A' });
     assert.equal('ownerToken' in bh, false);
-    assert.equal(broker.removeItem('ext-peer', 'btn'), false);
+    assert.equal(broker.removeItem('ext-peer', 'btn', Symbol('wrong')), false);
     assert.equal(broker.updateItem('ext-peer', 'btn', { label: 'B' }), true);
+    assert.equal(broker.removeItem('ext-peer', 'btn'), true);
+    assert.equal(broker.removeItem('ext-peer', 'btn'), false);
     bh.dispose();
   } finally {
     runtime.dispose();

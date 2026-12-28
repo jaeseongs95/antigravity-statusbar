@@ -1377,7 +1377,7 @@ test('TC-V400-04: all 5 ESM CLI/Sidecar entrypoints defer implementation imports
     assert.equal(
       isCliEntrypoint('D:\\Repo\\cli.mjs', 'd:\\repo\\cli.mjs', {
         realpathSync: () => {
-          throw new Error('ENOENT');
+          throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
         },
         resolvePath: (p) => p,
         caseInsensitive: true,

@@ -1,6 +1,6 @@
 # Getting Started with Antigravity Statusbar
 
-[한국어](getting-started.ko.md) · [Documentation Index](../guide.md)
+**English** | [한국어](getting-started.ko.md) · [Documentation Index](../guide.md)
 
 In this tutorial, you install `antigravity-statusbar`, register and approve it in Extenra, and verify that live context usage and quota appear beneath the Antigravity Desktop chat input box.
 

@@ -1,6 +1,6 @@
 # Operations Guide
 
-[한국어](operations.ko.md) · [Documentation Index](../guide.md)
+**English** | [한국어](operations.ko.md) · [Documentation Index](../guide.md)
 
 This guide covers day-to-day operational tasks for `antigravity-statusbar`: managing custom command buttons, backing up or restoring settings, configuring auto-compaction modes, and resolving runtime issues.
 

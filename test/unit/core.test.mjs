@@ -37,7 +37,7 @@ test('validateCustomLimit enforces 32000..980000 integer bounds and allows null'
   }
 });
 
-test('resolveEffectiveLimit handles hostMax === 0 without division by zero (F4)', () => {
+test('resolveEffectiveLimit handles hostMax === 0 without division by zero', () => {
   const customOnly = resolveEffectiveLimit({
     hostMaxTokens: 0,
     sessionCustomLimit: 256_000,
@@ -59,7 +59,7 @@ test('resolveEffectiveLimit handles hostMax === 0 without division by zero (F4)'
   assert.equal(zeroBoth.thresholdLevel, 'unknown');
 });
 
-test('pruneSessionOverrides enforces 200-entry LRU cap (D-0026)', () => {
+test('pruneSessionOverrides enforces 200-entry LRU cap', () => {
   const entries = [];
   for (let i = 0; i < 250; i += 1) {
     entries.push([`sess-${i}`, { limit: 128_000, updatedAt: i + 1 }]);
@@ -110,7 +110,7 @@ test('resolveModelCustomLimit matches exact, case-insensitive, and parenthesis-n
   assert.equal(resolveModelCustomLimit(limits, '   '), null);
 });
 
-test('statusbar-service enforces cross-session isolation (D-0033) and releases mutex immediately on dual failure (F5)', async () => {
+test('statusbar-service enforces cross-session isolation and releases mutex immediately on dual failure', async () => {
   let now = 1_000_000;
   let compactResponse = { accepted: false, reason: 'both primary and fallback failed' };
   let telemetryResponse = {
@@ -148,19 +148,19 @@ test('statusbar-service enforces cross-session isolation (D-0033) and releases m
     },
   });
 
-  // 1. Cross-session mismatch -> 409 SESSION_MISMATCH (D-0033)
+  // 1. Cross-session mismatch -> 409 SESSION_MISMATCH
   await assert.rejects(
     () => service.getSessionSnapshot('sess-B'),
     (err) => err instanceof DomainError && err.code === ERROR_CODES.SESSION_MISMATCH && err.httpStatus === 409,
   );
 
-  // 2. Soft limit exceeded warning (Option A, D-0013)
+  // 2. Soft limit exceeded warning (Option A)
   const snap = await service.getSessionSnapshot('sess-A');
   assert.equal(snap.effectiveLimit, 128_000);
   assert.equal(snap.exceededSoftLimit, true);
   assert.equal(snap.thresholdLevel, 'exceeded');
 
-  // 3. F5: Compaction dual failure releases mutex immediately (no false 15s 409!)
+  // 3. Compaction dual failure releases mutex immediately (no false 15s 409!)
   await assert.rejects(
     () => service.requestCompaction('sess-A'),
     (err) => err instanceof DomainError && err.code === ERROR_CODES.COMPACTION_FAILED,
@@ -177,7 +177,7 @@ test('statusbar-service enforces cross-session isolation (D-0033) and releases m
     (err) => err instanceof DomainError && err.code === ERROR_CODES.COMPACTION_IN_PROGRESS && err.httpStatus === 409,
   );
 
-  // F5: Post-acceptance completion clears mutex immediately when lastCompactedStep advances
+  // Post-acceptance completion clears mutex immediately when lastCompactedStep advances
   telemetryResponse = { ...telemetryResponse, lastCompactedStep: 8, compactionJustCompleted: true };
   const afterSnap = await service.getSessionSnapshot('sess-A');
   assert.equal(afterSnap.compaction.inProgress, false);
@@ -188,7 +188,7 @@ test('statusbar-service enforces cross-session isolation (D-0033) and releases m
   assert.equal(secondAccepted.accepted, true);
 });
 
-test('F2: requestCompaction prevents async TOCTOU duplicate execution during concurrent calls', async () => {
+test('requestCompaction prevents async TOCTOU duplicate execution during concurrent calls', async () => {
   let compactCallCount = 0;
   let releaseTelemetry;
   const telemetryGate = new Promise((resolve) => {
@@ -233,7 +233,7 @@ test('F2: requestCompaction prevents async TOCTOU duplicate execution during con
   assert.equal(compactCallCount, 1);
 });
 
-test('R2-F1: repeated /compact does NOT prematurely clear mutex when lastCompactedStep has not advanced', async () => {
+test('repeated /compact does NOT prematurely clear mutex when lastCompactedStep has not advanced', async () => {
   let telemetry = {
     sessionId: 'sess-repeat',
     usedTokens: 90_000,

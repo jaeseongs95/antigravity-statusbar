@@ -1,6 +1,6 @@
 # Architecture and Trust Boundaries
 
-[한국어](overview.ko.md) · [Documentation Index](../guide.md)
+**English** | [한국어](overview.ko.md) · [Documentation Index](../guide.md)
 
 ## Context
 

@@ -1,6 +1,6 @@
 # API 레퍼런스
 
-[English](api.md) · [문서 목차](../guide.ko.md)
+**한국어** | [English](api.md) · [문서 목차](../guide.ko.md)
 
 이 레퍼런스는 로컬 Sidecar HTTP API 계약, Extenra `host.statusbar` 위임 인터페이스 및 모든 도메인·HTTP 오류 코드를 정의합니다.
 

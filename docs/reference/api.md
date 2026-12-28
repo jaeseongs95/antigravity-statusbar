@@ -1,6 +1,6 @@
 # API Reference
 
-[한국어](api.ko.md) · [Documentation Index](../guide.md)
+**English** | [한국어](api.ko.md) · [Documentation Index](../guide.md)
 
 This reference defines the local Sidecar HTTP API contract, the Extenra `host.statusbar` delegation interface, and all domain and HTTP error codes.
 

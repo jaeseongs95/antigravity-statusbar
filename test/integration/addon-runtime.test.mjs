@@ -378,7 +378,7 @@ function createMockAddonContextV3(doc, MockElement, { surface = 'desktop', remot
       },
       createStyleElementSafe(cssText) {
         const el = new MockElement('style', doc);
-        el.setAttribute('data-addon-host-owner', pluginId);
+        el.setAttribute('data-mock-host-owner', pluginId);
         el.textContent = String(cssText || '');
         return el;
       },
@@ -429,11 +429,11 @@ function createMockAddonContextV3(doc, MockElement, { surface = 'desktop', remot
           const hostEl = new MockElement('div', doc);
           hostEl.setAttribute('translate', 'no');
           hostEl.setAttribute('data-agy-no-translate', 'true');
-          hostEl.setAttribute('data-addon-host-owner', pluginId);
-          hostEl.setAttribute('data-addon-host-slot', slotId);
+          hostEl.setAttribute('data-mock-host-owner', pluginId);
+          hostEl.setAttribute('data-mock-host-slot', slotId);
           const rootEl = new MockElement('div', doc);
           rootEl.className = 'addon-host-slot-root';
-          rootEl.setAttribute('data-addon-host-owner', pluginId);
+          rootEl.setAttribute('data-mock-host-owner', pluginId);
           hostEl.appendChild(rootEl);
           rec = { hostEl, rootEl, container: parent };
           slots.set(slotId, rec);

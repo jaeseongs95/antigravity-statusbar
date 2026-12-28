@@ -1,6 +1,6 @@
 # 설정 레퍼런스
 
-[English](configuration.md) · [문서 목차](../guide.ko.md)
+**한국어** | [English](configuration.md) · [문서 목차](../guide.ko.md)
 
 이 문서는 `antigravity-statusbar`의 환경변수, `settings.json` 스키마, 한도 제약 및 `addon-manifest.v4.json` 선언의 단일 정본(Single Source of Truth)입니다.
 

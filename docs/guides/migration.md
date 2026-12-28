@@ -1,6 +1,6 @@
 # Migration Guide
 
-[한국어](migration.ko.md) · [Documentation Index](../guide.md)
+**English** | [한국어](migration.ko.md) · [Documentation Index](../guide.md)
 
 This guide explains how to upgrade to `v6.1.0` (Extenra `v6.1.0` interface contracts, `AnalyzerPolicyV1`, and `AddonManifest.v4` modular renderer bundle), migrate peer plugins off the removed `window.statusbarAddons` global, and upgrade legacy pre-v3 or v2/v3 installations.
 
@@ -12,7 +12,7 @@ This guide explains how to upgrade to `v6.1.0` (Extenra `v6.1.0` interface contr
 
 ## Upgrade from `v6.0.x` to `v6.1.0`
 
-`v6.1.0` aligns with **Extenra `>= 6.1.0`** (`AnalyzerPolicyV1` cross-module verification with zero diagnostics, closed Shadow DOM overlay isolation, host-owned DOM-marker decoupling, and `runtime/renderer/package.json` explicit CommonJS declaration for native Node `require()` compatibility):
+`v6.1.0` aligns with **Extenra `>= 6.1.0`** (`AnalyzerPolicyV1` cross-module verification with zero diagnostics, closed Shadow DOM overlay isolation, host-owned DOM-marker decoupling, and a deterministic 13-file `runtime/renderer/` bundle adding `runtime/renderer/package.json` explicit CommonJS declaration for native Node `require()` compatibility):
 
 1. Upgrade your desktop Extenra host to `v6.1.0` or later (`node bin/addon-host.js --upgrade`).
 2. Install `antigravity-statusbar` `v6.1.0` with `npm run install-plugin` (preserves `data/settings.json`).

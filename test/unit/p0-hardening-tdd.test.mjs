@@ -182,7 +182,7 @@ function createFakeDomElement(tag = 'div') {
   return el;
 }
 
-test('TC-P0-00a (ISS-00): auto-compact while RUNNING dispatches single guarded auto-resume once compaction completes into IDLE, and respects all negative guards', async () => {
+test('TC-P0-00a: auto-compact while RUNNING dispatches single guarded auto-resume once compaction completes into IDLE, and respects all negative guards', async () => {
   const h = createServiceHarness({
     initialSettings: { defaultCustomLimit: 256_000, autoCompactWhileRunning: 'resume', locale: 'ko' },
     initialTelemetryBySession: {
@@ -334,7 +334,7 @@ test('TC-P0-00a (ISS-00): auto-compact while RUNNING dispatches single guarded a
   assert.equal(hCancelled.commandCalls.length, 0);
 });
 
-test('TC-P0-00b (ISS-00): autoCompactWhileRunning="defer" defers compaction while RUNNING and fires immediately upon IDLE without auto-resume', async () => {
+test('TC-P0-00b: autoCompactWhileRunning="defer" defers compaction while RUNNING and fires immediately upon IDLE without auto-resume', async () => {
   const h = createServiceHarness({
     initialSettings: { defaultCustomLimit: 256_000, autoCompactWhileRunning: 'defer' },
     initialTelemetryBySession: {
@@ -386,7 +386,7 @@ test('TC-P0-00b (ISS-00): autoCompactWhileRunning="defer" defers compaction whil
   assert.equal(h.commandCalls.length, 0);
 });
 
-test('TC-P0-00c (ISS-00): compaction-adapter sendCommand prefers agentapi send-message with SendUserCascadeMessage RPC fallback', async () => {
+test('TC-P0-00c: compaction-adapter sendCommand prefers agentapi send-message with SendUserCascadeMessage RPC fallback', async () => {
   const spawnCalls = [];
   const rpcCalls = [];
   const makeFakeSpawn = (exitCode = 0, stderrText = '') => (exe, args, opts) => {
@@ -723,7 +723,7 @@ test('TC-P0-00e (v3.1.1): extractTailCheckpoint uses positional step index over 
   );
 });
 
-test('TC-P0-03 (ISS-03): polling Session B must not prematurely expire Session A 300s host compaction lock, and <4MB sessions probe tail steps when requested', async () => {
+test('TC-P0-03: polling Session B must not prematurely expire Session A 300s host compaction lock, and <4MB sessions probe tail steps when requested', async () => {
   const h = createServiceHarness({
     initialSettings: { autoCompact: false },
     initialTelemetryBySession: {
@@ -813,7 +813,7 @@ test('TC-P0-03 (ISS-03): polling Session B must not prematurely expire Session A
   assert.equal(mapped.hostCompactionInProgress, true);
 });
 
-test('TC-P0-04 (ISS-04): ls-transport must not amplify 504 timeouts or 502 errors into 12 sequential probes', async () => {
+test('TC-P0-04: ls-transport must not amplify 504 timeouts or 502 errors into 12 sequential probes', async () => {
   let metaCalls = 0;
   let stepCalls = 0;
   const server = http.createServer((req, res) => {
@@ -853,7 +853,7 @@ test('TC-P0-04 (ISS-04): ls-transport must not amplify 504 timeouts or 502 error
   }
 });
 
-test('TC-P0-05 (ISS-05): transient usedTokens=null must not wipe cooldown, and low custom limit (32K) must not infinite-loop after compaction', async () => {
+test('TC-P0-05: transient usedTokens=null must not wipe cooldown, and low custom limit (32K) must not infinite-loop after compaction', async () => {
   // Part A: transient null must not reset waitingForDrop/cooldown
   const hNull = createServiceHarness({
     initialSettings: { defaultCustomLimit: 256_000 },
@@ -947,7 +947,7 @@ test('TC-P0-05 (ISS-05): transient usedTokens=null must not wipe cooldown, and l
   assert.equal(hLow.compactCalls.length, 1);
 });
 
-test('TC-P0-06 (ISS-06): install-plugin refuses symlinked data directory instead of following or silently ignoring it', async (t) => {
+test('TC-P0-06: install-plugin refuses symlinked data directory instead of following or silently ignoring it', async (t) => {
   const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'statusbar-inst-p0-'));
   const destDir = path.join(tmpRoot, 'dest');
   const outsideDir = path.join(tmpRoot, 'outside-secret');
@@ -960,6 +960,9 @@ test('TC-P0-06 (ISS-06): install-plugin refuses symlinked data directory instead
       await fs.symlink(outsideDir, path.join(destDir, 'data'), 'junction');
     } catch (err) {
       if (err?.code === 'EPERM') {
+        if (process.env.CI === 'true') {
+          throw err;
+        }
         t.skip('Symlink/junction creation not permitted in this environment');
         return;
       }
@@ -976,7 +979,7 @@ test('TC-P0-06 (ISS-06): install-plugin refuses symlinked data directory instead
   }
 });
 
-test('TC-P0-07 (ISS-07): concurrent addon upserts preserve all buttons (no RMW lost update) and CLI rejects missing --data-dir value & invalid --enabled', async () => {
+test('TC-P0-07: concurrent addon upserts preserve all buttons (no RMW lost update) and CLI rejects missing --data-dir value & invalid --enabled', async () => {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'statusbar-rmw-p0-'));
   try {
     const store = createJsonSettingsStore({ dataDir: tmpDir });
@@ -1019,7 +1022,7 @@ test('TC-P0-07 (ISS-07): concurrent addon upserts preserve all buttons (no RMW l
   }
 });
 
-test('TC-P0-08 (ISS-08): runtime-publisher teardownSync atomically revokes token synchronously', async () => {
+test('TC-P0-08: runtime-publisher teardownSync atomically revokes token synchronously', async () => {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'statusbar-pub-p0-'));
   try {
     const pub = createAddonRuntimePublisher({ pluginRootDir: tmpDir });
@@ -1038,7 +1041,7 @@ test('TC-P0-08 (ISS-08): runtime-publisher teardownSync atomically revokes token
   }
 });
 
-test('TC-P0-09 (ISS-09 & ISS-01): AUX_PANE syncLimitInputs does not leak model limit into session input, and index.html avoids type=number', async () => {
+test('TC-P0-09: AUX_PANE syncLimitInputs does not leak model limit into session input, and index.html avoids type=number', async () => {
   const indexHtmlPath = path.resolve(REPO_ROOT, 'src/ui/index.html');
   const html = await fs.readFile(indexHtmlPath, 'utf8');
   const limitInputMatch = html.match(/<input\b[^>]*\bid=["']limit-custom-input["'][^>]*>/i);
@@ -1120,7 +1123,7 @@ test('TC-P0-09 (ISS-09 & ISS-01): AUX_PANE syncLimitInputs does not leak model l
   }
 });
 
-test('TC-P0-10 (ISS-10 & ISS-14 & ISS-13): 24h bucket label accuracy, 99.7% rounding, api-client disconnect reset, subagent sweep exclusion, and addon command tooltip', async () => {
+test('TC-P0-10: 24h bucket label accuracy, 99.7% rounding, api-client disconnect reset, subagent sweep exclusion, and addon command tooltip', async () => {
   // 1. 24h bucket must NOT be mislabeled as Weekly/주간한도; 99.7% non-exceeded must display 99%
   const doc = { createElement: (tag) => createFakeDomElement(tag) };
   const i18n = createInlineI18n('ko');
@@ -1173,7 +1176,7 @@ test('TC-P0-10 (ISS-10 & ISS-14 & ISS-13): 24h bucket label accuracy, 99.7% roun
     'Quota tooltip must not show raw UTC ISO timestamp',
   );
 
-  // P1 ISS-13: Persisted custom button tooltip includes executed command
+  // Persisted custom button tooltip includes executed command
   view.renderAddonButtons({
     persistedButtons: [
       { id: 'plan', label: 'Plan', command: '/plan', description: 'Run plan', enabled: true },
@@ -1201,7 +1204,7 @@ test('TC-P0-10 (ISS-10 & ISS-14 & ISS-13): 24h bucket label accuracy, 99.7% roun
   await assert.rejects(() => client.post('/api/snapshot', {}));
   assert.equal(client.isConnected(), false, 'api-client must flip isConnected() to false on network failure');
 
-  // 3. ISS-14: mapTrajectorySummaries detects subagent & sweepActiveSessions excludes subagents
+  // 3. mapTrajectorySummaries detects subagent & sweepActiveSessions excludes subagents
   const mappedSessions = mapTrajectorySummaries({
     trajectorySummaries: {
       'sess-main': {

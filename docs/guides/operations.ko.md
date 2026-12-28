@@ -1,6 +1,6 @@
 # 운영 가이드
 
-[English](operations.md) · [문서 목차](../guide.ko.md)
+**한국어** | [English](operations.md) · [문서 목차](../guide.ko.md)
 
 이 가이드는 `antigravity-statusbar` 운영 중 자주 수행하는 커스텀 버튼 관리, 설정 백업·복구, 자동 압축 모드 설정 및 장애 대응 절차를 안내합니다.
 

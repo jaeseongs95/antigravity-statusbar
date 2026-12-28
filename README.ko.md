@@ -104,11 +104,20 @@ npm run install-plugin
 
 ## 개발 및 테스트
 
+런타임, 렌더러 번들 빌드, 플러그인 설치 및 릴리즈 패키징은 **외부 npm 의존성이 전혀 없으며**(`"dependencies": {}`), `npm ci` 없이 Node.js `24.0.0` 이상에서 바로 실행할 수 있습니다.
+
 ```bash
 git clone https://github.com/jaeseongs95/antigravity-statusbar.git
 cd antigravity-statusbar
-npm ci
 npm run build:renderer
+node scripts/install-plugin.mjs --dry-run
+node scripts/pack-release.mjs --check
+```
+
+자동화 테스트 스위트(`npm test`) 실행 시에는 `~/.npmrc`에 설정된 사설 스코프 npm 레지스트리를 통해 `@jaeseongs95/veridger-test-adapter` 개발 의존성을 설치해야 합니다.
+
+```bash
+npm ci --ignore-scripts
 npm test
 ```
 

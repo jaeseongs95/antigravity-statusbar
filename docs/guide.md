@@ -1,6 +1,6 @@
 # Documentation Index
 
-[한국어](guide.ko.md) · [README](../README.md)
+**English** | [한국어](guide.ko.md) · [README](../README.md)
 
 Use this index to find the right document for your goal. Each document serves one purpose based on the Diátaxis structure.
 

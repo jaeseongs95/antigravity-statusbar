@@ -1,6 +1,6 @@
 # CLI Reference
 
-[한국어](cli.ko.md) · [Documentation Index](../guide.md)
+**English** | [한국어](cli.ko.md) · [Documentation Index](../guide.md)
 
 This reference documents the exact commands, flags, defaults, and exit codes for all CLI scripts shipped in `antigravity-statusbar`. All CLI scripts and the local Sidecar require **Node.js `>= 24.0.0`** and exit with `ERR_UNSUPPORTED_NODE_VERSION` on unsupported runtimes.
 

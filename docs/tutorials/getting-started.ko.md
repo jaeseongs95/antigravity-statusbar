@@ -1,6 +1,6 @@
 # Antigravity Statusbar 시작하기
 
-[English](getting-started.md) · [문서 목차](../guide.ko.md)
+**한국어** | [English](getting-started.md) · [문서 목차](../guide.ko.md)
 
 이 튜토리얼에서는 `antigravity-statusbar`를 설치하고 Extenra에 등록·승인한 뒤, Antigravity 데스크톱 채팅 입력창 아래에 실시간 컨텍스트 사용량과 할당량이 표시되는지 확인합니다.
 

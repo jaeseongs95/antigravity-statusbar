@@ -1,6 +1,6 @@
 # 아키텍처 및 신뢰 경계
 
-[English](overview.md) · [문서 목차](../guide.ko.md)
+**한국어** | [English](overview.md) · [문서 목차](../guide.ko.md)
 
 ## 배경
 

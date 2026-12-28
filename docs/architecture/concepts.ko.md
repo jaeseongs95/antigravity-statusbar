@@ -1,6 +1,6 @@
 # 핵심 개념
 
-[English](concepts.md) · [문서 목차](../guide.ko.md)
+**한국어** | [English](concepts.md) · [문서 목차](../guide.ko.md)
 
 이 문서는 `antigravity-statusbar`의 핵심 도메인 모델과 동작 불변식을 설명합니다.
 

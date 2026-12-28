@@ -300,11 +300,12 @@ test('TC-V501-02: bootstrap recoverLease does not wedge rotFlight when allocateP
 
   const hostPort = {
     surface: 'desktop',
-    pluginVersion: '5.0.0',
-    getLocale: () => 'en',
-    theme: { getMode: () => 'dark', onChange: () => () => {} },
-    capabilities: { net: true, hasLocalLoopback: true, overlays: true, settingsBridge: true, updates: false },
+    pluginVersion: '6.1.0',
+    hostI18n: { getLanguage: () => 'en' },
+    theme: { getMode: () => 'dark', onDidChange: () => () => {} },
+    capabilities: { hasLocalLoopback: true, hasSettingsBridge: true, hasStructuredDiagnostics: true },
     injectStyle() {},
+    removeStyle() {},
     mountSlot: () => makeMiniEl('div'),
     unmountSlot() {},
     getSettings: () => ({ status: 'ok', data: { mode: 'active', baseUrl: `http://127.0.0.1:${currentPort}`, instanceId: 'inst-1' } }),
@@ -319,11 +320,11 @@ test('TC-V501-02: bootstrap recoverLease does not wedge rotFlight when allocateP
       currentPort = 18912;
       return Promise.resolve({ ok: true, origin: `http://127.0.0.1:${currentPort}`, baseUrl: `http://127.0.0.1:${currentPort}`, port: currentPort });
     },
-    sanitizeError: (err, fallback) => ({ code: err?.code || fallback, safeSummary: 'safe' }),
+    sanitizeError: (err, fallback) => ({ code: err?.code || fallback?.fallbackCode || fallback, safeSummary: 'safe' }),
     whenDomReady: () => Promise.resolve(true),
     observeMutations: () => () => {},
     isElementInsideIgnored: () => false,
-    registerStatusbarService: () => () => {},
+    services: { provide: () => () => {} },
     registerSettingsPage: () => ({ open() { return { close() {} }; }, dispose() {} }),
     registerCommand: () => () => {},
     showToast() {},
@@ -337,7 +338,9 @@ test('TC-V501-02: bootstrap recoverLease does not wedge rotFlight when allocateP
       configuredUrls.push(cfg.baseUrl);
       return true;
     },
-    clearCredentials() {},
+    clearConnection() {
+      return false;
+    },
     abortAll() {},
     isConfigured: () => true,
     isConnected: () => true,
@@ -359,28 +362,21 @@ test('TC-V501-02: bootstrap recoverLease does not wedge rotFlight when allocateP
     i18n: createInlineI18n('en'),
     addons: createAddonRegistry({ api, onChange() {} }),
     createBarViewFn: () => ({
-      root: makeMiniEl('div'),
+      barEl: makeMiniEl('div'),
       ctxBtn: makeMiniEl('button'),
       settingsBtn: makeMiniEl('button'),
-      render() {},
-      setExpandedState() {},
-      dispose() {},
+      setNote() {},
     }),
     createSurfaceViewsFn: () => ({}),
     createBarControllerFn: ({ onSidecarRequestError }) => {
       capturedRecover = onSidecarRequestError;
       return {
         setTheme() {},
-        setLocale() {},
         setBridgeError() {},
-        onSettingsBridgeReady() {},
-        refreshNow: async () => {},
+        resetConnectionState() {},
         refreshSnapshot: async () => {},
-        refreshSessions: async () => {},
-        refreshQuota: async () => {},
         render() {},
         destroy() {},
-        dispose() {},
       };
     },
     doc,
@@ -395,7 +391,7 @@ test('TC-V501-02: bootstrap recoverLease does not wedge rotFlight when allocateP
     cssText: '',
     overlayCssText: '',
     styleId: 'agy-test',
-    pollConfig: { activeMs: 60000, idleMs: 60000, quotaMs: 60000, leaseRotateCooldownMs: 10, leaseRebindWaitMs: 10 },
+    pollConfig: { normalPollMs: 60000, quotaPollMs: 60000, leaseRotateCooldownMs: 10, leaseRebindWaitMs: 10 },
   });
 
   try {
@@ -2221,7 +2217,7 @@ test('TC-V602-11: lease rotation superseded abort, host-adapter/bar-view/control
     assert.equal(
       isCliEntrypoint('/App/cli.mjs', '/app/cli.mjs', {
         statSync: () => {
-          throw new Error('EACCES');
+          throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
         },
       }),
       false,

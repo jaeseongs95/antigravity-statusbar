@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -132,6 +132,91 @@ function connectCdpWebSocket(wsUrl) {
     });
     req.end();
   });
+}
+
+async function shutdownHeadlessBrowser(browserWsUrl, cdp, browser, userDataDir) {
+  let browserCdp = null;
+  if (browserWsUrl) {
+    try {
+      browserCdp = await Promise.race([
+        connectCdpWebSocket(browserWsUrl).catch(() => null),
+        new Promise((r) => setTimeout(() => r(null), 1_000)),
+      ]);
+    } catch {
+      browserCdp = null;
+    }
+  }
+  const closeTarget = browserCdp || cdp;
+  if (closeTarget) {
+    try {
+      await Promise.race([
+        closeTarget.call('Browser.close').catch(() => {}),
+        new Promise((r) => setTimeout(r, 1_500)),
+      ]);
+    } catch {
+      // Fall through to process termination
+    }
+  }
+  if (browserCdp) {
+    try {
+      browserCdp.close();
+    } catch {}
+  }
+  if (cdp) {
+    try {
+      cdp.close();
+    } catch {}
+  }
+  if (browser) {
+    const exitPromise =
+      browser.exitCode !== null || browser.signalCode !== null
+        ? Promise.resolve()
+        : new Promise((resolve) => {
+            const done = () => {
+              clearTimeout(termTimer);
+              clearTimeout(killTimer);
+              resolve();
+            };
+            const termTimer = setTimeout(() => {
+              try {
+                browser.kill('SIGTERM');
+              } catch {}
+            }, 1_500);
+            const killTimer = setTimeout(() => {
+              try {
+                browser.kill('SIGKILL');
+              } catch {}
+              resolve();
+            }, 3_500);
+            browser.once('exit', done);
+            browser.once('close', done);
+          });
+    try {
+      browser.stdout?.destroy();
+    } catch {}
+    try {
+      browser.stderr?.destroy();
+    } catch {}
+    await exitPromise;
+    try {
+      browser.unref?.();
+    } catch {}
+  }
+  if (userDataDir) {
+    try {
+      await fsp.rm(userDataDir, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 });
+    } catch (rmErr) {
+      if (rmErr?.code === 'EPERM' || rmErr?.code === 'EACCES') {
+        const user = os.userInfo().username;
+        await new Promise((resolve) => {
+          execFile('icacls', [userDataDir, '/grant', `${user}:(OI)(CI)(F)`, '/T', '/C', '/Q'], { windowsHide: true }, () => resolve());
+        });
+        await fsp.rm(userDataDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      } else {
+        throw rmErr;
+      }
+    }
+  }
 }
 
 test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies credential-free static bundle via settingsBridge + resolvePort, subagent model pill, 99.7% rounding, localized 5h/weekly quota, host.statusbar delegation, focus stability, header locale switch, and disconnect indicator', veridgerCase('ANTIGRAVITY_STATUSBAR-TC-UI-0001', async (t) => {
@@ -528,7 +613,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
       function openOverlay(kind, opts, setShadow) {
         const isModal = kind === 'modal' || kind === 'settings';
         const el = document.createElement(isModal ? 'dialog' : 'div');
-        el.setAttribute('data-addon-host-owner', 'antigravity-statusbar');
+        el.setAttribute('data-mock-host-owner', 'antigravity-statusbar');
         const host = isModal ? document.createElement('div') : el;
         if (isModal) el.appendChild(host);
         const sr = host.attachShadow({ mode: 'open' });
@@ -546,7 +631,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
           if (opts.showLocaleSwitch) {
             const group = document.createElement('div');
             group.setAttribute('role', 'group');
-            group.setAttribute('data-addon-host-control', 'locale-switch');
+            group.setAttribute('data-mock-host-control', 'locale-switch');
             const btns = [];
             const syncSwitch = (loc) => {
               btns.forEach(({ code, btn }) => btn.setAttribute('aria-pressed', loc === code ? 'true' : 'false'));
@@ -557,7 +642,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
             [['ko', '한국어'], ['en', 'EN']].forEach(([code, label]) => {
               const btn = document.createElement('button');
               btn.type = 'button';
-              btn.setAttribute('data-addon-host-lang', code);
+              btn.setAttribute('data-mock-host-lang', code);
               btn.textContent = label;
               btn.addEventListener('click', () => setHostLocale(code));
               btns.push({ code, btn });
@@ -725,7 +810,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
           },
           createStyleElementSafe(cssText) {
             const st = document.createElement('style');
-            st.setAttribute('data-addon-host-owner', 'antigravity-statusbar');
+            st.setAttribute('data-mock-host-owner', 'antigravity-statusbar');
             st.textContent = String(cssText || '');
             return st;
           },
@@ -739,7 +824,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
             const anchorEl = opts && opts.container ? opts.container : null;
             if (!rootShadowHost) {
               rootShadowHost = document.createElement('div');
-              rootShadowHost.setAttribute('data-addon-host-owner', 'antigravity-statusbar');
+              rootShadowHost.setAttribute('data-mock-host-owner', 'antigravity-statusbar');
               rootShadow = rootShadowHost.attachShadow({ mode: 'open' });
               rootSlotContainer = document.createElement('div');
               rootShadow.appendChild(rootSlotContainer);
@@ -882,6 +967,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
     [
       '--headless=new',
       '--disable-gpu',
+      '--disable-crash-reporter',
       '--no-sandbox',
       '--disable-dev-shm-usage',
       '--no-first-run',
@@ -897,6 +983,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
   );
 
   let cdp = null;
+  let browserWsUrl = '';
   try {
     const devToolsWsBase = await new Promise((resolve, reject) => {
       let errBuf = '';
@@ -914,6 +1001,7 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
         reject(new Error(`Browser exited early (${code}): ${errBuf}`));
       });
     });
+    browserWsUrl = devToolsWsBase;
 
     const cdpPort = new URL(devToolsWsBase).port;
     const targets = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
@@ -1277,9 +1365,9 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
       true,
       'Settings body must omit duplicate language selector (delegated to Extenra v3.3.2+ header toggle)',
     );
-    await trustedClick("window.__e2eShadows.settings.querySelector('[data-addon-host-control=\"locale-switch\"] [data-addon-host-lang=\"en\"]')");
+    await trustedClick("window.__e2eShadows.settings.querySelector('[data-mock-host-control=\"locale-switch\"] [data-mock-host-lang=\"en\"]')");
     await waitFor("window.__e2eShadows.settings.querySelector('.ag-ui-title')?.textContent === 'Statusbar' && window.__e2eShadows.settings.textContent.includes('Compaction')");
-    await trustedClick("window.__e2eShadows.settings.querySelector('[data-addon-host-control=\"locale-switch\"] [data-addon-host-lang=\"ko\"]')");
+    await trustedClick("window.__e2eShadows.settings.querySelector('[data-mock-host-control=\"locale-switch\"] [data-mock-host-lang=\"ko\"]')");
     await waitFor("window.__e2eShadows.settings.querySelector('.ag-ui-title')?.textContent === '상태바' && window.__e2eShadows.settings.textContent.includes('컴팩션 설정')");
 
     // 6b. autoCompactWhileRunning segmented control persists 'defer' without stale snapshot clobber
@@ -1310,22 +1398,10 @@ test('TC-P0-02 (v3 API-First): real Headless Chromium Shadow DOM E2E verifies cr
       'Browser renderer must send zero x-statusbar-token headers over Extenra v5.0.0 broker proxy',
     );
   } finally {
-    cdp?.close();
-    browser.kill('SIGTERM');
-    await new Promise((resolve) => {
-      const t = setTimeout(() => {
-        try { browser.kill('SIGKILL'); } catch {}
-        resolve();
-      }, 2_000);
-      browser.once('exit', () => {
-        clearTimeout(t);
-        resolve();
-      });
-    });
     harnessServer.closeAllConnections?.();
     await new Promise((resolve) => harnessServer.close(resolve));
     await sidecar.close();
-    await fsp.rm(userDataDir, { recursive: true, force: true }).catch(() => {});
+    await shutdownHeadlessBrowser(browserWsUrl, cdp, browser, userDataDir);
   }
 }));
 
@@ -1475,6 +1551,7 @@ window.__measureInline = () => {
     [
       '--headless=new',
       '--disable-gpu',
+      '--disable-crash-reporter',
       '--no-first-run',
       '--no-default-browser-check',
       '--remote-debugging-port=0',
@@ -1482,10 +1559,11 @@ window.__measureInline = () => {
       '--window-size=840,800',
       `http://127.0.0.1:${harnessPort}/`,
     ],
-    { stdio: ['ignore', 'pipe', 'pipe'] },
+    { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
   );
 
   let cdp = null;
+  let browserWsUrl = '';
   try {
     let wsUrl = '';
     await new Promise((resolve, reject) => {
@@ -1495,6 +1573,7 @@ window.__measureInline = () => {
         if (m) {
           clearTimeout(timer);
           wsUrl = m[1];
+          browserWsUrl = wsUrl;
           resolve();
         }
       };
@@ -1548,20 +1627,8 @@ window.__measureInline = () => {
       `Bottom Updates card must retain >=20px bottom breathing room after scroll (got ${m.bottomBreathingRoom}px)`,
     );
   } finally {
-    cdp?.close();
-    browser.kill('SIGTERM');
-    await new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        try { browser.kill('SIGKILL'); } catch {}
-        resolve();
-      }, 2_000);
-      browser.once('exit', () => {
-        clearTimeout(timer);
-        resolve();
-      });
-    });
     harnessServer.closeAllConnections?.();
     await new Promise((resolve) => harnessServer.close(resolve));
-    await fsp.rm(userDataDir, { recursive: true, force: true }).catch(() => {});
+    await shutdownHeadlessBrowser(browserWsUrl, cdp, browser, userDataDir);
   }
 });

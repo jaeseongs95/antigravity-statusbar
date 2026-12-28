@@ -75,7 +75,7 @@ test('createSidecarServer fails closed when token is missing or < 16 chars', () 
   assert.throws(() => createSidecarServer({ token: 'short-token-15c', service: createFakeService() }));
 });
 
-test('sidecar HTTP security: Host check on GET & POST, POST-only API w/ 405 & zero CORS, Origin/Token/16KB/Path jail (F2, F8, F9)', async () => {
+test('sidecar HTTP security: Host check on GET & POST, POST-only API w/ 405 & zero CORS, Origin/Token/16KB/Path jail', async () => {
   const sidecar = createSidecarServer({
     token: TEST_TOKEN,
     service: createFakeService(),
@@ -136,7 +136,7 @@ test('sidecar HTTP security: Host check on GET & POST, POST-only API w/ 405 & ze
     assert.equal(indexRes.headers['cache-control'], 'no-store');
     assert.equal(indexRes.headers['x-content-type-options'], 'nosniff');
 
-    // 3. F2: /preload.js is NOT served (404)
+    // 3. /preload.js is NOT served (404)
     const preloadRes = await rawHttpRequest({
       port,
       method: 'GET',
@@ -145,7 +145,7 @@ test('sidecar HTTP security: Host check on GET & POST, POST-only API w/ 405 & ze
     });
     assert.equal(preloadRes.status, 404);
 
-    // 4. F9: Path traversal, malformed %, and null byte blocked
+    // 4. Path traversal, malformed %, and null byte blocked
     const traversalRes = await rawHttpRequest({
       port,
       method: 'GET',
@@ -272,7 +272,7 @@ test('sidecar HTTP security: Host check on GET & POST, POST-only API w/ 405 & ze
     });
     assert.equal(badToken.status, 401);
 
-    // 8. Body > 16KB -> 413 Payload Too Large + Connection: close (NB1)
+    // 8. Body > 16KB -> 413 Payload Too Large + Connection: close
     const hugeBody = JSON.stringify({ pad: 'a'.repeat(20 * 1024) });
     const tooLarge = await rawHttpRequest({
       port,

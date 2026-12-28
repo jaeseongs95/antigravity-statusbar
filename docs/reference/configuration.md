@@ -1,6 +1,6 @@
 # Configuration Reference
 
-[한국어](configuration.ko.md) · [Documentation Index](../guide.md)
+**English** | [한국어](configuration.ko.md) · [Documentation Index](../guide.md)
 
 This document is the single source of truth for environment variables, `settings.json` schema, limit constraints, and `addon-manifest.v4.json` configuration in `antigravity-statusbar`.
 

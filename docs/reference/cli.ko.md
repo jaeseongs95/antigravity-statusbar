@@ -1,6 +1,6 @@
 # CLI 레퍼런스
 
-[English](cli.md) · [문서 목차](../guide.ko.md)
+**한국어** | [English](cli.md) · [문서 목차](../guide.ko.md)
 
 이 레퍼런스는 `antigravity-statusbar`에 포함된 모든 CLI 스크립트의 명령어, 플래그, 기본값 및 종료 코드를 정의합니다. 모든 CLI 스크립트와 로컬 Sidecar는 **Node.js `24.0.0` 이상**을 요구하며 미지원 런타임에서는 `ERR_UNSUPPORTED_NODE_VERSION`으로 즉시 종료합니다.
 

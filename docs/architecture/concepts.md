@@ -1,6 +1,6 @@
 # Core Concepts
 
-[한국어](concepts.ko.md) · [Documentation Index](../guide.md)
+**English** | [한국어](concepts.ko.md) · [Documentation Index](../guide.md)
 
 This document explains the core domain models and behavioral invariants behind `antigravity-statusbar`.
 

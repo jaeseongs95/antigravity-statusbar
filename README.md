@@ -104,11 +104,20 @@ See [Architecture & Trust Boundaries](docs/architecture/overview.md) for full de
 
 ## Development
 
+Runtime, renderer bundle building, plugin installation, and release packaging have **zero external npm dependencies** (`"dependencies": {}`) and work directly on Node.js `>= 24.0.0` without running `npm ci`:
+
 ```bash
 git clone https://github.com/jaeseongs95/antigravity-statusbar.git
 cd antigravity-statusbar
-npm ci
 npm run build:renderer
+node scripts/install-plugin.mjs --dry-run
+node scripts/pack-release.mjs --check
+```
+
+Running the automated test suite (`npm test`) uses `@jaeseongs95/veridger-test-adapter` from a private scoped npm registry configured via `~/.npmrc`:
+
+```bash
+npm ci --ignore-scripts
 npm test
 ```
 

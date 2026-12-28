@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -35,7 +35,7 @@ function findHeadlessBrowser() {
 
 /**
  * Minimal deterministic DOM mock for headless Node verification of src/ui/app.js
- * without external browser binaries (tests D-0006, D-0012, D-0020, D-0025, D-0033).
+ * without external browser binaries (session isolation, XSS safety, and listener cleanup).
  */
 function createMockElement(tag = 'div', id = '') {
   const listeners = new Map();
@@ -189,7 +189,7 @@ function createMockDocument() {
   };
 }
 
-test('UI controller renders metrics safely via textContent, toggles EN/KO, enforces session isolation, and cleans up listeners on dispose (D-0006, D-0020, D-0025, D-0033)', async () => {
+test('UI controller renders metrics safely via textContent, toggles EN/KO, enforces session isolation, and cleans up listeners on dispose', async () => {
   const doc = createMockDocument();
   const win = createMockElement('window');
 
@@ -237,7 +237,7 @@ test('UI controller renders metrics safely via textContent, toggles EN/KO, enfor
   try {
     await app.start();
 
-    // D-0025: XSS string stays literal textContent in option
+    // XSS string stays literal textContent in option
     assert.equal(doc.byId.get('session-select').options[0].textContent.includes(xssTitle), true);
     // Soft limit banner visible when exceeded
     assert.equal(doc.byId.get('soft-limit-banner').classList.contains('hidden'), false);
@@ -249,14 +249,14 @@ test('UI controller renders metrics safely via textContent, toggles EN/KO, enfor
     assert.equal(doc.documentElement.lang, 'ko');
     assert.equal(doc.byId.get('panel-title').textContent, '상태바');
 
-    // Switch session manually -> D-0033 updates strictly to sess-2
+    // Switch session manually -> updates strictly to sess-2
     doc.byId.get('session-select').value = 'sess-2';
     await doc.byId.get('session-select').dispatch('change');
     assert.equal(app.state.selectionMode, 'manual');
     assert.equal(doc.byId.get('context-pct').textContent, '15.6%');
     assert.equal(doc.byId.get('soft-limit-banner').classList.contains('hidden'), true);
   } finally {
-    // D-0006 & D-0020: dispose removes all listeners via AbortController
+    // dispose removes all listeners via AbortController
     app.dispose();
   }
   assert.equal(doc.byId.get('btn-locale').listenerCount('click'), 0);
@@ -264,7 +264,7 @@ test('UI controller renders metrics safely via textContent, toggles EN/KO, enfor
   assert.equal(doc.docListenerCount('visibilitychange'), 0);
 });
 
-test('/bridge.js strips ?token= via history.replaceState and retains token on reload via sessionStorage (F9)', () => {
+test('/bridge.js strips ?token= via history.replaceState and retains token on reload via sessionStorage', () => {
   const scriptCode = renderUiBridgeScript();
   const storage = new Map();
   let replacedUrl = null;
@@ -302,12 +302,12 @@ test('/bridge.js strips ?token= via history.replaceState and retains token on re
   assert.equal(win1.__STATUSBAR_HOST_BRIDGE__.hasToken(), true);
   assert.equal(replacedUrl, '/');
 
-  // Reload without ?token= in URL -> still authenticated via sessionStorage (F9)
+  // Reload without ?token= in URL -> still authenticated via sessionStorage
   const win2 = makeWindow('http://127.0.0.1:41234/');
   installUiBridge(win2, URL);
   assert.equal(win2.__STATUSBAR_HOST_BRIDGE__.hasToken(), true);
 
-  // R2-F5: If history.replaceState throws in restricted webview, authToken MUST still be retained!
+  // If history.replaceState throws in restricted webview, authToken MUST still be retained!
   const winThrow = {
     location: { href: 'http://127.0.0.1:41234/?token=retained-token-after-throw-1234' },
     sessionStorage: { getItem: () => null, setItem: () => {} },
@@ -323,7 +323,7 @@ test('/bridge.js strips ?token= via history.replaceState and retains token on re
   assert.equal(winThrow.__STATUSBAR_HOST_BRIDGE__.hasToken(), true);
 });
 
-test('F5, R2-F3 & NB2: session switch clears transient feedback, blocks stale async compact/limit errors, distinguishes backend save failure, and syncs limit inputs', async () => {
+test('session switch clears transient feedback, blocks stale async compact/limit errors, distinguishes backend save failure, and syncs limit inputs', async () => {
   const doc = createMockDocument();
   const win = createMockElement('window');
 
@@ -375,15 +375,15 @@ test('F5, R2-F3 & NB2: session switch clears transient feedback, blocks stale as
   const app = createStatusbarApp({ doc, win, bridge });
   await app.start();
 
-  // NB2: Limit input synced on initial session load
+  // Limit input synced on initial session load
   assert.equal(doc.byId.get('limit-custom-input').value, '128000');
 
-  // NB2: Second refreshSessions with identical list must NOT recreate <option> nodes
+  // Second refreshSessions with identical list must NOT recreate <option> nodes
   const firstOptRef = doc.byId.get('session-select').options[0];
   await app.refreshSessions();
   assert.equal(doc.byId.get('session-select').options[0], firstOptRef);
 
-  // R2-F3: Backend save error shows limitSaveFailed (NOT integer validation error!)
+  // Backend save error shows limitSaveFailed (NOT integer validation error!)
   limitShouldFail = true;
   doc.byId.get('limit-custom-input').value = '256000';
   const failLimitClick = doc.byId.get('btn-apply-limit').dispatch('click');
@@ -398,7 +398,7 @@ test('F5, R2-F3 & NB2: session switch clears transient feedback, blocks stale as
 
   doc.byId.get('session-select').value = 'sess-2';
   await doc.byId.get('session-select').dispatch('change');
-  // F5 & NB2: transient feedback cleared and limit input synced to sess-2 (empty/host default)
+  // transient feedback cleared and limit input synced to sess-2 (empty/host default)
   assert.equal(doc.byId.get('compact-status').classList.contains('hidden'), true);
   assert.equal(doc.byId.get('limit-feedback').classList.contains('hidden'), true);
   assert.equal(doc.byId.get('limit-custom-input').value, '');
@@ -526,7 +526,7 @@ function connectCdpWebSocket(wsUrl) {
   });
 }
 
-test('R2-F6: interactive Headless Chromium/Edge CDP E2E verifies load, session switch, limit save, compact click, and reload token retention', async (t) => {
+test('interactive Headless Chromium/Edge CDP E2E verifies load, session switch, limit save, compact click, and reload token retention', async (t) => {
   const browserPath = findHeadlessBrowser();
   if (!browserPath) {
     if (process.env.CI === 'true') {
@@ -610,6 +610,7 @@ test('R2-F6: interactive Headless Chromium/Edge CDP E2E verifies load, session s
     [
       '--headless=new',
       '--disable-gpu',
+      '--disable-crash-reporter',
       '--no-sandbox',
       '--disable-dev-shm-usage',
       '--no-first-run',
@@ -625,6 +626,7 @@ test('R2-F6: interactive Headless Chromium/Edge CDP E2E verifies load, session s
   );
 
   let cdp = null;
+  let browserWsUrl = '';
   try {
     const devToolsWsBase = await new Promise((resolve, reject) => {
       let errBuf = '';
@@ -642,6 +644,7 @@ test('R2-F6: interactive Headless Chromium/Edge CDP E2E verifies load, session s
         reject(new Error(`Browser exited early (${code}): ${errBuf}`));
       });
     });
+    browserWsUrl = devToolsWsBase;
 
     const cdpPort = new URL(devToolsWsBase).port;
     const targetsRes = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
@@ -734,24 +737,52 @@ test('R2-F6: interactive Headless Chromium/Edge CDP E2E verifies load, session s
     assert.equal(await evalExpr('window.location.search'), '');
     assert.equal(await evalExpr("document.getElementById('conn-badge')?.textContent"), 'Live');
   } finally {
+    let browserCdp = null;
+    if (browserWsUrl) {
+      try {
+        browserCdp = await Promise.race([
+          connectCdpWebSocket(browserWsUrl).catch(() => null),
+          new Promise((r) => setTimeout(() => r(null), 1_000)),
+        ]);
+      } catch {
+        browserCdp = null;
+      }
+    }
+    const closeTarget = browserCdp || cdp;
+    if (closeTarget) {
+      await Promise.race([
+        closeTarget.call('Browser.close').catch(() => {}),
+        new Promise((r) => setTimeout(r, 1_500)),
+      ]);
+    }
+    browserCdp?.close();
     cdp?.close();
-    browser.kill('SIGTERM');
-    await new Promise((resolve) => {
-      const t = setTimeout(() => {
-        try {
-          browser.kill('SIGKILL');
-        } catch {
-          // ignore
-        }
-        resolve();
-      }, 2_000);
-      browser.once('exit', () => {
-        clearTimeout(t);
-        resolve();
+    try { browser.stdout?.destroy(); } catch {}
+    try { browser.stderr?.destroy(); } catch {}
+    if (browser.exitCode === null && browser.signalCode === null) {
+      await new Promise((resolve) => {
+        const termT = setTimeout(() => { try { browser.kill('SIGTERM'); } catch {} }, 1_500);
+        const killT = setTimeout(() => { try { browser.kill('SIGKILL'); } catch {} resolve(); }, 3_500);
+        const done = () => { clearTimeout(termT); clearTimeout(killT); resolve(); };
+        browser.once('exit', done);
+        browser.once('close', done);
       });
-    });
+    }
+    try { browser.unref?.(); } catch {}
     await sidecar.close();
-    await fsp.rm(userDataDir, { recursive: true, force: true }).catch(() => {});
+    try {
+      await fsp.rm(userDataDir, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 });
+    } catch (rmErr) {
+      if (rmErr?.code === 'EPERM' || rmErr?.code === 'EACCES') {
+        const user = os.userInfo().username;
+        await new Promise((resolve) => {
+          execFile('icacls', [userDataDir, '/grant', `${user}:(OI)(CI)(F)`, '/T', '/C', '/Q'], { windowsHide: true }, () => resolve());
+        });
+        await fsp.rm(userDataDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      } else {
+        throw rmErr;
+      }
+    }
   }
 });
 
