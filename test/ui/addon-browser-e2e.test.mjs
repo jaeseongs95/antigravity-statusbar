@@ -14,7 +14,7 @@ import { OVERLAY_SURFACE_STYLES } from '../../src/adapters/antigravity/addon/sur
 import { RENDERER_ENUMS } from '../../src/adapters/antigravity/addon/enums.mjs';
 import { createSurfaceViews } from '../../src/adapters/antigravity/addon/surface-views.mjs';
 import { createSidecarServer } from '../../src/adapters/antigravity/sidecar-entry.mjs';
-import { veridgerCase, veridgerKind } from '../helpers/veridger-tags.mjs';
+import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
 veridgerKind('UI');
 

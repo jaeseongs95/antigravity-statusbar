@@ -11,7 +11,7 @@ import { buildStaticRenderer, parseBuildArgs } from '../../scripts/build-rendere
 import { installPlugin, parseArgs, resolveInstallWorkParent } from '../../scripts/install-plugin.mjs';
 import { createDeterministicTarGz, packRelease, parsePackArgs } from '../../scripts/pack-release.mjs';
 import { runAddonCli } from '../../scripts/statusbar-addon.mjs';
-import { veridgerCase, veridgerKind } from '../helpers/veridger-tags.mjs';
+import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
 veridgerKind('CLI');
 

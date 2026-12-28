@@ -10,7 +10,7 @@ import { createInlineI18n } from '../../src/adapters/antigravity/addon/i18n.mjs'
 import { STATUSBAR_STYLE_ID, STATUSBAR_STYLES } from '../../src/adapters/antigravity/addon/styles.mjs';
 import { OVERLAY_SURFACE_STYLES } from '../../src/adapters/antigravity/addon/surface-styles.mjs';
 import { createSurfaceViews } from '../../src/adapters/antigravity/addon/surface-views.mjs';
-import { veridgerKind } from '../helpers/veridger-tags.mjs';
+import { veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
 veridgerKind('UNIT');
 

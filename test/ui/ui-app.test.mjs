@@ -11,7 +11,7 @@ import test from 'node:test';
 import { createSidecarServer } from '../../src/adapters/antigravity/sidecar-entry.mjs';
 import { installUiBridge, renderUiBridgeScript } from '../../src/adapters/antigravity/ui-bridge.mjs';
 import { createStatusbarApp } from '../../src/ui/app.js';
-import { veridgerKind } from '../helpers/veridger-tags.mjs';
+import { veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
 veridgerKind('UI');
 

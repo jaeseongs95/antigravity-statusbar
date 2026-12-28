@@ -33,7 +33,7 @@ import {
   renderAddonStandbyStub,
   renderAddonStaticBundle,
 } from '../../src/adapters/antigravity/addon/bundle-builder.mjs';
-import { veridgerKind } from '../helpers/veridger-tags.mjs';
+import { veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
 veridgerKind('INT');
 

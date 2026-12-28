@@ -34,7 +34,7 @@ import {
   scaleTokenBreakdownGroups,
 } from '../../src/adapters/antigravity/telemetry-mapper.mjs';
 import { createStatusbarService } from '../../src/core/app/statusbar-service.mjs';
-import { veridgerCase, veridgerKind } from '../helpers/veridger-tags.mjs';
+import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
 veridgerKind('INT');
 

@@ -24,7 +24,7 @@ import {
   resolveConfinedRendererTarget,
   resolveConfinedSettingsBridgeTarget,
 } from '../../src/adapters/antigravity/addon/runtime-publisher.mjs';
-import { veridgerCase, veridgerKind } from '../helpers/veridger-tags.mjs';
+import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
 veridgerKind('UNIT');
 

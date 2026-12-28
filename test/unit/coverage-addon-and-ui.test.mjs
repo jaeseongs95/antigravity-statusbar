@@ -30,7 +30,7 @@ import { createSurfaceViews } from '../../src/adapters/antigravity/addon/surface
 import { createStatusbarApp } from '../../src/ui/app.js';
 import { createHostBridgeClient } from '../../src/ui/bridge/host-bridge.mjs';
 import { formatResetTime, formatTokenCount, getStrings } from '../../src/ui/i18n.mjs';
-import { veridgerKind } from '../helpers/veridger-tags.mjs';
+import { veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
 veridgerKind('UNIT');
 

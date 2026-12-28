@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import { packRelease } from '../../scripts/pack-release.mjs';
-import { veridgerCase, veridgerKind } from '../helpers/veridger-tags.mjs';
+import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
 veridgerKind('E2E');
 

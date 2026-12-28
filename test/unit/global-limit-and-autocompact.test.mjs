@@ -22,7 +22,7 @@ import {
   validateModelName,
 } from '../../src/core/model/context-policy.mjs';
 import { createStatusbarApp } from '../../src/ui/app.js';
-import { veridgerKind } from '../helpers/veridger-tags.mjs';
+import { veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
 veridgerKind('UNIT');
 

@@ -53,7 +53,7 @@ import { installUiBridge, renderUiBridgeScript } from '../../src/adapters/antigr
 import { acquireDirLock, writeFileAtomic } from '../../src/adapters/storage/fs-atomic-lock.mjs';
 import { createAddonHostAdapter } from '../../src/adapters/antigravity/addon/addon-host-adapter.mjs';
 import { isCliEntrypoint } from '../../src/core/node-version-guard.mjs';
-import { veridgerKind } from '../helpers/veridger-tags.mjs';
+import { veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
 veridgerKind('UNIT');
 

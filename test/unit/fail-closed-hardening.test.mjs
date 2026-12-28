@@ -28,7 +28,7 @@ import { createStatusbarService } from '../../src/core/app/statusbar-service.mjs
 import { validateAddonId } from '../../src/core/model/context-policy.mjs';
 import { isCliEntrypoint } from '../../src/core/node-version-guard.mjs';
 import { formatTokenCount } from '../../src/ui/i18n.mjs';
-import { veridgerCase, veridgerKind } from '../helpers/veridger-tags.mjs';
+import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
 veridgerKind('UNIT');
 

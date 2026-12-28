@@ -29,7 +29,7 @@ import { buildAutoResumePrompt } from '../../src/core/model/context-policy.mjs';
 import { createStatusbarApp } from '../../src/ui/app.js';
 import { installPlugin, resolveInstallWorkParent } from '../../scripts/install-plugin.mjs';
 import { runAddonCli } from '../../scripts/statusbar-addon.mjs';
-import { veridgerKind } from '../helpers/veridger-tags.mjs';
+import { veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
 veridgerKind('UNIT');
 

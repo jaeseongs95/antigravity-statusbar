@@ -23,7 +23,7 @@ import {
   assertSettingsPort,
   assertTelemetryPort,
 } from '../../src/core/ports/contracts.mjs';
-import { veridgerKind } from '../helpers/veridger-tags.mjs';
+import { veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
 veridgerKind('UNIT');
 
