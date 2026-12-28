@@ -853,12 +853,15 @@ export function startAddonStatusbar({
     let v1 = null;
     let vCnt = 0;
 
-    function walk(node, inV) {
-      if (!node || !node.childNodes) return;
-      for (const ch of Array.from(node.childNodes)) {
+    const stack = [{ node: rootEl, inV: isConvEl(rootEl) }];
+    while (stack.length > 0) {
+      const entry = stack.pop();
+      const kids = entry?.node?.childNodes;
+      if (!kids) continue;
+      for (const ch of kids) {
         if (!ch || ch.nodeType !== 1 || isOwnNode(ch) || isIgnNode(ch) || isNavEl(ch) || isHiddenEl(ch)) continue;
         const chV = isConvEl(ch);
-        if (chV && inV) continue;
+        if (chV && entry.inV) continue;
         const cid = readCid(ch);
         if (cid) {
           if (!c1) {
@@ -870,11 +873,12 @@ export function startAddonStatusbar({
           if (!v1) v1 = ch;
           vCnt += 1;
         }
-        walk(ch, inV || chV);
+        if (ch.childNodes && ch.childNodes.length > 0) {
+          stack.push({ node: ch, inV: entry.inV || chV });
+        }
       }
     }
 
-    walk(rootEl, isConvEl(rootEl));
     if (ambig) return null;
     return c1 || (vCnt === 1 ? v1 : null);
   }
@@ -888,9 +892,19 @@ export function startAddonStatusbar({
 
     let cur = boxEl.parentElement;
     while (cur && cur.nodeType === 1 && cur !== doc.body) {
-      const pBoxes = isFn(cur.querySelectorAll) ? Array.from(cur.querySelectorAll(`[data-testid="${E.TD.IB}"]`)) : [];
-      const vis = pBoxes.filter(isVis);
-      if ((vis.length > 0 ? vis.length : pBoxes.length) > 1) break;
+      let totalBoxes = 0;
+      let visibleBoxes = 0;
+      if (isFn(cur.querySelectorAll)) {
+        const pList = cur.querySelectorAll(`[data-testid="${E.TD.IB}"]`);
+        if (pList) {
+          for (const pb of pList) {
+            if (!pb) continue;
+            totalBoxes += 1;
+            if (isVis(pb)) visibleBoxes += 1;
+          }
+        }
+      }
+      if ((visibleBoxes > 0 ? visibleBoxes : totalBoxes) > 1) break;
       const cand = singleDesc(cur);
       if (cand) return cand;
       cur = cur.parentElement;
@@ -908,10 +922,15 @@ export function startAddonStatusbar({
 
   function findBox(vEl, boxes) {
     if (!vEl || !Array.isArray(boxes) || boxes.length === 0) return null;
-    const dir = boxes.filter((b) => resolveView(b) === vEl);
-    if (dir.length > 0) {
-      const vis = dir.filter(isVis);
-      return vis.length > 0 ? vis[vis.length - 1] : dir[0];
+    let firstDir = null;
+    let lastVisDir = null;
+    for (const b of boxes) {
+      if (resolveView(b) !== vEl) continue;
+      if (!firstDir) firstDir = b;
+      if (isVis(b)) lastVisDir = b;
+    }
+    if (firstDir) {
+      return lastVisDir || firstDir;
     }
     if (isFn(vEl.querySelector)) {
       const b = vEl.querySelector(`[data-testid="${E.TD.IB}"]`);
@@ -931,9 +950,25 @@ export function startAddonStatusbar({
     return node.isConnected !== false;
   }
 
+  function queryDocInputBoxes() {
+    if (!doc || !isFn(doc.querySelectorAll)) return [];
+    const list = doc.querySelectorAll(`[data-testid="${E.TD.IB}"]`);
+    const out = [];
+    if (list) {
+      for (const item of list) {
+        if (item) out.push(item);
+      }
+    }
+    return out;
+  }
+
   function findActiveBox() {
     if (!doc || !doc.body) return null;
-    const boxes = Array.from(doc.querySelectorAll(`[data-testid="${E.TD.IB}"]`)).filter((b) => !isIgnNode(b));
+    const rawBoxes = queryDocInputBoxes();
+    const boxes = [];
+    for (const b of rawBoxes) {
+      if (!isIgnNode(b)) boxes.push(b);
+    }
     if (boxes.length === 0) {
       if (isFn(hp.queryAnchor)) {
         try {
@@ -963,8 +998,11 @@ export function startAddonStatusbar({
     }
 
     if (activeBox && inDoc(activeBox) && boxes.includes(activeBox) && isVis(activeBox)) return activeBox;
-    const vis = boxes.filter(isVis);
-    return vis.length > 0 ? vis[vis.length - 1] : boxes[boxes.length - 1];
+    let lastVis = null;
+    for (const b of boxes) {
+      if (isVis(b)) lastVis = b;
+    }
+    return lastVis || boxes[boxes.length - 1];
   }
 
   function mountToActiveBox({ force = false } = {}) {
@@ -1131,7 +1169,7 @@ export function startAddonStatusbar({
   function isOwnNode(node) {
     let cur = node?.nodeType === 3 ? node.parentElement : node;
     while (cur && cur.nodeType === 1) {
-      if (cur === slotEl || cur === controller.rootEl || cur.getAttribute?.('data-addon-host-owner') === hp.pluginId) {
+      if (cur === slotEl || cur === controller.rootEl) {
         return true;
       }
       cur = cur.parentElement;
@@ -1143,7 +1181,7 @@ export function startAddonStatusbar({
     if (isOwnNode(m.target) || isIgnNode(m.target)) return true;
     if (m.type === 'childList') {
       const ch = [...(m.addedNodes ? Array.from(m.addedNodes) : []), ...(m.removedNodes ? Array.from(m.removedNodes) : [])];
-      if (ch.length > 0 && ch.every(isOwnNode)) return true;
+      if (ch.length > 0 && ch.every((n) => isOwnNode(n) || isIgnNode(n))) return true;
     }
     return false;
   }
@@ -1157,7 +1195,7 @@ export function startAddonStatusbar({
     if (disposed || !e?.target) return;
     const tgt = e.target.nodeType === 3 ? e.target.parentElement : e.target;
     if (!tgt || tgt.nodeType !== 1 || isOwnNode(tgt) || isIgnNode(tgt)) return;
-    const boxes = Array.from(doc.querySelectorAll(`[data-testid="${E.TD.IB}"]`));
+    const boxes = queryDocInputBoxes();
     if (boxes.length === 0) return;
     let tb = isFn(tgt.closest) ? tgt.closest(`[data-testid="${E.TD.IB}"]`) : null;
     if (tb && !boxes.includes(tb)) tb = null;
@@ -1182,20 +1220,32 @@ export function startAddonStatusbar({
     void refreshQuota({ forceRefresh: true });
   };
 
-  function bindMan(t, type, fn) {
-    if (!t || !isFn(t.addEventListener)) return;
+  function bindDoc(type, fn) {
+    if (!doc || !isFn(doc.addEventListener)) return;
     if (isFn(hp.addManagedListener)) {
-      track(hp.addManagedListener(t, type, fn));
+      track(hp.addManagedListener(doc, type, fn));
     } else {
-      t.addEventListener(type, fn);
+      doc.addEventListener(type, fn);
       track(() => {
-        if (isFn(t.removeEventListener)) t.removeEventListener(type, fn);
+        if (isFn(doc.removeEventListener)) doc.removeEventListener(type, fn);
       });
     }
   }
 
-  bindMan(doc, 'focusin', onFocusIn);
-  bindMan(doc, 'pointerdown', onPointerDown);
+  function bindWin(type, fn) {
+    if (!win || !isFn(win.addEventListener)) return;
+    if (isFn(hp.addManagedListener)) {
+      track(hp.addManagedListener(win, type, fn));
+    } else {
+      win.addEventListener(type, fn);
+      track(() => {
+        if (isFn(win.removeEventListener)) win.removeEventListener(type, fn);
+      });
+    }
+  }
+
+  bindDoc('focusin', onFocusIn);
+  bindDoc('pointerdown', onPointerDown);
   if (isFn(hp.onVisibilityChange)) {
     try {
       track(
@@ -1209,11 +1259,29 @@ export function startAddonStatusbar({
       logWarn('onVisibilityChange', visErr);
     }
   } else {
-    bindMan(doc, 'visibilitychange', onQVis);
-    if (win) bindMan(win, 'focus', onQVis);
+    bindDoc('visibilitychange', onQVis);
+    bindWin('focus', onQVis);
   }
-  if (barView.quota5hEl) bindMan(barView.quota5hEl, 'click', onQClick);
-  if (barView.quotaEl) bindMan(barView.quotaEl, 'click', onQClick);
+  if (barView.quota5hEl && isFn(barView.quota5hEl.addEventListener)) {
+    if (isFn(hp.addManagedListener)) {
+      track(hp.addManagedListener(barView.quota5hEl, 'click', onQClick));
+    } else {
+      barView.quota5hEl.addEventListener('click', onQClick);
+      track(() => {
+        if (isFn(barView.quota5hEl.removeEventListener)) barView.quota5hEl.removeEventListener('click', onQClick);
+      });
+    }
+  }
+  if (barView.quotaEl && isFn(barView.quotaEl.addEventListener)) {
+    if (isFn(hp.addManagedListener)) {
+      track(hp.addManagedListener(barView.quotaEl, 'click', onQClick));
+    } else {
+      barView.quotaEl.addEventListener('click', onQClick);
+      track(() => {
+        if (isFn(barView.quotaEl.removeEventListener)) barView.quotaEl.removeEventListener('click', onQClick);
+      });
+    }
+  }
 
   function isStructNode(n) {
     if (!n || n.nodeType !== 1) return false;

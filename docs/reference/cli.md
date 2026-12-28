@@ -46,7 +46,7 @@ node scripts/build-renderer.mjs [--out <dir>] [--check]
 
 ## `scripts/pack-release.mjs`
 
-Packages the cross-OS deterministic release archive (`antigravity-statusbar-v<version>.tar.gz`) and its SHA-256 checksum manifest (`SHA256SUMS.txt`) for Extenra `v6.0.0+` integrity-verified updates.
+Packages the cross-OS deterministic release archive (`antigravity-statusbar-v<version>.tar.gz`) and its SHA-256 checksum manifest (`SHA256SUMS.txt`) for Extenra `v6.1.0+` integrity-verified updates.
 
 ```bash
 node scripts/pack-release.mjs [--out-dir <dir>] [--check]

@@ -23,13 +23,6 @@ export function createBarView({ doc, i18n }) {
     return node;
   }
 
-  function appendAll(parent, ...children) {
-    for (let i = 0; i < children.length; i += 1) {
-      if (children[i]) parent.appendChild(children[i]);
-    }
-    return parent;
-  }
-
   function setText(el, text) {
     if (el && el.textContent !== text) {
       el.textContent = text;
@@ -39,13 +32,6 @@ export function createBarView({ doc, i18n }) {
   function clampPct(raw) {
     if (typeof raw !== 'number' || !Number.isFinite(raw)) return null;
     return Math.max(0, Math.min(100, raw));
-  }
-
-  function clearChildren(el) {
-    if (!el) return;
-    while (el.firstChild) {
-      el.removeChild(el.firstChild);
-    }
   }
 
   const barEl = el('div', 'agy-inline-statusbar');
@@ -72,7 +58,8 @@ export function createBarView({ doc, i18n }) {
   const ctxTextEl = doc.createElement('span');
   ctxTextEl.textContent = i18n.t().connecting;
 
-  appendAll(ctxBtn, trackEl, ctxTextEl);
+  ctxBtn.appendChild(trackEl);
+  ctxBtn.appendChild(ctxTextEl);
 
   const softBadgeEl = el('span', 'agy-inline-badge');
   softBadgeEl.style.display = 'none';
@@ -100,7 +87,16 @@ export function createBarView({ doc, i18n }) {
   quotaEl.type = 'button';
   quotaEl.textContent = `${i18n.t().quotaWeekly} --`;
 
-  appendAll(leftEl, leftDelegatedContainer, modelEl, ctxBtn, softBadgeEl, sep1, cacheEl, sep2, quota5hEl, sep3, quotaEl);
+  leftEl.appendChild(leftDelegatedContainer);
+  leftEl.appendChild(modelEl);
+  leftEl.appendChild(ctxBtn);
+  leftEl.appendChild(softBadgeEl);
+  leftEl.appendChild(sep1);
+  leftEl.appendChild(cacheEl);
+  leftEl.appendChild(sep2);
+  leftEl.appendChild(quota5hEl);
+  leftEl.appendChild(sep3);
+  leftEl.appendChild(quotaEl);
 
   const rightEl = el('div', 'agy-inline-right');
 
@@ -123,9 +119,14 @@ export function createBarView({ doc, i18n }) {
   settingsBtn.setAttribute('aria-label', i18n.t().settingsTitle);
   settingsBtn.setAttribute('aria-expanded', 'false');
 
-  appendAll(rightEl, noteEl, rightDelegatedContainer, customBtnsContainer, compactBtn, settingsBtn);
+  rightEl.appendChild(noteEl);
+  rightEl.appendChild(rightDelegatedContainer);
+  rightEl.appendChild(customBtnsContainer);
+  rightEl.appendChild(compactBtn);
+  rightEl.appendChild(settingsBtn);
 
-  appendAll(barEl, leftEl, rightEl);
+  barEl.appendChild(leftEl);
+  barEl.appendChild(rightEl);
 
   let lastSnapshotRenderKey = '';
   let lastQuotaRenderKey = '';
@@ -498,25 +499,16 @@ export function createBarView({ doc, i18n }) {
     quotaEl.title = '';
   }
 
-  function buildFrozenAnchorRect(el) {
-    if (!el || typeof el.getBoundingClientRect !== 'function') return null;
-    try {
-      const rect = el.getBoundingClientRect();
-      if (!rect || typeof rect !== 'object') return null;
-      return Object.freeze({
-        top: Number.isFinite(Number(rect.top)) ? Number(rect.top) : 0,
-        right: Number.isFinite(Number(rect.right)) ? Number(rect.right) : 0,
-        bottom: Number.isFinite(Number(rect.bottom)) ? Number(rect.bottom) : 0,
-        left: Number.isFinite(Number(rect.left)) ? Number(rect.left) : 0,
-        width: Number.isFinite(Number(rect.width)) ? Number(rect.width) : 0,
-        height: Number.isFinite(Number(rect.height)) ? Number(rect.height) : 0,
-      });
-    } catch (rectErr) {
-      if (typeof console !== 'undefined' && typeof console.warn === 'function') {
-        console.warn('[statusbar] getBoundingClientRect:', rectErr?.message || rectErr);
-      }
-      return null;
-    }
+  function buildFrozenAnchorRect(rect) {
+    if (!rect || typeof rect !== 'object') return null;
+    return Object.freeze({
+      top: Number.isFinite(Number(rect.top)) ? Number(rect.top) : 0,
+      right: Number.isFinite(Number(rect.right)) ? Number(rect.right) : 0,
+      bottom: Number.isFinite(Number(rect.bottom)) ? Number(rect.bottom) : 0,
+      left: Number.isFinite(Number(rect.left)) ? Number(rect.left) : 0,
+      width: Number.isFinite(Number(rect.width)) ? Number(rect.width) : 0,
+      height: Number.isFinite(Number(rect.height)) ? Number(rect.height) : 0,
+    });
   }
 
   function buildDelegatedButton(item) {
@@ -539,6 +531,16 @@ export function createBarView({ doc, i18n }) {
       if (!ev || ev.isTrusted !== true) return;
       if (isFn(item.onClick)) {
         try {
+          let anchorRect = null;
+          if (typeof b.getBoundingClientRect === 'function') {
+            try {
+              anchorRect = buildFrozenAnchorRect(b.getBoundingClientRect());
+            } catch (rectErr) {
+              if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+                console.warn('[statusbar] getBoundingClientRect:', rectErr?.message || rectErr);
+              }
+            }
+          }
           // Never pass raw Shadow DOM node (anchorEl) to peer plugins; pass frozen geometry snapshot only.
           item.onClick(
             Object.freeze({
@@ -546,7 +548,7 @@ export function createBarView({ doc, i18n }) {
               ctrlKey: Boolean(ev?.ctrlKey),
               metaKey: Boolean(ev?.metaKey),
               altKey: Boolean(ev?.altKey),
-              anchorRect: buildFrozenAnchorRect(b),
+              anchorRect,
             }),
           );
         } catch (cbErr) {
@@ -560,8 +562,12 @@ export function createBarView({ doc, i18n }) {
   }
 
   function renderDelegatedItems({ leftItems = [], rightItems = [] } = {}) {
-    clearChildren(leftDelegatedContainer);
-    clearChildren(rightDelegatedContainer);
+    while (leftDelegatedContainer.firstChild) {
+      leftDelegatedContainer.removeChild(leftDelegatedContainer.firstChild);
+    }
+    while (rightDelegatedContainer.firstChild) {
+      rightDelegatedContainer.removeChild(rightDelegatedContainer.firstChild);
+    }
     for (let i = 0; i < leftItems.length; i += 1) {
       leftDelegatedContainer.appendChild(buildDelegatedButton(leftItems[i]));
     }
@@ -578,7 +584,9 @@ export function createBarView({ doc, i18n }) {
       const k = activeEl.getAttribute('data-addon-btn-key');
       if (k) focusedKey = k;
     }
-    clearChildren(customBtnsContainer);
+    while (customBtnsContainer.firstChild) {
+      customBtnsContainer.removeChild(customBtnsContainer.firstChild);
+    }
     let restoreFocusEl = null;
     for (const btnDef of persistedButtons) {
       if (btnDef.enabled === false) continue;

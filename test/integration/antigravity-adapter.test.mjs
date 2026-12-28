@@ -918,14 +918,14 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
     const preserved = await fs.readFile(path.join(dataDir, 'settings.json'), 'utf8');
     assert.equal(preserved, '{"locale":"ko"}');
     const manifest = JSON.parse(await fs.readFile(path.join(destDir, 'plugin.json'), 'utf8'));
-    assert.equal(manifest.version, '6.0.1');
+    assert.equal(manifest.version, '6.1.0');
     const addonManifest = JSON.parse(
       await fs.readFile(path.join(destDir, 'addon-manifest.v4.json'), 'utf8'),
     );
     assert.equal(addonManifest.schemaVersion, 4);
     assert.equal(addonManifest.apiVersion, 3);
     assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-    assert.equal(addonManifest.version, '6.0.1');
+    assert.equal(addonManifest.version, '6.1.0');
     assert.equal(addonManifest.trustLevel, 'trusted');
     assert.deepEqual(addonManifest.compatibility.surfaces, ['desktop', 'remote-web']);
     assert.deepEqual(addonManifest.compatibility.hostProfiles, [
@@ -933,7 +933,7 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
       'antigravity-remote-web',
     ]);
     assert.equal(addonManifest.compatibility.excludeHostProfiles, undefined);
-    assert.equal(addonManifest.compatibility.minHostVersion, '6.0.0');
+    assert.equal(addonManifest.compatibility.minHostVersion, '6.1.0');
     assert.deepEqual(addonManifest.permissions.net, {
       localLoopback: ['antigravity-sidecar'],
     });
@@ -3768,4 +3768,186 @@ test('TC-TELEM-BREAKDOWN-01 (v3.11.11): scaleTokenBreakdownGroups targets chat b
   assert.equal(unclamped.tokenBreakdown.reduce((acc, g) => acc + g.tokens, 0), 25_000);
   assert.equal(unclamped.tokenBreakdown.find((g) => g.key === 'TOKEN_SOURCE_SYSTEM')?.tokens, 20_000);
   assert.equal(unclamped.tokenBreakdown.find((g) => g.key === 'TOKEN_TYPE_CHAT_MESSAGES')?.tokens, 5_000);
+});
+
+test('TC-ADAPTER-CHECKPOINT-TRIGGER-01: extractTailCheckpoint and telemetryAdapter distinguish host-native checkpoints from /compact checkpoints and track manual user input', async () => {
+  // 1. Host-native checkpoint preceded by tool + SYSTEM_MESSAGE -> trigger='host'
+  const hostOnly = extractTailCheckpoint(
+    [
+      { stepIndex: 26471, type: 'CORTEX_STEP_TYPE_GENERIC', status: 'CORTEX_STEP_STATUS_DONE' },
+      { stepIndex: 26472, type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE', status: 'CORTEX_STEP_STATUS_DONE' },
+      {
+        stepIndex: 26473,
+        type: 'CORTEX_STEP_TYPE_CHECKPOINT',
+        status: 'CORTEX_STEP_STATUS_DONE',
+        checkpoint: { includedStepIndexEnd: 26473, sessionSummary: 'host summary' },
+      },
+      { stepIndex: 26474, type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE' },
+    ],
+    26471,
+  );
+  assert.equal(hostOnly.lastCompletedStep, 26473);
+  assert.equal(hostOnly.lastCompletedTrigger, 'host');
+  assert.equal(hostOnly.lastCompactCommandStep, null);
+  assert.equal(hostOnly.lastCompactCommandCompletedStep, null);
+  assert.equal(hostOnly.lastNonCompactUserInputStep, null);
+
+  // 2. Queued /compact slashCommand + intervening SYSTEM_MESSAGE + CHECKPOINT + later manual USER_INPUT
+  const commandAndManual = extractTailCheckpoint(
+    [
+      { stepIndex: 26481, type: 'CORTEX_STEP_TYPE_VIEW_FILE', status: 'CORTEX_STEP_STATUS_DONE' },
+      {
+        stepIndex: 26482,
+        type: 'CORTEX_STEP_TYPE_USER_INPUT',
+        status: 'CORTEX_STEP_STATUS_DONE',
+        userInput: {
+          items: [
+            {
+              item: {
+                slashCommand: {
+                  info: { name: 'compact', type: 'SLASH_COMMAND_TYPE_SYSTEM' },
+                },
+              },
+            },
+          ],
+        },
+      },
+      {
+        stepIndex: 26483,
+        type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE',
+        status: 'CORTEX_STEP_STATUS_DONE',
+        systemMessage: { message: '[plan review due] ...' },
+      },
+      {
+        stepIndex: 26484,
+        type: 'CORTEX_STEP_TYPE_CHECKPOINT',
+        status: 'CORTEX_STEP_STATUS_DONE',
+        checkpoint: { includedStepIndexEnd: 26484, sessionSummary: 'compact summary' },
+      },
+      {
+        stepIndex: 26485,
+        type: 'CORTEX_STEP_TYPE_USER_INPUT',
+        status: 'CORTEX_STEP_STATUS_DONE',
+        userInput: { items: [{ text: '중단된 지점부터 이어서 진행해.' }] },
+      },
+    ],
+    26481,
+  );
+  assert.equal(commandAndManual.lastCompletedStep, 26484);
+  assert.equal(commandAndManual.lastCompletedTrigger, 'command');
+  assert.equal(commandAndManual.lastCompactCommandStep, 26482);
+  assert.equal(commandAndManual.lastCompactCommandCompletedStep, 26484);
+  assert.equal(commandAndManual.lastNonCompactUserInputStep, 26485);
+
+  // 3. Text `/compact` fallback & narrowed 1-step tail boundary (stepOffset > 0 -> 'unknown'; stepOffset === 0 -> 'host')
+  const textCompact = extractTailCheckpoint(
+    [
+      {
+        stepIndex: 50,
+        type: 'CORTEX_STEP_TYPE_USER_INPUT',
+        status: 'CORTEX_STEP_STATUS_DONE',
+        userInput: { items: [{ text: '/compact' }] },
+      },
+      {
+        stepIndex: 51,
+        type: 'CORTEX_STEP_TYPE_CHECKPOINT',
+        status: 'CORTEX_STEP_STATUS_DONE',
+        checkpoint: { includedStepIndexEnd: 51, sessionSummary: 'text compact' },
+      },
+    ],
+    50,
+  );
+  assert.equal(textCompact.lastCompletedTrigger, 'command');
+  assert.equal(textCompact.lastCompactCommandCompletedStep, 51);
+
+  const narrowedTail = extractTailCheckpoint(
+    [
+      {
+        stepIndex: 99,
+        type: 'CORTEX_STEP_TYPE_CHECKPOINT',
+        status: 'CORTEX_STEP_STATUS_DONE',
+        checkpoint: { includedStepIndexEnd: 99, sessionSummary: 'narrowed' },
+      },
+    ],
+    99,
+  );
+  assert.equal(narrowedTail.lastCompletedTrigger, 'unknown');
+
+  const atOrigin = extractTailCheckpoint(
+    [
+      {
+        stepIndex: 0,
+        type: 'CORTEX_STEP_TYPE_CHECKPOINT',
+        status: 'CORTEX_STEP_STATUS_DONE',
+        checkpoint: { includedStepIndexEnd: 0, sessionSummary: 'origin' },
+      },
+    ],
+    0,
+  );
+  assert.equal(atOrigin.lastCompletedTrigger, 'host');
+
+  // 4. End-to-end adapter preserves knownCheckpoints trigger ('host' -> 'command') across polls
+  let phase = 'host';
+  const adapter = createAntigravityTelemetryAdapter({
+    callUnaryRpc: async () => ({
+      trajectorySummaries: {
+        'sess-trigger-e2e': {
+          summary: 'E2E',
+          status: phase === 'host' ? 'CASCADE_RUN_STATUS_RUNNING' : 'CASCADE_RUN_STATUS_IDLE',
+          stepCount: phase === 'host' ? 26475 : 26485,
+        },
+      },
+    }),
+    readFirstStreamFrame: async () => {
+      throw new Error('LS stream exceeded 4MB cap');
+    },
+    getTailGeneratorMetadata: async () => [],
+    getTailTrajectorySteps: async () =>
+      phase === 'host'
+        ? {
+            stepOffset: 26471,
+            steps: [
+              { stepIndex: 26471, type: 'CORTEX_STEP_TYPE_GENERIC', status: 'CORTEX_STEP_STATUS_DONE' },
+              {
+                stepIndex: 26473,
+                type: 'CORTEX_STEP_TYPE_CHECKPOINT',
+                status: 'CORTEX_STEP_STATUS_DONE',
+                checkpoint: { includedStepIndexEnd: 26473, sessionSummary: 'host summary' },
+              },
+            ],
+          }
+        : {
+            stepOffset: 26481,
+            steps: [
+              {
+                stepIndex: 26482,
+                type: 'CORTEX_STEP_TYPE_USER_INPUT',
+                status: 'CORTEX_STEP_STATUS_DONE',
+                userInput: {
+                  items: [{ item: { slashCommand: { info: { name: 'compact' } } } }],
+                },
+              },
+              {
+                stepIndex: 26484,
+                type: 'CORTEX_STEP_TYPE_CHECKPOINT',
+                status: 'CORTEX_STEP_STATUS_DONE',
+                checkpoint: { includedStepIndexEnd: 26484, sessionSummary: 'cmd summary' },
+              },
+            ],
+          },
+    getQuotaSummaryRaw: async () => ({ data: null, stale: false, fetchedAt: Date.now() }),
+  });
+
+  const t1 = await adapter.getSessionTelemetry('sess-trigger-e2e', { includeTailSteps: true });
+  assert.equal(t1.tailStepsInspected, true);
+  assert.equal(t1.lastCompactedStep, 26473);
+  assert.equal(t1.lastCompactedTrigger, 'host');
+  assert.equal(t1.lastCompactCommandCompletedStep, null);
+
+  phase = 'command';
+  const t2 = await adapter.getSessionTelemetry('sess-trigger-e2e', { includeTailSteps: true });
+  assert.equal(t2.tailStepsInspected, true);
+  assert.equal(t2.lastCompactedStep, 26484);
+  assert.equal(t2.lastCompactedTrigger, 'command');
+  assert.equal(t2.lastCompactCommandCompletedStep, 26484);
 });

@@ -31,11 +31,11 @@ jobs:
           path: antigravity-statusbar
           persist-credentials: false
 
-      - name: Checkout @extenra/sdk sibling repository (v6.0.1)
+      - name: Checkout @extenra/sdk sibling repository (v6.1.0)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: jaeseongs95/extenra
-          ref: 10842a10cba5e2a33b1b8fde147fe561f3c4cf2b # v6.0.1
+          ref: 3449efd94fbc5254d774ec5e8c118b2b2bc58f83 # v6.1.0
           path: extenra
           fetch-depth: 1
           persist-credentials: false
@@ -95,8 +95,8 @@ jobs:
           node scripts/build-renderer.mjs --no-sync-manifest
           node scripts/build-renderer.mjs --check
 
-      - name: Verify AddonManifest.v4 & cross-module Acorn AST via @extenra/sdk
-        run: node ../extenra/packages/sdk/bin/ag-addon.js check
+      - name: Verify AddonManifest.v4 & AnalyzerPolicyV1 via @extenra/sdk
+        run: node ../extenra/packages/sdk/bin/ag-addon.js check --policy 1 --format text
 
       - name: Run unit tests
         run: npm run test:unit

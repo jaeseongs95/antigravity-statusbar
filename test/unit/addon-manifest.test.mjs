@@ -63,7 +63,7 @@ test('TC-ADDON-01: addon-manifest.v4.json conforms strictly to AddonManifest.v4 
   assert.equal(manifest.pluginId, 'antigravity-statusbar');
   assert.equal(manifest.displayName, 'Antigravity Statusbar');
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
-  assert.equal(manifest.version, '6.0.1');
+  assert.equal(manifest.version, '6.1.0');
   assert.equal(manifest.trustLevel, 'trusted');
   assert.deepEqual(manifest.settingsBridge, {
     fileName: DEFAULT_SETTINGS_BRIDGE_FILE,
@@ -95,7 +95,7 @@ test('TC-ADDON-01: addon-manifest.v4.json conforms strictly to AddonManifest.v4 
     surfaces: ['desktop', 'remote-web'],
     hostProfile: 'antigravity-desktop',
     hostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
-    minHostVersion: '6.0.0',
+    minHostVersion: '6.1.0',
   });
   assert.deepEqual(manifest.capabilities, ['renderer']);
   assert.deepEqual(manifest.entry, {
@@ -780,7 +780,7 @@ test('TC-ADDON-13 (v6.0.0): build-renderer.mjs emits deterministic credential-fr
   assert.equal(checkRes.ok, true);
   assert.match(checkRes.sha256, /^[a-f0-9]{64}$/);
   assert.equal(checkRes.rendererBundleSha256, checkRes.sha256);
-  assert.equal(checkRes.fileCount, 12);
+  assert.equal(checkRes.fileCount, 13);
   assert.ok(checkRes.bytes > 1000);
 
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'statusbar-build-renderer-'));
@@ -788,11 +788,11 @@ test('TC-ADDON-13 (v6.0.0): build-renderer.mjs emits deterministic credential-fr
     const outDir = path.join(tmpDir, 'runtime', 'renderer');
     const writeRes = await buildStaticRenderer({ outDir, check: false });
     assert.equal(writeRes.sha256, checkRes.sha256);
-    assert.equal(writeRes.fileCount, 12);
+    assert.equal(writeRes.fileCount, 13);
     const indexContent = await fs.readFile(path.join(outDir, 'index.js'), 'utf8');
     const bootstrapContent = await fs.readFile(path.join(outDir, 'bootstrap.js'), 'utf8');
     const outFiles = (await fs.readdir(outDir)).sort();
-    assert.equal(outFiles.length, 12);
+    assert.equal(outFiles.length, 13);
     const allContents = await Promise.all(
       outFiles.map((fileName) => fs.readFile(path.join(outDir, fileName), 'utf8')),
     );
@@ -824,7 +824,7 @@ test('TC-ADDON-13 (v6.0.0): build-renderer.mjs emits deterministic credential-fr
     await fs.writeFile(staleFile, '// stale\n', 'utf8');
     await assert.rejects(
       () => buildStaticRenderer({ outDir, check: true }),
-      /ERR_RENDERER_BUNDLE_OUT_OF_SYNC: expected 12 files, found 13/,
+      /ERR_RENDERER_BUNDLE_OUT_OF_SYNC: expected 13 files, found 14/,
     );
     await buildStaticRenderer({ outDir, check: false });
     await assert.rejects(() => fs.stat(staleFile));

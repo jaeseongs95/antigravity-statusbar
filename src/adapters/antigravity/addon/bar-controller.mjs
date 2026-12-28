@@ -55,25 +55,12 @@ export function createBarController({
   const MIN_LIMIT = 32000;
   const MAX_LIMIT = 980000;
 
+  let viewEl = null;
+  let composerEl = null;
   const st = {
     disposed: false,
-    viewEl: null,
-    composerEl: null,
     lastComposerModel: '',
     themeMode: E.TM.DARK,
-    popH: null,
-    popV: null,
-    popTab: E.PT.CONTEXT,
-    modH: null,
-    modV: null,
-    setH: null,
-    setOv: null,
-    setV: null,
-    setOpen: false,
-    noteTimer: null,
-    popFt: null,
-    modFt: null,
-    setFt: null,
     lastSessionId: '',
     snapshot: null,
     epoch: 0,
@@ -81,65 +68,86 @@ export function createBarController({
     inFlight: false,
     inFlightPromise: null,
     pendingRefresh: false,
-    compacting: false,
-    savingLimit: false,
     savingAutoCompact: false,
     savingAutoCompactMode: false,
-    togglingAddons: new Set(),
-    removingAddons: new Set(),
-    importingSettings: false,
     lastAddonsKey: '',
-    popKey: '',
-    modKey: '',
-    setKey: '',
     lastAutoErrAt: 0,
     snapFails: 0,
     connErr: null,
     bridgeErr: null,
     notifiedDisc: false,
-    // Controlled form drafts (preserved across live poll updates)
-    popupDraft: {
-      scope: E.LS.SESSION,
-      preset: '',
-      customLimit: '',
-      dirty: false,
-      syncedKey: '',
-      feedback: '',
-      feedbackIsErr: false,
-    },
-    modalDraft: {
-      defaultPreset: '',
-      defaultLimitInput: '',
-      defaultDirty: false,
-      modelNameInput: '',
-      modelPreset: '',
-      modelLimitInput: '',
-      feedback: '',
-      feedbackIsErr: false,
-    },
-    settingsDraft: {
-      feedback: '',
-      feedbackIsErr: false,
-    },
     updUnsub: null,
-    updateState: {
-      loaded: false,
-      supported: !isRemoteWeb,
-      ok: true,
-      currentVersion: typeof hp?.pluginVersion === 'string' ? hp.pluginVersion : '',
-      latestVersion: '',
-      updateAvailable: false,
-      releaseTag: '',
-      releaseUrl: '',
-      checkedAt: '',
-      pendingTrustApproval: false,
-      reason: '',
-      checking: false,
-      applying: false,
-      appliedVersion: '',
-      requiresTrustApproval: false,
-      requiresHostApproval: false,
-    },
+  };
+  const locks = {
+    compacting: false,
+    savingLimit: false,
+    togglingAddons: new Set(),
+    removingAddons: new Set(),
+    importingSettings: false,
+  };
+  const ov = {
+    popH: null,
+    popV: null,
+    popOut: null,
+    popTab: E.PT.CONTEXT,
+    modH: null,
+    modV: null,
+    modOut: null,
+    setH: null,
+    setOv: null,
+    setV: null,
+    setOpen: false,
+    popKey: '',
+    modKey: '',
+    setKey: '',
+  };
+  const timers = {
+    note: null,
+    pop: null,
+    mod: null,
+    set: null,
+  };
+  // Controlled form drafts (preserved across live poll updates)
+  const popupDraft = {
+    scope: E.LS.SESSION,
+    preset: '',
+    customLimit: '',
+    dirty: false,
+    syncedKey: '',
+    feedback: '',
+    feedbackIsErr: false,
+  };
+  const modalDraft = {
+    defaultPreset: '',
+    defaultLimitInput: '',
+    defaultDirty: false,
+    modelNameInput: '',
+    modelPreset: '',
+    modelLimitInput: '',
+    feedback: '',
+    feedbackIsErr: false,
+  };
+  const settingsDraft = {
+    feedback: '',
+    feedbackIsErr: false,
+  };
+  const updateState = {
+    loaded: false,
+    supported: !isRemoteWeb,
+    ok: true,
+    currentVersion: typeof hp?.pluginVersion === 'string' ? hp.pluginVersion : '',
+    latestVersion: '',
+    updateAvailable: false,
+    releaseTag: '',
+    releaseUrl: '',
+    checkedAt: '',
+    pendingTrustApproval: false,
+    reason: '',
+    checking: false,
+    applying: false,
+    appliedVersion: '',
+    requiresTrustApproval: false,
+    requiresHostApproval: false,
   };
 
   const HOST_APPROVAL_UPDATE_REASONS = new Set([
@@ -295,9 +303,9 @@ export function createBarController({
 
   function showNote(text, durationMs = 4000, toastVariant = null) {
     const safeText = redactUiText(text);
-    if (st.noteTimer) {
-      cancelTimeout(st.noteTimer);
-      st.noteTimer = null;
+    if (timers.note) {
+      cancelTimeout(timers.note);
+      timers.note = null;
     }
     if (safeText && toastVariant && emitToast(safeText, toastVariant, durationMs)) {
       barView.setNote('');
@@ -305,30 +313,30 @@ export function createBarController({
     }
     barView.setNote(safeText);
     if (safeText && durationMs > 0) {
-      st.noteTimer = scheduleTimeout(() => {
-        st.noteTimer = null;
+      timers.note = scheduleTimeout(() => {
+        timers.note = null;
         if (!st.disposed) barView.setNote('');
       }, durationMs);
     }
   }
 
   function getFeedbackTimer(kind) {
-    if (kind === E.FT.M) return st.modFt;
-    if (kind === E.FT.S) return st.setFt;
-    return st.popFt;
+    if (kind === E.FT.M) return timers.mod;
+    if (kind === E.FT.S) return timers.set;
+    return timers.pop;
   }
 
   function setFeedbackTimer(kind, timerId) {
-    if (kind === E.FT.M) st.modFt = timerId;
-    else if (kind === E.FT.S) st.setFt = timerId;
-    else st.popFt = timerId;
+    if (kind === E.FT.M) timers.mod = timerId;
+    else if (kind === E.FT.S) timers.set = timerId;
+    else timers.pop = timerId;
   }
 
   function setDraftFeedback(kind, text, isErr = false, action = null) {
     const safeText = redactUiText(text);
     const isModal = kind === E.FT.M;
     const isSettings = kind === E.FT.S;
-    const draft = isModal ? st.modalDraft : isSettings ? st.settingsDraft : st.popupDraft;
+    const draft = isModal ? modalDraft : isSettings ? settingsDraft : popupDraft;
     const ms = isModal ? 4000 : 3500;
     const sync = () => {
       if (isModal) patchModal();
@@ -400,8 +408,8 @@ export function createBarController({
   }
 
   function resolveDomSessionId() {
-    if (!st.viewEl) return '';
-    let cur = st.viewEl;
+    if (!viewEl) return '';
+    let cur = viewEl;
     while (cur && cur.nodeType === 1) {
       const attr = readCascadeId(cur);
       if (attr) return attr;
@@ -410,7 +418,7 @@ export function createBarController({
       if (isConvEl(cur)) break;
       cur = cur.parentElement;
     }
-    if (isConvEl(st.viewEl) && st.viewEl.childNodes) {
+    if (isConvEl(viewEl) && viewEl.childNodes) {
       let foundId = '';
       let ambiguous = false;
       const walk = (node) => {
@@ -431,7 +439,7 @@ export function createBarController({
           walk(ch);
         }
       };
-      walk(st.viewEl);
+      walk(viewEl);
       if (!ambiguous && foundId) return foundId;
     }
     return '';
@@ -459,8 +467,8 @@ export function createBarController({
   function getSessionId() {
     const domSid = resolveDomSessionId();
     if (domSid) return domSid;
-    if (isSubView(st.viewEl)) return '';
-    if (isRemoteWeb && (hasRemoteSessionPlaceholder(st.viewEl) || isConvEl(st.viewEl))) {
+    if (isSubView(viewEl)) return '';
+    if (isRemoteWeb && (hasRemoteSessionPlaceholder(viewEl) || isConvEl(viewEl))) {
       return sh.fallbackSessionId || '';
     }
     return '';
@@ -486,16 +494,19 @@ export function createBarController({
   }
 
   function isSkippedNode(el) {
-    return (
-      SKIP_TAGS.has(String(el.tagName || '').toUpperCase()) ||
-      Boolean(
-        ga(el, 'data-addon-host-owner') ||
-          ga(el, 'data-addon-host-ignore') !== null ||
-          ga(el, 'data-addon-host-slot') !== null ||
-          ga(el, 'aria-hidden') === 'true' ||
-          ga(el, 'contenteditable') === 'true' ||
-          ga(el, 'role') === 'textbox',
-      )
+    if (SKIP_TAGS.has(String(el.tagName || '').toUpperCase())) return true;
+    if (el === barView.barEl) return true;
+    if (isFn(hp?.isElementInsideIgnored)) {
+      try {
+        if (hp.isElementInsideIgnored(el)) return true;
+      } catch (ignErr) {
+        logWarn('isElementInsideIgnored', ignErr);
+      }
+    }
+    return Boolean(
+      ga(el, 'aria-hidden') === 'true' ||
+        ga(el, 'contenteditable') === 'true' ||
+        ga(el, 'role') === 'textbox',
     );
   }
 
@@ -572,8 +583,8 @@ export function createBarController({
   }
 
   function readComposerModelName() {
-    if (isSubView(st.viewEl)) return '';
-    const box = st.composerEl || (ga(st.viewEl, 'data-testid') === E.TD.IB ? st.viewEl : null);
+    if (isSubView(viewEl)) return '';
+    const box = composerEl || (ga(viewEl, 'data-testid') === E.TD.IB ? viewEl : null);
     if (!box) return '';
     let best = null;
     let seenInput = false;
@@ -600,7 +611,11 @@ export function createBarController({
         if (!meta.includes('model') && (hasAttAttr(n) || ATTACH_BOX_RE.test(meta))) continue;
       }
       const kids = n.childNodes;
-      if (kids?.length) for (let i = kids.length - 1; i >= 0; i -= 1) stk.push(kids[i]);
+      if (kids) {
+        const rev = [];
+        for (const ch of kids) rev.push(ch);
+        while (rev.length > 0) stk.push(rev.pop());
+      }
     }
     return best ? best.txt : '';
   }
@@ -647,27 +662,27 @@ export function createBarController({
   }
 
   function syncPopDraft(force = false) {
-    const scope = st.popupDraft.scope === E.LS.DEFAULT ? E.LS.DEFAULT : E.LS.SESSION;
+    const scope = popupDraft.scope === E.LS.DEFAULT ? E.LS.DEFAULT : E.LS.SESSION;
     const sid = getSessionId();
     const savedVal = getSavedLimitForScope(scope);
     const nextKey = `${sid}:${scope}:${savedVal === null ? 'null' : savedVal}`;
-    if (!force && (st.popupDraft.dirty || st.popupDraft.syncedKey === nextKey)) {
+    if (!force && (popupDraft.dirty || popupDraft.syncedKey === nextKey)) {
       return;
     }
-    st.popupDraft.syncedKey = nextKey;
-    st.popupDraft.dirty = false;
+    popupDraft.syncedKey = nextKey;
+    popupDraft.dirty = false;
     const strVal = savedVal !== null ? String(savedVal) : '';
-    st.popupDraft.customLimit = strVal;
-    st.popupDraft.preset = savedVal !== null && PRESETS.includes(savedVal) ? strVal : '';
+    popupDraft.customLimit = strVal;
+    popupDraft.preset = savedVal !== null && PRESETS.includes(savedVal) ? strVal : '';
   }
 
   function syncModDraft(force = false) {
-    if (!force && st.modalDraft.defaultDirty) return;
+    if (!force && modalDraft.defaultDirty) return;
     const defVal = typeof sh.defaultCustomLimit === 'number' ? sh.defaultCustomLimit : null;
     const strVal = defVal !== null ? String(defVal) : '';
-    st.modalDraft.defaultLimitInput = strVal;
-    st.modalDraft.defaultPreset = defVal !== null && PRESETS.includes(defVal) ? strVal : '';
-    st.modalDraft.defaultDirty = false;
+    modalDraft.defaultLimitInput = strVal;
+    modalDraft.defaultPreset = defVal !== null && PRESETS.includes(defVal) ? strVal : '';
+    modalDraft.defaultDirty = false;
   }
 
   function buildRemoteBridgeSummary() {
@@ -777,7 +792,7 @@ export function createBarController({
     const isKernelEvent = Object.hasOwn(rawPayload, 'plugin');
     const payload = isKernelEvent ? rawPayload.plugin : rawPayload;
     if (!payload || typeof payload !== 'object') return;
-    const u = st.updateState;
+    const u = updateState;
     u.loaded = true;
     if (typeof payload.supported === 'boolean') u.supported = payload.supported;
     if (typeof payload.ok === 'boolean') u.ok = payload.ok;
@@ -820,7 +835,7 @@ export function createBarController({
 
   function buildUpdateSummary() {
     const tr = i18n.t();
-    const u = st.updateState;
+    const u = updateState;
     const hasHttpsRelease = Boolean(u.releaseUrl && u.releaseUrl.startsWith('https://'));
     const canOpenReleaseNotes = Boolean(hasHttpsRelease && isFn(hp?.openExternal));
     const curVer = u.currentVersion || '--';
@@ -944,8 +959,8 @@ export function createBarController({
     if (!hasUpdatesApi || !isFn(hp?.checkForUpdate) || st.disposed) {
       return null;
     }
-    if (st.updateState.checking || st.updateState.applying) return null;
-    st.updateState.checking = true;
+    if (updateState.checking || updateState.applying) return null;
+    updateState.checking = true;
     refreshUpdateSurfaces();
     try {
       const res = await hp.checkForUpdate();
@@ -971,7 +986,7 @@ export function createBarController({
         } else {
           setSf(
             fmt(tr.updateCheckDoneUpToDate, {
-              ver: res.currentVersion || st.updateState.currentVersion || '--',
+              ver: res.currentVersion || updateState.currentVersion || '--',
             }),
             false,
           );
@@ -981,13 +996,13 @@ export function createBarController({
     } catch (err) {
       if (!st.disposed && notify) {
         const reason = formatSafeErr(err, E.UE.C);
-        st.updateState.ok = false;
-        st.updateState.reason = reason;
+        updateState.ok = false;
+        updateState.reason = reason;
         setSf(fmt(i18n.t().updateSummaryError, { reason }), true);
       }
       return null;
     } finally {
-      st.updateState.checking = false;
+      updateState.checking = false;
       if (!st.disposed) refreshUpdateSurfaces();
     }
   }
@@ -996,32 +1011,32 @@ export function createBarController({
     if (!hasUpdatesApi || !isFn(hp?.requestPluginUpdate) || st.disposed) {
       return null;
     }
-    if (st.updateState.checking || st.updateState.applying) return null;
-    st.updateState.applying = true;
+    if (updateState.checking || updateState.applying) return null;
+    updateState.applying = true;
     refreshUpdateSurfaces();
     try {
       const res = await hp.requestPluginUpdate();
       if (st.disposed) return null;
       const tr = i18n.t();
       if (res && (res.supported === false || res.reason === E.UE.D)) {
-        st.updateState.supported = false;
-        st.updateState.reason = E.UE.D;
+        updateState.supported = false;
+        updateState.reason = E.UE.D;
         setSf(tr.updateSummaryDesktopOnly, true);
         return res;
       }
       if (res && res.ok && res.applied) {
         const ver =
           (typeof res.version === 'string' && res.version.trim()) ||
-          st.updateState.latestVersion ||
-          st.updateState.currentVersion ||
+          updateState.latestVersion ||
+          updateState.currentVersion ||
           '';
         const needsTrust = Boolean(res.requiresTrustApproval);
-        st.updateState.appliedVersion = ver;
-        st.updateState.requiresTrustApproval = needsTrust;
-        st.updateState.pendingTrustApproval = needsTrust;
-        st.updateState.updateAvailable = false;
-        st.updateState.ok = true;
-        st.updateState.reason = '';
+        updateState.appliedVersion = ver;
+        updateState.requiresTrustApproval = needsTrust;
+        updateState.pendingTrustApproval = needsTrust;
+        updateState.updateAvailable = false;
+        updateState.ok = true;
+        updateState.reason = '';
         setSf(
           fmt(
             needsTrust ? tr.updateSummaryAppliedTrust : tr.updateSummaryApplied,
@@ -1033,19 +1048,19 @@ export function createBarController({
       }
       const failReason = (res && res.reason) || E.UE.A;
       if ((res && res.requiresHostApproval === true) || HOST_APPROVAL_UPDATE_REASONS.has(failReason)) {
-        st.updateState.requiresHostApproval = true;
-        st.updateState.ok = true;
-        st.updateState.reason = failReason;
+        updateState.requiresHostApproval = true;
+        updateState.ok = true;
+        updateState.reason = failReason;
         setSf(
           fmt(tr.updateSummaryHostApproval, {
-            ver: st.updateState.latestVersion || st.updateState.currentVersion || '--',
+            ver: updateState.latestVersion || updateState.currentVersion || '--',
           }),
           false,
         );
         return res;
       }
-      st.updateState.ok = false;
-      st.updateState.reason = failReason;
+      updateState.ok = false;
+      updateState.reason = failReason;
       setSf(
         resolveUpdateFailureMessage(tr, failReason) ||
           fmt(tr.updateApplyFailed, { reason: failReason }),
@@ -1055,19 +1070,19 @@ export function createBarController({
     } catch (err) {
       if (!st.disposed) {
         const reason = formatSafeErr(err, E.UE.A);
-        st.updateState.ok = false;
-        st.updateState.reason = reason;
+        updateState.ok = false;
+        updateState.reason = reason;
         setSf(fmt(i18n.t().updateApplyFailed, { reason }), true);
       }
       return null;
     } finally {
-      st.updateState.applying = false;
+      updateState.applying = false;
       if (!st.disposed) refreshUpdateSurfaces();
     }
   }
 
   function handleOpenReleaseNotes() {
-    const url = st.updateState.releaseUrl;
+    const url = updateState.releaseUrl;
     if (!url || !url.startsWith('https://') || !isFn(hp?.openExternal)) return;
     try {
       void Promise.resolve(hp.openExternal(url)).catch((openErr) => logWarn('openExternal', openErr));
@@ -1143,7 +1158,7 @@ export function createBarController({
     }
     const ok = Boolean(res && res.ok !== false);
     const msg = ok ? tr.summaryCopied : tr.summaryCopyFailed;
-    if (st.popH) setPf(msg, !ok);
+    if (ov.popH) setPf(msg, !ok);
     else emitToast(msg, ok ? E.UV.S : E.UV.E, 3000);
     return ok;
   }
@@ -1186,8 +1201,8 @@ export function createBarController({
   }
 
   async function handleImportSettings() {
-    if (st.disposed || st.importingSettings || !isFn(hp?.importText)) return false;
-    st.importingSettings = true;
+    if (st.disposed || locks.importingSettings || !isFn(hp?.importText)) return false;
+    locks.importingSettings = true;
     const tr = i18n.t();
     try {
       let res;
@@ -1263,7 +1278,7 @@ export function createBarController({
       setSf(formatSafeErr(err, tr.settingsImportFailed), true);
       return false;
     } finally {
-      st.importingSettings = false;
+      locks.importingSettings = false;
     }
   }
 
@@ -1274,23 +1289,23 @@ export function createBarController({
       snap: st.snapshot,
       displayModelName: modelInfo.displayModelName,
       runtimeModelName: modelInfo.runtimeModelName,
-      scope: st.popupDraft.scope,
-      customLimit: st.popupDraft.customLimit,
-      preset: st.popupDraft.preset,
-      popupFeedback: st.popupDraft.feedback,
-      popupFeedbackIsErr: st.popupDraft.feedbackIsErr,
+      scope: popupDraft.scope,
+      customLimit: popupDraft.customLimit,
+      preset: popupDraft.preset,
+      popupFeedback: popupDraft.feedback,
+      popupFeedbackIsErr: popupDraft.feedbackIsErr,
       defaultCustomLimit:
         typeof sh.defaultCustomLimit === 'number' ? sh.defaultCustomLimit : null,
-      defaultLimitInput: st.modalDraft.defaultLimitInput,
-      defaultPreset: st.modalDraft.defaultPreset,
+      defaultLimitInput: modalDraft.defaultLimitInput,
+      defaultPreset: modalDraft.defaultPreset,
       modelLimits: Array.isArray(sh.modelLimits) ? sh.modelLimits : [],
       currentModelName: modelInfo.displayModelName,
-      modelNameInput: st.modalDraft.modelNameInput,
-      modelLimitInput: st.modalDraft.modelLimitInput,
-      modelPreset: st.modalDraft.modelPreset,
+      modelNameInput: modalDraft.modelNameInput,
+      modelLimitInput: modalDraft.modelLimitInput,
+      modelPreset: modalDraft.modelPreset,
       sessionOverrideLimit: getSavedLimitForScope(E.LS.SESSION),
-      modalFeedback: st.modalDraft.feedback,
-      modalFeedbackIsErr: st.modalDraft.feedbackIsErr,
+      modalFeedback: modalDraft.feedback,
+      modalFeedbackIsErr: modalDraft.feedbackIsErr,
       isRemoteWeb,
       remoteBridgeConnected: isBridgeOn(),
       canOpenHostBridgeDialog: Boolean(isRemoteWeb && isFn(hp?.openHostBridgeDialog)),
@@ -1307,89 +1322,105 @@ export function createBarController({
         sh.autoCompactWhileRunning === E.AC.DEFER ? E.AC.DEFER : E.AC.RESUME,
       addonsList: getCombinedAddonsForSettings(),
       updateInfo: buildUpdateSummary(),
-      settingsFeedback: st.settingsDraft.feedback,
-      settingsFeedbackIsErr: st.settingsDraft.feedbackIsErr,
+      settingsFeedback: settingsDraft.feedback,
+      settingsFeedbackIsErr: settingsDraft.feedbackIsErr,
     };
   }
 
-  function wrapCanvasHandle(handle, view) {
-    if (!handle || !view) return handle;
+  function buildWrappedCanvasHandle(rawHandle, view) {
+    if (!rawHandle || !view) return rawHandle;
+    const rawGetById = isFn(rawHandle.getElementById) ? rawHandle.getElementById : null;
     return Object.freeze({
-      ...handle,
-      getElementById: (id) =>
-        view.getElementById(id) ||
-        (isFn(handle.getElementById) ? handle.getElementById(id) : null),
+      overlayId: rawHandle.overlayId,
+      kind: rawHandle.kind,
+      surfaceMode: rawHandle.surfaceMode,
+      element: rawHandle.element,
+      bodyEl: rawHandle.bodyEl,
+      attributionBadge: rawHandle.attributionBadge,
+      pushEscapeHandler: rawHandle.pushEscapeHandler,
+      getPlacement: rawHandle.getPlacement,
+      reposition: rawHandle.reposition,
+      update: rawHandle.update,
+      setTitle: rawHandle.setTitle,
+      getState: rawHandle.getState,
+      getElementById: (id) => view.getElementById(id) || (rawGetById ? rawGetById(id) : null),
+      close: rawHandle.close,
     });
   }
 
   function syncBar() {
-    if (st.popH) {
-      barView.setExpandedState({ open: true, activeTab: st.popTab });
+    if (ov.popH) {
+      barView.setExpandedState({ open: true, activeTab: ov.popTab });
       return;
     }
-    if (st.setOpen) {
+    if (ov.setOpen) {
       barView.setExpandedState({ open: true, activeTab: E.PT.SETTINGS });
       return;
     }
     barView.setExpandedState({ open: false, activeTab: E.PT.CONTEXT });
   }
 
-  function syncOverlaySurface(handle, view, getKey, setKey, title, shouldReposition = false) {
-    if (!view || st.disposed) return;
+  function syncOverlaySurface(view, getKey, setKey, title) {
+    if (!view || st.disposed) return false;
     try {
       const data = buildSurfaceData();
       const keyObj = title ? { loc: i18n.getLocale(), title, data } : { loc: i18n.getLocale(), data };
       const patchKey = JSON.stringify(keyObj);
-      if (patchKey === getKey()) return;
+      if (patchKey === getKey()) return false;
       setKey(patchKey);
       view.update(data);
-      if (title && handle && isFn(handle.setTitle)) handle.setTitle(title);
-      if (shouldReposition && handle && isFn(handle.reposition)) handle.reposition();
+      return true;
     } catch (syncErr) {
       logWarn('syncOverlaySurface', syncErr);
+      return false;
     }
   }
 
   function patchPopup() {
-    if (!st.popH) return;
-    syncOverlaySurface(
-      st.popH,
-      st.popV,
-      () => st.popKey,
+    if (!ov.popH) return;
+    const title = i18n.t().settingsTitle;
+    const updated = syncOverlaySurface(
+      ov.popV,
+      () => ov.popKey,
       (k) => {
-        st.popKey = k;
+        ov.popKey = k;
       },
-      i18n.t().settingsTitle,
-      true,
+      title,
     );
+    if (updated) {
+      if (title && isFn(ov.popH.setTitle)) ov.popH.setTitle(title);
+      if (isFn(ov.popH.reposition)) ov.popH.reposition();
+    }
   }
 
   function patchModal() {
     if (st.disposed) return;
-    if (st.modH) {
-      syncOverlaySurface(
-        st.modH,
-        st.modV,
-        () => st.modKey,
+    if (ov.modH) {
+      const title = i18n.t().globalModalTitle;
+      const updated = syncOverlaySurface(
+        ov.modV,
+        () => ov.modKey,
         (k) => {
-          st.modKey = k;
+          ov.modKey = k;
         },
-        i18n.t().globalModalTitle,
+        title,
       );
+      if (updated && title && isFn(ov.modH.setTitle)) {
+        ov.modH.setTitle(title);
+      }
     }
-    if (st.setOpen && st.setV) {
+    if (ov.setOpen && ov.setV) {
       patchSettings();
     }
   }
 
   function patchSettings() {
-    if (!st.setOpen) return;
+    if (!ov.setOpen) return;
     syncOverlaySurface(
-      null,
-      st.setV,
-      () => st.setKey,
+      ov.setV,
+      () => ov.setKey,
       (k) => {
-        st.setKey = k;
+        ov.setKey = k;
       },
       '',
     );
@@ -1398,12 +1429,19 @@ export function createBarController({
   function setTheme(mode) {
     const normalized = mode === E.TM.LIGHT ? E.TM.LIGHT : E.TM.DARK;
     st.themeMode = normalized;
-    if (st.popV) st.popV.setTheme(normalized);
-    if (st.modV) st.modV.setTheme(normalized);
-    if (st.setV) st.setV.setTheme(normalized);
+    if (ov.popV) ov.popV.setTheme(normalized);
+    if (ov.modV) ov.modV.setTheme(normalized);
+    if (ov.setV) ov.setV.setTheme(normalized);
   }
 
-  function disposeOverlayHandleAndView(handle, view) {
+  function closeContextPopup() {
+    const handle = ov.popH;
+    if (!handle) return;
+    const view = ov.popV;
+    ov.popH = null;
+    ov.popV = null;
+    ov.popOut = null;
+    ov.popKey = '';
     if (view) {
       try {
         view.dispose();
@@ -1416,27 +1454,29 @@ export function createBarController({
     } catch (closeErr) {
       logWarn('handle.close', closeErr);
     }
-  }
-
-  function closeContextPopup() {
-    const handle = st.popH;
-    if (!handle) return;
-    const view = st.popV;
-    st.popH = null;
-    st.popV = null;
-    st.popKey = '';
-    disposeOverlayHandleAndView(handle, view);
     syncBar();
   }
 
   function closeGlobalModal() {
-    const handle = st.modH;
+    const handle = ov.modH;
     if (!handle) return;
-    const view = st.modV;
-    st.modH = null;
-    st.modV = null;
-    st.modKey = '';
-    disposeOverlayHandleAndView(handle, view);
+    const view = ov.modV;
+    ov.modH = null;
+    ov.modV = null;
+    ov.modOut = null;
+    ov.modKey = '';
+    if (view) {
+      try {
+        view.dispose();
+      } catch (dispErr) {
+        logWarn('view.dispose', dispErr);
+      }
+    }
+    try {
+      handle.close();
+    } catch (closeErr) {
+      logWarn('handle.close', closeErr);
+    }
   }
 
   function buildSharedSettingsHandlers() {
@@ -1456,58 +1496,60 @@ export function createBarController({
     return {
       onClearSessionLimit: () => void handleClearCurrentSessionLimit(),
       onDefaultPreset: (val) => {
-        st.modalDraft.defaultDirty = true;
-        st.modalDraft.defaultPreset = String(val || '');
-        st.modalDraft.defaultLimitInput = String(val || '');
-        st.modalDraft.feedback = '';
+        modalDraft.defaultDirty = true;
+        modalDraft.defaultPreset = String(val || '');
+        modalDraft.defaultLimitInput = String(val || '');
+        modalDraft.feedback = '';
         patchModal();
       },
       onDefaultInput: (val) => {
-        st.modalDraft.defaultDirty = true;
-        st.modalDraft.defaultLimitInput = String(val ?? '');
-        const raw = st.modalDraft.defaultLimitInput.replace(/[\s,]/g, '').trim();
+        const nextInput = String(val ?? '');
+        modalDraft.defaultDirty = true;
+        modalDraft.defaultLimitInput = nextInput;
+        const raw = nextInput.replace(/[\s,]/g, '').trim();
         const parsed = raw ? Number(raw) : Number.NaN;
-        st.modalDraft.defaultPreset = PRESETS.includes(parsed) ? String(parsed) : '';
-        st.modalDraft.feedback = '';
+        modalDraft.defaultPreset = PRESETS.includes(parsed) ? String(parsed) : '';
+        modalDraft.feedback = '';
         patchModal();
       },
-      onDefaultApply: () => void handleSaveGlobalDefault(st.modalDraft.defaultLimitInput),
+      onDefaultApply: () => void handleSaveGlobalDefault(modalDraft.defaultLimitInput),
       onDefaultReset: () => {
-        st.modalDraft.defaultLimitInput = '';
-        st.modalDraft.defaultPreset = '';
+        modalDraft.defaultLimitInput = '';
+        modalDraft.defaultPreset = '';
         void handleSaveGlobalDefault('');
       },
       onUseCurrentModel: () => {
         const curModel = resolveModelDisplay(st.snapshot).displayModelName;
         if (curModel) {
-          st.modalDraft.modelNameInput = curModel;
+          modalDraft.modelNameInput = curModel;
           patchModal();
         }
       },
       onModelNameInput: (val) => {
-        st.modalDraft.modelNameInput = String(val ?? '');
-        st.modalDraft.feedback = '';
+        modalDraft.modelNameInput = String(val ?? '');
+        modalDraft.feedback = '';
       },
       onModelPreset: (val) => {
-        st.modalDraft.modelPreset = String(val || '');
-        st.modalDraft.modelLimitInput = String(val || '');
-        st.modalDraft.feedback = '';
+        modalDraft.modelPreset = String(val || '');
+        modalDraft.modelLimitInput = String(val || '');
+        modalDraft.feedback = '';
         patchModal();
       },
       onModelLimitInput: (val) => {
-        st.modalDraft.modelLimitInput = String(val ?? '');
-        const raw = st.modalDraft.modelLimitInput.replace(/[\s,]/g, '').trim();
+        const nextInput = String(val ?? '');
+        modalDraft.modelLimitInput = nextInput;
+        const raw = nextInput.replace(/[\s,]/g, '').trim();
         const parsed = raw ? Number(raw) : Number.NaN;
-        st.modalDraft.modelPreset = PRESETS.includes(parsed) ? String(parsed) : '';
-        st.modalDraft.feedback = '';
+        modalDraft.modelPreset = PRESETS.includes(parsed) ? String(parsed) : '';
+        modalDraft.feedback = '';
         patchModal();
       },
-      onModelSave: () => void handleSaveModelLimit(st.modalDraft.modelNameInput, st.modalDraft.modelLimitInput),
+      onModelSave: () => void handleSaveModelLimit(modalDraft.modelNameInput, modalDraft.modelLimitInput),
       onModelEdit: (item) => {
         if (!item) return;
-        st.modalDraft.modelNameInput = String(item.model || '');
-        st.modalDraft.modelLimitInput = String(item.limit || '');
-        st.modalDraft.modelPreset = PRESETS.includes(item.limit) ? String(item.limit) : '';
+        modalDraft.modelNameInput = String(item.model || '');
+        modalDraft.modelLimitInput = String(item.limit || '');
+        modalDraft.modelPreset = PRESETS.includes(item.limit) ? String(item.limit) : '';
         patchModal();
       },
       onModelRemove: (modelName) => void handleSaveModelLimit(modelName, null),
@@ -1515,18 +1557,18 @@ export function createBarController({
   }
 
   function handlePopupScopeChange(value) {
-    st.popupDraft.scope = value === E.LS.DEFAULT ? E.LS.DEFAULT : E.LS.SESSION;
+    popupDraft.scope = value === E.LS.DEFAULT ? E.LS.DEFAULT : E.LS.SESSION;
     if (
-      st.popupDraft.dirty &&
-      parseStrictLimitInput(st.popupDraft.customLimit, { allowBlank: false }).ok
+      popupDraft.dirty &&
+      parseStrictLimitInput(popupDraft.customLimit, { allowBlank: false }).ok
     ) {
-      st.popupDraft.feedback = '';
+      popupDraft.feedback = '';
       patchPopup();
       return;
     }
-    st.popupDraft.dirty = false;
-    st.popupDraft.syncedKey = '';
-    st.popupDraft.feedback = '';
+    popupDraft.dirty = false;
+    popupDraft.syncedKey = '';
+    popupDraft.feedback = '';
     syncPopDraft(true);
     patchPopup();
   }
@@ -1534,21 +1576,21 @@ export function createBarController({
   function openContextPopup(anchorEl, initialTab = E.PT.CONTEXT) {
     if (st.disposed || !hp || !isFn(hp.openPopup)) return null;
     const requestedTab = initialTab === E.PT.SETTINGS ? E.PT.SETTINGS : E.PT.CONTEXT;
-    if (st.popH) {
-      if (st.popTab !== requestedTab && st.popV) {
-        st.popTab = requestedTab;
-        st.popV.setTab(requestedTab);
+    if (ov.popH) {
+      if (ov.popTab !== requestedTab && ov.popV) {
+        ov.popTab = requestedTab;
+        ov.popV.setTab(requestedTab);
         syncBar();
-        return wrapCanvasHandle(st.popH, st.popV);
+        return ov.popOut || ov.popH;
       }
       closeContextPopup();
       return null;
     }
-    st.popTab = requestedTab;
-    st.popupDraft.feedback = '';
-    st.popupDraft.feedbackIsErr = false;
-    st.settingsDraft.feedback = '';
-    st.settingsDraft.feedbackIsErr = false;
+    ov.popTab = requestedTab;
+    popupDraft.feedback = '';
+    popupDraft.feedbackIsErr = false;
+    settingsDraft.feedback = '';
+    settingsDraft.feedbackIsErr = false;
     syncPopDraft(true);
 
     const prefer = requestedTab === E.PT.SETTINGS ? 'top-end' : 'top-start';
@@ -1592,9 +1634,10 @@ export function createBarController({
       placement,
       closeOnOutsideClick: true,
       onClose() {
-        const view = st.popV;
-        st.popH = null;
-        st.popV = null;
+        const view = ov.popV;
+        ov.popH = null;
+        ov.popV = null;
+        ov.popOut = null;
         if (view) {
           try {
             view.dispose();
@@ -1606,7 +1649,7 @@ export function createBarController({
       },
     });
     if (!handle || !handle.bodyEl || !surfaceViews) {
-      st.popH = handle || null;
+      ov.popH = handle || null;
       syncBar();
       return handle || null;
     }
@@ -1616,8 +1659,8 @@ export function createBarController({
       isRemoteWeb,
       handlers: {
         onTabChange: (tab) => {
-          st.popTab = tab === E.PT.SETTINGS ? E.PT.SETTINGS : E.PT.CONTEXT;
-          if (st.popTab === E.PT.SETTINGS && !st.updateState.loaded) {
+          ov.popTab = tab === E.PT.SETTINGS ? E.PT.SETTINGS : E.PT.CONTEXT;
+          if (ov.popTab === E.PT.SETTINGS && !updateState.loaded) {
             void loadUpdateStatus();
           }
           syncBar();
@@ -1625,19 +1668,20 @@ export function createBarController({
         },
         onScopeChange: handlePopupScopeChange,
         onPresetChange: (val) => {
-          st.popupDraft.dirty = true;
-          st.popupDraft.preset = String(val || '');
-          st.popupDraft.customLimit = String(val || '');
-          st.popupDraft.feedback = '';
+          popupDraft.dirty = true;
+          popupDraft.preset = String(val || '');
+          popupDraft.customLimit = String(val || '');
+          popupDraft.feedback = '';
           patchPopup();
         },
         onCustomLimitInput: (val) => {
-          st.popupDraft.dirty = true;
-          st.popupDraft.customLimit = String(val ?? '');
-          const raw = st.popupDraft.customLimit.replace(/[\s,]/g, '').trim();
+          const nextInput = String(val ?? '');
+          popupDraft.dirty = true;
+          popupDraft.customLimit = nextInput;
+          const raw = nextInput.replace(/[\s,]/g, '').trim();
           const parsed = raw ? Number(raw) : Number.NaN;
-          st.popupDraft.preset = PRESETS.includes(parsed) ? String(parsed) : '';
-          st.popupDraft.feedback = '';
+          popupDraft.preset = PRESETS.includes(parsed) ? String(parsed) : '';
+          popupDraft.feedback = '';
           patchPopup();
         },
         onApplyLimit: () => void handleApplyLimit(),
@@ -1650,30 +1694,32 @@ export function createBarController({
       },
     });
     const initData = buildSurfaceData();
-    st.popKey = JSON.stringify({
+    ov.popKey = JSON.stringify({
       loc: i18n.getLocale(),
       title: i18n.t().settingsTitle,
       data: initData,
     });
     view.update(initData);
-    st.popH = handle;
-    st.popV = view;
-    if (requestedTab === E.PT.SETTINGS && !st.updateState.loaded) {
+    ov.popH = handle;
+    ov.popV = view;
+    const popOut = buildWrappedCanvasHandle(handle, view);
+    ov.popOut = popOut;
+    if (requestedTab === E.PT.SETTINGS && !updateState.loaded) {
       void loadUpdateStatus();
     }
     syncBar();
-    return wrapCanvasHandle(handle, view);
+    return popOut;
   }
 
   function openGlobalLimits() {
     if (st.disposed || !hp || !isFn(hp.openModal)) return null;
     closeContextPopup();
-    if (st.modH) {
+    if (ov.modH) {
       patchModal();
-      return wrapCanvasHandle(st.modH, st.modV);
+      return ov.modOut || ov.modH;
     }
-    st.modalDraft.feedback = '';
-    st.modalDraft.feedbackIsErr = false;
+    modalDraft.feedback = '';
+    modalDraft.feedbackIsErr = false;
     syncModDraft(true);
     const handle = hp.openModal({
       title: i18n.t().globalModalTitle,
@@ -1681,9 +1727,10 @@ export function createBarController({
       showLocaleSwitch: true,
       placement: { zone: 'surface-center', width: 560 },
       onClose() {
-        const view = st.modV;
-        st.modH = null;
-        st.modV = null;
+        const view = ov.modV;
+        ov.modH = null;
+        ov.modV = null;
+        ov.modOut = null;
         if (view) {
           try {
             view.dispose();
@@ -1694,7 +1741,7 @@ export function createBarController({
       },
     });
     if (!handle || !handle.bodyEl || !surfaceViews) {
-      st.modH = handle || null;
+      ov.modH = handle || null;
       return handle || null;
     }
     const view = surfaceViews.mountSettingsCanvas(handle.bodyEl, {
@@ -1703,15 +1750,17 @@ export function createBarController({
       handlers: buildGlobalLimitHandlers(),
     });
     const initModalData = buildSurfaceData();
-    st.modKey = JSON.stringify({
+    ov.modKey = JSON.stringify({
       loc: i18n.getLocale(),
       title: i18n.t().globalModalTitle,
       data: initModalData,
     });
     view.update(initModalData);
-    st.modH = handle;
-    st.modV = view;
-    return wrapCanvasHandle(handle, view);
+    ov.modH = handle;
+    ov.modV = view;
+    const modOut = buildWrappedCanvasHandle(handle, view);
+    ov.modOut = modOut;
+    return modOut;
   }
 
   function registerUnifiedSettingsPage() {
@@ -1726,16 +1775,16 @@ export function createBarController({
       order: 50,
       width: 640,
       render(canvasRoot, overlayHandle) {
-        if (st.setV) {
+        if (ov.setV) {
           try {
-            st.setV.dispose();
+            ov.setV.dispose();
           } catch (dispErr) {
             logWarn('setV.dispose', dispErr);
           }
-          st.setV = null;
+          ov.setV = null;
         }
-        st.setOpen = true;
-        st.setOv = overlayHandle || null;
+        ov.setOpen = true;
+        ov.setOv = overlayHandle || null;
         syncModDraft(true);
         if (!canvasRoot || !surfaceViews) return;
         const isInlineSettings = Boolean(
@@ -1754,23 +1803,23 @@ export function createBarController({
           },
         });
         const initSettingsData = buildSurfaceData();
-        st.setKey = JSON.stringify({
+        ov.setKey = JSON.stringify({
           loc: i18n.getLocale(),
           data: initSettingsData,
         });
         view.update(initSettingsData);
-        st.setV = view;
-        if (!st.updateState.loaded) {
+        ov.setV = view;
+        if (!updateState.loaded) {
           void loadUpdateStatus();
         }
         syncBar();
       },
       onClose() {
-        const view = st.setV;
-        st.setOpen = false;
-        st.setOv = null;
-        st.setV = null;
-        st.setKey = '';
+        const view = ov.setV;
+        ov.setOpen = false;
+        ov.setOv = null;
+        ov.setV = null;
+        ov.setKey = '';
         if (view) {
           try {
             view.dispose();
@@ -1781,7 +1830,7 @@ export function createBarController({
         syncBar();
       },
     });
-    st.setH = reg;
+    ov.setH = reg;
     return reg;
   }
 
@@ -1789,15 +1838,15 @@ export function createBarController({
     if (st.disposed) return null;
     closeContextPopup();
     closeGlobalModal();
-    st.settingsDraft.feedback = '';
-    st.settingsDraft.feedbackIsErr = false;
-    st.modalDraft.feedback = '';
-    st.modalDraft.feedbackIsErr = false;
-    if (st.setH && isFn(st.setH.open)) {
-      st.setOpen = true;
-      const handle = st.setH.open();
+    settingsDraft.feedback = '';
+    settingsDraft.feedbackIsErr = false;
+    modalDraft.feedback = '';
+    modalDraft.feedbackIsErr = false;
+    if (ov.setH && isFn(ov.setH.open)) {
+      ov.setOpen = true;
+      const handle = ov.setH.open();
       syncBar();
-      return wrapCanvasHandle(handle, st.setV);
+      return buildWrappedCanvasHandle(handle, ov.setV);
     }
     return null;
   }
@@ -1822,8 +1871,8 @@ export function createBarController({
 
   async function handleToggleAddon(id, enabled, isRuntime) {
     const key = `${isRuntime ? 'r' : 'p'}:${id}`;
-    if (st.togglingAddons.has(key)) return;
-    st.togglingAddons.add(key);
+    if (locks.togglingAddons.has(key)) return;
+    locks.togglingAddons.add(key);
     try {
       const updated = await api.post(E.AP.ADDONS_TOGGLE, { id, enabled, runtime: isRuntime });
       addons.applyPersistedSettings(updated);
@@ -1832,7 +1881,7 @@ export function createBarController({
     } catch (err) {
       setSf(formatSafeErr(err, i18n.t().genericError), true);
     } finally {
-      st.togglingAddons.delete(key);
+      locks.togglingAddons.delete(key);
     }
   }
 
@@ -1842,8 +1891,8 @@ export function createBarController({
       render();
       return;
     }
-    if (st.removingAddons.has(id)) return;
-    st.removingAddons.add(id);
+    if (locks.removingAddons.has(id)) return;
+    locks.removingAddons.add(id);
     try {
       if (isFn(hp?.confirm)) {
         const tr = i18n.t();
@@ -1878,7 +1927,7 @@ export function createBarController({
     } catch (err) {
       setSf(formatSafeErr(err, i18n.t().genericError), true);
     } finally {
-      st.removingAddons.delete(id);
+      locks.removingAddons.delete(id);
     }
   }
 
@@ -1924,14 +1973,14 @@ export function createBarController({
 
     const configured = isApiConfigured();
     const remoteBridgeConnected = isBridgeOn();
-    const isSubagentView = Boolean(snap?.isSubagent || isSubView(st.viewEl));
+    const isSubagentView = Boolean(snap?.isSubagent || isSubView(viewEl));
     barView.renderSnapshot({
       snap,
       connected: api.isConnected(),
       configured,
       isRemoteWeb,
       remoteBridgeConnected,
-      compacting: st.compacting,
+      compacting: locks.compacting,
       hasSession: Boolean(getSessionId()),
       isSubagent: isSubagentView,
       bridgeError: st.bridgeErr,
@@ -1963,14 +2012,14 @@ export function createBarController({
     }
     barView.renderQuota(sh.quotaState, resolveModelDisplay(st.snapshot).displayModelName);
 
-    if (st.popH) {
+    if (ov.popH) {
       patchPopup();
     }
-    if (st.modH) {
+    if (ov.modH) {
       syncModDraft(false);
       patchModal();
     }
-    if (st.setOpen && st.setV) {
+    if (ov.setOpen && ov.setV) {
       syncModDraft(false);
       patchSettings();
     }
@@ -2003,8 +2052,8 @@ export function createBarController({
         st.pendingRefresh = false;
         st.lastSessionId = '';
         st.snapshot = null;
-        st.popupDraft.dirty = false;
-        st.popupDraft.syncedKey = '';
+        popupDraft.dirty = false;
+        popupDraft.syncedKey = '';
         render();
       }
       return;
@@ -2014,8 +2063,8 @@ export function createBarController({
       st.snapshot = null;
       st.snapFails = 0;
       st.connErr = null;
-      st.popupDraft.dirty = false;
-      st.popupDraft.syncedKey = '';
+      popupDraft.dirty = false;
+      popupDraft.syncedKey = '';
       render();
       if (st.abortCtrl) st.abortCtrl.abort();
     } else if (st.inFlight) {
@@ -2075,7 +2124,7 @@ export function createBarController({
           if (!st.snapshot || st.snapFails >= 2 || !api.isConnected()) {
             barView.setReconnecting();
           }
-          if (isRemoteWeb && st.setOpen) {
+          if (isRemoteWeb && ov.setOpen) {
             patchSettings();
           }
         }
@@ -2096,8 +2145,8 @@ export function createBarController({
 
   async function handleCompact() {
     const sid = getSessionId();
-    if (!sid || st.compacting || st.snapshot?.compaction?.inProgress) return;
-    st.compacting = true;
+    if (!sid || locks.compacting || st.snapshot?.compaction?.inProgress) return;
+    locks.compacting = true;
     barView.compactBtn.disabled = true;
     render();
     try {
@@ -2112,42 +2161,42 @@ export function createBarController({
         E.UV.E,
       );
     } finally {
-      st.compacting = false;
+      locks.compacting = false;
       render();
     }
   }
 
   async function finSetMut({ resetModalDefault = false } = {}) {
-    st.popupDraft.dirty = false;
-    st.popupDraft.syncedKey = '';
-    if (resetModalDefault) st.modalDraft.defaultDirty = false;
+    popupDraft.dirty = false;
+    popupDraft.syncedKey = '';
+    if (resetModalDefault) modalDraft.defaultDirty = false;
     await refreshSnapshot({ waitForFresh: true });
     syncPopDraft(true);
     if (resetModalDefault) syncModDraft(true);
   }
 
   async function postLockedSettingsUpdate(payload, finOpts) {
-    st.savingLimit = true;
+    locks.savingLimit = true;
     try {
       const updated = await api.post(E.AP.SETTINGS_UPDATE, payload);
       if (isFn(onSettingsChanged)) onSettingsChanged(updated);
       await finSetMut(finOpts);
       return updated;
     } finally {
-      st.savingLimit = false;
+      locks.savingLimit = false;
     }
   }
 
   async function handleApplyLimit() {
-    if (st.savingLimit) return;
+    if (locks.savingLimit) return;
     const tr = i18n.t();
-    const parsedLimit = parseStrictLimitInput(st.popupDraft.customLimit, { allowBlank: true });
+    const parsedLimit = parseStrictLimitInput(popupDraft.customLimit, { allowBlank: true });
     if (!parsedLimit.ok) {
       setPf(tr.invalidLimit, true);
       return;
     }
     const limitVal = parsedLimit.value;
-    const scope = st.popupDraft.scope === E.LS.DEFAULT ? E.LS.DEFAULT : E.LS.SESSION;
+    const scope = popupDraft.scope === E.LS.DEFAULT ? E.LS.DEFAULT : E.LS.SESSION;
     const sid = getSessionId();
     if (scope === E.LS.SESSION && !sid) {
       setPf(tr.noActiveSession, true);
@@ -2186,7 +2235,7 @@ export function createBarController({
   }
 
   async function handleSaveGlobalDefault(rawInputValue) {
-    if (st.savingLimit) return;
+    if (locks.savingLimit) return;
     const tr = i18n.t();
     const parsedLimit = parseStrictLimitInput(rawInputValue, { allowBlank: true });
     if (!parsedLimit.ok) {
@@ -2214,7 +2263,7 @@ export function createBarController({
   }
 
   async function handleSaveModelLimit(rawModelName, rawLimitValue) {
-    if (st.savingLimit) return;
+    if (locks.savingLimit) return;
     const tr = i18n.t();
     const model = String(rawModelName || '').trim();
     if (!model || model.length > 128) {
@@ -2233,9 +2282,9 @@ export function createBarController({
     try {
       await postLockedSettingsUpdate({ modelLimit: { model, limit: limitVal } });
       if (limitVal !== null) {
-        st.modalDraft.modelNameInput = '';
-        st.modalDraft.modelLimitInput = '';
-        st.modalDraft.modelPreset = '';
+        modalDraft.modelNameInput = '';
+        modalDraft.modelLimitInput = '';
+        modalDraft.modelPreset = '';
       }
       setMf(tr.applied, false);
     } catch (err) {
@@ -2244,7 +2293,7 @@ export function createBarController({
   }
 
   async function handleClearCurrentSessionLimit() {
-    if (st.savingLimit) return;
+    if (locks.savingLimit) return;
     const tr = i18n.t();
     const sid = getSessionId();
     if (!sid) {
@@ -2337,21 +2386,21 @@ export function createBarController({
     }
   }
 
-  function setTargetView(viewEl, composerEl = undefined) {
-    const nextView = viewEl || null;
-    const prevView = st.viewEl;
-    const prevComposer = st.composerEl;
-    st.viewEl = nextView;
-    if (composerEl !== undefined) {
-      st.composerEl = composerEl || null;
+  function setTargetView(nextTargetView, nextComposer = undefined) {
+    const nextView = nextTargetView || null;
+    const prevView = viewEl;
+    const prevComposer = composerEl;
+    viewEl = nextView;
+    if (nextComposer !== undefined) {
+      composerEl = nextComposer || null;
     } else if (!nextView) {
-      st.composerEl = null;
+      composerEl = null;
     }
     const nextSid = getSessionId();
     const nextModel = readComposerModelName();
     const modelChanged = nextModel !== st.lastComposerModel;
     st.lastComposerModel = nextModel;
-    if (prevView === nextView && prevComposer === st.composerEl && nextSid === st.lastSessionId && !modelChanged) return;
+    if (prevView === nextView && prevComposer === composerEl && nextSid === st.lastSessionId && !modelChanged) return;
     void refreshSnapshot();
   }
 
@@ -2402,10 +2451,10 @@ export function createBarController({
   function destroy() {
     if (st.disposed) return;
     st.disposed = true;
-    if (st.noteTimer) cancelTimeout(st.noteTimer);
-    if (st.popFt) cancelTimeout(st.popFt);
-    if (st.modFt) cancelTimeout(st.modFt);
-    if (st.setFt) cancelTimeout(st.setFt);
+    if (timers.note) cancelTimeout(timers.note);
+    if (timers.pop) cancelTimeout(timers.pop);
+    if (timers.mod) cancelTimeout(timers.mod);
+    if (timers.set) cancelTimeout(timers.set);
     if (isFn(st.updUnsub)) {
       try {
         st.updUnsub();
@@ -2417,24 +2466,24 @@ export function createBarController({
     if (st.abortCtrl) st.abortCtrl.abort();
     closeGlobalModal();
     closeContextPopup();
-    if (st.setV) {
+    if (ov.setV) {
       try {
-        st.setV.dispose();
+        ov.setV.dispose();
       } catch (dispErr) {
         logWarn('destroy.setV', dispErr);
       }
-      st.setV = null;
+      ov.setV = null;
     }
-    st.setOv = null;
-    if (st.setH && isFn(st.setH.dispose)) {
+    ov.setOv = null;
+    if (ov.setH && isFn(ov.setH.dispose)) {
       try {
-        st.setH.dispose();
+        ov.setH.dispose();
       } catch (dispErr) {
         logWarn('destroy.setH', dispErr);
       }
     }
-    st.setH = null;
-    st.setOpen = false;
+    ov.setH = null;
+    ov.setOpen = false;
     try {
       if (isFn(barView.barEl?.remove)) barView.barEl.remove();
     } catch (rmErr) {

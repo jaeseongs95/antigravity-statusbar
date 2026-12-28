@@ -218,7 +218,8 @@ test('TC-V3-PARITY-01 (Desktop): @extenra/sdk createTestHost({ surface: "desktop
   try {
     await flush(40);
 
-    // 1. Desktop env capabilities, ctx.settingsBridge dynamic loopback port & tokenless ctx.net.fetch routing
+    // 1. Desktop env capabilities, TestHarnessV1 contract, ctx.settingsBridge & tokenless ctx.net.fetch routing
+    assert.equal(host.testHarnessVersion, 1, '@extenra/sdk v6.1.0 must expose TestHarnessV1');
     assert.equal(ctx.env.surface, 'desktop');
     assert.equal(ctx.env.capabilities.hasLocalLoopback, true);
     assert.equal(ctx.env.capabilities.hasSettingsBridge, true);
@@ -341,47 +342,64 @@ test('TC-V3-PARITY-01 (Desktop): @extenra/sdk createTestHost({ surface: "desktop
     assert.ok(modelsListEl && modelsListEl.textContent.includes('Gemini 4 Neon (High)'));
     assert.ok(settingsHandle.getElementById('set-autocompact-toggle'));
 
-    // Extenra v3.3.2+ host-owned header [한국어|EN] switch & dynamic getTitle sync
-    const headerTitleEl = findDeepByClass(settingsHandle.element, 'ag-ui-title');
-    assert.equal(headerTitleEl?.textContent, '상태바');
-    const headerLangSwitch = queryDeep(settingsHandle.element, '[data-addon-host-control="locale-switch"]');
-    assert.ok(headerLangSwitch, 'Extenra v3.3.2+ Settings header must mount host-owned [한국어|EN] locale switch');
-    const headerKoBtn = queryDeep(headerLangSwitch, '[data-addon-host-lang="ko"]');
-    const headerEnBtn = queryDeep(headerLangSwitch, '[data-addon-host-lang="en"]');
-    assert.equal(headerKoBtn?.textContent, '한국어');
-    assert.equal(headerEnBtn?.textContent, 'EN');
-    assert.equal(headerKoBtn?.getAttribute('aria-pressed'), 'true');
-    assert.equal(headerEnBtn?.getAttribute('aria-pressed'), 'false');
+    // Extenra v6.1.0 closed Shadow DOM header [한국어|EN] switch & dynamic getTitle sync via TestHarnessV1
+    const getSettingsOverlay = () =>
+      host
+        .getOverlays({ pluginId: 'antigravity-statusbar' })
+        .find((ov) => ov.id === settingsHandle.overlayId);
+    let settingsOv = getSettingsOverlay();
+    assert.ok(settingsOv, 'TestHarnessV1 getOverlays() must expose open Settings overlay');
+    assert.equal(settingsOv.title, '상태바');
+    assert.equal(settingsOv.localeSwitch?.visible, true, 'Settings header must mount host-owned [한국어|EN] locale switch');
+    assert.equal(settingsOv.localeSwitch?.koLabel, '한국어');
+    assert.equal(settingsOv.localeSwitch?.enLabel, 'EN');
+    assert.equal(settingsOv.localeSwitch?.koPressed, true);
+    assert.equal(settingsOv.localeSwitch?.enPressed, false);
 
-    // Clicking EN in the host header updates global host locale, Settings header title, and body schema
-    headerEnBtn.click();
+    // Clicking EN in the host header via TestHarnessV1 updates global host locale, Settings header title, and body schema
+    const enClick = host.triggerOverlayNode(
+      settingsHandle.overlayId,
+      { headerControl: 'locale-en' },
+      { type: 'click', trusted: true },
+    );
+    assert.equal(enClick.ok, true);
     assert.equal(mountedApp.i18n.getLocale(), 'en');
-    assert.equal(headerTitleEl?.textContent, 'Statusbar');
-    assert.equal(headerEnBtn.getAttribute('aria-pressed'), 'true');
-    assert.equal(headerKoBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(host.getHostLocale(), 'en');
+    settingsOv = getSettingsOverlay();
+    assert.equal(settingsOv?.title, 'Statusbar');
+    assert.equal(settingsOv?.localeSwitch?.enPressed, true);
+    assert.equal(settingsOv?.localeSwitch?.koPressed, false);
     assert.ok(
       netCalls.some((c) => c.pathname === '/api/settings/update' && c.body?.locale === 'en'),
       'Header locale change must sync persisted locale to Sidecar',
     );
     // Clicking 한국어 in the host header switches back cleanly
-    headerKoBtn.click();
+    const koClick = host.triggerOverlayNode(
+      settingsHandle.overlayId,
+      { headerControl: 'locale-ko' },
+      { type: 'click', trusted: true },
+    );
+    assert.equal(koClick.ok, true);
     assert.equal(mountedApp.i18n.getLocale(), 'ko');
-    assert.equal(headerTitleEl?.textContent, '상태바');
-    assert.equal(headerKoBtn.getAttribute('aria-pressed'), 'true');
-    assert.equal(headerEnBtn.getAttribute('aria-pressed'), 'false');
+    settingsOv = getSettingsOverlay();
+    assert.equal(settingsOv?.title, '상태바');
+    assert.equal(settingsOv?.localeSwitch?.koPressed, true);
+    assert.equal(settingsOv?.localeSwitch?.enPressed, false);
 
     // External host.setLocale('en' -> 'ko') broadcast (e.g. from Addon Manager) stays synchronized
     assert.equal(typeof host.setLocale, 'function', '@extenra/sdk test host must expose setLocale()');
     host.setLocale('en');
     assert.equal(mountedApp.i18n.getLocale(), 'en');
-    assert.equal(headerTitleEl?.textContent, 'Statusbar');
-    assert.equal(headerEnBtn.getAttribute('aria-pressed'), 'true');
-    assert.equal(headerKoBtn.getAttribute('aria-pressed'), 'false');
+    settingsOv = getSettingsOverlay();
+    assert.equal(settingsOv?.title, 'Statusbar');
+    assert.equal(settingsOv?.localeSwitch?.enPressed, true);
+    assert.equal(settingsOv?.localeSwitch?.koPressed, false);
     host.setLocale('ko');
     assert.equal(mountedApp.i18n.getLocale(), 'ko');
-    assert.equal(headerTitleEl?.textContent, '상태바');
-    assert.equal(headerKoBtn.getAttribute('aria-pressed'), 'true');
-    assert.equal(headerEnBtn.getAttribute('aria-pressed'), 'false');
+    settingsOv = getSettingsOverlay();
+    assert.equal(settingsOv?.title, '상태바');
+    assert.equal(settingsOv?.localeSwitch?.koPressed, true);
+    assert.equal(settingsOv?.localeSwitch?.enPressed, false);
     assert.equal(settingsHandle.getElementById('set-compact-prompt'), null);
     assert.ok(settingsHandle.getElementById('set-compact-silent-note'), 'Settings must render pure /compact silent note');
     // Global Context Limits default & per-model editors are directly inline (zero nested modal or extra hop)
@@ -431,10 +449,21 @@ test('TC-V3-PARITY-01 (Desktop): @extenra/sdk createTestHost({ surface: "desktop
       );
     }
 
-    // 7. Dispose cleans up signal, services, and DOM
+    // 7. Dispose cleans up signal, services, and ALL mounted artifacts (TestHarnessV1 zero-leak check)
+    assert.deepEqual(host.getErrors({ pluginId: 'antigravity-statusbar' }), []);
     host.disposePlugin('antigravity-statusbar');
     assert.equal(ctx.lifecycle.signal.aborted, true, 'disposePlugin must abort ctx.lifecycle.signal');
-    assert.equal(host.doc.querySelector('[data-addon-host-owner="antigravity-statusbar"]'), null);
+    const postDisposeArtifacts = host.getMountedArtifactSummary('antigravity-statusbar');
+    assert.equal(postDisposeArtifacts.ownerNodeCount, 0);
+    assert.equal(postDisposeArtifacts.slotCount, 0);
+    assert.equal(postDisposeArtifacts.overlayCount, 0);
+    assert.equal(postDisposeArtifacts.toastCount, 0);
+    assert.equal(postDisposeArtifacts.dialogCount, 0);
+    assert.equal(postDisposeArtifacts.settingsPageCount, 0);
+    assert.equal(postDisposeArtifacts.styleCount, 0);
+    assert.equal(postDisposeArtifacts.activeObserverCount, 0);
+    assert.equal(postDisposeArtifacts.activeListenerCount, 0);
+    assert.equal(postDisposeArtifacts.activeTimerCount, 0);
   } finally {
     host.disposePlugin('antigravity-statusbar');
   }
@@ -1004,30 +1033,34 @@ test('TC-V3-PARITY-05 (Extenra v3.7.0 ctx.updates): Desktop & Remote Web update 
     const manifestValidation = validateAddonManifest(extractedManifest, {
       pluginsRootDir: pluginsRoot,
       checkFilesExist: true,
-      hostVersion: '6.0.0',
+      hostVersion: '6.1.0',
       strictTrustPolicy: true,
       fsPort: createNodeFileSystemPort(),
     });
     assert.equal(manifestValidation.ok, true, `Manifest validation failed: ${JSON.stringify(manifestValidation.errors)}`);
 
-    // 4. Extenra v6.0.0 Merkle renderer bundle snapshot & bundled Acorn 8.19 AST sink analyzer must report zero violations
+    // 4. Extenra v6.1.0 Merkle renderer bundle snapshot & bundled Acorn 8.19 AnalyzerPolicyV1 must report zero diagnostics
     const { snapshotRendererBundleInMemory } = req(
       path.join(extenraRoot, 'src', 'runtime', 'shared', 'renderer-bundle-snapshot.js'),
     );
     const snap = snapshotRendererBundleInMemory(pluginDir, extractedManifest.entry.rendererBundle);
-    assert.equal(snap.fileCount, 12);
+    assert.equal(snap.fileCount, 13);
     assert.equal(snap.bundleSha256, extractedManifest.integrity.rendererBundleSha256);
     assert.equal(snap.bundleSha256, packed.rendererBundleSha256);
     assert.equal(
       fs.existsSync(path.join(extenraRoot, 'packages', 'sdk', 'dist', 'acorn.cjs')),
       true,
-      'Extenra v6.0.0 @extenra/sdk must ship standalone bundled Acorn parser',
+      'Extenra v6.1.0 @extenra/sdk must ship standalone bundled Acorn parser',
     );
     const sdkCli = req(path.join(extenraRoot, 'packages', 'sdk', 'bin', 'ag-addon.js'));
     for (const [relKey, meta] of snap.files.entries()) {
       if (!relKey.endsWith('.js')) continue;
       const astScan = sdkCli.scanUnsafeSinksAst(meta.buf.toString('utf8'));
-      assert.deepEqual(astScan, { ok: true, violations: [] }, `Unexpected AST sink violation in ${relKey}`);
+      assert.deepEqual(
+        astScan,
+        { ok: true, violations: [], diagnostics: [], policyVersion: 1, policyRevision: '1.0' },
+        `Unexpected AST sink violation in ${relKey}`,
+      );
     }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -1334,7 +1367,7 @@ test('TC-V3-PARITY-07 (Extenra v3.9.0): Host-Owned Loopback Port Allocation rout
   }
 });
 
-test('TC-V3-PARITY-08 (Extenra v6.0.0): enforces minHostVersion 6.0.0, AddonManifest.v4-only schema, frozen port descriptors, and ERR_REMOTE_HOST_DISPOSED offline fail-closed', async (t) => {
+test('TC-V3-PARITY-08 (Extenra v6.1.0): enforces minHostVersion 6.1.0, AddonManifest.v4-only schema, frozen port descriptors, and ERR_REMOTE_HOST_DISPOSED offline fail-closed', async (t) => {
   const sdk = loadAddonsSdk();
   if (!sdk || typeof sdk.createTestHost !== 'function') {
     if (process.env.REQUIRE_ADDONS_SDK === '1') {
@@ -1349,8 +1382,8 @@ test('TC-V3-PARITY-08 (Extenra v6.0.0): enforces minHostVersion 6.0.0, AddonMani
   const extenraRoot = path.resolve(REPO_ROOT, '..', 'extenra');
   const { validateAddonManifest } = req(path.join(extenraRoot, 'src', 'core', 'manifest-validator.js'));
 
-  // 1. minHostVersion 6.0.0 gate rejects 3.9.5 / 4.0.0 / 5.0.0 / 5.0.1 and accepts 6.0.0; schemaVersion !== 4 rejected
-  for (const oldVer of ['3.9.5', '4.0.0', '4.1.0', '5.0.0', '5.0.1']) {
+  // 1. minHostVersion 6.1.0 gate rejects < 6.1.0 and accepts 6.1.0; schemaVersion !== 4 rejected
+  for (const oldVer of ['3.9.5', '4.0.0', '4.1.0', '5.0.0', '5.0.1', '6.0.0', '6.0.1']) {
     const res = validateAddonManifest(manifest, {
       checkFilesExist: false,
       hostVersion: oldVer,
@@ -1358,17 +1391,17 @@ test('TC-V3-PARITY-08 (Extenra v6.0.0): enforces minHostVersion 6.0.0, AddonMani
     });
     assert.equal(res.ok, false, `Manifest must reject Extenra ${oldVer}`);
   }
-  const accept600 = validateAddonManifest(manifest, {
+  const accept610 = validateAddonManifest(manifest, {
     checkFilesExist: false,
-    hostVersion: '6.0.0',
+    hostVersion: '6.1.0',
     strictTrustPolicy: false,
   });
   const rejectV3 = validateAddonManifest(
     { ...manifest, schemaVersion: 3 },
-    { checkFilesExist: false, hostVersion: '6.0.0', strictTrustPolicy: false },
+    { checkFilesExist: false, hostVersion: '6.1.0', strictTrustPolicy: false },
   );
-  assert.equal(accept600.ok, true, `Manifest must accept Extenra 6.0.0: ${JSON.stringify(accept600.errors)}`);
-  assert.equal(rejectV3.ok, false, 'Extenra v6.0.0 must reject legacy schemaVersion 3 fail-closed');
+  assert.equal(accept610.ok, true, `Manifest must accept Extenra 6.1.0: ${JSON.stringify(accept610.errors)}`);
+  assert.equal(rejectV3.ok, false, 'Extenra v6.1.0 must reject legacy schemaVersion 3 fail-closed');
 
   // 2. Extenra v3.9.2 frozen port descriptors + ERR_REMOTE_HOST_DISPOSED during snapshot polling
   let simulateDisposed = false;
@@ -1550,11 +1583,11 @@ test('TC-V3-PARITY-09 (Extenra v3.9.3): uses ctx.dom.observeMutations (IME defer
   let capturedObserveOpts = null;
 
   try {
-    // 1. Place a decoy agent-input-box inside a host-ignored overlay (data-addon-host-no-translate="true")
-    //    and a real conversation input box; statusbar must ignore the host-ignored decoy via ctx.dom.isElementInsideIgnored
+    // 1. Place a decoy agent-input-box inside a non-translatable ignored overlay (translate="no")
+    //    and a real conversation input box; statusbar must ignore the decoy via ctx.dom.isElementInsideIgnored
     const { view, box: realBox } = appendConversationInputBox(host.doc, 'sess-v393-stream');
-    const ignoredOverlay = host.doc.createElement('div');
-    ignoredOverlay.setAttribute('data-addon-host-no-translate', 'true');
+    const ignoredOverlay = host.markHostIgnored(host.doc.createElement('div'));
+    ignoredOverlay.setAttribute('translate', 'no');
     const decoyBox = host.doc.createElement('div');
     decoyBox.setAttribute('data-testid', 'agent-input-box');
     decoyBox.offsetParent = host.doc.body;
@@ -2628,25 +2661,7 @@ test('TC-V3-PARITY-12 (v3.11.1): Remote Web resolvePort and poller ERR_REMOTE_HO
   }
 });
 
-function spyClosedShadows(doc) {
-  const map = new WeakMap();
-  const origCreateEl = doc.createElement.bind(doc);
-  doc.createElement = (tag, opts) => {
-    const el = origCreateEl(tag, opts);
-    if (el && typeof el.attachShadow === 'function') {
-      const origAttach = el.attachShadow.bind(el);
-      el.attachShadow = (init) => {
-        const sr = origAttach(init);
-        map.set(el, sr);
-        return sr;
-      };
-    }
-    return el;
-  };
-  return (el) => map.get(el) || (typeof doc._getShadowRoot === 'function' && doc._getShadowRoot(el)) || el.shadowRoot || el;
-}
-
-test('TC-V3-PARITY-13 (Extenra v3.9.5): error toasts render with data-variant="error" & aria-live="assertive" via host toast-manager (never downgraded to info)', async (t) => {
+test('TC-V3-PARITY-13 (Extenra v6.1.0 TestHarnessV1): error toasts render with variant="error" & ariaLive="assertive" via host toast-manager (never downgraded to info)', async (t) => {
   const sdk = loadAddonsSdk();
   if (!sdk || typeof sdk.createTestHost !== 'function') {
     if (process.env.REQUIRE_ADDONS_SDK === '1') {
@@ -2707,8 +2722,6 @@ test('TC-V3-PARITY-13 (Extenra v3.9.5): error toasts render with data-variant="e
     },
   });
 
-  const getShadowContainer = spyClosedShadows(host.doc);
-
   try {
     appendConversationInputBox(host.doc, 'sess-toast-395');
 
@@ -2721,17 +2734,13 @@ test('TC-V3-PARITY-13 (Extenra v3.9.5): error toasts render with data-variant="e
     });
     await flush(80);
 
-    const toastRootEl = host.doc.body.querySelector('[data-addon-host-toast-root="1"]');
-    assert.ok(toastRootEl, 'Expected host toast root element');
-    const toastContainer = getShadowContainer(toastRootEl);
-    const toastCards = toastContainer
-      .querySelectorAll('[data-toast-id]')
-      .filter((el) => el.getAttribute('data-addon-host-owner') === 'antigravity-statusbar');
+    const toastCards = host.getToasts({ pluginId: 'antigravity-statusbar' });
     assert.ok(toastCards.length >= 1, 'Expected host toast card for auto-compact error');
-    const errToast = toastCards.find((el) => String(el.textContent || '').includes('Compaction RPC failed'));
+    const errToast = toastCards.find((toast) => String(toast.message || '').includes('Compaction RPC failed'));
     assert.ok(errToast, 'Expected toast containing auto-compact error message');
-    assert.equal(errToast.getAttribute('data-variant'), 'error', 'Error toast must use official Extenra "error" variant, not downgraded "info"');
-    assert.equal(errToast.getAttribute('aria-live'), 'assertive', 'Error toast must carry aria-live="assertive"');
+    assert.equal(errToast.variant, 'error', 'Error toast must use official Extenra "error" variant, not downgraded "info"');
+    assert.equal(errToast.ariaLive, 'assertive', 'Error toast must carry ariaLive="assertive"');
+    assert.equal(errToast.role, 'alert', 'Error toast must carry role="alert"');
   } finally {
     host.disposePlugin('antigravity-statusbar');
   }
@@ -3121,12 +3130,14 @@ test('TC-V3-PARITY-15: mismatched boot locale (host="en" vs Sidecar="ko") preser
     assert.equal(pageMeta?.title, 'Statusbar');
 
     const settingsHandle = mountedApp.runtime.openSettings();
-    const headerTitleEl = findDeepByClass(settingsHandle.element, 'ag-ui-title');
-    assert.equal(headerTitleEl?.textContent, 'Statusbar');
-    const headerEnBtn = queryDeep(settingsHandle.element, '[data-addon-host-lang="en"]');
-    const headerKoBtn = queryDeep(settingsHandle.element, '[data-addon-host-lang="ko"]');
-    assert.equal(headerEnBtn?.getAttribute('aria-pressed'), 'true');
-    assert.equal(headerKoBtn?.getAttribute('aria-pressed'), 'false');
+    const getSettingsOv = () =>
+      host
+        .getOverlays({ pluginId: 'antigravity-statusbar' })
+        .find((ov) => ov.id === settingsHandle.overlayId);
+    const initialOv = getSettingsOv();
+    assert.equal(initialOv?.title, 'Statusbar');
+    assert.equal(initialOv?.localeSwitch?.enPressed, true);
+    assert.equal(initialOv?.localeSwitch?.koPressed, false);
 
     // 3. Inline bar reflects English labels (not overwritten by Sidecar "ko")
     const barEl = findDeepByClass(host.doc.body, 'agy-inline-statusbar');
@@ -3152,7 +3163,7 @@ test('TC-V3-PARITY-15: mismatched boot locale (host="en" vs Sidecar="ko") preser
     host.setLocale('ko');
     await flush(30);
     assert.equal(mountedApp.i18n.getLocale(), 'ko');
-    assert.equal(headerTitleEl?.textContent, '상태바');
+    assert.equal(getSettingsOv()?.title, '상태바');
     assert.equal(storedSettings.locale, 'ko');
     settingsHandle.close();
   } finally {
@@ -3263,7 +3274,7 @@ test('TC-V3-PARITY-16 (Extenra v5.0.0): settingsBridge default-deny rejectSecret
 
     host = sdk.createTestHost({
       surface: 'desktop',
-      hostVersion: '6.0.0',
+      hostVersion: '6.1.0',
       viewport: { width: 1280, height: 800 },
       locale: 'ko',
       themeMode: 'dark',
@@ -3324,7 +3335,6 @@ test('TC-V3-PARITY-16 (Extenra v5.0.0): settingsBridge default-deny rejectSecret
       },
     });
 
-    const getShadowContainer = spyClosedShadows(host.doc);
     appendConversationInputBox(host.doc, 'sess-v500-recover');
     let mountedApp = null;
     let capturedCtx = null;
@@ -3449,18 +3459,13 @@ test('TC-V3-PARITY-16 (Extenra v5.0.0): settingsBridge default-deny rejectSecret
     assert.ok(barEl.textContent.includes('ERR_SETTINGS_PLAINTEXT_SECRET_FORBIDDEN'));
     assert.equal(barEl.textContent.includes('sk-ant-raw-secret'), false, 'Raw secret must never leak to statusbar DOM');
     assert.equal(barEl.textContent.includes('C:\\Users\\secret'), false, 'Raw local path must never leak to statusbar DOM');
-    const toastRootEl = host.doc.body.querySelector('[data-addon-host-toast-root="1"]');
-    assert.ok(toastRootEl, 'Expected host toast root element');
-    const toastContainer = getShadowContainer(toastRootEl);
-    const toastEls = toastContainer
-      .querySelectorAll('[data-toast-id]')
-      .filter((el) => el.getAttribute('data-variant') === 'error');
+    const toastEls = host.getToasts({ pluginId: 'antigravity-statusbar', variant: 'error' });
     assert.ok(
-      toastEls.some((el) => String(el.textContent || '').includes('ERR_SETTINGS_PLAINTEXT_SECRET_FORBIDDEN')),
-      'Host toast manager must render data-variant="error" toast with sanitized bridge error code',
+      toastEls.some((toast) => String(toast.message || '').includes('ERR_SETTINGS_PLAINTEXT_SECRET_FORBIDDEN')),
+      'Host toast manager must render variant="error" toast with sanitized bridge error code',
     );
     assert.equal(
-      toastEls.some((el) => String(el.textContent || '').includes('sk-ant-raw-secret')),
+      toastEls.some((toast) => String(toast.message || '').includes('sk-ant-raw-secret')),
       false,
       'Host error toast must never echo raw secret text',
     );
@@ -3493,7 +3498,7 @@ test('TC-V3-PARITY-16 (Extenra v5.0.0): settingsBridge default-deny rejectSecret
   }
 });
 
-test('TC-V6-PARITY-01 (Extenra v6.0.0): createTestHost().mountPluginDir() loads modular runtime/renderer/ bundle across Desktop and Remote Web with Merkle SHA-256 parity', async (t) => {
+test('TC-V6-PARITY-01 (Extenra v6.1.0): createTestHost().mountPluginDir() loads modular runtime/renderer/ bundle with TestHarnessV1 zero-leak disposal and AnalyzerPolicyV1 check', async (t) => {
   const sdk = loadAddonsSdk();
   if (!sdk || typeof sdk.createTestHost !== 'function') {
     if (process.env.REQUIRE_ADDONS_SDK === '1') {
@@ -3509,7 +3514,7 @@ test('TC-V6-PARITY-01 (Extenra v6.0.0): createTestHost().mountPluginDir() loads 
     const netCalls = [];
     const host = sdk.createTestHost({
       surface,
-      hostVersion: '6.0.1',
+      hostVersion: '6.1.0',
       viewport: { width: 1280, height: 800 },
       locale: 'ko',
       themeMode: 'dark',
@@ -3529,7 +3534,7 @@ test('TC-V6-PARITY-01 (Extenra v6.0.0): createTestHost().mountPluginDir() loads 
           data: {
             mode: 'active',
             baseUrl: 'http://127.0.0.1:43222',
-            instanceId: 'sb-6000-11223344',
+            instanceId: 'sb-6100-11223344',
           },
         },
       },
@@ -3570,11 +3575,12 @@ test('TC-V6-PARITY-01 (Extenra v6.0.0): createTestHost().mountPluginDir() loads 
 
     appendConversationInputBox(host.doc, `sess-v6-${surface}`);
     try {
+      assert.equal(host.testHarnessVersion, 1);
       const mounted = await host.mountPluginDir(REPO_ROOT);
       assert.equal(mounted.ok, true);
       assert.equal(mounted.pluginId, 'antigravity-statusbar');
       assert.equal(mounted.entryKey, 'index.js');
-      assert.equal(mounted.fileCount, 12);
+      assert.equal(mounted.fileCount, 13);
       assert.equal(mounted.manifest.schemaVersion, 4);
       assert.equal(
         mounted.rendererBundleSha256,
@@ -3591,25 +3597,71 @@ test('TC-V6-PARITY-01 (Extenra v6.0.0): createTestHost().mountPluginDir() loads 
         settingsPages.some((p) => p.pluginId === 'antigravity-statusbar'),
         `Mounted modular v4 bundle on ${surface} must register Tier-1 settings page`,
       );
+      // Open Settings via TestHarnessV1, inspect closed Shadow DOM overlay, then dispose and prove zero leaked artifacts
+      const opened = host.openSettingsPage('antigravity-statusbar', 'settings');
+      assert.equal(opened.ok, true);
+      const overlays = host.getOverlays({ pluginId: 'antigravity-statusbar' });
+      assert.ok(overlays.length >= 1, `Expected open Settings overlay on ${surface}`);
+      assert.equal(overlays[0].hasCanvasBody, true);
+      assert.deepEqual(host.getErrors({ pluginId: 'antigravity-statusbar' }), []);
+      host.disposePlugin('antigravity-statusbar');
+      const afterDispose = host.getMountedArtifactSummary('antigravity-statusbar');
+      assert.equal(afterDispose.ownerNodeCount, 0);
+      assert.equal(afterDispose.slotCount, 0);
+      assert.equal(afterDispose.overlayCount, 0);
+      assert.equal(afterDispose.toastCount, 0);
+      assert.equal(afterDispose.settingsPageCount, 0);
+      assert.equal(afterDispose.styleCount, 0);
+      assert.equal(afterDispose.activeObserverCount, 0);
+      assert.equal(afterDispose.activeListenerCount, 0);
+      assert.equal(afterDispose.activeTimerCount, 0);
     } finally {
       host.disposePlugin('antigravity-statusbar');
     }
   }
 
-  // Verify full cross-module AST & AddonManifest.v4 check via @extenra/sdk v6.0.1 CLI
+  // Verify full cross-module AnalyzerPolicyV1 & AddonManifest.v4 check via @extenra/sdk v6.1.0 CLI
   const agAddonBin = path.resolve(REPO_ROOT, '..', 'extenra', 'packages', 'sdk', 'bin', 'ag-addon.js');
   if (fs.existsSync(agAddonBin)) {
-    const { stdout } = await execFileAsync(process.execPath, [agAddonBin, 'check'], {
-      cwd: REPO_ROOT,
-      maxBuffer: 4 * 1024 * 1024,
-    });
+    const { stdout } = await execFileAsync(
+      process.execPath,
+      [agAddonBin, 'check', '--policy', '1', '--format', 'json'],
+      {
+        cwd: REPO_ROOT,
+        maxBuffer: 4 * 1024 * 1024,
+      },
+    );
     const checkResult = JSON.parse(stdout);
     assert.equal(checkResult.ok, true);
     assert.equal(checkResult.pluginId, 'antigravity-statusbar');
     assert.equal(checkResult.schemaVersion, 4);
     assert.equal(checkResult.manifestFileName, 'addon-manifest.v4.json');
-    assert.equal(checkResult.rendererBundleFileCount, 12);
+    assert.equal(checkResult.rendererBundleFileCount, 13);
     assert.equal(checkResult.rendererBundleSha256, manifestOnDisk.integrity.rendererBundleSha256);
+    assert.equal(checkResult.policyVersion, 1);
+    assert.equal(checkResult.policyRevision, '1.0');
+    assert.deepEqual(checkResult.diagnostics, []);
     assert.deepEqual(checkResult.errors, []);
+
+    const { stdout: textOut } = await execFileAsync(
+      process.execPath,
+      [agAddonBin, 'check', '--policy', '1', '--format', 'text'],
+      {
+        cwd: REPO_ROOT,
+        maxBuffer: 4 * 1024 * 1024,
+      },
+    );
+    assert.match(textOut, /ok=true/);
+
+    await assert.rejects(
+      execFileAsync(process.execPath, [agAddonBin, 'check', '--policy', '99', '--format', 'json'], {
+        cwd: REPO_ROOT,
+      }),
+      (err) => {
+        const combined = `${err?.stdout || ''}${err?.stderr || ''}${err?.message || ''}`;
+        return combined.includes('ERR_SDK_UNSUPPORTED_POLICY_VERSION');
+      },
+      'Unsupported --policy version must fail closed with ERR_SDK_UNSUPPORTED_POLICY_VERSION',
+    );
   }
 });

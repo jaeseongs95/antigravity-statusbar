@@ -12,7 +12,7 @@ import { RENDERER_ENUMS as E } from './enums.mjs';
  * - Delegates all popups, modals, settings pages, commands, toasts, storage, services,
  *   networking (`ctx.net.fetch`, `ctx.net.canFetch`), theme tokens, and AbortSignal lifecycle directly to `ctx`.
  * - Exposes `ctx.env.capabilities.hasStructuredDiagnostics` and `ctx.security.sanitizeError`
- *   provided by Extenra (`>= 6.0.0`) for Fail-Closed structured diagnostics.
+ *   provided by Extenra (`>= 6.1.0`) for Fail-Closed structured diagnostics.
  * - Never exposes `addonHost` on `window` or DOM and never creates raw `<style>` tags.
  *
  * @param {Record<string, unknown>} addonHost - Extenra `AddonContextV3` capability handle.
@@ -151,61 +151,108 @@ export function createAddonHostAdapter(addonHost, slotSpec = 'antigravity-status
     },
   };
 
-  const bindOpt = (src, entries) => {
-    if (!src || typeof src !== 'object') return;
-    for (let i = 0; i < entries.length; i += 1) {
-      const entry = entries[i];
-      const key = Array.isArray(entry) ? entry[0] : entry;
-      const alias = Array.isArray(entry) ? entry[1] : entry;
-      if (typeof src[key] === 'function') {
-        adapter[alias] = (...args) => src[key](...args);
-      }
-    }
-  };
-
-  if ('isVisible' in addonHost.lifecycle) {
-    adapter.isVisible = () => Boolean(addonHost.lifecycle.isVisible);
+  const lc = addonHost.lifecycle;
+  if ('isVisible' in lc) {
+    adapter.isVisible = () => Boolean(lc.isVisible);
   }
-  bindOpt(addonHost.lifecycle, [
-    'addManagedListener',
-    'onVisibilityChange',
-    'whenDomReady',
-    'setTimeout',
-    'clearTimeout',
-    'setInterval',
-    'clearInterval',
-    'createDisposableStore',
-  ]);
-  bindOpt(envObj, ['getRemoteBridgeState', 'onRemoteBridgeChange', 'openExternal']);
-  bindOpt(addonHost.updates, [
-    ['getStatus', 'getUpdateStatus'],
-    ['check', 'checkForUpdate'],
-    ['requestUpdate', 'requestPluginUpdate'],
-    ['onStatusChange', 'onUpdateStatusChange'],
-  ]);
-  bindOpt(addonHost.dom, ['queryAnchor', 'listAnchors', 'observeMutations', 'isElementInsideIgnored']);
-  bindOpt(addonHost.security, ['redactText', 'sanitizeError']);
-  bindOpt(addonHost.clipboard, [['writeText', 'writeClipboardText']]);
-  bindOpt(addonHost.files, ['exportText', 'importText']);
-  bindOpt(addonHost.ui, [
-    'showToast',
-    'confirm',
-    'openPopup',
-    'openModal',
-    'openPanel',
-    'openHostBridgeDialog',
-    'createStyleElementSafe',
-    'registerCommand',
-    'registerSettingsPage',
-  ]);
-  bindOpt(addonHost.net, [
-    'canFetch',
-    ['fetch', 'netFetch'],
-    'resolvePort',
-    'allocatePort',
-    'releasePort',
-    'listPorts',
-  ]);
+  if (typeof lc.addManagedListener === 'function') {
+    adapter.addManagedListener = (target, type, listener, opts) => lc.addManagedListener(target, type, listener, opts);
+  }
+  if (typeof lc.onVisibilityChange === 'function') {
+    adapter.onVisibilityChange = (cb) => lc.onVisibilityChange(cb);
+  }
+  if (typeof lc.whenDomReady === 'function') {
+    adapter.whenDomReady = () => lc.whenDomReady();
+  }
+  if (typeof lc.setTimeout === 'function') {
+    adapter.setTimeout = (fn, delayMs) => lc.setTimeout(fn, delayMs);
+  }
+  if (typeof lc.clearTimeout === 'function') {
+    adapter.clearTimeout = (id) => lc.clearTimeout(id);
+  }
+  if (typeof lc.setInterval === 'function') {
+    adapter.setInterval = (fn, intervalMs) => lc.setInterval(fn, intervalMs);
+  }
+  if (typeof lc.clearInterval === 'function') {
+    adapter.clearInterval = (id) => lc.clearInterval(id);
+  }
+  if (typeof lc.createDisposableStore === 'function') {
+    adapter.createDisposableStore = () => lc.createDisposableStore();
+  }
+
+  if (typeof envObj.getRemoteBridgeState === 'function') {
+    adapter.getRemoteBridgeState = () => envObj.getRemoteBridgeState();
+  }
+  if (typeof envObj.onRemoteBridgeChange === 'function') {
+    adapter.onRemoteBridgeChange = (cb) => envObj.onRemoteBridgeChange(cb);
+  }
+  if (typeof envObj.openExternal === 'function') {
+    adapter.openExternal = (url) => envObj.openExternal(url);
+  }
+
+  const updates = addonHost.updates && typeof addonHost.updates === 'object' ? addonHost.updates : null;
+  if (updates) {
+    if (typeof updates.getStatus === 'function') adapter.getUpdateStatus = () => updates.getStatus();
+    if (typeof updates.check === 'function') adapter.checkForUpdate = () => updates.check();
+    if (typeof updates.requestUpdate === 'function') adapter.requestPluginUpdate = () => updates.requestUpdate();
+    if (typeof updates.onStatusChange === 'function') adapter.onUpdateStatusChange = (cb) => updates.onStatusChange(cb);
+  }
+
+  const dom = addonHost.dom && typeof addonHost.dom === 'object' ? addonHost.dom : null;
+  if (dom) {
+    if (typeof dom.queryAnchor === 'function') adapter.queryAnchor = (key) => dom.queryAnchor(key);
+    if (typeof dom.listAnchors === 'function') adapter.listAnchors = () => dom.listAnchors();
+    if (typeof dom.observeMutations === 'function') {
+      adapter.observeMutations = (target, cb, opts) => dom.observeMutations(target, cb, opts);
+    }
+    if (typeof dom.isElementInsideIgnored === 'function') {
+      adapter.isElementInsideIgnored = (node, opts) => dom.isElementInsideIgnored(node, opts);
+    }
+  }
+
+  const sec = addonHost.security && typeof addonHost.security === 'object' ? addonHost.security : null;
+  if (sec) {
+    if (typeof sec.redactText === 'function') adapter.redactText = (text) => sec.redactText(text);
+    if (typeof sec.sanitizeError === 'function') adapter.sanitizeError = (err, opts) => sec.sanitizeError(err, opts);
+  }
+
+  const clip = addonHost.clipboard && typeof addonHost.clipboard === 'object' ? addonHost.clipboard : null;
+  if (clip && typeof clip.writeText === 'function') {
+    adapter.writeClipboardText = (text) => clip.writeText(text);
+  }
+
+  const files = addonHost.files && typeof addonHost.files === 'object' ? addonHost.files : null;
+  if (files) {
+    if (typeof files.exportText === 'function') adapter.exportText = (opts) => files.exportText(opts);
+    if (typeof files.importText === 'function') adapter.importText = (opts) => files.importText(opts);
+  }
+
+  const ui = addonHost.ui;
+  if (typeof ui.showToast === 'function') adapter.showToast = (opts) => ui.showToast(opts);
+  if (typeof ui.confirm === 'function') adapter.confirm = (opts) => ui.confirm(opts);
+  if (typeof ui.openPopup === 'function') adapter.openPopup = (opts) => ui.openPopup(opts);
+  if (typeof ui.openModal === 'function') adapter.openModal = (opts) => ui.openModal(opts);
+  if (typeof ui.openPanel === 'function') adapter.openPanel = (opts) => ui.openPanel(opts);
+  if (typeof ui.openHostBridgeDialog === 'function') adapter.openHostBridgeDialog = () => ui.openHostBridgeDialog();
+  if (typeof ui.createStyleElementSafe === 'function') {
+    adapter.createStyleElementSafe = (cssText) => ui.createStyleElementSafe(cssText);
+  }
+  if (typeof ui.registerCommand === 'function') {
+    adapter.registerCommand = (commandId, spec) => ui.registerCommand(commandId, spec);
+  }
+  if (typeof ui.registerSettingsPage === 'function') {
+    adapter.registerSettingsPage = (spec) => ui.registerSettingsPage(spec);
+  }
+
+  const net = addonHost.net && typeof addonHost.net === 'object' ? addonHost.net : null;
+  if (net) {
+    if (typeof net.canFetch === 'function') adapter.canFetch = (url, opts) => net.canFetch(url, opts);
+    if (typeof net.fetch === 'function') adapter.netFetch = (url, init) => net.fetch(url, init);
+    if (typeof net.resolvePort === 'function') adapter.resolvePort = (target) => net.resolvePort(target);
+    if (typeof net.allocatePort === 'function') adapter.allocatePort = (target, opts) => net.allocatePort(target, opts);
+    if (typeof net.releasePort === 'function') adapter.releasePort = (target) => net.releasePort(target);
+    if (typeof net.listPorts === 'function') adapter.listPorts = () => net.listPorts();
+  }
 
   // Forward Extenra v3.0.3+ settingsBridge namespace (trusted plugins declaring settingsBridge)
   const sb = addonHost.settingsBridge;

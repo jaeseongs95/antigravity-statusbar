@@ -62,13 +62,13 @@ test('COV-SCRIPTS-01: scripts/build-renderer.mjs args, check/write modes, and CL
     assert.equal(writeRes.ok, true);
     assert.equal(writeRes.check, false);
     assert.match(writeRes.sha256, /^[0-9a-f]{64}$/);
-    assert.equal(writeRes.fileCount, 12);
+    assert.equal(writeRes.fileCount, 13);
     assert.ok(writeRes.bytes > 1000);
 
     const checkRes = await buildStaticRenderer({ outDir, check: true });
     assert.equal(checkRes.ok, true);
     assert.equal(checkRes.check, true);
-    assert.equal(checkRes.fileCount, 12);
+    assert.equal(checkRes.fileCount, 13);
     assert.equal(checkRes.sha256, writeRes.sha256);
     assert.equal(checkRes.bytes, writeRes.bytes);
     let sumBytes = 0;

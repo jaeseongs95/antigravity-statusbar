@@ -3,7 +3,7 @@
  * Deterministic modular CommonJS renderer bundle builder for AddonManifest.v4.
  *
  * Emits the credential-free modular `runtime/renderer/` directory tree expected by
- * Extenra (`>= 6.0.0`) (`entry.rendererBundle`, `integrity.rendererBundleSha256`,
+ * Extenra (`>= 6.1.0`) (`entry.rendererBundle`, `integrity.rendererBundleSha256`,
  * cross-module AST verification, and Desktop/Remote Web execution).
  *
  * Usage:

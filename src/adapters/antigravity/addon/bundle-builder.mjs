@@ -4,8 +4,8 @@
  * Composes the SOLID DIP factory modules into:
  * 1. `setupStatusbarV3(ctx, opts)` — direct ESM entrypoint for `@extenra/sdk` parity tests.
  * 2. `renderAddonRendererBundleFiles(opts)` — deterministic multi-file CommonJS + frozen JSON bundle
- *    (`runtime/renderer/`) verified by Extenra (`>= 6.0.0`) with Merkle SHA-256 (`integrity.rendererBundleSha256`),
- *    cross-module AST static analysis (`analyzeModuleGraph`), and isolated `runStagedModuleBundle()` execution
+ *    (`runtime/renderer/`) verified by Extenra (`>= 6.1.0`) with Merkle SHA-256 (`integrity.rendererBundleSha256`),
+ *    cross-module AST static analysis (`analyzeModuleGraph`, `AnalyzerPolicyV1`), and isolated `runStagedModuleBundle()` execution
  *    across Desktop (Electron World 998) and Remote Web surfaces.
  *
  * Security Invariants:
@@ -531,7 +531,7 @@ export function computeRendererBundleSha256(
 
 /**
  * Emits the deterministic `AddonManifest.v4` multi-file CommonJS + frozen JSON renderer bundle
- * (`runtime/renderer/`) consumed by Extenra `>= 6.0.0` (`entry.rendererBundle`).
+ * (`runtime/renderer/`) consumed by Extenra `>= 6.1.0` (`entry.rendererBundle`).
  *
  * Default (`renderAddonRendererBundleFiles()` with no arguments) emits 100% static, immutable,
  * credential-free modules suitable for Merkle SHA-256 trust pinning and Remote Web packing.
@@ -566,14 +566,13 @@ export function renderAddonRendererBundleFiles(opts = {}) {
     "const { startAddonStatusbar } = require('./bootstrap.js');",
     'function setup(ctx) {',
     '  const hostPort = assertRendererHostPort(createAddonHostAdapter(ctx, cfg.slotIds));',
-    '  const resolvedDoc =',
-    "    typeof document !== 'undefined'",
-    '      ? document',
-    '      : (typeof hostPort.queryAnchor === "function" &&',
-    "          (hostPort.queryAnchor('conversation-view')?.ownerDocument ||",
-    "            hostPort.queryAnchor('active-composer')?.ownerDocument ||",
-    "            hostPort.queryAnchor('status-bar')?.ownerDocument)) ||",
-    '        null;',
+    '  const fallbackAnchor =',
+    "    typeof document === 'undefined' && ctx && ctx.dom && typeof ctx.dom.queryAnchor === 'function'",
+    "      ? ctx.dom.queryAnchor('conversation-view') ||",
+    "          ctx.dom.queryAnchor('active-composer') ||",
+    "          ctx.dom.queryAnchor('status-bar')",
+    '      : null;',
+    "  const resolvedDoc = typeof document !== 'undefined' ? document : fallbackAnchor?.ownerDocument || null;",
     '  if (!resolvedDoc) return;',
     "  const resolvedWin = typeof window !== 'undefined' ? window : null;",
     '  const isRemoteWeb = hostPort.surface === E.HS.REMOTE_WEB;',
@@ -662,6 +661,7 @@ export function renderAddonRendererBundleFiles(opts = {}) {
       buildCjsModuleSource(["const E = require('./enums.json');"], [createInlineI18n.toString()], ['createInlineI18n']),
     ],
     ['index.js', indexSource],
+    ['package.json', `${JSON.stringify({ type: 'commonjs' }, null, 2)}\n`],
     [
       'ports.js',
       buildCjsModuleSource(
