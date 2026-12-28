@@ -1,13 +1,19 @@
 import { spawn } from 'node:child_process';
-import { COMPACTION_METHOD } from '../../core/model/enums.mjs';
+import {
+  AMBIGUOUS_TIMEOUT_ERROR_CODES,
+  COMPACTION_METHOD,
+  FS_ERROR_CODE,
+  TRANSPORT_ERROR_CODE,
+} from '../../core/model/enums.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
 import { isUnsafeWindowsOrUncPath } from '../shared/fs-safety.mjs';
 
-const MAX_STDIO_BYTES = 64 * 1024; // 64KB bounded stream drain (F6)
+const MAX_STDIO_BYTES = 64 * 1024; // 64KB bounded stream drain
 const DEFAULT_FALLBACK_TIMEOUT_MS = 15_000;
 const COMPACT_RPC_TIMEOUT_MS = 20_000;
+const LEADING_UNICODE_DASH_RE = /^[\p{Pd}\u2212]/u;
 
 /**
  * Returns true when an error represents an ambiguous timeout where the host may
@@ -19,8 +25,10 @@ const COMPACT_RPC_TIMEOUT_MS = 20_000;
 function isAmbiguousTimeoutError(err) {
   if (!err || typeof err !== 'object') return false;
   if (err.httpStatus === 504) return true;
-  if (err.name === 'AbortError') return true;
-  return /timed?\s*out/i.test(String(err.message || ''));
+  if (err.name === TRANSPORT_ERROR_CODE.ABORT_ERROR) return true;
+  if (err.name === TRANSPORT_ERROR_CODE.TIMEOUT_ERROR) return true;
+  const code = typeof err.code === 'string' ? err.code.toUpperCase() : '';
+  return AMBIGUOUS_TIMEOUT_ERROR_CODES.includes(code);
 }
 
 /**
@@ -48,20 +56,29 @@ export function resolveSafeAgentApiExe(rawPath, fsApi = fs) {
   }
 
   try {
-    const real = fsApi.realpathSync(resolved);
+    const realpathFn =
+      typeof fsApi.realpathSync?.native === 'function'
+        ? fsApi.realpathSync.native
+        : fsApi.realpathSync;
+    const real = realpathFn(resolved);
     if (isUnsafeWindowsOrUncPath(real)) {
       return null;
     }
     const stat = fsApi.statSync(real);
     if (!stat.isFile()) return null;
     return real;
-  } catch {
+  } catch (exeErr) {
+    if (exeErr?.code !== FS_ERROR_CODE.ENOENT) {
+      process.stderr.write(
+        `[compaction-adapter] agentapi path check warning: ${exeErr?.message || String(exeErr)}\n`,
+      );
+    }
     return null;
   }
 }
 
 /**
- * Drains a readable stream while retaining at most maxBytes in memory (F6).
+ * Drains a readable stream while retaining at most maxBytes in memory.
  *
  * @param {import('node:stream').Readable | null} stream
  * @param {number} maxBytes
@@ -88,7 +105,11 @@ function attachBoundedDrain(stream, maxBytes = MAX_STDIO_BYTES) {
         truncated = true;
       }
     });
-    stream.on('error', () => {});
+    stream.on('error', (streamErr) => {
+      process.stderr.write(
+        `[compaction-adapter] stdio drain error: ${streamErr?.message || String(streamErr)}\n`,
+      );
+    });
   }
 
   return () => {
@@ -101,7 +122,7 @@ function attachBoundedDrain(stream, maxBytes = MAX_STDIO_BYTES) {
  * Creates the Antigravity CompactionPort implementation:
  * 1. Primary: async SendUserCascadeMessage RPC with `/compact`
  * 2. Fallback (non-acceptance-only): spawn(realExePath, ..., { shell: false, windowsHide: true, stdio: ['ignore','pipe','pipe'], signal })
- *    with 64KB bounded stream drain & active child PID tracking/cleanup (F5, F6, D-0020).
+ *    with 64KB bounded stream drain & active child PID tracking/cleanup.
  *
  * @param {{
  *   lsTransport: ReturnType<import('./ls-transport.mjs').createLsTransport>,
@@ -133,7 +154,10 @@ export function createAntigravityCompactionAdapter({
     try {
       const cfg = await resolveCascadeConfig(sessionId);
       return cfg && typeof cfg === 'object' && !Array.isArray(cfg) ? cfg : null;
-    } catch {
+    } catch (cfgErr) {
+      process.stderr.write(
+        `[compaction-adapter] cascade config lookup warning: ${cfgErr?.message || String(cfgErr)}\n`,
+      );
       return null;
     }
   }
@@ -143,7 +167,11 @@ export function createAntigravityCompactionAdapter({
   }
 
   function isSafeAgentApiMessageArg(messageText) {
-    return typeof messageText === 'string' && messageText.length > 0 && !messageText.startsWith('-');
+    return (
+      typeof messageText === 'string' &&
+      messageText.length > 0 &&
+      !LEADING_UNICODE_DASH_RE.test(messageText)
+    );
   }
 
   function runFallbackSpawn(realExe, sessionId, messageText = '/compact') {
@@ -162,7 +190,7 @@ export function createAntigravityCompactionAdapter({
 
       let child;
       try {
-        // F6: shell: false, windowsHide: true, ignore stdin, pipe stdout/stderr, AbortSignal
+        // shell: false, windowsHide: true, ignore stdin, pipe stdout/stderr, AbortSignal
         // Matches official sidecar_sdk invocation: `<ANTIGRAVITY_AGENTAPI_EXE> agentapi send-message <cid> <msg>`
         child = spawnFn(
           realExe,
@@ -194,7 +222,7 @@ export function createAntigravityCompactionAdapter({
       };
 
       child.on('error', (err) => {
-        const timedOut = err?.name === 'AbortError';
+        const timedOut = err?.name === TRANSPORT_ERROR_CODE.ABORT_ERROR;
         finish({
           accepted: false,
           method: COMPACTION_METHOD.AGENTAPI,
@@ -223,7 +251,7 @@ export function createAntigravityCompactionAdapter({
       // Always send pure `/compact` slashCommand with zero trailing text item:
       // Antigravity LS treats any trailing `{ text }` after `slashCommand: compact` as a
       // post-compaction user turn, firing an uncached PLANNER_RESPONSE that outputs to chat
-      // and wastes input/output tokens right after CHECKPOINT (I-0042).
+      // and wastes input/output tokens right after CHECKPOINT.
       const items = [
         {
           item: {
@@ -238,7 +266,7 @@ export function createAntigravityCompactionAdapter({
         },
       ];
 
-      // 1. Primary path: async SendUserCascadeMessage RPC with structured slashCommand ContextScopeItem (F1)
+      // 1. Primary path: async SendUserCascadeMessage RPC with structured slashCommand ContextScopeItem
       // Attach the session's active cascadeConfig (plannerConfig.planModel / executorConfig) so
       // Antigravity 2.x CoreDirect/Orchestrator sessions never fail with "plan model not specified"
       // or leave /compact stuck in the message queue.
@@ -294,8 +322,7 @@ export function createAntigravityCompactionAdapter({
       if (/^\/compact(?:\s|$)/.test(trimmed)) {
         return this.compactSession(sessionId);
       }
-      // SEC-03 (CWE-88): Messages starting with '-' could be parsed as CLI flags by agentapi;
-      // route them strictly through structured SendUserCascadeMessage RPC.
+      // Route leading-dash messages through structured SendUserCascadeMessage RPC.
       const realExe = resolveSafeAgentApiExe(agentApiExePath);
       const canUseAgentApi = Boolean(realExe && isSafeAgentApiSessionId(sessionId) && isSafeAgentApiMessageArg(trimmed));
       let agentApiError = null;
@@ -335,7 +362,7 @@ export function createAntigravityCompactionAdapter({
     },
 
     /**
-     * Asynchronously terminates all active child processes on sidecar shutdown (F1, F6, D-0020):
+     * Asynchronously terminates all active child processes on sidecar shutdown:
      * Checks live status via `exitCode === null && signalCode === null` (not `child.killed`),
      * sends SIGTERM, clears timer on exit, and escalates to SIGKILL after `graceMs`.
      *
@@ -375,7 +402,12 @@ export function createAntigravityCompactionAdapter({
 
               try {
                 child.kill('SIGTERM');
-              } catch {
+              } catch (killErr) {
+                if (killErr?.code !== FS_ERROR_CODE.ESRCH) {
+                  process.stderr.write(
+                    `[compaction-adapter] child SIGTERM warning: ${killErr?.message || String(killErr)}\n`,
+                  );
+                }
                 done();
                 return;
               }
@@ -387,7 +419,12 @@ export function createAntigravityCompactionAdapter({
                 }
                 try {
                   child.kill('SIGKILL');
-                } catch {
+                } catch (killErr) {
+                  if (killErr?.code !== FS_ERROR_CODE.ESRCH) {
+                    process.stderr.write(
+                      `[compaction-adapter] child SIGKILL warning: ${killErr?.message || String(killErr)}\n`,
+                    );
+                  }
                   done();
                   return;
                 }
@@ -406,8 +443,12 @@ export function createAntigravityCompactionAdapter({
         if (child.exitCode === null && child.signalCode === null) {
           try {
             child.kill('SIGKILL');
-          } catch {
-            // ignore
+          } catch (killErr) {
+            if (killErr?.code !== FS_ERROR_CODE.ESRCH) {
+              process.stderr.write(
+                `[compaction-adapter] disposeSync SIGKILL warning: ${killErr?.message || String(killErr)}\n`,
+              );
+            }
           }
         }
       }

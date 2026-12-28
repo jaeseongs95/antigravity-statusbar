@@ -34,13 +34,16 @@ import {
   scaleTokenBreakdownGroups,
 } from '../../src/adapters/antigravity/telemetry-mapper.mjs';
 import { createStatusbarService } from '../../src/core/app/statusbar-service.mjs';
+import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
+veridgerKind('INT');
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 async function stopSidecarChildGracefully(child) {
   if (!child || child.exitCode !== null || child.signalCode !== null) return;
   const exitPromise = new Promise((resolve) => child.once('exit', resolve));
-  if (process.platform === 'win32' && child.stdin && !child.stdin.destroyed) {
+  if (child.stdin && !child.stdin.destroyed) {
     child.stdin.end();
   } else {
     child.kill('SIGTERM');
@@ -74,7 +77,7 @@ test('parseLoopbackLsAddress normalizes schemeless loopback and rejects non-loop
   assert.throws(() => parseLoopbackLsAddress('localhost:99999'));
 });
 
-test('Connect 5B stream enforces status===200, 4MB frame cap, and safe early destroy (F3)', async () => {
+test('Connect 5B stream enforces status===200, 4MB frame cap, and safe early destroy', async () => {
   let mode = 'ok';
   const server = http.createServer((req, res) => {
     if (mode === 'bad_status') {
@@ -133,7 +136,7 @@ test('Connect 5B stream enforces status===200, 4MB frame cap, and safe early des
   }
 });
 
-test('mapSessionTelemetry enforces F4 post-compaction guard and Gemini cache formula', () => {
+test('mapSessionTelemetry enforces post-compaction guard and Gemini cache formula', () => {
   // Post-compaction active: lastCompactedStep >= max(lastMetaStepIndex, lastStepIndex) && afterCompact > 0
   const postCompact = mapSessionTelemetry({
     requestedSessionId: 'sess-1',
@@ -190,7 +193,7 @@ test('mapSessionTelemetry enforces F4 post-compaction guard and Gemini cache for
   assert.equal(afterNewTurn.usedTokensSource, 'estimated');
 });
 
-test('compaction-adapter rejects UNC exe paths and runs bounded spawn fallback only on RPC failure (F6)', async () => {
+test('compaction-adapter rejects UNC exe paths and runs bounded spawn fallback only on RPC failure', async () => {
   assert.equal(resolveSafeAgentApiExe('\\\\evil-server\\share\\agentapi.exe'), null);
   assert.equal(resolveSafeAgentApiExe('//evil-server/share/agentapi'), null);
   assert.equal(resolveSafeAgentApiExe('relative/path/agentapi'), null);
@@ -213,7 +216,7 @@ test('compaction-adapter rejects UNC exe paths and runs bounded spawn fallback o
       assert.equal(opts.shell, false);
       assert.equal(opts.windowsHide, true);
       assert.deepEqual(opts.stdio, ['ignore', 'pipe', 'pipe']);
-      // Emit > 64KB to verify F6 bounded drain does not crash or exceed cap
+      // Emit > 64KB to verify bounded drain does not crash or exceed cap
       return spawn(
         process.execPath,
         ['-e', "process.stdout.write('x'.repeat(100000)); process.stderr.write('e'.repeat(100000));"],
@@ -228,7 +231,7 @@ test('compaction-adapter rejects UNC exe paths and runs bounded spawn fallback o
   assert.equal(primaryRes.method, 'rpc');
   assert.equal(spawnCalled, 0);
 
-  // 2. Primary RPC fails -> bounded spawn fallback runs and succeeds even with > 64KB stdio (F6)
+  // 2. Primary RPC fails -> bounded spawn fallback runs and succeeds even with > 64KB stdio
   rpcShouldFail = true;
   const fallbackRes = await adapter.compactSession('sess-1');
   assert.equal(fallbackRes.accepted, true);
@@ -247,7 +250,7 @@ test('compaction-adapter rejects UNC exe paths and runs bounded spawn fallback o
   await adapter.dispose();
 });
 
-test('I-0042: compaction-adapter always sends pure /compact with zero trailing text in RPC and agentapi fallback', async () => {
+test('compaction-adapter always sends pure /compact with zero trailing text in RPC and agentapi fallback', async () => {
   const rpcCalls = [];
   let rpcShouldFail = false;
   const fakeTransport = {
@@ -315,7 +318,7 @@ test('I-0042: compaction-adapter always sends pure /compact with zero trailing t
   await adapter.dispose();
 });
 
-test('R4-F1 (D-0020): async dispose() terminates live SIGTERM-trapping child via SIGKILL escalation', async () => {
+test('compaction-adapter async dispose() terminates live SIGTERM-trapping child via SIGKILL escalation', async () => {
   let spawnedChild = null;
   const adapter = createAntigravityCompactionAdapter({
     lsTransport: {
@@ -371,7 +374,7 @@ test('R4-F1 (D-0020): async dispose() terminates live SIGTERM-trapping child via
   assert.equal(compactRes.accepted, false);
 });
 
-test('F1: mapSessionTelemetry is Fail-Closed on missing conversationId and parses real Antigravity LS fields', () => {
+test('mapSessionTelemetry is Fail-Closed on missing conversationId and parses real Antigravity LS fields', () => {
   // 1. Missing conversationId -> sessionId is '' (NOT requestedSessionId!) so statusbar-service rejects 409
   const missingId = mapSessionTelemetry({
     requestedSessionId: 'sess-1',
@@ -431,7 +434,7 @@ test('F1: mapSessionTelemetry is Fail-Closed on missing conversationId and parse
   assert.equal(realSchema.tokenBreakdown[0].tokens, 9_000);
   assert.equal(realSchema.tokenBreakdown[1].tokens, 19_500);
 
-  // 3. R2-F1: estimatedAfterCompaction: true with newer steps (lastStepIndex 18 > lastCompactedStep 14) -> compactionJustCompleted MUST be false
+  // 3. estimatedAfterCompaction: true with newer steps (lastStepIndex 18 > lastCompactedStep 14) -> compactionJustCompleted MUST be false
   const staleAfterCompact = mapSessionTelemetry({
     requestedSessionId: 'sess-1',
     streamFrame: {
@@ -450,7 +453,7 @@ test('F1: mapSessionTelemetry is Fail-Closed on missing conversationId and parse
   assert.equal(staleAfterCompact.compactionJustCompleted, false);
   assert.equal(staleAfterCompact.usedTokensSource, 'estimated');
 
-  // 4. R2-F4 & R3-F2 & NB4: protobuf-es oneof { metadata: { case: 'chatModel', value } },
+  // 4. protobuf-es oneof { metadata: { case: 'chatModel', value } },
   //    chatModel.chatStartMetadata.startStepIndex, stepIndices[last], contextWindowMetadata.{estimatedTokensUsed, maxContextTokens} fallback,
   //    and skipping empty usage: {} to find earlier valid usage
   const oneofSchema = mapSessionTelemetry({
@@ -597,10 +600,10 @@ test('F1: mapSessionTelemetry is Fail-Closed on missing conversationId and parse
   assert.equal(runningCp.lastCompletedStep, null);
 });
 
-test('F1 & R2-F4 & NB2: mapQuotaSummary parses real response.groups, displayName, remaining.case, and protobuf Timestamp resetTime', () => {
+test('mapQuotaSummary parses real response.groups, displayName, remaining.case, and protobuf Timestamp resetTime', () => {
   const isoFromProto = normalizeResetTime({ seconds: '1795070000', nanos: 0 });
   assert.ok(isoFromProto && isoFromProto.endsWith('Z'));
-  // NB2: null/empty seconds must return null (not 1970 epoch)
+  // null/empty seconds must return null (not 1970 epoch)
   assert.equal(normalizeResetTime({ seconds: null }), null);
   assert.equal(normalizeResetTime({ seconds: '' }), null);
   assert.equal(normalizeResetTime({ seconds: '   ' }), null);
@@ -640,7 +643,7 @@ test('F1 & R2-F4 & NB2: mapQuotaSummary parses real response.groups, displayName
   assert.equal(empty.available, false);
 });
 
-test('F4: real sidecars/statusbar/main.mjs (startSidecar + createAntigravityTelemetryAdapter + callUnaryRpc) end-to-end', async () => {
+test('real sidecars/statusbar/main.mjs (startSidecar + createAntigravityTelemetryAdapter + callUnaryRpc) end-to-end', async () => {
   const seenOffsets = [];
   const seenCompactPayloads = [];
   const lsServer = http.createServer((req, res) => {
@@ -813,7 +816,7 @@ test('F4: real sidecars/statusbar/main.mjs (startSidecar + createAntigravityTele
     assert.equal(snap.cacheHitPercent, 90);
     // Partial stream omitting cwu.tokenGroups scales metaGroups to match usedTokens (64_000)
     assert.equal(snap.tokenBreakdown[0].tokens, 64_000);
-    // F1: Verify tail offset used trajectorySlice.totalGeneratorMetadataLength (5100 - 20 = 5080), NOT 0!
+    // Verify tail offset used trajectorySlice.totalGeneratorMetadataLength (5100 - 20 = 5080), NOT 0!
     assert.equal(seenOffsets[0], 5080);
 
     const quotaRes = await fetch(`${origin}/api/quota`, {
@@ -834,7 +837,7 @@ test('F4: real sidecars/statusbar/main.mjs (startSidecar + createAntigravityTele
     assert.equal(compactRes.status, 200);
     const compactData = await compactRes.json();
     assert.equal(compactData.accepted, true);
-    // R3-F1 + v3.11.5: Verify exact structured slashCommand ContextScopeItem + resolved cascadeConfig received by LS
+    // Verify exact structured slashCommand ContextScopeItem + resolved cascadeConfig received by LS
     assert.deepEqual(seenCompactPayloads[0], {
       cascadeId: 'sess-live-1',
       items: [
@@ -881,7 +884,7 @@ test('F4: real sidecars/statusbar/main.mjs (startSidecar + createAntigravityTele
   }
 });
 
-test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writes static credential-free renderer untouched by live Sidecar lifecycle while settingsBridge publishes/tears down', async () => {
+test('v3.2.0 trusted SHA-256 immutability: install-plugin writes static credential-free renderer untouched by live Sidecar lifecycle while settingsBridge publishes/tears down', async () => {
   assert.throws(() => parseArgs(['--target']), /--target requires/);
   assert.throws(() => parseArgs(['--target', '-x']), /--target requires/);
   assert.throws(() => parseArgs(['--target', '--dry-run']), /--target requires/);
@@ -918,14 +921,14 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
     const preserved = await fs.readFile(path.join(dataDir, 'settings.json'), 'utf8');
     assert.equal(preserved, '{"locale":"ko"}');
     const manifest = JSON.parse(await fs.readFile(path.join(destDir, 'plugin.json'), 'utf8'));
-    assert.equal(manifest.version, '6.0.1');
+    assert.equal(manifest.version, '6.1.0');
     const addonManifest = JSON.parse(
       await fs.readFile(path.join(destDir, 'addon-manifest.v4.json'), 'utf8'),
     );
     assert.equal(addonManifest.schemaVersion, 4);
     assert.equal(addonManifest.apiVersion, 3);
     assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-    assert.equal(addonManifest.version, '6.0.1');
+    assert.equal(addonManifest.version, '6.1.0');
     assert.equal(addonManifest.trustLevel, 'trusted');
     assert.deepEqual(addonManifest.compatibility.surfaces, ['desktop', 'remote-web']);
     assert.deepEqual(addonManifest.compatibility.hostProfiles, [
@@ -933,7 +936,7 @@ test('R3-F3, NB3, NB4 & v3.2.0 trusted SHA-256 immutability: install-plugin writ
       'antigravity-remote-web',
     ]);
     assert.equal(addonManifest.compatibility.excludeHostProfiles, undefined);
-    assert.equal(addonManifest.compatibility.minHostVersion, '6.0.0');
+    assert.equal(addonManifest.compatibility.minHostVersion, '6.1.0');
     assert.deepEqual(addonManifest.permissions.net, {
       localLoopback: ['antigravity-sidecar'],
     });
@@ -2159,12 +2162,16 @@ test('TC-COMPACT-CFG-02: telemetryAdapter.getCascadeConfig resolves via lastUser
             ],
           };
         }
-        throw new Error('LS RPC GetCascadeTrajectorySteps exceeded 4MB response cap.');
+        throw Object.assign(new Error('LS RPC GetCascadeTrajectorySteps exceeded 4MB response cap.'), {
+          details: { reason: 'RESPONSE_CAP_EXCEEDED' },
+        });
       }
       return {};
     },
     readFirstStreamFrame: async () => {
-      throw new Error('exceeds 4MB cap');
+      throw Object.assign(new Error('exceeds 4MB cap'), {
+        details: { reason: 'ERR_STREAM_FRAME_TOO_LARGE' },
+      });
     },
     getTailTrajectorySteps: async (cid) => {
       if (cid === 'sess-tail') {
@@ -2397,7 +2404,11 @@ test('TC-COMPACT-CFG-03: cold getCascadeConfig fails closed when tail steps fail
       throw new Error('oversize');
     },
     readFirstStreamFrame: async (_method, payload) => {
-      if (streamMode === 'throw-4mb') throw new Error('exceeds 4MB cap');
+      if (streamMode === 'throw-4mb') {
+        throw Object.assign(new Error('exceeds 4MB cap'), {
+          details: { reason: 'ERR_STREAM_FRAME_TOO_LARGE' },
+        });
+      }
       if (streamMode === 'mismatch') {
         return { update: { conversationId: 'other-session', status: 'CASCADE_RUN_STATUS_IDLE' } };
       }
@@ -2447,7 +2458,7 @@ test('TC-COMPACT-CFG-03: cold getCascadeConfig fails closed when tail steps fail
     'Degraded getSessionTelemetry without checkpoint evidence must not cache summarizer modelId',
   );
 
-  // 2. Cross-session stream frame mismatch must be rejected (D-0033)
+  // 2. Cross-session stream frame mismatch must be rejected
   streamMode = 'mismatch';
   assert.equal(
     await resilientAdapter.getCascadeConfig('sess-stream-wrong'),
@@ -2650,13 +2661,21 @@ test('TC-CTX-CAL-01 (v3.11.9): StreamAgentStateUpdates sends empty page bounds +
     readFirstStreamFrame: async (_method, payload) => {
       seenStreamPayloads.push(payload);
       if (payload?.conversationId === 'sess-legacy' && payload.initialStepsPageBounds) {
-        throw new Error('LS stream StreamAgentStateUpdates invalid status/content-type (400, application/json).');
+        throw Object.assign(
+          new Error('LS stream StreamAgentStateUpdates invalid status/content-type (400, application/json).'),
+          { details: { upstreamStatus: 400 } },
+        );
       }
       if (payload?.conversationId === 'sess-legacy-fail') {
         if (payload.initialStepsPageBounds) {
-          throw new Error('unknown field "initialStepsPageBounds"');
+          throw Object.assign(new Error('unknown field "initialStepsPageBounds"'), {
+            details: { grpcCode: 'INVALID_ARGUMENT' },
+          });
         }
-        throw new Error('LS stream StreamAgentStateUpdates frame length 5000000 exceeds 4MB cap.');
+        throw Object.assign(
+          new Error('LS stream StreamAgentStateUpdates frame length 5000000 exceeds 4MB cap.'),
+          { details: { reason: 'ERR_STREAM_FRAME_TOO_LARGE' } },
+        );
       }
       return {
         update: {
@@ -3297,7 +3316,9 @@ test('TC-TELEM-ISOLATION-01 (v3.11.11): mismatched stream frame never contaminat
           },
         };
       }
-      const err = new Error('Stream frame exceeds 4MB cap');
+      const err = Object.assign(new Error('Stream frame exceeds 4MB cap'), {
+        details: { reason: 'ERR_STREAM_FRAME_TOO_LARGE' },
+      });
       err.code = 'RESPONSE_CAP_EXCEEDED';
       throw err;
     },
@@ -3769,3 +3790,187 @@ test('TC-TELEM-BREAKDOWN-01 (v3.11.11): scaleTokenBreakdownGroups targets chat b
   assert.equal(unclamped.tokenBreakdown.find((g) => g.key === 'TOKEN_SOURCE_SYSTEM')?.tokens, 20_000);
   assert.equal(unclamped.tokenBreakdown.find((g) => g.key === 'TOKEN_TYPE_CHAT_MESSAGES')?.tokens, 5_000);
 });
+
+test('TC-ADAPTER-CHECKPOINT-TRIGGER-01: extractTailCheckpoint and telemetryAdapter distinguish host-native checkpoints from /compact checkpoints and track manual user input', veridgerCase('ANTIGRAVITY_STATUSBAR-TC-INT-0002', async () => {
+  // 1. Host-native checkpoint preceded by tool + SYSTEM_MESSAGE -> trigger='host'
+  const hostOnly = extractTailCheckpoint(
+    [
+      { stepIndex: 26471, type: 'CORTEX_STEP_TYPE_GENERIC', status: 'CORTEX_STEP_STATUS_DONE' },
+      { stepIndex: 26472, type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE', status: 'CORTEX_STEP_STATUS_DONE' },
+      {
+        stepIndex: 26473,
+        type: 'CORTEX_STEP_TYPE_CHECKPOINT',
+        status: 'CORTEX_STEP_STATUS_DONE',
+        checkpoint: { includedStepIndexEnd: 26473, sessionSummary: 'host summary' },
+      },
+      { stepIndex: 26474, type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE' },
+    ],
+    26471,
+  );
+  assert.equal(hostOnly.lastCompletedStep, 26473);
+  assert.equal(hostOnly.lastCompletedTrigger, 'host');
+  assert.equal(hostOnly.lastCompactCommandStep, null);
+  assert.equal(hostOnly.lastCompactCommandCompletedStep, null);
+  assert.equal(hostOnly.lastNonCompactUserInputStep, null);
+
+  // 2. Queued /compact slashCommand + intervening SYSTEM_MESSAGE + CHECKPOINT + later manual USER_INPUT
+  const commandAndManual = extractTailCheckpoint(
+    [
+      { stepIndex: 26481, type: 'CORTEX_STEP_TYPE_VIEW_FILE', status: 'CORTEX_STEP_STATUS_DONE' },
+      {
+        stepIndex: 26482,
+        type: 'CORTEX_STEP_TYPE_USER_INPUT',
+        status: 'CORTEX_STEP_STATUS_DONE',
+        userInput: {
+          items: [
+            {
+              item: {
+                slashCommand: {
+                  info: { name: 'compact', type: 'SLASH_COMMAND_TYPE_SYSTEM' },
+                },
+              },
+            },
+          ],
+        },
+      },
+      {
+        stepIndex: 26483,
+        type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE',
+        status: 'CORTEX_STEP_STATUS_DONE',
+        systemMessage: { message: '[plan review due] ...' },
+      },
+      {
+        stepIndex: 26484,
+        type: 'CORTEX_STEP_TYPE_CHECKPOINT',
+        status: 'CORTEX_STEP_STATUS_DONE',
+        checkpoint: { includedStepIndexEnd: 26484, sessionSummary: 'compact summary' },
+      },
+      {
+        stepIndex: 26485,
+        type: 'CORTEX_STEP_TYPE_USER_INPUT',
+        status: 'CORTEX_STEP_STATUS_DONE',
+        userInput: { items: [{ text: '중단된 지점부터 이어서 진행해.' }] },
+      },
+    ],
+    26481,
+  );
+  assert.equal(commandAndManual.lastCompletedStep, 26484);
+  assert.equal(commandAndManual.lastCompletedTrigger, 'command');
+  assert.equal(commandAndManual.lastCompactCommandStep, 26482);
+  assert.equal(commandAndManual.lastCompactCommandCompletedStep, 26484);
+  assert.equal(commandAndManual.lastNonCompactUserInputStep, 26485);
+
+  // 3. Text `/compact` fallback & narrowed 1-step tail boundary (stepOffset > 0 -> 'unknown'; stepOffset === 0 -> 'host')
+  const textCompact = extractTailCheckpoint(
+    [
+      {
+        stepIndex: 50,
+        type: 'CORTEX_STEP_TYPE_USER_INPUT',
+        status: 'CORTEX_STEP_STATUS_DONE',
+        userInput: { items: [{ text: '/compact' }] },
+      },
+      {
+        stepIndex: 51,
+        type: 'CORTEX_STEP_TYPE_CHECKPOINT',
+        status: 'CORTEX_STEP_STATUS_DONE',
+        checkpoint: { includedStepIndexEnd: 51, sessionSummary: 'text compact' },
+      },
+    ],
+    50,
+  );
+  assert.equal(textCompact.lastCompletedTrigger, 'command');
+  assert.equal(textCompact.lastCompactCommandCompletedStep, 51);
+
+  const narrowedTail = extractTailCheckpoint(
+    [
+      {
+        stepIndex: 99,
+        type: 'CORTEX_STEP_TYPE_CHECKPOINT',
+        status: 'CORTEX_STEP_STATUS_DONE',
+        checkpoint: { includedStepIndexEnd: 99, sessionSummary: 'narrowed' },
+      },
+    ],
+    99,
+  );
+  assert.equal(narrowedTail.lastCompletedTrigger, 'unknown');
+
+  const atOrigin = extractTailCheckpoint(
+    [
+      {
+        stepIndex: 0,
+        type: 'CORTEX_STEP_TYPE_CHECKPOINT',
+        status: 'CORTEX_STEP_STATUS_DONE',
+        checkpoint: { includedStepIndexEnd: 0, sessionSummary: 'origin' },
+      },
+    ],
+    0,
+  );
+  assert.equal(atOrigin.lastCompletedTrigger, 'host');
+
+  // 4. End-to-end adapter preserves knownCheckpoints trigger ('host' -> 'command') across polls
+  let phase = 'host';
+  const adapter = createAntigravityTelemetryAdapter({
+    callUnaryRpc: async () => ({
+      trajectorySummaries: {
+        'sess-trigger-e2e': {
+          summary: 'E2E',
+          status: phase === 'host' ? 'CASCADE_RUN_STATUS_RUNNING' : 'CASCADE_RUN_STATUS_IDLE',
+          stepCount: phase === 'host' ? 26475 : 26485,
+        },
+      },
+    }),
+    readFirstStreamFrame: async () => {
+      throw Object.assign(new Error('LS stream exceeded 4MB cap'), {
+        details: { reason: 'ERR_STREAM_FRAME_TOO_LARGE' },
+      });
+    },
+    getTailGeneratorMetadata: async () => [],
+    getTailTrajectorySteps: async () =>
+      phase === 'host'
+        ? {
+            stepOffset: 26471,
+            steps: [
+              { stepIndex: 26471, type: 'CORTEX_STEP_TYPE_GENERIC', status: 'CORTEX_STEP_STATUS_DONE' },
+              {
+                stepIndex: 26473,
+                type: 'CORTEX_STEP_TYPE_CHECKPOINT',
+                status: 'CORTEX_STEP_STATUS_DONE',
+                checkpoint: { includedStepIndexEnd: 26473, sessionSummary: 'host summary' },
+              },
+            ],
+          }
+        : {
+            stepOffset: 26481,
+            steps: [
+              {
+                stepIndex: 26482,
+                type: 'CORTEX_STEP_TYPE_USER_INPUT',
+                status: 'CORTEX_STEP_STATUS_DONE',
+                userInput: {
+                  items: [{ item: { slashCommand: { info: { name: 'compact' } } } }],
+                },
+              },
+              {
+                stepIndex: 26484,
+                type: 'CORTEX_STEP_TYPE_CHECKPOINT',
+                status: 'CORTEX_STEP_STATUS_DONE',
+                checkpoint: { includedStepIndexEnd: 26484, sessionSummary: 'cmd summary' },
+              },
+            ],
+          },
+    getQuotaSummaryRaw: async () => ({ data: null, stale: false, fetchedAt: Date.now() }),
+  });
+
+  const t1 = await adapter.getSessionTelemetry('sess-trigger-e2e', { includeTailSteps: true });
+  assert.equal(t1.tailStepsInspected, true);
+  assert.equal(t1.lastCompactedStep, 26473);
+  assert.equal(t1.lastCompactedTrigger, 'host');
+  assert.equal(t1.lastCompactCommandCompletedStep, null);
+
+  phase = 'command';
+  const t2 = await adapter.getSessionTelemetry('sess-trigger-e2e', { includeTailSteps: true });
+  assert.equal(t2.tailStepsInspected, true);
+  assert.equal(t2.lastCompactedStep, 26484);
+  assert.equal(t2.lastCompactedTrigger, 'command');
+  assert.equal(t2.lastCompactCommandCompletedStep, 26484);
+}));

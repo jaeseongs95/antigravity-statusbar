@@ -28,7 +28,7 @@ flowchart LR
 
 - **운영체제**: Windows, macOS 또는 Linux
 - **런타임**: Node.js `24.0.0` 이상
-- **호스트**: Antigravity 데스크톱에 설치된 [Extenra](https://github.com/jaeseongs95/extenra) `6.0.0` 이상
+- **호스트**: Antigravity 데스크톱에 설치된 [Extenra](https://github.com/jaeseongs95/extenra) `6.1.0` 이상
 
 ## 설치
 
@@ -74,7 +74,7 @@ npm run install-plugin
 | --- | :---: | --- | --- |
 | `ANTIGRAVITY_PLUGIN_DATA_DIR` | 아니오 | `~/.gemini/config/plugins/antigravity-statusbar/data` | `settings.json` 저장 경로 |
 | `ANTIGRAVITY_ADDON_HOST_DATA_DIR` | 아니오 | `~/.gemini/antigravity` | `settingsBridge` 런타임 메타데이터용 호스트 데이터 경로 |
-| `STATUSBAR_SIDECAR_PORT` | 아니오 | 호스트 할당 리스 (폴백 `18910`) | 루프백 포트 명시 재정의(`1024`–`65535`, `0` 지정 시 OS 임시 포트); 미지정 시 Extenra `v6.0.0+` 호스트 할당 리스 사용 |
+| `STATUSBAR_SIDECAR_PORT` | 아니오 | 호스트 할당 리스 (폴백 `18910`) | 루프백 포트 명시 재정의(`1024`–`65535`, `0` 지정 시 OS 임시 포트); 미지정 시 Extenra `v6.1.0+` 호스트 할당 리스 사용 |
 
 모든 환경변수, `settings.json` 스키마 및 한도 범위는 [설정 레퍼런스](docs/reference/configuration.ko.md)에서 확인하세요.
 
@@ -104,11 +104,20 @@ npm run install-plugin
 
 ## 개발 및 테스트
 
+런타임, 렌더러 번들 빌드, 플러그인 설치 및 릴리즈 패키징은 **외부 npm 의존성이 전혀 없으며**(`"dependencies": {}`), `npm ci` 없이 Node.js `24.0.0` 이상에서 바로 실행할 수 있습니다.
+
 ```bash
 git clone https://github.com/jaeseongs95/antigravity-statusbar.git
 cd antigravity-statusbar
-npm ci
 npm run build:renderer
+node scripts/install-plugin.mjs --dry-run
+node scripts/pack-release.mjs --check
+```
+
+자동화 테스트 스위트(`npm test`) 실행 시에는 `~/.npmrc`에 설정된 사설 스코프 npm 레지스트리를 통해 `@jaeseongs95/veridger-test-adapter` 개발 의존성을 설치해야 합니다.
+
+```bash
+npm ci --ignore-scripts
 npm test
 ```
 

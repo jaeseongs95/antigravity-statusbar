@@ -28,7 +28,7 @@ flowchart LR
 
 - **OS**: Windows, macOS, or Linux
 - **Runtime**: Node.js `>= 24.0.0`
-- **Host**: [Extenra](https://github.com/jaeseongs95/extenra) `>= 6.0.0` installed on Antigravity Desktop
+- **Host**: [Extenra](https://github.com/jaeseongs95/extenra) `>= 6.1.0` installed on Antigravity Desktop
 
 ## Installation
 
@@ -74,7 +74,7 @@ For Remote Web usage and full setup verification, see [Getting Started](docs/tut
 | --- | :---: | --- | --- |
 | `ANTIGRAVITY_PLUGIN_DATA_DIR` | No | `~/.gemini/config/plugins/antigravity-statusbar/data` | Directory storing `settings.json` |
 | `ANTIGRAVITY_ADDON_HOST_DATA_DIR` | No | `~/.gemini/antigravity` | Host data directory for `settingsBridge` runtime metadata |
-| `STATUSBAR_SIDECAR_PORT` | No | Host-allocated lease (fallback `18910`) | Explicit loopback port override (`1024`–`65535`, or `0` for OS-assigned ephemeral); unset binds Extenra `v6.0.0+` host-allocated lease |
+| `STATUSBAR_SIDECAR_PORT` | No | Host-allocated lease (fallback `18910`) | Explicit loopback port override (`1024`–`65535`, or `0` for OS-assigned ephemeral); unset binds Extenra `v6.1.0+` host-allocated lease |
 
 See [Configuration Reference](docs/reference/configuration.md) for all environment variables, `settings.json` fields, and limits.
 
@@ -104,11 +104,20 @@ See [Architecture & Trust Boundaries](docs/architecture/overview.md) for full de
 
 ## Development
 
+Runtime, renderer bundle building, plugin installation, and release packaging have **zero external npm dependencies** (`"dependencies": {}`) and work directly on Node.js `>= 24.0.0` without running `npm ci`:
+
 ```bash
 git clone https://github.com/jaeseongs95/antigravity-statusbar.git
 cd antigravity-statusbar
-npm ci
 npm run build:renderer
+node scripts/install-plugin.mjs --dry-run
+node scripts/pack-release.mjs --check
+```
+
+Running the automated test suite (`npm test`) uses `@jaeseongs95/veridger-test-adapter` from a private scoped npm registry configured via `~/.npmrc`:
+
+```bash
+npm ci --ignore-scripts
 npm test
 ```
 

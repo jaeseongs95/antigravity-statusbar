@@ -23,6 +23,9 @@ import {
   assertSettingsPort,
   assertTelemetryPort,
 } from '../../src/core/ports/contracts.mjs';
+import { veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
+veridgerKind('UNIT');
 
 test('TC-UNIT-01: DomainError, normalizeLocale, and core port contracts enforce strict invariants', () => {
   assert.deepEqual(SUPPORTED_LOCALES, ['en', 'ko']);

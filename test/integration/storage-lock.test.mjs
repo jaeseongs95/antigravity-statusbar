@@ -16,6 +16,9 @@ import {
   writeFileAtomicSync,
 } from '../../src/adapters/storage/fs-atomic-lock.mjs';
 import { createJsonSettingsStore } from '../../src/adapters/storage/json-settings-store.mjs';
+import { veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
+veridgerKind('INT');
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -32,7 +35,7 @@ async function withTempDir(fn) {
   }
 }
 
-test('json-settings-store supports concurrent field-level merges and monotonic timestamps (F10)', async () => {
+test('json-settings-store supports concurrent field-level merges and monotonic timestamps', async () => {
   await withTempDir(async (dir) => {
     const fixedClock = () => 1_700_000_000_000;
     const store = createJsonSettingsStore({ dataDir: dir, clock: fixedClock });
@@ -71,7 +74,7 @@ test('json-settings-store backs up corrupt settings.json inside lock and recover
   });
 });
 
-test('R2-F2: zero-dependency acquireDirLock + writeFileAtomic prevents lost updates across concurrent child processes', async () => {
+test('zero-dependency acquireDirLock + writeFileAtomic prevents lost updates across concurrent child processes', async () => {
   await withTempDir(async (dir) => {
     const runWorker = (sessionId, limit, locale) =>
       new Promise((resolve, reject) => {
@@ -128,7 +131,7 @@ test('TC-FS-ATOMIC-01: writeFileAtomic & writeFileAtomicSync enforce symlink ref
     const outsideDir = path.join(dir, 'outside');
     await fs.mkdir(outsideDir, { recursive: true });
     const linkDir = path.join(dir, 'linked-dir');
-    await fs.symlink(outsideDir, linkDir, process.platform === 'win32' ? 'junction' : 'dir');
+    await fs.symlink(outsideDir, linkDir, 'junction');
     await assert.rejects(() => writeFileAtomic(path.join(linkDir, 'x.json'), '{}'), /ERR_SYMLINK_FORBIDDEN/);
     assert.throws(() => writeFileAtomicSync(path.join(linkDir, 'x.json'), '{}'), /ERR_SYMLINK_FORBIDDEN/);
     assert.deepEqual(await fs.readdir(outsideDir), []);
@@ -221,10 +224,9 @@ test('TC-FS-ATOMIC-01: writeFileAtomic & writeFileAtomicSync enforce symlink ref
       /ERR_SYMLINK_FORBIDDEN/,
     );
 
-    // POSIX mode enforcement (chmod / chmodSync) verified on all OSes via platform='linux'
+    // Mode enforcement (chmod / chmodSync) runs unconditionally via capability detection
     const chmodModes = [];
     await writeFileAtomic(fileA, '{"posix":1}\n', {
-      platform: 'linux',
       mode: 0o600,
       fsync: false,
       fsOps: {
@@ -235,7 +237,6 @@ test('TC-FS-ATOMIC-01: writeFileAtomic & writeFileAtomicSync enforce symlink ref
       },
     });
     writeFileAtomicSync(fileA, '{"posix":2}\n', {
-      platform: 'linux',
       mode: 0o600,
       fsync: false,
       fsApi: {
@@ -246,6 +247,51 @@ test('TC-FS-ATOMIC-01: writeFileAtomic & writeFileAtomicSync enforce symlink ref
       },
     });
     assert.deepEqual(chmodModes, [0o600, 0o600]);
+
+    // Permission errors from chmod / chmodSync must propagate (never swallowed)
+    const epermErr = Object.assign(new Error('operation not permitted'), { code: 'EPERM' });
+    await assert.rejects(
+      () =>
+        writeFileAtomic(fileA, '{"eperm":1}\n', {
+          mode: 0o600,
+          fsync: false,
+          fsOps: {
+            ...fs,
+            chmod: async () => {
+              throw epermErr;
+            },
+          },
+        }),
+      /operation not permitted/,
+    );
+    assert.throws(
+      () =>
+        writeFileAtomicSync(fileA, '{"eperm":2}\n', {
+          mode: 0o600,
+          fsync: false,
+          fsApi: {
+            ...fsSync,
+            chmodSync: () => {
+              throw epermErr;
+            },
+          },
+        }),
+      /operation not permitted/,
+    );
+    // Unsupported filesystem errors (ENOSYS) are tolerated
+    const enosysErr = Object.assign(new Error('not implemented'), { code: 'ENOSYS' });
+    await assert.doesNotReject(() =>
+      writeFileAtomic(fileA, '{"enosys":1}\n', {
+        mode: 0o600,
+        fsync: false,
+        fsOps: {
+          ...fs,
+          chmod: async () => {
+            throw enosysErr;
+          },
+        },
+      }),
+    );
   });
 });
 
@@ -286,7 +332,7 @@ test('TC-FS-LOCK-01: acquireDirLock handles ELOCKED, idempotent release, stale r
     // 3. Symlinked lock path is refused (ERR_SYMLINK_FORBIDDEN)
     const outsideDir = path.join(dir, 'outside-lock-target');
     await fs.mkdir(outsideDir, { recursive: true });
-    await fs.symlink(outsideDir, lockPath, process.platform === 'win32' ? 'junction' : 'dir');
+    await fs.symlink(outsideDir, lockPath, 'junction');
     await assert.rejects(
       () => acquireDirLock(targetDir, { staleMs: 100, retries: 0 }),
       /ERR_SYMLINK_FORBIDDEN/,
@@ -387,7 +433,6 @@ test('TC-FS-LOCK-01: acquireDirLock handles ELOCKED, idempotent release, stale r
 
     // Fresh lock swapped in between initial lstat and moved lstat -> restored via rename
     let restoredFreshLock = false;
-    let lstatCall = 0;
     await assert.rejects(
       () =>
         acquireDirLock(targetDir, {
@@ -401,9 +446,14 @@ test('TC-FS-LOCK-01: acquireDirLock handles ELOCKED, idempotent release, stale r
               e.code = 'EEXIST';
               throw e;
             },
-            lstat: async () => {
-              lstatCall += 1;
-              return { isSymbolicLink: () => false, mtimeMs: lstatCall === 1 ? 0 : 9_995 };
+            lstat: async (p) => {
+              if (p === lockPath) {
+                return { isSymbolicLink: () => false, mtimeMs: 0 };
+              }
+              if (String(p).includes('.stale.')) {
+                return { isSymbolicLink: () => false, mtimeMs: 9_995 };
+              }
+              return fs.lstat(p);
             },
             rename: async (_src, dst) => {
               if (dst === lockPath) restoredFreshLock = true;
@@ -639,8 +689,13 @@ test('TC-STORE-PORT-01: json-settings-store forwards injected clock and fsOps to
       'writeFileAtomic must atomically rename temp file through injected fsOps.rename',
     );
     assert.ok(
+      opsLog.some(([op]) => op === 'lstat'),
+      'Ancestor symlink checks must use async fsOps.lstat when provided',
+    );
+    assert.equal(
       opsLog.some(([op]) => op === 'lstatSync'),
-      'Ancestor symlink checks must honor fsOps.lstatSync when provided',
+      false,
+      'Async storage paths must not fall back to synchronous lstatSync',
     );
 
     // Also verify createLockReleaser heartbeat uses injected nowFn & fsOps.utimes

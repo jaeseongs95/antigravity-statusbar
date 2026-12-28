@@ -4,8 +4,8 @@
  * Composes the SOLID DIP factory modules into:
  * 1. `setupStatusbarV3(ctx, opts)` — direct ESM entrypoint for `@extenra/sdk` parity tests.
  * 2. `renderAddonRendererBundleFiles(opts)` — deterministic multi-file CommonJS + frozen JSON bundle
- *    (`runtime/renderer/`) verified by Extenra (`>= 6.0.0`) with Merkle SHA-256 (`integrity.rendererBundleSha256`),
- *    cross-module AST static analysis (`analyzeModuleGraph`), and isolated `runStagedModuleBundle()` execution
+ *    (`runtime/renderer/`) verified by Extenra (`>= 6.1.0`) with Merkle SHA-256 (`integrity.rendererBundleSha256`),
+ *    cross-module AST static analysis (`analyzeModuleGraph`, `AnalyzerPolicyV1`), and isolated `runStagedModuleBundle()` execution
  *    across Desktop (Electron World 998) and Remote Web surfaces.
  *
  * Security Invariants:
@@ -33,6 +33,8 @@ import {
   assertAddonRegistryPort,
   assertRendererHostPort,
   assertStatusbarApiPort,
+  safeLogWarn,
+  trimSafe,
 } from './ports.mjs';
 import { STATUSBAR_STYLE_ID, STATUSBAR_STYLES } from './styles.mjs';
 import { OVERLAY_SURFACE_STYLES } from './surface-styles.mjs';
@@ -531,7 +533,7 @@ export function computeRendererBundleSha256(
 
 /**
  * Emits the deterministic `AddonManifest.v4` multi-file CommonJS + frozen JSON renderer bundle
- * (`runtime/renderer/`) consumed by Extenra `>= 6.0.0` (`entry.rendererBundle`).
+ * (`runtime/renderer/`) consumed by Extenra `>= 6.1.0` (`entry.rendererBundle`).
  *
  * Default (`renderAddonRendererBundleFiles()` with no arguments) emits 100% static, immutable,
  * credential-free modules suitable for Merkle SHA-256 trust pinning and Remote Web packing.
@@ -566,14 +568,13 @@ export function renderAddonRendererBundleFiles(opts = {}) {
     "const { startAddonStatusbar } = require('./bootstrap.js');",
     'function setup(ctx) {',
     '  const hostPort = assertRendererHostPort(createAddonHostAdapter(ctx, cfg.slotIds));',
-    '  const resolvedDoc =',
-    "    typeof document !== 'undefined'",
-    '      ? document',
-    '      : (typeof hostPort.queryAnchor === "function" &&',
-    "          (hostPort.queryAnchor('conversation-view')?.ownerDocument ||",
-    "            hostPort.queryAnchor('active-composer')?.ownerDocument ||",
-    "            hostPort.queryAnchor('status-bar')?.ownerDocument)) ||",
-    '        null;',
+    '  const fallbackAnchor =',
+    "    typeof document === 'undefined' && ctx && ctx.dom && typeof ctx.dom.queryAnchor === 'function'",
+    "      ? ctx.dom.queryAnchor(E.DA.CV) ||",
+    "          ctx.dom.queryAnchor(E.DA.AC) ||",
+    "          ctx.dom.queryAnchor(E.DA.SB)",
+    '      : null;',
+    "  const resolvedDoc = typeof document !== 'undefined' ? document : fallbackAnchor?.ownerDocument || null;",
     '  if (!resolvedDoc) return;',
     "  const resolvedWin = typeof window !== 'undefined' ? window : null;",
     '  const isRemoteWeb = hostPort.surface === E.HS.REMOTE_WEB;',
@@ -626,7 +627,7 @@ export function renderAddonRendererBundleFiles(opts = {}) {
     [
       'addon-host-adapter.js',
       buildCjsModuleSource(
-        ["const E = require('./enums.json');"],
+        ["const E = require('./enums.json');", "const { trimSafe } = require('./ports.js');"],
         [createAddonHostAdapter.toString()],
         ['createAddonHostAdapter'],
       ),
@@ -634,14 +635,18 @@ export function renderAddonRendererBundleFiles(opts = {}) {
     [
       'api-client.js',
       buildCjsModuleSource(
-        ["const E = require('./enums.json');"],
+        ["const E = require('./enums.json');", "const { trimSafe } = require('./ports.js');"],
         [createSidecarApiClient.toString()],
         ['createSidecarApiClient'],
       ),
     ],
     [
       'bar-controller.js',
-      buildCjsModuleSource(["const E = require('./enums.json');"], [createBarController.toString()], ['createBarController']),
+      buildCjsModuleSource(
+        ["const E = require('./enums.json');", "const { trimSafe } = require('./ports.js');"],
+        [createBarController.toString()],
+        ['createBarController'],
+      ),
     ],
     [
       'bar-view.js',
@@ -650,7 +655,7 @@ export function renderAddonRendererBundleFiles(opts = {}) {
     [
       'bootstrap.js',
       buildCjsModuleSource(
-        ["const E = require('./enums.json');"],
+        ["const E = require('./enums.json');", "const { trimSafe, safeLogWarn: logWarn } = require('./ports.js');"],
         [createBodyMutationObserver.toString(), startAddonStatusbar.toString()],
         ['createBodyMutationObserver', 'startAddonStatusbar'],
       ),
@@ -662,12 +667,19 @@ export function renderAddonRendererBundleFiles(opts = {}) {
       buildCjsModuleSource(["const E = require('./enums.json');"], [createInlineI18n.toString()], ['createInlineI18n']),
     ],
     ['index.js', indexSource],
+    ['package.json', `${JSON.stringify({ type: 'commonjs' }, null, 2)}\n`],
     [
       'ports.js',
       buildCjsModuleSource(
         [],
-        [assertRendererHostPort.toString(), assertStatusbarApiPort.toString(), assertAddonRegistryPort.toString()],
-        ['assertRendererHostPort', 'assertStatusbarApiPort', 'assertAddonRegistryPort'],
+        [
+          assertRendererHostPort.toString(),
+          assertStatusbarApiPort.toString(),
+          assertAddonRegistryPort.toString(),
+          trimSafe.toString(),
+          safeLogWarn.toString(),
+        ],
+        ['assertRendererHostPort', 'assertStatusbarApiPort', 'assertAddonRegistryPort', 'trimSafe', 'safeLogWarn'],
       ),
     ],
     [
@@ -708,6 +720,9 @@ export function renderAddonRendererBundle(opts = {}) {
       '(function(hostHandle, cfg) {',
       "  if (typeof window === 'undefined' || typeof document === 'undefined') return;",
       '  const E = cfg.e;',
+      `  ${trimSafe.toString()}`,
+      `  ${safeLogWarn.toString()}`,
+      '  const logWarn = safeLogWarn;',
       `  ${createAddonHostAdapter.toString()}`,
       `  ${createInlineI18n.toString()}`,
       `  ${createSidecarApiClient.toString()}`,
@@ -764,7 +779,7 @@ export function renderAddonRendererBundle(opts = {}) {
 }
 
 /**
- * Explicit alias emitting the deterministic, immutable, credential-free v3 static renderer bundle.
+ * Explicit alias emitting the deterministic, immutable, credential-free legacy static renderer bundle.
  *
  * @returns {string}
  */
@@ -777,7 +792,7 @@ export function renderAddonStaticBundle() {
  * Production `scripts/install-plugin.mjs` and `scripts/build-renderer.mjs` emit the single static
  * `renderAddonStaticBundle()` and rely on `settingsBridge` standby/active snapshots.
  *
- * Builds the credential-free AddonManifest.v3 standby renderer stub installed prior to
+ * Builds the credential-free legacy standby renderer stub installed prior to
  * Sidecar startup and written back on Sidecar shutdown.
  *
  * @returns {string}
@@ -791,11 +806,14 @@ export function renderAddonStandbyStub() {
   });
 
   return [
-    '// antigravity-statusbar (AddonManifest.v3 standby renderer stub — zero credentials)',
+    '// antigravity-statusbar (legacy standby renderer stub — zero credentials)',
     "'use strict';",
     '(function(hostHandle, cfg) {',
     "  if (typeof window === 'undefined' || typeof document === 'undefined') return;",
     '  const E = cfg.e;',
+    `  ${trimSafe.toString()}`,
+    `  ${safeLogWarn.toString()}`,
+    '  const logWarn = safeLogWarn;',
     `  ${assertRendererHostPort.toString()}`,
     `  ${createAddonHostAdapter.toString()}`,
     `  ${createInlineI18n.toString()}`,

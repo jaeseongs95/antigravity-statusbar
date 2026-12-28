@@ -2,13 +2,14 @@
   --bg: #111318;
   --surface: #181c24;
   --border: #2a303d;
+  --border-control: #6b7890;
   --text: #e6ebf5;
   --muted: #93a0b8;
-  --accent: #4c8dff;
-  --accent-hover: #3b7ef0;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
   --ok: #34c77b;
   --warn: #f0b429;
-  --danger: #f05252;
+  --danger: #fca5a5;
   --radius: 8px;
   --font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -19,10 +20,14 @@
     --bg: #f6f8fb;
     --surface: #ffffff;
     --border: #d9e1ec;
+    --border-control: #64748b;
     --text: #1b2230;
-    --muted: #5a6880;
+    --muted: #4b5565;
     --accent: #2563eb;
     --accent-hover: #1d4ed8;
+    --ok: #065f46;
+    --warn: #92400e;
+    --danger: #b91c1c;
   }
 }
 
@@ -36,9 +41,11 @@ body {
   padding: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: var(--font);
+  font-family: var(--font), sans-serif;
   font-size: 13px;
   line-height: 1.45;
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 .panel {
@@ -98,14 +105,16 @@ body {
 }
 
 .metric-strong {
-  font-family: var(--mono);
+  font-family: var(--mono), monospace;
+  font-variant-numeric: tabular-nums;
   font-weight: 700;
   font-size: 14px;
 }
 
 .muted {
   color: var(--muted);
-  font-family: var(--mono);
+  font-family: var(--mono), monospace;
+  font-variant-numeric: tabular-nums;
   font-size: 12px;
 }
 
@@ -148,7 +157,7 @@ body {
 
 .progress-fill {
   height: 100%;
-  width: 0%;
+  width: 0;
   background: var(--ok);
   transition: width 160ms ease, background-color 160ms ease;
 }
@@ -180,6 +189,7 @@ body {
   display: flex;
   gap: 6px;
   align-items: center;
+  flex-wrap: wrap;
 }
 
 .select-input,
@@ -187,11 +197,11 @@ body {
 .text-input {
   background: var(--bg);
   color: var(--text);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-control);
   border-radius: 6px;
   padding: 5px 8px;
   font-size: 12px;
-  font-family: var(--font);
+  font-family: var(--font), sans-serif;
 }
 
 .select-input {
@@ -201,15 +211,22 @@ body {
 
 .text-input {
   width: 108px;
-  font-family: var(--mono);
+  font-family: var(--mono), monospace;
+}
+
+.text-input::placeholder {
+  color: var(--muted);
+  opacity: 1;
 }
 
 .btn {
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-control);
   border-radius: 6px;
+  min-height: 24px;
   padding: 5px 10px;
   font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
   color: var(--text);
   background: transparent;
@@ -276,6 +293,15 @@ body {
   font-size: 12px;
 }
 
+.breakdown-item > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.breakdown-item > .muted {
+  flex-shrink: 0;
+}
+
 .quota-groups {
   display: flex;
   flex-direction: column;
@@ -298,7 +324,8 @@ body {
   justify-content: space-between;
   gap: 8px;
   font-size: 12px;
-  font-family: var(--mono);
+  font-family: var(--mono), monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 .hidden {

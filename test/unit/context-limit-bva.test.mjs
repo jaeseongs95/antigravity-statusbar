@@ -23,6 +23,9 @@ import {
   resolveEffectiveLimit,
   validateCustomLimit,
 } from '../../src/core/model/context-policy.mjs';
+import { veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
+veridgerKind('UNIT');
 
 const TEST_TOKEN = 'context-limit-bva-token-32-ok-12';
 

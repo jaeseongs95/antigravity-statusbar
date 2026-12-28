@@ -9,8 +9,8 @@ const PRESETS = [32_000, 64_000, 128_000, 200_000, 256_000, 384_000, 512_000, 98
 
 /**
  * Pure controller factory so UI logic can be tested both in a browser and in Node unit/DOM tests.
- * Uses only textContent and explicit DOM element creation (D-0012, D-0025).
- * Strict per-channel epoch + AbortController cancellation (D-0006, D-0020, D-0033).
+ * Uses only textContent and explicit DOM element creation.
+ * Strict per-channel epoch + AbortController cancellation.
  *
  * @param {{
  *   doc?: Document,
@@ -66,6 +66,11 @@ export function createStatusbarApp({
     lblQuota: doc.getElementById('lbl-quota'),
     quotaStaleBadge: doc.getElementById('quota-stale-badge'),
     quotaGroups: doc.getElementById('quota-groups'),
+    secSession: doc.getElementById('sec-session'),
+    secContext: doc.getElementById('sec-context'),
+    secLimit: doc.getElementById('sec-limit'),
+    secCache: doc.getElementById('sec-cache'),
+    secQuota: doc.getElementById('sec-quota'),
   };
 
   const UI_ENUMS = Object.freeze({
@@ -74,7 +79,19 @@ export function createStatusbarApp({
     LIMIT_SOURCE: Object.freeze({ SESSION: 'session', MODEL: 'model', DEFAULT: 'default', HOST: 'host' }),
     THRESHOLD_LEVEL: Object.freeze({ NORMAL: 'normal', WARNING: 'warning', CRITICAL: 'critical', EXCEEDED: 'exceeded', UNKNOWN: 'unknown' }),
     ERROR_CODE: Object.freeze({ COMPACTION_IN_PROGRESS: 'COMPACTION_IN_PROGRESS' }),
+    ERROR_NAME: Object.freeze({ ABORT: 'AbortError' }),
   });
+
+  function clampPercent(raw) {
+    if (typeof raw !== 'number' || !Number.isFinite(raw)) return null;
+    return Math.max(0, Math.min(100, raw));
+  }
+
+  function warnUi(scope, err) {
+    if (win && win.console && typeof win.console.warn === 'function') {
+      win.console.warn(`[statusbar-ui] ${scope}:`, err?.message || String(err));
+    }
+  }
 
   const state = {
     locale: UI_LOCALE.EN,
@@ -91,12 +108,17 @@ export function createStatusbarApp({
     disposed: false,
   };
 
-  // Per-channel epochs & AbortControllers for strict cross-session isolation (D-0033)
+  // Per-channel epochs & AbortControllers for strict cross-session isolation
   let sessionListEpoch = 0;
   let snapshotEpoch = 0;
   let quotaEpoch = 0;
   let localeUpdateEpoch = 0;
   let activeLocaleUpdates = 0;
+  let isSwitchingLocale = false;
+  let isApplyingLimit = false;
+  const compactingRequestSessionIds = new Set();
+  let limitImeComposing = false;
+  let limitImeLastEndAt = 0;
   let snapshotController = null;
   let pollTimer = null;
   let quotaTimer = null;
@@ -109,15 +131,28 @@ export function createStatusbarApp({
     }
   }
 
+  function setLimitValidationError(message) {
+    setTextIfChanged(el.limitFeedback, message);
+    el.limitFeedback.classList.remove('hidden');
+    el.limitCustomInput?.setAttribute('aria-invalid', 'true');
+    el.limitCustomInput?.setAttribute('aria-describedby', 'limit-feedback');
+  }
+
+  function clearLimitValidationError() {
+    el.limitCustomInput?.removeAttribute?.('aria-invalid');
+    el.limitCustomInput?.removeAttribute?.('aria-describedby');
+  }
+
   function clearTransientFeedback() {
     setTextIfChanged(el.compactStatus, '');
     el.compactStatus.classList.add('hidden');
     setTextIfChanged(el.limitFeedback, '');
     el.limitFeedback.classList.add('hidden');
+    clearLimitValidationError();
   }
 
   function syncLimitInputs(snap) {
-    // G-2 & ISS-09: Sync limit preset/input strictly to the active scope (never leak model limit into session input)
+    // Sync limit preset/input strictly to the active scope (never leak model limit into session input)
     const scope = el.limitScopeSelect?.value === UI_ENUMS.LIMIT_SOURCE.DEFAULT ? UI_ENUMS.LIMIT_SOURCE.DEFAULT : UI_ENUMS.LIMIT_SOURCE.SESSION;
     const rawLimit =
       scope === UI_ENUMS.LIMIT_SOURCE.DEFAULT
@@ -169,6 +204,15 @@ export function createStatusbarApp({
       state.selectionMode === UI_ENUMS.SELECTION_MODE.MANUAL ? t.modeManual : t.modeAuto,
     );
     setTextIfChanged(el.lblContext, t.contextWindow);
+    el.contextProgress?.setAttribute('aria-label', t.ariaContext);
+    el.secSession?.setAttribute('aria-label', t.ariaSession);
+    el.secContext?.setAttribute('aria-label', t.ariaContext);
+    el.contextDetailPanel?.setAttribute('aria-label', t.ariaBreakdown);
+    el.secLimit?.setAttribute('aria-label', t.ariaCustomLimit);
+    el.limitScopeSelect?.setAttribute('aria-label', t.ariaLimitScope);
+    el.limitCustomInput?.setAttribute('aria-label', t.ariaCustomLimit);
+    el.secCache?.setAttribute('aria-label', t.ariaCache);
+    el.secQuota?.setAttribute('aria-label', t.ariaQuota);
     setTextIfChanged(el.softLimitBannerText, t.softLimitExceeded);
     setTextIfChanged(el.btnContextDetail, t.contextBtn);
     setTextIfChanged(el.lblDetailTitle, t.tokenBreakdown);
@@ -203,7 +247,7 @@ export function createStatusbarApp({
 
   function renderSessionSelect() {
     const t = getStrings(state.locale);
-    // NB2: Avoid destroying/recreating <option> nodes on every 3s poll when session list is unchanged
+    // Avoid destroying/recreating <option> nodes on every 3s poll when session list is unchanged
     const nextKey =
       state.sessions.length === 0
         ? `__empty__:${state.locale}`
@@ -219,7 +263,7 @@ export function createStatusbarApp({
         emptyOpt.textContent = t.noSessions;
         el.sessionSelect.appendChild(emptyOpt);
         el.sessionSelect.disabled = true;
-        // NB3: Keep sessionModeBadge synchronized even when session list is empty
+        // Keep sessionModeBadge synchronized even when session list is empty
         setTextIfChanged(
           el.sessionModeBadge,
           state.selectionMode === UI_ENUMS.SELECTION_MODE.MANUAL ? t.modeManual : t.modeAuto,
@@ -260,7 +304,7 @@ export function createStatusbarApp({
       el.softLimitBanner.classList.add('hidden');
       setTextIfChanged(el.btnCompact, t.compactBtn);
       el.btnCompact.disabled = true;
-      // F5: Clear stale compactStatus & limitFeedback when snapshot is empty
+      // Clear stale compactStatus & limitFeedback when snapshot is empty
       clearTransientFeedback();
       setTextIfChanged(el.cachePct, '--%');
       setTextIfChanged(el.cacheDetail, t.cacheUnavailable);
@@ -270,7 +314,12 @@ export function createStatusbarApp({
       return;
     }
 
-    const pctText = typeof snap.usagePercent === 'number' ? `${snap.usagePercent.toFixed(1)}%` : '--%';
+    el.contextProgress?.setAttribute('aria-label', t.ariaContext);
+    const safeUsagePct =
+      typeof snap.usagePercent === 'number' && Number.isFinite(snap.usagePercent) && snap.usagePercent >= 0
+        ? snap.usagePercent
+        : null;
+    const pctText = safeUsagePct !== null ? `${safeUsagePct.toFixed(1)}%` : '--%';
     setTextIfChanged(el.contextPct, pctText);
 
     const usedText = formatTokenCount(snap.usedTokens);
@@ -287,7 +336,7 @@ export function createStatusbarApp({
             : t.sourceHost;
     setTextIfChanged(el.contextLimitTag, sourceLabel);
 
-    const clampedPct = typeof snap.usagePercent === 'number' ? Math.max(0, Math.min(100, snap.usagePercent)) : 0;
+    const clampedPct = safeUsagePct !== null ? Math.min(100, safeUsagePct) : 0;
     el.contextProgressFill.style.width = `${clampedPct}%`;
     el.contextProgressFill.className = `progress-fill level-${snap.thresholdLevel || UI_ENUMS.THRESHOLD_LEVEL.NORMAL}`;
     el.contextProgress.setAttribute('aria-valuenow', String(Math.round(clampedPct)));
@@ -298,25 +347,32 @@ export function createStatusbarApp({
       el.softLimitBanner.classList.add('hidden');
     }
 
-    const isCompacting = Boolean(snap.compaction?.inProgress);
+    const isCompacting = Boolean(
+      snap.compaction?.inProgress ||
+        (state.selectedSessionId !== null && compactingRequestSessionIds.has(state.selectedSessionId)),
+    );
     setTextIfChanged(el.btnCompact, isCompacting ? t.compactingBtn : t.compactBtn);
     el.btnCompact.disabled = isCompacting || !state.selectedSessionId;
 
     if (snap.compaction?.status === UI_ENUMS.COMPACTION_STATUS.COMPLETED) {
       setTextIfChanged(el.compactStatus, t.compactCompleted);
       el.compactStatus.classList.remove('hidden');
+    } else if (snap.compaction?.status === UI_ENUMS.COMPACTION_STATUS.FAILED && !isCompacting) {
+      setTextIfChanged(el.compactStatus, t.compactFailed);
+      el.compactStatus.classList.remove('hidden');
     } else if (isCompacting) {
       setTextIfChanged(el.compactStatus, t.compactAccepted);
       el.compactStatus.classList.remove('hidden');
     } else if (!isCompacting && snap.compaction?.status === UI_ENUMS.COMPACTION_STATUS.IDLE) {
-      // F5: Clear stale compact status when session is idle
+      // Clear stale compact status when session is idle
       setTextIfChanged(el.compactStatus, '');
       el.compactStatus.classList.add('hidden');
     }
 
     // Prompt cache hit
-    if (typeof snap.cacheHitPercent === 'number') {
-      setTextIfChanged(el.cachePct, `${snap.cacheHitPercent.toFixed(1)}%`);
+    const safeCachePct = clampPercent(snap.cacheHitPercent);
+    if (safeCachePct !== null) {
+      setTextIfChanged(el.cachePct, `${safeCachePct.toFixed(1)}%`);
       setTextIfChanged(
         el.cacheDetail,
         `cache: ${formatTokenCount(snap.cacheReadTokens)} / input: ${formatTokenCount(snap.inputTokens)}`,
@@ -330,7 +386,9 @@ export function createStatusbarApp({
     setTextIfChanged(el.detailModel, snap.modelName ? snap.modelName : t.modelUnavailable);
     setTextIfChanged(
       el.detailSteps,
-      typeof snap.stepCount === 'number' ? `${snap.stepCount} ${t.stepsLabel}` : '--',
+      typeof snap.stepCount === 'number' && Number.isFinite(snap.stepCount) && snap.stepCount >= 0
+        ? `${Math.floor(snap.stepCount)} ${t.stepsLabel}`
+        : '--',
     );
 
     clearChildren(el.breakdownList);
@@ -389,8 +447,8 @@ export function createStatusbarApp({
         row.className = 'quota-bucket-row';
 
         const left = doc.createElement('span');
-        const pct =
-          typeof bucket.remainingPercent === 'number' ? `${bucket.remainingPercent.toFixed(0)}%` : '--%';
+        const safeQuotaPct = clampPercent(bucket.remainingPercent);
+        const pct = safeQuotaPct !== null ? `${safeQuotaPct.toFixed(0)}%` : '--%';
         left.textContent = `${bucket.window}: ${pct}`;
 
         const right = doc.createElement('span');
@@ -453,7 +511,7 @@ export function createStatusbarApp({
         }
       }
     } catch (err) {
-      if (err?.name === 'AbortError' || state.disposed || myEpoch !== snapshotEpoch) {
+      if (err?.name === UI_ENUMS.ERROR_NAME.ABORT || state.disposed || myEpoch !== snapshotEpoch) {
         return;
       }
       state.connected = false;
@@ -498,8 +556,9 @@ export function createStatusbarApp({
       } else {
         renderSnapshot();
       }
-    } catch {
+    } catch (err) {
       if (state.disposed || myEpoch !== sessionListEpoch) return;
+      warnUi('refreshSessions', err);
       state.connected = false;
       renderConnectionBadge();
     }
@@ -513,8 +572,8 @@ export function createStatusbarApp({
       if (state.disposed || myEpoch !== quotaEpoch) return;
       state.quota = resp;
       renderQuota();
-    } catch {
-      // Keep last known quota state
+    } catch (err) {
+      warnUi('refreshQuota', err);
     }
   }
 
@@ -548,7 +607,7 @@ export function createStatusbarApp({
         state.selectionMode = UI_ENUMS.SELECTION_MODE.MANUAL;
         state.selectedSessionId = nextId;
         state.snapshot = null;
-        // F5 & NB2: Clear previous session's transient feedback & limit inputs immediately on switch
+        // Clear previous session's transient feedback & limit inputs immediately on switch
         clearTransientFeedback();
         syncLimitInputs(null);
         renderSessionSelect();
@@ -561,6 +620,9 @@ export function createStatusbarApp({
     el.btnLocale.addEventListener(
       'click',
       async () => {
+        if (isSwitchingLocale || state.disposed) return;
+        isSwitchingLocale = true;
+        el.btnLocale.disabled = true;
         const nextLocale = state.locale === UI_LOCALE.KO ? UI_LOCALE.EN : UI_LOCALE.KO;
         state.locale = nextLocale;
         localeUpdateEpoch += 1;
@@ -568,10 +630,14 @@ export function createStatusbarApp({
         applyLocaleStrings();
         try {
           await bridge.updateSettings({ locale: nextLocale });
-        } catch {
-          // Non-fatal UI fallback
+        } catch (err) {
+          warnUi('updateLocale', err);
         } finally {
           activeLocaleUpdates = Math.max(0, activeLocaleUpdates - 1);
+          isSwitchingLocale = false;
+          if (!state.disposed) {
+            el.btnLocale.disabled = false;
+          }
         }
       },
       { signal: sig },
@@ -608,9 +674,49 @@ export function createStatusbarApp({
     el.limitCustomInput.addEventListener(
       'input',
       () => {
-        // NB3: Keep preset dropdown synchronized when user types custom value
-        const parsed = Number(el.limitCustomInput.value.trim());
+        // Keep preset dropdown synchronized when user types custom value
+        clearLimitValidationError();
+        const cleaned = el.limitCustomInput.value.replace(/[\s,]/g, '').trim();
+        const parsed = cleaned ? Number(cleaned) : Number.NaN;
         el.limitPresetSelect.value = PRESETS.includes(parsed) ? String(parsed) : '';
+      },
+      { signal: sig },
+    );
+
+    el.limitCustomInput.addEventListener(
+      'compositionstart',
+      () => {
+        limitImeComposing = true;
+      },
+      { signal: sig },
+    );
+
+    el.limitCustomInput.addEventListener(
+      'compositionend',
+      () => {
+        limitImeComposing = false;
+        limitImeLastEndAt = Date.now();
+      },
+      { signal: sig },
+    );
+
+    el.limitCustomInput.addEventListener(
+      'blur',
+      () => {
+        limitImeComposing = false;
+        limitImeLastEndAt = 0;
+      },
+      { signal: sig },
+    );
+
+    el.limitCustomInput.addEventListener(
+      'keydown',
+      (ev) => {
+        if (!ev || ev.key !== 'Enter') return;
+        if (ev.isComposing || ev.keyCode === 229 || limitImeComposing) return;
+        if (Date.now() - limitImeLastEndAt < 50) return;
+        ev.preventDefault?.();
+        el.btnApplyLimit.click();
       },
       { signal: sig },
     );
@@ -618,11 +724,11 @@ export function createStatusbarApp({
     el.btnApplyLimit.addEventListener(
       'click',
       async () => {
+        if (isApplyingLimit || state.disposed) return;
         const targetSessionId = state.selectedSessionId;
         const t = getStrings(state.locale);
         if (el.limitCustomInput?.validity?.badInput) {
-          setTextIfChanged(el.limitFeedback, t.limitInvalid);
-          el.limitFeedback.classList.remove('hidden');
+          setLimitValidationError(t.limitInvalid);
           return;
         }
         const rawStr = el.limitCustomInput.value.trim();
@@ -631,12 +737,12 @@ export function createStatusbarApp({
           const normalizedStr = rawStr.replace(/[\s,]/g, '');
           const parsed = /^\d+$/.test(normalizedStr) ? Number(normalizedStr) : Number.NaN;
           if (!Number.isSafeInteger(parsed) || parsed < 32_000 || parsed > 980_000) {
-            setTextIfChanged(el.limitFeedback, t.limitInvalid);
-            el.limitFeedback.classList.remove('hidden');
+            setLimitValidationError(t.limitInvalid);
             return;
           }
           limit = parsed;
         }
+        clearLimitValidationError();
 
         const scope = el.limitScopeSelect.value;
         const patch =
@@ -646,6 +752,8 @@ export function createStatusbarApp({
               ? { sessionLimit: { sessionId: targetSessionId, limit } }
               : { defaultCustomLimit: limit };
 
+        isApplyingLimit = true;
+        el.btnApplyLimit.disabled = true;
         try {
           const updatedSettings = await bridge.updateSettings(patch);
           if (
@@ -657,23 +765,32 @@ export function createStatusbarApp({
           } else if (scope === UI_ENUMS.LIMIT_SOURCE.DEFAULT) {
             state.defaultCustomLimit = limit;
           }
-          // F3: Guard against session switch during async settings update
+          // Guard against session switch during async settings update
           if (state.disposed || (scope !== UI_ENUMS.LIMIT_SOURCE.DEFAULT && state.selectedSessionId !== targetSessionId)) {
             return;
           }
           setTextIfChanged(el.limitFeedback, getStrings(state.locale).limitSaved);
           el.limitFeedback.classList.remove('hidden');
-          syncLimitInputs(state.snapshot);
           if (state.selectedSessionId) {
             await refreshSnapshot(state.selectedSessionId);
           }
-        } catch {
-          // F3: Guard against session switch & show backend save error (NOT integer validation error)
           if (state.disposed || (scope !== UI_ENUMS.LIMIT_SOURCE.DEFAULT && state.selectedSessionId !== targetSessionId)) {
             return;
           }
+          syncLimitInputs(state.snapshot);
+        } catch (err) {
+          // Guard against session switch & show backend save error (NOT integer validation error)
+          if (state.disposed || (scope !== UI_ENUMS.LIMIT_SOURCE.DEFAULT && state.selectedSessionId !== targetSessionId)) {
+            return;
+          }
+          warnUi('saveLimit', err);
           setTextIfChanged(el.limitFeedback, getStrings(state.locale).limitSaveFailed);
           el.limitFeedback.classList.remove('hidden');
+        } finally {
+          isApplyingLimit = false;
+          if (!state.disposed) {
+            el.btnApplyLimit.disabled = false;
+          }
         }
       },
       { signal: sig },
@@ -683,8 +800,9 @@ export function createStatusbarApp({
       'click',
       async () => {
         const targetSessionId = state.selectedSessionId;
-        if (!targetSessionId) return;
+        if (!targetSessionId || compactingRequestSessionIds.has(targetSessionId) || state.disposed) return;
         const t = getStrings(state.locale);
+        compactingRequestSessionIds.add(targetSessionId);
         el.btnCompact.disabled = true;
         setTextIfChanged(el.btnCompact, t.compactingBtn);
         setTextIfChanged(el.compactStatus, t.compactAccepted);
@@ -692,20 +810,27 @@ export function createStatusbarApp({
 
         try {
           await bridge.requestCompaction(targetSessionId);
-          // F5: Guard against session switch during async compaction request
+          // Guard against session switch during async compaction request
           if (state.disposed || state.selectedSessionId !== targetSessionId) return;
           state.burstUntil = Date.now() + MAX_BURST_MS;
           state.sawRunningDuringBurst = false;
           scheduleNextPoll();
           await refreshSnapshot(targetSessionId);
         } catch (err) {
-          // F5: Guard against session switch on async failure so target session error never contaminates another session
+          // Guard against session switch on async failure so target session error never contaminates another session
           if (state.disposed || state.selectedSessionId !== targetSessionId) return;
           const msg = err?.code === UI_ENUMS.ERROR_CODE.COMPACTION_IN_PROGRESS ? t.compactInProgress : t.compactFailed;
           setTextIfChanged(el.compactStatus, msg);
           el.compactStatus.classList.remove('hidden');
           el.btnCompact.disabled = false;
           setTextIfChanged(el.btnCompact, t.compactBtn);
+        } finally {
+          compactingRequestSessionIds.delete(targetSessionId);
+          if (!state.disposed && state.snapshot && state.selectedSessionId === targetSessionId) {
+            const stillCompacting = Boolean(state.snapshot.compaction?.inProgress);
+            el.btnCompact.disabled = stillCompacting || !state.selectedSessionId;
+            setTextIfChanged(el.btnCompact, stillCompacting ? getStrings(state.locale).compactingBtn : getStrings(state.locale).compactBtn);
+          }
         }
       },
       { signal: sig },
@@ -735,6 +860,9 @@ export function createStatusbarApp({
   function dispose() {
     if (state.disposed) return;
     state.disposed = true;
+    limitImeComposing = false;
+    limitImeLastEndAt = 0;
+    compactingRequestSessionIds.clear();
     clearTimeout(pollTimer);
     clearInterval(quotaTimer);
     if (snapshotController) {
@@ -749,6 +877,7 @@ export function createStatusbarApp({
     applyLocaleStrings();
     try {
       const settings = await bridge.getSettings();
+      if (state.disposed) return;
       if (
         settings &&
         (settings.defaultCustomLimit === null || typeof settings.defaultCustomLimit === 'number')
@@ -760,10 +889,12 @@ export function createStatusbarApp({
         applyLocaleStrings();
       }
       syncLimitInputs(state.snapshot);
-    } catch {
-      // Proceed with default locale
+    } catch (err) {
+      warnUi('loadSettings', err);
     }
+    if (state.disposed) return;
     await Promise.all([refreshSessions(), refreshQuota()]);
+    if (state.disposed) return;
     scheduleNextPoll();
     startQuotaTimer();
   }

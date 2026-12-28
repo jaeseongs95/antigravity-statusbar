@@ -10,6 +10,9 @@ import { createInlineI18n } from '../../src/adapters/antigravity/addon/i18n.mjs'
 import { STATUSBAR_STYLE_ID, STATUSBAR_STYLES } from '../../src/adapters/antigravity/addon/styles.mjs';
 import { OVERLAY_SURFACE_STYLES } from '../../src/adapters/antigravity/addon/surface-styles.mjs';
 import { createSurfaceViews } from '../../src/adapters/antigravity/addon/surface-views.mjs';
+import { veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
+veridgerKind('UNIT');
 
 const TEST_TOKEN = 'unit-ui-modules-token-32-chars-ok';
 
@@ -256,7 +259,7 @@ function createFakeV3HostPort({ surface = 'desktop', doc = null, El = null } = {
     createStyleElementSafe(cssText) {
       if (!doc || !El) return null;
       const s = new El('style', doc);
-      s.setAttribute('data-addon-host-owner', 'antigravity-statusbar');
+      s.setAttribute('data-mock-host-owner', 'antigravity-statusbar');
       s.textContent = String(cssText || '');
       return s;
     },
@@ -471,7 +474,7 @@ test('TC-UNIT-03: bar-view.mjs renders thresholds (warn/danger/unclamped>100%), 
   // Untrusted click ignored
   leftBtn.click({ isTrusted: false });
   assert.equal(delegatedClicks.length, 0);
-  // Trusted click delivers modifiers + frozen anchorRect (never raw Shadow DOM anchorEl, SEC-01)
+  // Trusted click delivers modifiers + frozen anchorRect (never raw Shadow DOM anchorEl)
   leftBtn.click({ isTrusted: true, altKey: true });
   assert.equal(delegatedClicks.length, 1);
   assert.equal(delegatedClicks[0][1].altKey, true);
@@ -969,7 +972,7 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
     'remove-addon must POST /api/addons/remove with exact payload',
   );
 
-  // Settings autoCompactWhileRunning segmented switch -> optimistic render MUST NOT be clobbered by stale snapshot (F1) + POST + rollback on API failure
+  // Settings autoCompactWhileRunning segmented switch -> optimistic render MUST NOT be clobbered by stale snapshot + POST + rollback on API failure
   const deferBtn = settingsHandle
     .getElementById('set-autocompact-mode')
     .childNodes.find((b) => b.getAttribute('data-ag-segment-value') === 'defer');
@@ -1003,6 +1006,16 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
   const reqCountBeforeGlobalReset = sentRequests.length;
   settingsHandle.getElementById('gm-default-reset-btn').click();
   await flush();
+  while (snapshotDeferred.length > 0) {
+    snapshotDeferred.shift().resolve({
+      sessionId: 'sess-1',
+      usedTokens: 60000,
+      effectiveLimit: 512000,
+      maxContextTokens: 512000,
+      usagePercent: 11.7,
+    });
+    await flush();
+  }
   assert.ok(
     sentRequests
       .slice(reqCountBeforeGlobalReset)
@@ -1016,6 +1029,16 @@ test('TC-UNIT-05: bar-controller.mjs coalesces refreshes, protects dirty drafts 
     .find((b) => b.textContent === i18n.t().delBtn);
   delModelBtn.click();
   await flush();
+  while (snapshotDeferred.length > 0) {
+    snapshotDeferred.shift().resolve({
+      sessionId: 'sess-1',
+      usedTokens: 60000,
+      effectiveLimit: 512000,
+      maxContextTokens: 512000,
+      usagePercent: 11.7,
+    });
+    await flush();
+  }
   assert.ok(
     sentRequests
       .slice(reqCountBeforeModelRemove)
@@ -1199,7 +1222,7 @@ test('TC-UNIT-06: bootstrap.mjs picks visible input box, provides host.statusbar
 
   const disposers = [];
   const slotEl = new El('div', doc);
-  slotEl.setAttribute('data-addon-host-owner', 'antigravity-statusbar');
+  slotEl.setAttribute('data-mock-host-owner', 'antigravity-statusbar');
   let styleRemoved = false;
   let slotUnmounted = false;
   const fakeHost = createFakeV3HostPort({ surface: 'desktop' });
@@ -1268,7 +1291,7 @@ test('TC-UNIT-06: bootstrap.mjs picks visible input box, provides host.statusbar
   try {
     await flush(30);
     assert.equal(slotEl.parentNode, bVis);
-    assert.equal('statusbarAddons' in win, false, 'W6-01/W6-02: must never expose window.statusbarAddons global');
+    assert.equal('statusbarAddons' in win, false, 'Must never expose window.statusbarAddons global');
     assert.ok(fakeHost.services.has('host.statusbar'), 'Must provide host.statusbar service');
     assert.deepEqual(fakeHost.services.get('host.statusbar').opts, {
       allowedCallers: [],
@@ -1280,8 +1303,11 @@ test('TC-UNIT-06: bootstrap.mjs picks visible input box, provides host.statusbar
     assert.equal(brokerSvc.updateItem('host-peer', 'p1', { label: 'Updated' }), true);
     assert.equal(brokerSvc.updateItem('host-peer', 'missing', { label: 'Noop' }), false);
     assert.equal(brokerSvc.updateItem('host-peer', 'p1', { label: 'WrongToken' }, Symbol('wrong')), false);
+    assert.equal(brokerSvc.removeItem('host-peer', 'p1', Symbol('wrong')), false);
+    assert.equal(brokerSvc.removeItem('host-peer', 'p1'), true);
     assert.equal(brokerSvc.removeItem('host-peer', 'p1'), false);
-    brokerHandle.dispose();
+    const brokerHandle2 = brokerSvc.registerItem({ pluginId: 'host-peer', id: 'p1', label: 'Init2' });
+    brokerHandle2.dispose();
     assert.equal(brokerSvc.updateItem('host-peer', 'p1', { label: 'AfterDispose' }), false);
     assert.equal(fakeHost.commands.has('open-settings'), true);
     assert.equal(fakeHost.commands.has('compact-now'), true);
@@ -1356,7 +1382,7 @@ test('TC-UNIT-06c (v3.3.0): bootstrap.mjs force-refreshes /api/quota on click, v
   doc.body.appendChild(viewEl);
 
   const slotEl = new El('div', doc);
-  slotEl.setAttribute('data-addon-host-owner', 'antigravity-statusbar');
+  slotEl.setAttribute('data-mock-host-owner', 'antigravity-statusbar');
   const fakeHost = createFakeV3HostPort({ surface: 'desktop' });
   const hostPort = {
     ...fakeHost.hostPort,
@@ -1496,7 +1522,7 @@ test('TC-UNIT-06b: subagent views stay pinned without fallback fluctuation, fail
     doc.body.appendChild(subView);
 
     const slotEl = new El('div', doc);
-    slotEl.setAttribute('data-addon-host-owner', 'antigravity-statusbar');
+    slotEl.setAttribute('data-mock-host-owner', 'antigravity-statusbar');
     const fakeHost = createFakeV3HostPort({ surface: 'desktop' });
     const hostPort = {
       ...fakeHost.hostPort,
@@ -1604,7 +1630,7 @@ test('TC-UNIT-06b: subagent views stay pinned without fallback fluctuation, fail
     convView.appendChild(convBox);
     doc.body.appendChild(convView);
     const slotEl = new El('div', doc);
-    slotEl.setAttribute('data-addon-host-owner', 'antigravity-statusbar');
+    slotEl.setAttribute('data-mock-host-owner', 'antigravity-statusbar');
     const fakeHost = createFakeV3HostPort({ surface: 'remote-web' });
     const hostPort = {
       ...fakeHost.hostPort,
@@ -1763,7 +1789,10 @@ test('TC-UNIT-08 (v3.7.0): Extenra v3.5.0 adoption — Light Mode boot getMode()
   assert.equal(netApi.isConnected(), true);
 
   netCallMode = 'json-bad';
-  assert.deepEqual(await netApi.post('/api/snapshot', { sessionId: 's1' }), {});
+  await assert.rejects(
+    () => netApi.post('/api/snapshot', { sessionId: 's1' }),
+    (err) => err?.code === 'ERR_INVALID_JSON_RESPONSE',
+  );
 
   netCallMode = 'aborted';
   await assert.rejects(
@@ -1920,7 +1949,7 @@ test('TC-UNIT-08 (v3.7.0): Extenra v3.5.0 adoption — Light Mode boot getMode()
   const queriedAnchors = [];
 
   const slot35 = new El35('div', doc35);
-  slot35.setAttribute('data-addon-host-owner', 'antigravity-statusbar');
+  slot35.setAttribute('data-mock-host-owner', 'antigravity-statusbar');
   let mountSlotCount = 0;
   let injectStyleCount = 0;
   let tokenCssCalls = 0;
@@ -2151,7 +2180,7 @@ test('TC-UNIT-09 (v3.7.1): nested subagent DOM isolation, *-tab-conversation sup
     doc.body.appendChild(mainView);
 
     const slotEl = new El('div', doc);
-    slotEl.setAttribute('data-addon-host-owner', 'antigravity-statusbar');
+    slotEl.setAttribute('data-mock-host-owner', 'antigravity-statusbar');
     const fakeHost = createFakeV3HostPort({ surface: 'desktop', doc, El });
     const hostPort = {
       ...fakeHost.hostPort,
@@ -2313,7 +2342,7 @@ test('TC-UNIT-09 (v3.7.1): nested subagent DOM isolation, *-tab-conversation sup
 
     let mountedParent = null;
     const slotEl = new El('div', doc);
-    slotEl.setAttribute('data-addon-host-owner', 'antigravity-statusbar');
+    slotEl.setAttribute('data-mock-host-owner', 'antigravity-statusbar');
     const fakeHost = createFakeV3HostPort({ surface: 'desktop', doc, El });
     const hostPort = {
       ...fakeHost.hostPort,
@@ -2886,7 +2915,7 @@ test('TC-UNIT-11 (v3.10.0): Home / Project List / New-Chat screen hides context,
     doc.body.appendChild(appShell);
 
     const slotEl = new El('div', doc);
-    slotEl.setAttribute('data-addon-host-owner', 'antigravity-statusbar');
+    slotEl.setAttribute('data-mock-host-owner', 'antigravity-statusbar');
     const fakeHost = createFakeV3HostPort({ surface, doc, El });
     const hostPort = {
       ...fakeHost.hostPort,

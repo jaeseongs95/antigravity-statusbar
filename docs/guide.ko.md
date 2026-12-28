@@ -1,6 +1,6 @@
 # 문서 목차
 
-[English](guide.md) · [README](../README.ko.md)
+**한국어** | [English](guide.md) · [README](../README.ko.md)
 
 목적에 맞는 문서를 선택해 확인하세요. 각 문서는 Diátaxis 4분면 원칙에 따라 하나의 역할에 집중합니다.
 

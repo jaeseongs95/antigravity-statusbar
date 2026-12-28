@@ -1,12 +1,41 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
-import vm from 'node:vm';
+
+const runtimeRequire = createRequire(import.meta.url);
+
+function executeAddonScriptInModule(source, globals) {
+  const keys = Object.keys(globals);
+  const values = keys.map((k) => globals[k]);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-addon-run-'));
+  const scriptPath = path.join(tmpDir, 'bundle.cjs');
+  fs.writeFileSync(
+    scriptPath,
+    `module.exports = function(${keys.join(', ')}) {\n${source}\n};\n`,
+    'utf8',
+  );
+  let resolvedPath = scriptPath;
+  try {
+    resolvedPath = runtimeRequire.resolve(scriptPath);
+    const fn = runtimeRequire(resolvedPath);
+    return fn(...values);
+  } finally {
+    delete runtimeRequire.cache[resolvedPath];
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
 
 import {
   renderAddonRendererBundle,
   renderAddonStandbyStub,
   renderAddonStaticBundle,
 } from '../../src/adapters/antigravity/addon/bundle-builder.mjs';
+import { veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
+veridgerKind('INT');
 
 const TEST_TOKEN = 'addon-runtime-secret-token-32-ok';
 
@@ -349,7 +378,7 @@ function createMockAddonContextV3(doc, MockElement, { surface = 'desktop', remot
       },
       createStyleElementSafe(cssText) {
         const el = new MockElement('style', doc);
-        el.setAttribute('data-addon-host-owner', pluginId);
+        el.setAttribute('data-mock-host-owner', pluginId);
         el.textContent = String(cssText || '');
         return el;
       },
@@ -400,11 +429,11 @@ function createMockAddonContextV3(doc, MockElement, { surface = 'desktop', remot
           const hostEl = new MockElement('div', doc);
           hostEl.setAttribute('translate', 'no');
           hostEl.setAttribute('data-agy-no-translate', 'true');
-          hostEl.setAttribute('data-addon-host-owner', pluginId);
-          hostEl.setAttribute('data-addon-host-slot', slotId);
+          hostEl.setAttribute('data-mock-host-owner', pluginId);
+          hostEl.setAttribute('data-mock-host-slot', slotId);
           const rootEl = new MockElement('div', doc);
           rootEl.className = 'addon-host-slot-root';
-          rootEl.setAttribute('data-addon-host-owner', pluginId);
+          rootEl.setAttribute('data-mock-host-owner', pluginId);
           hostEl.appendChild(rootEl);
           rec = { hostEl, rootEl, container: parent };
           slots.set(slotId, rec);
@@ -629,7 +658,7 @@ test('TC-ADDON-06, TC-ADDON-07 & TC-ADDON-08: bundled v3 renderer uses AddonCont
     token: TEST_TOKEN,
   });
 
-  vm.runInNewContext(`(function(addonHost){\n${bundleSource}\n})(addonHost);`, {
+  executeAddonScriptInModule(bundleSource, {
     window: sandboxWindow,
     document: doc,
     URL,
@@ -703,7 +732,7 @@ test('TC-ADDON-06, TC-ADDON-07 & TC-ADDON-08: bundled v3 renderer uses AddonCont
     assert.equal(autoCompactSwitch.getAttribute('aria-checked'), 'true', 'Failed autoCompact update must roll back');
 
     assert.ok(settingsPage.bodyEl.querySelector('[data-ag-node-id="set-compact-silent-note"]'), 'Settings must show pure /compact silent note');
-    assert.equal(settingsPage.bodyEl.querySelector('[data-ag-node-id="set-compact-prompt"]'), null, 'Compaction prompt editor must be omitted (I-0042)');
+    assert.equal(settingsPage.bodyEl.querySelector('[data-ag-node-id="set-compact-prompt"]'), null, 'Compaction prompt editor must be omitted');
 
     // 5. Manual compact request
     const compactBtn = activeRootRec.rootEl.querySelectorAll('.agy-inline-btn').find((b) => b.textContent === 'compact');
@@ -736,7 +765,7 @@ test('TC-ADDON-08: v3 standby stub mounts via AddonContextV3 with zero credentia
   const stubSource = renderAddonStandbyStub();
   assert.equal(stubSource.includes(TEST_TOKEN), false);
 
-  vm.runInNewContext(`(function(addonHost){\n${stubSource}\n})(addonHost);`, {
+  executeAddonScriptInModule(stubSource, {
     window: { location: { reload() { reloadCount += 1; } } },
     document: doc,
     addonHost: host.ctx,
@@ -815,7 +844,7 @@ test('TC-ADDON-10b (v3.1.1): Remote Web static bundle falls back to host dock, s
     },
   });
 
-  vm.runInNewContext(`(function(addonHost){\n${staticSource}\n})(addonHost);`, {
+  executeAddonScriptInModule(staticSource, {
     window: { innerWidth: 1280, innerHeight: 800, location: { reload() {} } },
     document: doc,
     addonHost: host.ctx,
@@ -965,7 +994,7 @@ test('TC-ADDON-12 (v3.3.0): bundled v3 renderer pins subagent-tab-conversation, 
   };
   const host = createMockAddonContextV3(doc, MockElement, { surface: 'desktop', netHandler });
 
-  vm.runInNewContext(`(function(addonHost){\n${staticSource}\n})(addonHost);`, {
+  executeAddonScriptInModule(staticSource, {
     window: { innerWidth: 1280, innerHeight: 800, location: { reload() {} } },
     document: doc,
     addonHost: host.ctx,
@@ -1004,7 +1033,7 @@ test('TC-ADDON-12 (v3.3.0): bundled v3 renderer pins subagent-tab-conversation, 
     await flushMicrotasks();
     assert.equal(host.slots.get('antigravity-statusbar.root').container, subBox);
     assert.equal(subModelPill.style.display, '');
-    assert.equal(forbiddenGlobalFetchCalls, 0, 'W6-04: bundled v3 renderer must never fall back to global fetch');
+    assert.equal(forbiddenGlobalFetchCalls, 0, 'Bundled v3 renderer must never fall back to global fetch');
   } finally {
     host.ctx.lifecycle.dispose();
   }

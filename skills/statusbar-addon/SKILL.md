@@ -37,7 +37,7 @@ Run from the installed plugin directory (`~/.gemini/config/plugins/antigravity-s
 ### Standard `StatusbarAddon.v1` Schema
 | Field | Type | Constraints |
 | --- | --- | --- |
-| `id` | `string` | Required, `/^[A-Za-z0-9_-]{1,48}$/` |
+| `id` | `string` | Required, `/^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/` |
 | `label` | `string` | Required, 1–24 chars (displayed on button) |
 | `command` | `string` | Required (for persisted addons), 1–500 chars (slash command or prompt) |
 | `description` | `string` | Optional, up to 120 chars (tooltip & Settings detail) |
@@ -47,7 +47,7 @@ Run from the installed plugin directory (`~/.gemini/config/plugins/antigravity-s
 
 ## 2. Extenra `AddonManifest.v4` Well-Known Service (`host.statusbar`) — Recommended for Peer Plugins
 
-Peer `AddonManifest.v4` plugins running under [Extenra](https://github.com/jaeseongs95/extenra) (`>= 6.0.0`) should declare `"statusItems": true` in `permissions.ui` and call `ctx.ui.registerStatusItem(...)`. Extenra automatically delegates those items to `antigravity-statusbar`'s `host.statusbar` well-known service (`registerItem` / `updateItem` / `removeItem`, `allowedCallers: []`, `visibility: 'host-only'`) across both Desktop and Remote Web:
+Peer `AddonManifest.v4` plugins running under [Extenra](https://github.com/jaeseongs95/extenra) (`>= 6.1.0`) should declare `"statusItems": true` in `permissions.ui` and call `ctx.ui.registerStatusItem(...)`. Extenra automatically delegates those items to `antigravity-statusbar`'s `host.statusbar` well-known service (`registerItem` / `updateItem` / `removeItem`, `allowedCallers: []`, `visibility: 'host-only'`) across both Desktop and Remote Web:
 
 ```js
 const item = ctx.ui.registerStatusItem({

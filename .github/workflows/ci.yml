@@ -9,10 +9,15 @@ on:
   pull_request:
     branches: [main, develop]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: Test (${{ matrix.os }}, Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -30,11 +35,11 @@ jobs:
           path: antigravity-statusbar
           persist-credentials: false
 
-      - name: Checkout @extenra/sdk sibling repository (v6.0.1)
+      - name: Checkout @extenra/sdk sibling repository (v6.1.0)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: jaeseongs95/extenra
-          ref: 10842a10cba5e2a33b1b8fde147fe561f3c4cf2b # v6.0.1
+          ref: 3449efd94fbc5254d774ec5e8c118b2b2bc58f83 # v6.1.0
           path: extenra
           fetch-depth: 1
           persist-credentials: false
@@ -52,12 +57,29 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${NEXUS_MIRROR_URL:-}" ] || [ -z "${NEXUS_NPM_TOKEN:-}" ]; then
-            echo "Nexus npm mirror secrets not configured; using default npm registry."
-            exit 0
+            echo "::error::NEXUS_MIRROR_URL and NEXUS_NPM_TOKEN secrets are required to install private scoped devDependencies for the test suite. Runtime, build:renderer, install-plugin, and pack:release have zero external dependencies."
+            exit 1
           fi
           base="${NEXUS_MIRROR_URL%/}"
+          case "$base" in
+            *$'\n'*|*$'\r'*|*[[:space:]]*)
+              echo "::error::NEXUS_MIRROR_URL contains invalid whitespace or newline characters."
+              exit 1
+              ;;
+            https://*)
+              ;;
+            *)
+              echo "::error::NEXUS_MIRROR_URL must use https:// scheme."
+              exit 1
+              ;;
+          esac
           host="${base#https://}"
-          host="${host#http://}"
+          case "$host" in
+            ""|*@*|*/*|*\?*|*#*)
+              echo "::error::NEXUS_MIRROR_URL must be an origin-only https:// URL without userinfo, path, query, or fragment."
+              exit 1
+              ;;
+          esac
           umask 077
           printf 'registry=%s/repository/npm-group/\n//%s/repository/npm-group/:_authToken=${NEXUS_NPM_TOKEN}\n' "$base" "$host" > "$HOME/.npmrc"
 
@@ -67,7 +89,7 @@ jobs:
       - name: Install dependencies
         env:
           NEXUS_NPM_TOKEN: ${{ secrets.NEXUS_NPM_TOKEN }}
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Run static vendor-neutral boundary checks
         run: npm run test:static
@@ -77,8 +99,8 @@ jobs:
           node scripts/build-renderer.mjs --no-sync-manifest
           node scripts/build-renderer.mjs --check
 
-      - name: Verify AddonManifest.v4 & cross-module Acorn AST via @extenra/sdk
-        run: node ../extenra/packages/sdk/bin/ag-addon.js check
+      - name: Verify AddonManifest.v4 & AnalyzerPolicyV1 via @extenra/sdk
+        run: node ../extenra/packages/sdk/bin/ag-addon.js check --policy 1 --format text
 
       - name: Run unit tests
         run: npm run test:unit
@@ -94,8 +116,16 @@ jobs:
       - name: Run UI controller & DOM tests
         run: npm run test:ui
 
+      - name: Run packaging E2E tests
+        run: npm run test:e2e
+
       - name: Verify official plugin installer dry-run
         run: node scripts/install-plugin.mjs --dry-run
 
       - name: Verify deterministic release archive and SHA256SUMS packager
         run: node scripts/pack-release.mjs --check
+
+      - name: Remove temporary npmrc credentials
+        if: always()
+        shell: bash
+        run: rm -f "$HOME/.npmrc"

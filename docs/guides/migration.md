@@ -1,14 +1,28 @@
 # Migration Guide
 
-[한국어](migration.ko.md) · [Documentation Index](../guide.md)
+**English** | [한국어](migration.ko.md) · [Documentation Index](../guide.md)
 
-This guide explains how to upgrade to `v6.0.0` (`AddonManifest.v4` modular renderer bundle), migrate peer plugins off the removed `window.statusbarAddons` global, and upgrade legacy pre-v3 or v2/v3 installations.
+This guide explains how to upgrade to `v6.1.0` (Extenra `v6.1.0` interface contracts, `AnalyzerPolicyV1`, and `AddonManifest.v4` modular renderer bundle), migrate peer plugins off the removed `window.statusbarAddons` global, and upgrade legacy pre-v3 or v2/v3 installations.
 
 ## Prerequisites
 
 - Node.js `>= 24.0.0`
-- [Extenra](https://github.com/jaeseongs95/extenra) `>= 6.0.0`
-- `antigravity-statusbar` `>= 6.0.0` (peer `window.statusbarAddons` was removed in `v3.5.2`)
+- [Extenra](https://github.com/jaeseongs95/extenra) `>= 6.1.0`
+- `antigravity-statusbar` `>= 6.1.0` (peer `window.statusbarAddons` was removed in `v3.5.2`)
+
+## Upgrade from `v6.0.x` to `v6.1.0`
+
+`v6.1.0` aligns with **Extenra `>= 6.1.0`** (`AnalyzerPolicyV1` cross-module verification with zero diagnostics, closed Shadow DOM overlay isolation, host-owned DOM-marker decoupling, and a deterministic 13-file `runtime/renderer/` bundle adding `runtime/renderer/package.json` explicit CommonJS declaration for native Node `require()` compatibility):
+
+1. Upgrade your desktop Extenra host to `v6.1.0` or later (`node bin/addon-host.js --upgrade`).
+2. Install `antigravity-statusbar` `v6.1.0` with `npm run install-plugin` (preserves `data/settings.json`).
+3. Approve the updated Merkle SHA-256 trust pin once:
+
+   ```bash
+   node bin/addon-host.js trust approve antigravity-statusbar
+   ```
+
+4. Restart Antigravity Desktop and, if using Remote Web, rebuild the Remote Web bundle (`node bin/addon-host.js --build-remote --out-dir ~/.gemini/antigravity/remote-dist`).
 
 ## Upgrade from `v5.x` to `v6.0.0`
 

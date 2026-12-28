@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { constants as fsConstants, realpathSync } from 'node:fs';
+import { constants as fsConstants, realpathSync, statSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,7 +12,8 @@ import {
 } from '../src/core/node-version-guard.mjs';
 
 const isMain = isCliEntrypoint(fileURLToPath(import.meta.url), process.argv[1], {
-  realpathSync,
+  realpathSync: realpathSync.native || realpathSync,
+  statSync,
   resolvePath: path.resolve,
 });
 enforceEntrypointNodeVersion({ label: 'install-plugin', isCli: isMain });
@@ -22,7 +23,7 @@ const [
   { RENDERER_BUNDLE_ROOT_DIR, renderAddonRendererBundleFiles },
   { resolveConfinedRendererTarget },
   { assertNoSymlinkAncestors, resolveSafeLocalPath },
-  { INSTALL_MODE },
+  { FS_ERROR_CODE, INSTALL_MODE },
 ] = await Promise.all([
   import('../src/adapters/storage/fs-atomic-lock.mjs'),
   import('../src/adapters/antigravity/addon/bundle-builder.mjs'),
@@ -45,8 +46,17 @@ const INCLUDE_ENTRIES = [
   'README.md',
   'README.ko.md',
 ];
-const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
-const FALLBACK_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'EXDEV']);
+const RETRYABLE_RENAME_CODES = new Set([
+  FS_ERROR_CODE.EPERM,
+  FS_ERROR_CODE.EBUSY,
+  FS_ERROR_CODE.EACCES,
+]);
+const FALLBACK_RENAME_CODES = new Set([
+  FS_ERROR_CODE.EPERM,
+  FS_ERROR_CODE.EBUSY,
+  FS_ERROR_CODE.EACCES,
+  FS_ERROR_CODE.EXDEV,
+]);
 const RENAME_MAX_TOTAL_MS = 2_500;
 const MAX_SOURCE_TREE_DEPTH = 64;
 const RM_CLEANUP_OPTIONS = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 };
@@ -60,15 +70,18 @@ function isSameOrSubpath(candidate, parent, pathApi = path) {
   return rel === '' || (!rel.startsWith('..') && !pathApi.isAbsolute(rel));
 }
 
-function isSameFilesystem(statA, pathA, statB, pathB, platform = process.platform, pathApi = path) {
+function extractDriveRoot(resolvedPath) {
+  const match = /^([A-Za-z]:)[\\/]/.exec(resolvedPath);
+  return match ? match[1].toLowerCase() : null;
+}
+
+function isSameFilesystem(statA, pathA, statB, pathB, pathApi = path) {
   if (!statA || !statB) return false;
   if (statA.dev !== statB.dev) return false;
-  if (platform === 'win32') {
-    const rootA = pathApi.parse(pathApi.resolve(pathA)).root.toLowerCase();
-    const rootB = pathApi.parse(pathApi.resolve(pathB)).root.toLowerCase();
-    if (rootA && rootB && rootA !== rootB) {
-      return false;
-    }
+  const driveA = extractDriveRoot(pathApi.resolve(pathA));
+  const driveB = extractDriveRoot(pathApi.resolve(pathB));
+  if (driveA && driveB && driveA !== driveB) {
+    return false;
   }
   return true;
 }
@@ -83,33 +96,40 @@ function isSameFilesystem(statA, pathA, statB, pathB, platform = process.platfor
  * the same filesystem; otherwise returns `os.tmpdir()` and relies on `EXDEV` in-place fallback.
  *
  * @param {string} parentDir
- * @param {{ tmpDir?: string, statFn?: typeof fs.stat, accessFn?: typeof fs.access, platform?: string }} [options]
+ * @param {{ tmpDir?: string, statFn?: typeof fs.stat, accessFn?: typeof fs.access }} [options]
  * @returns {Promise<string>}
  */
 export async function resolveInstallWorkParent(
   parentDir,
-  { tmpDir = os.tmpdir(), statFn = fs.stat, accessFn = fs.access, platform = process.platform } = {},
+  { tmpDir = os.tmpdir(), statFn = fs.stat, accessFn = fs.access } = {},
 ) {
-  const pathApi = platform === 'win32' ? path.win32 : path;
+  const hasDrivePath =
+    /^[A-Za-z]:[\\/]/.test(String(parentDir || '')) || /^[A-Za-z]:[\\/]/.test(String(tmpDir || ''));
+  const pathApi = hasDrivePath ? path.win32 : path;
   const resolvedParent = resolveSafeLocalPath(parentDir, 'ERR_UNSAFE_DEST_DIR', pathApi.resolve);
   const resolvedTmp = resolveSafeLocalPath(tmpDir, 'ERR_UNSAFE_TMP_DIR', pathApi.resolve);
 
   let parentStat = null;
   try {
     parentStat = await statFn(resolvedParent);
-  } catch {
+  } catch (parentErr) {
+    if (parentErr?.code !== FS_ERROR_CODE.ENOENT) {
+      process.stderr.write(`[install-plugin] parent stat warning: ${parentErr?.code || parentErr?.message || String(parentErr)}\n`);
+    }
     parentStat = null;
   }
 
   if (!isSameOrSubpath(resolvedTmp, resolvedParent, pathApi)) {
     try {
       const tmpStat = await statFn(resolvedTmp);
-      if (isSameFilesystem(tmpStat, resolvedTmp, parentStat, resolvedParent, platform, pathApi)) {
+      if (isSameFilesystem(tmpStat, resolvedTmp, parentStat, resolvedParent, pathApi)) {
         await accessFn(resolvedTmp, fsConstants.W_OK);
         return resolvedTmp;
       }
-    } catch {
-      // Fall through to check same-filesystem grandparent outside parentDir
+    } catch (tmpErr) {
+      if (tmpErr?.code !== FS_ERROR_CODE.ENOENT) {
+        process.stderr.write(`[install-plugin] tmpDir probe warning: ${tmpErr?.code || tmpErr?.message || String(tmpErr)}\n`);
+      }
     }
   }
 
@@ -121,12 +141,14 @@ export async function resolveInstallWorkParent(
   ) {
     try {
       const grandStat = await statFn(grandParent);
-      if (isSameFilesystem(grandStat, grandParent, parentStat, resolvedParent, platform, pathApi)) {
+      if (isSameFilesystem(grandStat, grandParent, parentStat, resolvedParent, pathApi)) {
         await accessFn(grandParent, fsConstants.W_OK);
         return grandParent;
       }
-    } catch {
-      // Fall through to tmpDir (installPlugin handles EXDEV cleanly via in-place fallback)
+    } catch (gpErr) {
+      if (gpErr?.code !== FS_ERROR_CODE.ENOENT) {
+        process.stderr.write(`[install-plugin] grandparent probe warning: ${gpErr?.code || gpErr?.message || String(gpErr)}\n`);
+      }
     }
   }
 
@@ -172,12 +194,16 @@ export function parseArgs(argv) {
       dryRun = true;
     } else if (arg === '--target') {
       const next = argv[i + 1];
-      // NB3: Reject missing, single/double-dash flag-like, UNC/device, or null-byte --target values
+      // Reject missing, single/double-dash flag-like, UNC/device, or null-byte --target values
       if (!next || next.startsWith('-')) {
         throw new Error('--target requires a valid destination directory path.');
       }
       targetDir = resolveSafeLocalPath(next, '--target requires a valid destination directory path.');
       i += 1;
+    } else if (arg.startsWith('-')) {
+      throw new Error(`Unknown flag: ${arg}`);
+    } else {
+      throw new Error(`Unexpected positional argument: ${arg}`);
     }
   }
 
@@ -212,7 +238,7 @@ async function assertNotSymlinkIfExists(
     }
     return true;
   } catch (err) {
-    if (err?.code === 'ENOENT') return false;
+    if (err?.code === FS_ERROR_CODE.ENOENT) return false;
     throw err;
   }
 }
@@ -242,7 +268,7 @@ async function assertSafeDirectoryTarget(
     }
     return true;
   } catch (err) {
-    if (err?.code === 'ENOENT') return false;
+    if (err?.code === FS_ERROR_CODE.ENOENT) return false;
     throw err;
   }
 }
@@ -295,7 +321,7 @@ async function assertSafePreservedDataDir(
   try {
     dataStat = await lstatFn(preservedDataDir);
   } catch (statErr) {
-    if (statErr?.code === 'ENOENT') {
+    if (statErr?.code === FS_ERROR_CODE.ENOENT) {
       return false;
     }
     throw statErr;
@@ -319,7 +345,7 @@ async function assertSafePreservedDataDir(
 
 /**
  * Copies files/directories using Node 24 built-in `fs.cp` with explicit symlink refusal
- * on both source and destination sides (ISS-06).
+ * on both source and destination sides.
  *
  * @param {string} src
  * @param {string} dest
@@ -397,8 +423,8 @@ export async function installPlugin({
   try {
     repoStat = await lstatFn(safeRepoRoot);
   } catch (err) {
-    if (err?.code === 'ENOENT') {
-      throw new Error(`Source repository directory not found: ${safeRepoRoot}`);
+    if (err?.code === FS_ERROR_CODE.ENOENT) {
+      throw new Error(`Source repository directory not found: ${safeRepoRoot}`, { cause: err });
     }
     throw err;
   }
@@ -427,7 +453,7 @@ export async function installPlugin({
     try {
       entryStat = await lstatFn(full);
     } catch (err) {
-      if (err?.code === 'ENOENT') {
+      if (err?.code === FS_ERROR_CODE.ENOENT) {
         // Optional entry not present in source repo (e.g. LICENSE in minimal fixture)
         continue;
       }
@@ -488,7 +514,7 @@ export async function installPlugin({
       const stagedFile = path.join(stagedBundleDir, ...relKey.split('/'));
       await fs.writeFile(stagedFile, content, {
         encoding: 'utf8',
-        mode: 0o600,
+        mode: 0o644,
       });
     }
 
@@ -522,11 +548,11 @@ export async function installPlugin({
       if (movedExistingToBackup) {
         try {
           await renameWithRetry(backupDir, safeDestDir, renameOpts);
-          movedExistingToBackup = false;
         } catch (restoreErr) {
           preserveWorkRoot = true;
           throw new Error(
             `Install swap failed (${renameErr?.message || renameErr}) and restoring backup failed (${restoreErr?.message || restoreErr}). Your preserved plugin data remains at: ${backupDir}`,
+            { cause: restoreErr },
           );
         }
       }
@@ -544,52 +570,161 @@ export async function installPlugin({
         'Refusing to install over non-directory destination',
       );
       await fs.mkdir(safeDestDir, { recursive: true });
-      for (const rel of plannedFiles) {
-        await copySafe(path.join(safeRepoRoot, rel), path.join(safeDestDir, rel));
-      }
-      // Remove obsolete legacy manifests & monolithic renderer script when upgrading in-place on Windows
-      await fs.rm(path.join(safeDestDir, 'addon-manifest.v2.json'), { force: true }).catch(() => {});
-      await fs.rm(path.join(safeDestDir, 'addon-manifest.v3.json'), { force: true }).catch(() => {});
-      await fs.rm(path.join(safeDestDir, 'runtime', 'statusbar-renderer.js'), { force: true }).catch(() => {});
-      // v6.0.0 (AddonManifest.v4 trusted): Atomically write every file of the deterministic modular
-      // renderer bundle into confined runtime/renderer/ after verifying targets are non-symlink regular files.
+      const inPlaceBackupDir = path.join(workRoot, 'in-place-backup');
+      const backedUpEntries = [];
+      const backedUpSet = new Set();
+      const createdEntries = [];
       const fallbackBundleDir = resolveConfinedRendererTarget(safeDestDir, RENDERER_BUNDLE_ROOT_DIR);
-      await assertSafeDirectoryTarget(
-        fallbackBundleDir,
-        'Refusing to overwrite non-directory renderer bundle',
+      const runtimeParentRel = RENDERER_BUNDLE_ROOT_DIR.split('/')[0];
+      const runtimeParentPath = path.join(safeDestDir, runtimeParentRel);
+      const hadRuntimeDir = await lstatFn(runtimeParentPath).then(
+        () => true,
+        (err) => {
+          if (err?.code === FS_ERROR_CODE.ENOENT) return false;
+          throw err;
+        },
       );
-      await fs.mkdir(fallbackBundleDir, { recursive: true });
-      const existingFallbackEntries = await fs.readdir(fallbackBundleDir);
-      for (const existingName of existingFallbackEntries) {
-        if (!staticBundleFiles.has(existingName)) {
-          const staleFile = resolveConfinedRendererTarget(
-            safeDestDir,
-            `${RENDERER_BUNDLE_ROOT_DIR}/${existingName}`,
-          );
-          await assertNotSymlinkIfExists(staleFile, 'Refusing to remove symlink renderer entry');
-          await fs.rm(staleFile, { recursive: true, force: true });
+      const backupItems = [...plannedFiles, RENDERER_BUNDLE_ROOT_DIR];
+      let mutationStarted = false;
+      try {
+        await fs.mkdir(inPlaceBackupDir, { recursive: true });
+        for (const rel of backupItems) {
+          const srcItem = path.join(safeDestDir, rel);
+          const itemStat = await lstatFn(srcItem).catch((err) => {
+            if (err?.code === FS_ERROR_CODE.ENOENT) return null;
+            throw err;
+          });
+          if (!itemStat) continue;
+          const bakItem = path.join(inPlaceBackupDir, rel);
+          await fs.mkdir(path.dirname(bakItem), { recursive: true });
+          await copySafe(srcItem, bakItem);
+          backedUpEntries.push(rel);
+          backedUpSet.add(rel);
         }
-      }
-      for (const [relKey, content] of staticBundleFiles.entries()) {
-        const fallbackFilePath = resolveConfinedRendererTarget(
-          safeDestDir,
-          `${RENDERER_BUNDLE_ROOT_DIR}/${relKey}`,
+        mutationStarted = true;
+        for (const rel of plannedFiles) {
+          const srcEntry = path.join(safeRepoRoot, rel);
+          const destEntry = path.join(safeDestDir, rel);
+          if (!backedUpSet.has(rel)) {
+            createdEntries.push(rel);
+          } else {
+            const srcSt = await lstatFn(srcEntry);
+            if (typeof srcSt.isDirectory === 'function' && srcSt.isDirectory()) {
+              await assertNotSymlinkIfExists(destEntry);
+              await fs.rm(destEntry, RM_CLEANUP_OPTIONS);
+            }
+          }
+          await copySafe(srcEntry, destEntry);
+        }
+        // Atomically write every file of the deterministic modular renderer bundle into confined runtime/renderer/.
+        await assertSafeDirectoryTarget(
+          fallbackBundleDir,
+          'Refusing to overwrite non-directory renderer bundle',
         );
-        try {
-          const rStat = await fs.lstat(fallbackFilePath);
-          if (rStat.isSymbolicLink()) {
-            throw new Error(`Refusing to overwrite symlink renderer: ${fallbackFilePath}`);
-          }
-          if (typeof rStat.isFile === 'function' && !rStat.isFile()) {
-            throw new Error(`Refusing to overwrite non-file renderer: ${fallbackFilePath}`);
-          }
-        } catch (rErr) {
-          if (rErr?.code !== 'ENOENT') throw rErr;
+        if (!backedUpSet.has(RENDERER_BUNDLE_ROOT_DIR)) {
+          createdEntries.push(RENDERER_BUNDLE_ROOT_DIR);
         }
-        await writeFileAtomic(fallbackFilePath, content, {
-          encoding: 'utf8',
-          mode: 0o600,
-        });
+        await fs.mkdir(fallbackBundleDir, { recursive: true });
+        const existingFallbackEntries = await fs.readdir(fallbackBundleDir);
+        for (const existingName of existingFallbackEntries) {
+          if (!staticBundleFiles.has(existingName)) {
+            const staleFile = resolveConfinedRendererTarget(
+              safeDestDir,
+              `${RENDERER_BUNDLE_ROOT_DIR}/${existingName}`,
+            );
+            await assertNotSymlinkIfExists(staleFile, 'Refusing to remove symlink renderer entry');
+            await fs.rm(staleFile, RM_CLEANUP_OPTIONS);
+          }
+        }
+        for (const [relKey, content] of staticBundleFiles.entries()) {
+          const fallbackFilePath = resolveConfinedRendererTarget(
+            safeDestDir,
+            `${RENDERER_BUNDLE_ROOT_DIR}/${relKey}`,
+          );
+          try {
+            const rStat = await fs.lstat(fallbackFilePath);
+            if (rStat.isSymbolicLink()) {
+              throw new Error(`Refusing to overwrite symlink renderer: ${fallbackFilePath}`);
+            }
+            if (typeof rStat.isFile === 'function' && !rStat.isFile()) {
+              throw new Error(`Refusing to overwrite non-file renderer: ${fallbackFilePath}`);
+            }
+          } catch (rErr) {
+            if (rErr?.code !== FS_ERROR_CODE.ENOENT) throw rErr;
+          }
+          await writeFileAtomic(fallbackFilePath, content, {
+            encoding: 'utf8',
+            mode: 0o644,
+          });
+        }
+        // Only remove obsolete legacy manifests & monolithic renderer script AFTER all new files & bundle succeeded
+        for (const legacyRel of ['addon-manifest.v2.json', 'addon-manifest.v3.json', path.join('runtime', 'statusbar-renderer.js')]) {
+          try {
+            await fs.rm(path.join(safeDestDir, legacyRel), { force: true });
+          } catch (rmErr) {
+            if (rmErr?.code !== FS_ERROR_CODE.ENOENT) {
+              process.stderr.write(`[install-plugin] legacy cleanup warning (${legacyRel}): ${rmErr?.code || rmErr?.message || String(rmErr)}\n`);
+            }
+          }
+        }
+      } catch (fallbackErr) {
+        if (!mutationStarted) {
+          if (!hadExisting) {
+            await fs.rm(safeDestDir, RM_CLEANUP_OPTIONS).catch((rmEmptyErr) => {
+              if (rmEmptyErr?.code !== FS_ERROR_CODE.ENOENT) {
+                process.stderr.write(`[install-plugin] empty dest cleanup warning: ${rmEmptyErr?.code || rmEmptyErr?.message || String(rmEmptyErr)}\n`);
+              }
+            });
+          }
+          throw fallbackErr;
+        }
+        let rollbackFailed = false;
+        for (const rel of createdEntries) {
+          try {
+            await fs.rm(path.join(safeDestDir, rel), RM_CLEANUP_OPTIONS);
+          } catch (rmNewErr) {
+            if (rmNewErr?.code !== FS_ERROR_CODE.ENOENT) {
+              rollbackFailed = true;
+              process.stderr.write(`[install-plugin] in-place rollback cleanup warning (${rel}): ${rmNewErr?.code || rmNewErr?.message || String(rmNewErr)}\n`);
+            }
+          }
+        }
+        for (const rel of backedUpEntries) {
+          try {
+            const destItem = path.join(safeDestDir, rel);
+            await fs.rm(destItem, RM_CLEANUP_OPTIONS);
+            await copySafe(path.join(inPlaceBackupDir, rel), destItem);
+          } catch (rbErr) {
+            rollbackFailed = true;
+            process.stderr.write(`[install-plugin] in-place rollback warning (${rel}): ${rbErr?.code || rbErr?.message || String(rbErr)}\n`);
+          }
+        }
+        if (!hadRuntimeDir) {
+          try {
+            await fs.rmdir(runtimeParentPath);
+          } catch (rmRtErr) {
+            if (rmRtErr?.code !== FS_ERROR_CODE.ENOENT && rmRtErr?.code !== FS_ERROR_CODE.ENOTEMPTY) {
+              process.stderr.write(`[install-plugin] runtime dir cleanup warning: ${rmRtErr?.code || rmRtErr?.message || String(rmRtErr)}\n`);
+            }
+          }
+        }
+        if (!hadExisting && !rollbackFailed) {
+          try {
+            await fs.rmdir(safeDestDir);
+          } catch (rmDestErr) {
+            if (rmDestErr?.code !== FS_ERROR_CODE.ENOENT && rmDestErr?.code !== FS_ERROR_CODE.ENOTEMPTY) {
+              process.stderr.write(`[install-plugin] dest dir cleanup warning: ${rmDestErr?.code || rmDestErr?.message || String(rmDestErr)}\n`);
+            }
+          }
+        }
+        if (rollbackFailed) {
+          preserveWorkRoot = true;
+          throw new Error(
+            `In-place install failed (${fallbackErr?.message || fallbackErr}) and rollback was incomplete. Backup remains at: ${inPlaceBackupDir}`,
+            { cause: fallbackErr },
+          );
+        }
+        throw fallbackErr;
       }
       return {
         installed: true,
@@ -601,7 +736,13 @@ export async function installPlugin({
     }
   } finally {
     if (!preserveWorkRoot) {
-      await fs.rm(workRoot, RM_CLEANUP_OPTIONS).catch(() => {});
+      try {
+        await fs.rm(workRoot, RM_CLEANUP_OPTIONS);
+      } catch (cleanErr) {
+        if (cleanErr?.code !== FS_ERROR_CODE.ENOENT) {
+          process.stderr.write(`[install-plugin] temp cleanup warning: ${cleanErr?.code || cleanErr?.message || String(cleanErr)}\n`);
+        }
+      }
     }
   }
 }

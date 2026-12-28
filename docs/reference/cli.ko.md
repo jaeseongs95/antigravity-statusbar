@@ -1,6 +1,6 @@
 # CLI 레퍼런스
 
-[English](cli.md) · [문서 목차](../guide.ko.md)
+**한국어** | [English](cli.md) · [문서 목차](../guide.ko.md)
 
 이 레퍼런스는 `antigravity-statusbar`에 포함된 모든 CLI 스크립트의 명령어, 플래그, 기본값 및 종료 코드를 정의합니다. 모든 CLI 스크립트와 로컬 Sidecar는 **Node.js `24.0.0` 이상**을 요구하며 미지원 런타임에서는 `ERR_UNSUPPORTED_NODE_VERSION`으로 즉시 종료합니다.
 
@@ -29,12 +29,14 @@ node scripts/install-plugin.mjs [--target <dir>] [--dry-run]
 결정론적이고 자격증명이 없는 `AddonManifest.v4` 모듈형 렌더러 번들(`runtime/renderer/`)을 생성하거나 검증하고 `addon-manifest.v4.json`의 `integrity.rendererBundleSha256`을 동기화합니다.
 
 ```bash
-node scripts/build-renderer.mjs [--out <dir>] [--check]
+node scripts/build-renderer.mjs [--out <dir> | --out-dir <dir>] [--manifest <file>] [--no-sync-manifest] [--check]
 ```
 
 | 플래그 | 자료형 | 기본값 | 설명 |
 | --- | --- | --- | --- |
-| `--out <dir>` | path | `runtime/renderer` | 출력 디렉터리 경로 (`-` 시작 경로, 널 바이트, 비안전 Windows/UNC 경로 및 심볼릭링크·정션 조상 거부). |
+| `--out <dir>` / `--out-dir <dir>` | path | `runtime/renderer` | 출력 디렉터리 경로 (`-` 시작 경로, 널 바이트, 비안전 Windows/UNC 경로 및 심볼릭링크·정션 조상 거부). |
+| `--manifest <file>` | path | `addon-manifest.v4.json` | `integrity.rendererBundleSha256`을 동기화하거나 검증할 매니페스트 파일 경로. |
+| `--no-sync-manifest` | boolean | `false` | `addon-manifest.v4.json`을 수정하지 않고 결정론적 렌더러 번들만 생성합니다. |
 | `--check` | boolean | `false` | 파일을 쓰지 않고 결정론적 출력 여부, 디스크 파일 일치 및 `addon-manifest.v4.json` Merkle SHA-256을 검증합니다. |
 
 ### 종료 코드
@@ -42,11 +44,11 @@ node scripts/build-renderer.mjs [--out <dir>] [--check]
 | 코드 | 의미 |
 | :---: | --- |
 | `0` | 번들 생성 또는 검증 성공; `stdout`으로 JSON 메타데이터(`ok`, `check`, `outDir`, `fileCount`, `bytes`, `sha256`, `rendererBundleSha256`, `files`) 출력. |
-| `1` | 잘못된 플래그, 비결정론적 출력(`ERR_NON_DETERMINISTIC_RENDERER_BUNDLE`), 디스크/매니페스트 불일치(`ERR_RENDERER_BUNDLE_OUT_OF_SYNC` / `ERR_RENDERER_BUNDLE_SHA256_MISMATCH`) 또는 파일 쓰기 오류. |
+| `1` | 잘못된 플래그, 비결정론적 출력(`ERR_NON_DETERMINISTIC_RENDERER_BUNDLE`), 번들 디렉터리 누락(`ERR_RENDERER_BUNDLE_MISSING`), 디스크/매니페스트 불일치(`ERR_RENDERER_BUNDLE_OUT_OF_SYNC` / `ERR_MANIFEST_INTEGRITY_DRIFT`) 또는 파일 쓰기 오류. |
 
 ## `scripts/pack-release.mjs`
 
-Extenra `v6.0.0+` 무결성 검증 업데이트용 크로스 OS 결정론적 릴리즈 아카이브(`antigravity-statusbar-v<version>.tar.gz`)와 체크섬 파일(`SHA256SUMS.txt`)을 생성하거나 검증합니다.
+Extenra `v6.1.0+` 무결성 검증 업데이트용 크로스 OS 결정론적 릴리즈 아카이브(`antigravity-statusbar-v<version>.tar.gz`)와 체크섬 파일(`SHA256SUMS.txt`)을 생성하거나 검증합니다.
 
 ```bash
 node scripts/pack-release.mjs [--out-dir <dir>] [--check]
@@ -86,7 +88,7 @@ node scripts/statusbar-addon.mjs <action> [flags]
 | 플래그 | 자료형 | 기본값 | 제약 조건 |
 | --- | --- | --- | --- |
 | `--data-dir <dir>` | path | `$ANTIGRAVITY_PLUGIN_DATA_DIR` 또는 `~/.gemini/config/plugins/antigravity-statusbar/data` | 널 바이트가 없는 비어 있지 않은 경로. |
-| `--id <id>` | string | — | `/^[A-Za-z0-9_-]{1,48}$/` 일치; 프로토타입 예약 키 거부. |
+| `--id <id>` | string | — | `/^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/` 일치; 선두 `-`/`_` 및 프로토타입 예약 키 거부. |
 | `--label <text>` | string | — | 버튼에 표시되는 1–24자 문자열. |
 | `--command <cmd>` | string | — | 버튼 클릭 시 전송되는 1–500자 명령. |
 | `--description <text>` | string | `""` | 툴팁과 설정 상세에 표시되는 최대 120자 설명. |

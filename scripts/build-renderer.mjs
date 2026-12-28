@@ -3,14 +3,14 @@
  * Deterministic modular CommonJS renderer bundle builder for AddonManifest.v4.
  *
  * Emits the credential-free modular `runtime/renderer/` directory tree expected by
- * Extenra (`>= 6.0.0`) (`entry.rendererBundle`, `integrity.rendererBundleSha256`,
+ * Extenra (`>= 6.1.0`) (`entry.rendererBundle`, `integrity.rendererBundleSha256`,
  * cross-module AST verification, and Desktop/Remote Web execution).
  *
  * Usage:
  *   node scripts/build-renderer.mjs [--out <dir> | --out-dir <dir>] [--manifest <path>] [--check]
  */
 
-import { realpathSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,7 +22,8 @@ import {
 } from '../src/core/node-version-guard.mjs';
 
 const isCli = isCliEntrypoint(fileURLToPath(import.meta.url), process.argv[1], {
-  realpathSync,
+  realpathSync: realpathSync.native || realpathSync,
+  statSync,
   resolvePath: path.resolve,
 });
 enforceEntrypointNodeVersion({ label: 'build-renderer', isCli });
@@ -37,10 +38,12 @@ const [
   },
   { writeFileAtomic },
   { assertNoSymlinkAncestors, resolveSafeLocalPath },
+  { FS_ERROR_CODE },
 ] = await Promise.all([
   import('../src/adapters/antigravity/addon/bundle-builder.mjs'),
   import('../src/adapters/storage/fs-atomic-lock.mjs'),
   import('../src/adapters/shared/fs-safety.mjs'),
+  import('../src/core/model/enums.mjs'),
 ]);
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -58,7 +61,7 @@ async function lstatOrNull(targetPath) {
   try {
     return await fs.lstat(targetPath, { bigint: true });
   } catch (err) {
-    if (err?.code === 'ENOENT') return null;
+    if (err?.code === FS_ERROR_CODE.ENOENT) return null;
     throw err;
   }
 }
@@ -122,6 +125,10 @@ export function parseBuildArgs(argv) {
       manifestPath = resolveSafeLocalPath(next, '--manifest requires a valid manifest file path.');
       explicitManifest = true;
       i += 1;
+    } else if (arg.startsWith('-')) {
+      throw new Error(`Unknown flag: ${arg}`);
+    } else {
+      throw new Error(`Unexpected positional argument: ${arg}`);
     }
   }
   if (noSyncManifest || (explicitOut && !explicitManifest)) {
@@ -137,9 +144,13 @@ async function readSafeManifest(manifestPath) {
   if (!st || st.isSymbolicLink() || !st.isFile()) {
     throw new Error(`ERR_INVALID_MANIFEST_FILE: ${safeManifestPath}`);
   }
+  const parsed = JSON.parse(await fs.readFile(safeManifestPath, 'utf8'));
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`ERR_INVALID_MANIFEST_OBJECT: ${safeManifestPath}`);
+  }
   return {
     safeManifestPath,
-    manifest: JSON.parse(await fs.readFile(safeManifestPath, 'utf8')),
+    manifest: parsed,
   };
 }
 
@@ -196,18 +207,16 @@ export async function buildStaticRenderer({
   }
 
   if (check) {
-    if (isDefaultOut || existingDir) {
-      if (!existingDir) {
-        throw new Error(`ERR_RENDERER_BUNDLE_MISSING: ${safeOutDir}`);
-      }
-      const onDisk = await listExistingBundleFiles(safeOutDir);
-      if (onDisk.size !== firstFiles.size) {
-        throw new Error(`ERR_RENDERER_BUNDLE_OUT_OF_SYNC: expected ${firstFiles.size} files, found ${onDisk.size}`);
-      }
-      for (const [key, expectedContent] of firstFiles.entries()) {
-        if (onDisk.get(key) !== expectedContent) {
-          throw new Error(`ERR_RENDERER_BUNDLE_OUT_OF_SYNC: mismatch in ${key}`);
-        }
+    if (!existingDir) {
+      throw new Error(`ERR_RENDERER_BUNDLE_MISSING: ${safeOutDir}`);
+    }
+    const onDisk = await listExistingBundleFiles(safeOutDir);
+    if (onDisk.size !== firstFiles.size) {
+      throw new Error(`ERR_RENDERER_BUNDLE_OUT_OF_SYNC: expected ${firstFiles.size} files, found ${onDisk.size}`);
+    }
+    for (const [key, expectedContent] of firstFiles.entries()) {
+      if (onDisk.get(key) !== expectedContent) {
+        throw new Error(`ERR_RENDERER_BUNDLE_OUT_OF_SYNC: mismatch in ${key}`);
       }
     }
     if (effectiveManifestPath) {

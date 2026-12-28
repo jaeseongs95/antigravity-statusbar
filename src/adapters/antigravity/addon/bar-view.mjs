@@ -23,29 +23,20 @@ export function createBarView({ doc, i18n }) {
     return node;
   }
 
-  function appendAll(parent, ...children) {
-    for (let i = 0; i < children.length; i += 1) {
-      if (children[i]) parent.appendChild(children[i]);
-    }
-    return parent;
-  }
-
   function setText(el, text) {
     if (el && el.textContent !== text) {
       el.textContent = text;
     }
   }
 
-  function clearChildren(el) {
-    if (!el) return;
-    while (el.firstChild) {
-      el.removeChild(el.firstChild);
-    }
+  function clampPct(raw) {
+    if (typeof raw !== 'number' || !Number.isFinite(raw)) return null;
+    return Math.max(0, Math.min(100, raw));
   }
 
   const barEl = el('div', 'agy-inline-statusbar');
   barEl.setAttribute('role', 'region');
-  barEl.setAttribute('aria-label', 'Statusbar');
+  barEl.setAttribute('aria-label', i18n.t().settingsTitle || 'Statusbar');
 
   const leftEl = el('div', 'agy-inline-left');
 
@@ -67,19 +58,22 @@ export function createBarView({ doc, i18n }) {
   const ctxTextEl = doc.createElement('span');
   ctxTextEl.textContent = i18n.t().connecting;
 
-  appendAll(ctxBtn, trackEl, ctxTextEl);
+  ctxBtn.appendChild(trackEl);
+  ctxBtn.appendChild(ctxTextEl);
 
   const softBadgeEl = el('span', 'agy-inline-badge');
   softBadgeEl.style.display = 'none';
 
   const sep1 = el('span', 'agy-inline-sep');
   sep1.textContent = '·';
+  sep1.setAttribute('aria-hidden', 'true');
 
   const cacheEl = el('span', 'agy-inline-metric');
   cacheEl.textContent = `${i18n.t().cache} --`;
 
   const sep2 = el('span', 'agy-inline-sep');
   sep2.textContent = '·';
+  sep2.setAttribute('aria-hidden', 'true');
 
   const quota5hEl = el('button', 'agy-inline-metric agy-inline-quota-refreshable');
   quota5hEl.type = 'button';
@@ -87,12 +81,22 @@ export function createBarView({ doc, i18n }) {
 
   const sep3 = el('span', 'agy-inline-sep');
   sep3.textContent = '·';
+  sep3.setAttribute('aria-hidden', 'true');
 
   const quotaEl = el('button', 'agy-inline-metric agy-inline-quota-refreshable');
   quotaEl.type = 'button';
   quotaEl.textContent = `${i18n.t().quotaWeekly} --`;
 
-  appendAll(leftEl, leftDelegatedContainer, modelEl, ctxBtn, softBadgeEl, sep1, cacheEl, sep2, quota5hEl, sep3, quotaEl);
+  leftEl.appendChild(leftDelegatedContainer);
+  leftEl.appendChild(modelEl);
+  leftEl.appendChild(ctxBtn);
+  leftEl.appendChild(softBadgeEl);
+  leftEl.appendChild(sep1);
+  leftEl.appendChild(cacheEl);
+  leftEl.appendChild(sep2);
+  leftEl.appendChild(quota5hEl);
+  leftEl.appendChild(sep3);
+  leftEl.appendChild(quotaEl);
 
   const rightEl = el('div', 'agy-inline-right');
 
@@ -115,9 +119,14 @@ export function createBarView({ doc, i18n }) {
   settingsBtn.setAttribute('aria-label', i18n.t().settingsTitle);
   settingsBtn.setAttribute('aria-expanded', 'false');
 
-  appendAll(rightEl, noteEl, rightDelegatedContainer, customBtnsContainer, compactBtn, settingsBtn);
+  rightEl.appendChild(noteEl);
+  rightEl.appendChild(rightDelegatedContainer);
+  rightEl.appendChild(customBtnsContainer);
+  rightEl.appendChild(compactBtn);
+  rightEl.appendChild(settingsBtn);
 
-  appendAll(barEl, leftEl, rightEl);
+  barEl.appendChild(leftEl);
+  barEl.appendChild(rightEl);
 
   let lastSnapshotRenderKey = '';
   let lastQuotaRenderKey = '';
@@ -208,6 +217,7 @@ export function createBarView({ doc, i18n }) {
     compactBtn.style.display = hasCompactionBadge || hideSessionMetrics ? 'none' : '';
     setText(compactBtn, isCompactingNow && !hasCompactionBadge ? tr.compacting : tr.compact);
     compactBtn.title = '/compact';
+    barEl.setAttribute('aria-label', tr.settingsTitle || 'Statusbar');
     settingsBtn.setAttribute('aria-label', tr.settingsTitle);
 
     const rawModelName = typeof snap?.modelName === 'string' ? snap.modelName.trim() : '';
@@ -265,19 +275,19 @@ export function createBarView({ doc, i18n }) {
 
     ctxBtn.title = '';
 
-    const rawPct =
-      typeof snap.usagePercent === 'number' && Number.isFinite(snap.usagePercent)
-        ? Math.max(0, snap.usagePercent)
-        : 0;
+    const hasUsagePct =
+      typeof snap.usagePercent === 'number' &&
+      Number.isFinite(snap.usagePercent) &&
+      snap.usagePercent >= 0;
+    const rawPct = hasUsagePct ? snap.usagePercent : 0;
     const isSoftExceeded = Boolean(snap.exceededSoftLimit || snap.softLimitExceeded);
-    const displayPct =
-      !isSoftExceeded && rawPct >= 99.5 && rawPct < 100
-        ? Math.floor(rawPct)
-        : Math.round(rawPct);
-    const barPct = Math.min(100, rawPct);
+    const displayPctText = hasUsagePct
+      ? `${!isSoftExceeded && rawPct >= 99.5 && rawPct < 100 ? Math.floor(rawPct) : Math.round(rawPct)}%`
+      : '--%';
+    const barPct = hasUsagePct ? Math.min(100, rawPct) : 0;
     const usedStr = i18n.formatTokens(snap.usedTokens);
     const limitStr = i18n.formatTokens(snap.effectiveLimit);
-    setText(ctxTextEl, `${tr.ctx} ${displayPct}% (${usedStr} / ${limitStr})`);
+    setText(ctxTextEl, `${tr.ctx} ${displayPctText} (${usedStr} / ${limitStr})`);
 
     fillEl.style.width = `${barPct}%`;
     fillEl.className =
@@ -309,7 +319,8 @@ export function createBarView({ doc, i18n }) {
         : snap.cache && typeof snap.cache.hitRatePercent === 'number'
           ? snap.cache.hitRatePercent
           : null;
-    const cachePct = rawCachePct !== null ? `${rawCachePct.toFixed(0)}%` : '--';
+    const safeCachePct = clampPct(rawCachePct);
+    const cachePct = safeCachePct !== null ? `${Math.round(safeCachePct)}%` : '--';
     setText(cacheEl, `${tr.cache} ${cachePct}`);
   }
 
@@ -318,13 +329,13 @@ export function createBarView({ doc, i18n }) {
     if (
       w === E.QW.H5 ||
       w.includes(E.QW.H5) ||
-      w.includes('5-hour') ||
-      w.includes('five hour') ||
-      w.includes('5 hour')
+      w.includes(E.QK.FIVE_HOUR_HYPHEN) ||
+      w.includes(E.QK.FIVE_HOUR_WORD) ||
+      w.includes(E.QK.FIVE_HOUR_SPACE)
     ) {
       return E.QW.H5;
     }
-    if (w === E.QW.W || w.includes('week') || w === E.QW.D7) {
+    if (w === E.QW.W || w.includes(E.QK.WEEK) || w === E.QW.D7) {
       return E.QW.W;
     }
     return E.QW.O;
@@ -376,11 +387,12 @@ export function createBarView({ doc, i18n }) {
       for (const g of quotaState.groups) {
         const buckets = Array.isArray(g.buckets) ? g.buckets : [];
         for (const b of buckets) {
-          if (typeof b.remainingPercent === 'number') {
+          const pctVal = clampPct(b?.remainingPercent);
+          if (pctVal !== null) {
             allBuckets.push({
               label: g.label || 'Quota',
               window: b.window || '',
-              pct: b.remainingPercent,
+              pct: pctVal,
               resetTime: typeof b.resetTime === 'string' ? b.resetTime : '',
             });
           }
@@ -394,17 +406,18 @@ export function createBarView({ doc, i18n }) {
         for (const g of targetGroups) {
           const buckets = Array.isArray(g.buckets) ? g.buckets : [];
           for (const b of buckets) {
-            if (typeof b.remainingPercent !== 'number') continue;
+            const pctVal = clampPct(b?.remainingPercent);
+            if (pctVal === null) continue;
             const kind = classifyQuotaWindow(b.window);
             if (kind === E.QW.H5) {
               fiveHourBuckets.push({
-                pct: b.remainingPercent,
+                pct: pctVal,
                 resetTime: typeof b.resetTime === 'string' ? b.resetTime : '',
               });
             } else if (kind === E.QW.W) {
-              weeklyPcts.push(b.remainingPercent);
+              weeklyPcts.push(pctVal);
             } else {
-              otherBuckets.push({ window: String(b.window || '').trim(), pct: b.remainingPercent });
+              otherBuckets.push({ window: String(b.window || '').trim(), pct: pctVal });
             }
           }
         }
@@ -450,7 +463,7 @@ export function createBarView({ doc, i18n }) {
         const secondaryLabel =
           weeklyPct !== null
             ? tr.quotaWeekly
-            : otherMin && otherMin.window && otherMin.window.toLowerCase() !== 'unknown'
+            : otherMin && otherMin.window && otherMin.window.toLowerCase() !== E.FB.UNKNOWN
               ? otherMin.window
               : tr.quotaOther || tr.quota;
         const secondaryPct = weeklyPct !== null ? weeklyPct : otherMin ? otherMin.pct : null;
@@ -486,22 +499,16 @@ export function createBarView({ doc, i18n }) {
     quotaEl.title = '';
   }
 
-  function buildFrozenAnchorRect(el) {
-    if (!el || typeof el.getBoundingClientRect !== 'function') return null;
-    try {
-      const rect = el.getBoundingClientRect();
-      if (!rect || typeof rect !== 'object') return null;
-      return Object.freeze({
-        top: Number.isFinite(Number(rect.top)) ? Number(rect.top) : 0,
-        right: Number.isFinite(Number(rect.right)) ? Number(rect.right) : 0,
-        bottom: Number.isFinite(Number(rect.bottom)) ? Number(rect.bottom) : 0,
-        left: Number.isFinite(Number(rect.left)) ? Number(rect.left) : 0,
-        width: Number.isFinite(Number(rect.width)) ? Number(rect.width) : 0,
-        height: Number.isFinite(Number(rect.height)) ? Number(rect.height) : 0,
-      });
-    } catch {
-      return null;
-    }
+  function buildFrozenAnchorRect(rect) {
+    if (!rect || typeof rect !== 'object') return null;
+    return Object.freeze({
+      top: Number.isFinite(Number(rect.top)) ? Number(rect.top) : 0,
+      right: Number.isFinite(Number(rect.right)) ? Number(rect.right) : 0,
+      bottom: Number.isFinite(Number(rect.bottom)) ? Number(rect.bottom) : 0,
+      left: Number.isFinite(Number(rect.left)) ? Number(rect.left) : 0,
+      width: Number.isFinite(Number(rect.width)) ? Number(rect.width) : 0,
+      height: Number.isFinite(Number(rect.height)) ? Number(rect.height) : 0,
+    });
   }
 
   function buildDelegatedButton(item) {
@@ -524,25 +531,43 @@ export function createBarView({ doc, i18n }) {
       if (!ev || ev.isTrusted !== true) return;
       if (isFn(item.onClick)) {
         try {
-          // SEC-01: Never pass raw Shadow DOM node (anchorEl) to peer plugins; pass frozen geometry snapshot only.
+          let anchorRect = null;
+          if (typeof b.getBoundingClientRect === 'function') {
+            try {
+              anchorRect = buildFrozenAnchorRect(b.getBoundingClientRect());
+            } catch (rectErr) {
+              if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+                console.warn('[statusbar] getBoundingClientRect:', rectErr?.message || rectErr);
+              }
+            }
+          }
+          // Never pass raw Shadow DOM node (anchorEl) to peer plugins; pass frozen geometry snapshot only.
           item.onClick(
             Object.freeze({
               shiftKey: Boolean(ev?.shiftKey),
               ctrlKey: Boolean(ev?.ctrlKey),
               metaKey: Boolean(ev?.metaKey),
               altKey: Boolean(ev?.altKey),
-              anchorRect: buildFrozenAnchorRect(b),
+              anchorRect,
             }),
           );
-        } catch {}
+        } catch (cbErr) {
+          if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+            console.warn('[statusbar] delegated item onClick:', cbErr?.message || cbErr);
+          }
+        }
       }
     });
     return b;
   }
 
   function renderDelegatedItems({ leftItems = [], rightItems = [] } = {}) {
-    clearChildren(leftDelegatedContainer);
-    clearChildren(rightDelegatedContainer);
+    while (leftDelegatedContainer.firstChild) {
+      leftDelegatedContainer.removeChild(leftDelegatedContainer.firstChild);
+    }
+    while (rightDelegatedContainer.firstChild) {
+      rightDelegatedContainer.removeChild(rightDelegatedContainer.firstChild);
+    }
     for (let i = 0; i < leftItems.length; i += 1) {
       leftDelegatedContainer.appendChild(buildDelegatedButton(leftItems[i]));
     }
@@ -552,12 +577,24 @@ export function createBarView({ doc, i18n }) {
   }
 
   function renderAddonButtons({ persistedButtons, runtimeButtons, onPersistedClick, onRuntimeClick }) {
-    clearChildren(customBtnsContainer);
+    let focusedKey = null;
+    const root = isFn(customBtnsContainer.getRootNode) ? customBtnsContainer.getRootNode() : null;
+    const activeEl = (root && root.activeElement) || doc.activeElement || null;
+    if (activeEl && isFn(activeEl.getAttribute)) {
+      const k = activeEl.getAttribute('data-addon-btn-key');
+      if (k) focusedKey = k;
+    }
+    while (customBtnsContainer.firstChild) {
+      customBtnsContainer.removeChild(customBtnsContainer.firstChild);
+    }
+    let restoreFocusEl = null;
     for (const btnDef of persistedButtons) {
       if (btnDef.enabled === false) continue;
+      const key = `p:${btnDef.id}`;
       const b = doc.createElement('button');
       b.type = 'button';
       b.className = 'agy-inline-btn';
+      b.setAttribute('data-addon-btn-key', key);
       b.textContent = btnDef.label;
       b.title = btnDef.description
         ? `${btnDef.description} (${btnDef.command})`
@@ -567,11 +604,14 @@ export function createBarView({ doc, i18n }) {
         onPersistedClick(btnDef, b);
       });
       customBtnsContainer.appendChild(b);
+      if (focusedKey && key === focusedKey) restoreFocusEl = b;
     }
     for (const rtDef of runtimeButtons) {
+      const key = `r:${rtDef.id}`;
       const b = doc.createElement('button');
       b.type = 'button';
       b.className = 'agy-inline-btn';
+      b.setAttribute('data-addon-btn-key', key);
       b.textContent = rtDef.label;
       if (rtDef.title || rtDef.description) b.title = rtDef.title || rtDef.description;
       b.addEventListener('click', (ev) => {
@@ -579,6 +619,10 @@ export function createBarView({ doc, i18n }) {
         onRuntimeClick(rtDef, b);
       });
       customBtnsContainer.appendChild(b);
+      if (focusedKey && key === focusedKey) restoreFocusEl = b;
+    }
+    if (restoreFocusEl && isFn(restoreFocusEl.focus)) {
+      restoreFocusEl.focus();
     }
   }
 
@@ -588,11 +632,26 @@ export function createBarView({ doc, i18n }) {
 
   function setReconnecting() {
     lastSnapshotRenderKey = '';
+    const tr = i18n.t();
     ctxBtn.style.display = '';
+    ctxBtn.title = '';
     sep1.style.display = '';
     cacheEl.style.display = '';
+    setText(cacheEl, `${tr.cache} --`);
     sep2.style.display = '';
-    setText(ctxTextEl, i18n.t().reconnecting);
+    modelEl.style.display = 'none';
+    setText(modelEl, '');
+    modelEl.title = '';
+    if (isFn(modelEl.removeAttribute)) {
+      modelEl.removeAttribute('aria-label');
+    } else if (isFn(modelEl.setAttribute)) {
+      modelEl.setAttribute('aria-label', '');
+    }
+    compactBtn.disabled = true;
+    fillEl.style.width = '0%';
+    fillEl.className = 'agy-inline-bar-fill';
+    softBadgeEl.style.display = 'none';
+    setText(ctxTextEl, tr.reconnecting);
   }
 
   function setExpandedState({ open, activeTab }) {
@@ -635,5 +694,7 @@ export function createBarView({ doc, i18n }) {
     setReconnecting,
     setExpandedState,
     setRemoteDockMode,
+    classifyQuotaWindow,
+    matchQuotaGroupsForModel,
   });
 }

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,7 +25,7 @@ import {
 } from '../../src/core/model/enums.mjs';
 import { createStatusbarService } from '../../src/core/app/statusbar-service.mjs';
 import { createJsonSettingsStore } from '../../src/adapters/storage/json-settings-store.mjs';
-import { assertNoSymlinkAncestorsAsync } from '../../src/adapters/shared/fs-safety.mjs';
+import { assertNoSymlinkAncestors, assertNoSymlinkAncestorsAsync } from '../../src/adapters/shared/fs-safety.mjs';
 import { createAntigravityCompactionAdapter } from '../../src/adapters/antigravity/compaction-adapter.mjs';
 import { createSidecarServer, startSidecar } from '../../src/adapters/antigravity/sidecar-entry.mjs';
 import {
@@ -46,7 +48,14 @@ import { createBarController } from '../../src/adapters/antigravity/addon/bar-co
 import { createInlineI18n } from '../../src/adapters/antigravity/addon/i18n.mjs';
 import { createSurfaceViews } from '../../src/adapters/antigravity/addon/surface-views.mjs';
 import { renderAddonRendererBundleFiles } from '../../src/adapters/antigravity/addon/bundle-builder.mjs';
-import { startAddonStatusbar } from '../../src/adapters/antigravity/addon/bootstrap.mjs';
+import { createBodyMutationObserver, startAddonStatusbar, startStandbyStatusbar } from '../../src/adapters/antigravity/addon/bootstrap.mjs';
+import { installUiBridge, renderUiBridgeScript } from '../../src/adapters/antigravity/ui-bridge.mjs';
+import { acquireDirLock, writeFileAtomic } from '../../src/adapters/storage/fs-atomic-lock.mjs';
+import { createAddonHostAdapter } from '../../src/adapters/antigravity/addon/addon-host-adapter.mjs';
+import { isCliEntrypoint } from '../../src/core/node-version-guard.mjs';
+import { veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
+veridgerKind('UNIT');
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -291,15 +300,17 @@ test('TC-V501-02: bootstrap recoverLease does not wedge rotFlight when allocateP
 
   const hostPort = {
     surface: 'desktop',
-    pluginVersion: '5.0.0',
-    getLocale: () => 'en',
-    theme: { getMode: () => 'dark', onChange: () => () => {} },
-    capabilities: { net: true, hasLocalLoopback: true, overlays: true, settingsBridge: true, updates: false },
+    pluginVersion: '6.1.0',
+    hostI18n: { getLanguage: () => 'en' },
+    theme: { getMode: () => 'dark', onDidChange: () => () => {} },
+    capabilities: { hasLocalLoopback: true, hasSettingsBridge: true, hasStructuredDiagnostics: true },
     injectStyle() {},
-    mountRootSlot: () => ({ shadowRoot: makeMiniEl('div'), container: makeMiniEl('div'), dispose() {} }),
+    removeStyle() {},
+    mountSlot: () => makeMiniEl('div'),
+    unmountSlot() {},
     getSettings: () => ({ status: 'ok', data: { mode: 'active', baseUrl: `http://127.0.0.1:${currentPort}`, instanceId: 'inst-1' } }),
-    onSettingsBridgeChanged: () => () => {},
-    netFetch: async () => ({ ok: true, status: 200, text: '{}' }),
+    onSettingsChange: () => () => {},
+    netFetch: async () => ({ ok: true, status: 200, bodyText: '{}' }),
     allocatePort: (_target, _opts) => {
       allocateCalls += 1;
       if (failSyncFirst) {
@@ -309,19 +320,14 @@ test('TC-V501-02: bootstrap recoverLease does not wedge rotFlight when allocateP
       currentPort = 18912;
       return Promise.resolve({ ok: true, origin: `http://127.0.0.1:${currentPort}`, baseUrl: `http://127.0.0.1:${currentPort}`, port: currentPort });
     },
-    sanitizeError: (err, fallback) => ({ code: err?.code || fallback, safeSummary: 'safe' }),
-    whenDomReady: (cb) => {
-      cb();
-      return () => {};
-    },
+    sanitizeError: (err, fallback) => ({ code: err?.code || fallback?.fallbackCode || fallback, safeSummary: 'safe' }),
+    whenDomReady: () => Promise.resolve(true),
     observeMutations: () => () => {},
     isElementInsideIgnored: () => false,
-    provideService: () => () => {},
-    registerSettingsPage: () => () => {},
+    services: { provide: () => () => {} },
+    registerSettingsPage: () => ({ open() { return { close() {} }; }, dispose() {} }),
     registerCommand: () => () => {},
     showToast() {},
-    openOverlay: () => ({ close() {}, getElementById: () => null }),
-    onEvent: () => () => {},
     onDispose: () => () => {},
   };
 
@@ -332,12 +338,14 @@ test('TC-V501-02: bootstrap recoverLease does not wedge rotFlight when allocateP
       configuredUrls.push(cfg.baseUrl);
       return true;
     },
-    clearCredentials() {},
+    clearConnection() {
+      return false;
+    },
     abortAll() {},
     isConfigured: () => true,
     isConnected: () => true,
     async post(pathname) {
-      if (pathname === '/api/settings') return { locale: 'en', autoCompact: true };
+      if (pathname === '/api/settings/get') return { locale: 'en', autoCompact: true };
       if (failFirstReq) {
         failFirstReq = false;
         const err = new Error('connection refused');
@@ -354,28 +362,21 @@ test('TC-V501-02: bootstrap recoverLease does not wedge rotFlight when allocateP
     i18n: createInlineI18n('en'),
     addons: createAddonRegistry({ api, onChange() {} }),
     createBarViewFn: () => ({
-      root: makeMiniEl('div'),
+      barEl: makeMiniEl('div'),
       ctxBtn: makeMiniEl('button'),
       settingsBtn: makeMiniEl('button'),
-      render() {},
-      setExpandedState() {},
-      dispose() {},
+      setNote() {},
     }),
     createSurfaceViewsFn: () => ({}),
     createBarControllerFn: ({ onSidecarRequestError }) => {
       capturedRecover = onSidecarRequestError;
       return {
         setTheme() {},
-        setLocale() {},
         setBridgeError() {},
-        onSettingsBridgeReady() {},
-        refreshNow: async () => {},
+        resetConnectionState() {},
         refreshSnapshot: async () => {},
-        refreshSessions: async () => {},
-        refreshQuota: async () => {},
         render() {},
         destroy() {},
-        dispose() {},
       };
     },
     doc,
@@ -390,7 +391,7 @@ test('TC-V501-02: bootstrap recoverLease does not wedge rotFlight when allocateP
     cssText: '',
     overlayCssText: '',
     styleId: 'agy-test',
-    pollConfig: { activeMs: 60000, idleMs: 60000, quotaMs: 60000, leaseRotateCooldownMs: 10, leaseRebindWaitMs: 10 },
+    pollConfig: { normalPollMs: 60000, quotaPollMs: 60000, leaseRotateCooldownMs: 10, leaseRebindWaitMs: 10 },
   });
 
   try {
@@ -575,6 +576,632 @@ test('TC-V501-04: async fs helpers & throttled onLeaseMismatch bound disk reads 
       await srv.close();
     }
   } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('TC-V602-14: firmlink capability detection, bootstrap resolvePort/configure fault isolation, overlay/runtimeAddon throws, and publish/teardown race', async () => {
+  const origWarn = console.warn;
+  const warns = [];
+  console.warn = (...args) => warns.push(args.join(' '));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v602-fault5-'));
+  try {
+    // 1) fs-safety: canonical firmlink target allowed; arbitrary target rejected; readlink EACCES propagated
+    assert.doesNotThrow(() =>
+      assertNoSymlinkAncestors('/tmp/app/data.json', {
+        lstatSync: (p) => ({ isSymbolicLink: () => String(p) === '/tmp' }),
+        readlinkSync: () => 'private/tmp',
+      }),
+    );
+    assert.throws(
+      () =>
+        assertNoSymlinkAncestors('/tmp/app/data.json', {
+          lstatSync: (p) => ({ isSymbolicLink: () => String(p) === '/tmp' }),
+          readlinkSync: () => '/evil/tmp',
+        }),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+    assert.throws(
+      () =>
+        assertNoSymlinkAncestors('/tmp/app/data.json', {
+          lstatSync: (p) => ({ isSymbolicLink: () => String(p) === '/tmp' }),
+          readlinkSync: () => {
+            throw Object.assign(new Error('readlink denied'), { code: 'EACCES' });
+          },
+        }),
+      (err) => err?.code === 'EACCES',
+    );
+
+    // 2) bootstrap: resolvePort rejection and configure() throw are isolated with warnings
+    const bDoc = makeMiniDoc();
+    const badApi = {
+      isConfigured: () => false,
+      isConnected: () => false,
+      getBaseUrl: () => '',
+      configure: () => {
+        throw new Error('configure boom');
+      },
+      clearConnection: () => false,
+      abortAll() {},
+      post: async () => ({}),
+    };
+    const appFail = startAddonStatusbar({
+      addons: createAddonRegistry({ api: badApi, onChange() {} }),
+      hostPort: {
+        surface: 'desktop',
+        capabilities: { hasLocalLoopback: true, hasSettingsBridge: false },
+        resolvePort: () => Promise.reject(new Error('resolvePort boom')),
+        mountSlot: () => makeMiniEl('div'),
+        unmountSlot() {},
+        injectStyle() {},
+        removeStyle() {},
+        onDispose() {},
+      },
+      api: badApi,
+      i18n: createInlineI18n('ko'),
+      doc: bDoc,
+      win: {},
+      createBarViewFn: createBarView,
+      createBarControllerFn: createBarController,
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    appFail.dispose();
+    assert.ok(warns.some((w) => w.includes('resolvePort')));
+
+    // 3) bar-controller: syncOverlaySurface throw, setV.dispose throw in settings page unmount, runtimeAddon.onClick throw
+    const cDoc = makeMiniDoc();
+    let setPageHooks = null;
+    const fakeApi = { isConfigured: () => true, isConnected: () => true, post: async () => ({ locale: 'ko', autoCompact: true, customButtons: [] }) };
+    const addons = createAddonRegistry({ api: fakeApi, onChange() {} });
+    addons.register({
+      id: 'rt1',
+      label: 'RT1',
+      command: '/plan',
+      onClick: () => {
+        throw new Error('runtime addon click boom');
+      },
+    });
+    const ctrl = createBarController({
+      hostPort: {
+        surface: 'desktop',
+        capabilities: { hasLocalLoopback: true },
+        registerSettingsPage: (opts) => {
+          setPageHooks = opts;
+          return () => {};
+        },
+        openModal: () => ({ bodyEl: makeMiniEl('div'), close() {} }),
+      },
+      api: fakeApi,
+      i18n: createInlineI18n('ko'),
+      addons,
+      barView: createBarView({ doc: cDoc, i18n: createInlineI18n('ko') }),
+      surfaceViews: {
+        mountQuickPopover: () => ({ update() {}, dispose() {} }),
+        mountSettingsCanvas: (_el, o) => {
+          modalHandlers = o?.handlers || null;
+          return {
+          setTheme() {},
+          update() {
+            uCalls += 1;
+            if (uCalls >= 2) throw new Error('overlay update boom');
+          },
+          dispose() {
+            throw new Error('settings view dispose boom');
+          },
+          };
+        },
+      },
+      sharedState: {
+        quotaState: null,
+        autoCompact: true,
+        autoCompactWhileRunning: 'resume',
+        defaultCustomLimit: null,
+        modelLimits: [],
+        sessionLimits: new Map(),
+        fallbackSessionId: '',
+      },
+      doc: cDoc,
+      win: {},
+    });
+    let uCalls = 0;
+    let modalHandlers = null;
+    ctrl.openSettings();
+    if (setPageHooks?.onMount) setPageHooks.onMount(makeMiniEl('div'));
+    ctrl.openGlobalLimits();
+    ctrl.setTheme('light');
+    if (modalHandlers?.onDefaultInput) modalHandlers.onDefaultInput('200000');
+    ctrl.render();
+    const findRt = (n) => {
+      if (!n) return null;
+      if (n.getAttribute && n.getAttribute('data-addon-btn-key') === 'r:rt1') return n;
+      for (const ch of n.childNodes || []) {
+        const f = findRt(ch);
+        if (f) return f;
+      }
+      return null;
+    };
+    const rtBtn = findRt(ctrl.rootEl);
+    if (rtBtn) rtBtn.dispatchEvent({ type: 'click', isTrusted: true });
+    if (setPageHooks?.onUnmount) setPageHooks.onUnmount();
+    if (setPageHooks?.onClose) setPageHooks.onClose();
+    ctrl.destroy();
+    assert.ok(warns.some((w) => w.includes('syncOverlaySurface')));
+    assert.ok(warns.some((w) => w.includes('runtimeAddon.onClick')));
+
+    // 4) runtime-publisher: publish() queued behind teardown() respects tornDown guard without rewriting active
+    const raceDir = path.join(tmpDir, 'race-host');
+    fs.mkdirSync(raceDir, { recursive: true });
+    const racePub = createSettingsBridgePublisher({ hostDataDir: raceDir, isProcessAliveFn: () => true });
+    const idA = `sb-${process.pid}-11223344`;
+    await racePub.publish({ baseUrl: 'http://127.0.0.1:45001', instanceId: idA });
+    await Promise.all([
+      racePub.teardown(),
+      racePub.publish({ baseUrl: 'http://127.0.0.1:45002', instanceId: idA }),
+    ]);
+    const rtAfter = JSON.parse(fs.readFileSync(path.join(raceDir, 'antigravity-statusbar-runtime.json'), 'utf8'));
+    assert.equal(rtAfter.mode, 'standby');
+  } finally {
+    console.warn = origWarn;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('TC-V602-15: injectOverlayStyle, theme.onDidChange, applyConn, standby.queryAnchor, and firmlink ENOENT/non-firmlink guards', async () => {
+  const origWarn = console.warn;
+  const warns = [];
+  console.warn = (...args) => warns.push(args.join(' '));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v602-fault6-'));
+  try {
+    // 1) surface-views isolates throwing injectOverlayStyle callback
+    const svDoc = makeMiniDoc();
+    const sv = createSurfaceViews({
+      doc: svDoc,
+      i18n: createInlineI18n('ko'),
+      presets: [128000],
+      injectOverlayStyle: () => {
+        throw new Error('style inject boom');
+      },
+    });
+    const m = sv.mountSettingsCanvas(makeMiniEl('div'), { state: {}, handlers: {} });
+    m.dispose();
+    assert.ok(warns.some((w) => w.includes('injectOverlayStyle')));
+
+    // 2) bootstrap isolates theme.onDidChange throw & applyConn api.configure throw when resolvePort succeeds
+    const bDoc = makeMiniDoc();
+    const badCfgApi = {
+      isConfigured: () => false,
+      isConnected: () => false,
+      getBaseUrl: () => '',
+      configure: () => {
+        throw new Error('applyConn boom');
+      },
+      clearConnection: () => false,
+      abortAll() {},
+      post: async () => ({}),
+    };
+    const appCfg = startAddonStatusbar({
+      addons: createAddonRegistry({ api: badCfgApi, onChange() {} }),
+      hostPort: {
+        surface: 'desktop',
+        capabilities: { hasLocalLoopback: true, hasSettingsBridge: true, hasStructuredDiagnostics: true },
+        getSettings: () => ({ status: 'ok', data: { mode: 'active', baseUrl: 'http://127.0.0.1:49991', instanceId: 'inst-1' } }),
+        netFetch: async () => ({ ok: true, status: 200, json: async () => ({}) }),
+        theme: {
+          onDidChange: () => {
+            throw new Error('theme sub boom');
+          },
+        },
+        onVisibilityChange: () => {
+          throw new Error('vis sub boom');
+        },
+        hostI18n: {
+          onDidChange: () => {
+            throw new Error('i18n sub boom');
+          },
+        },
+        resolvePort: async () => ({ ok: true, origin: 'http://127.0.0.1:49991' }),
+        mountSlot: () => makeMiniEl('div'),
+        unmountSlot() {},
+        injectStyle() {},
+        removeStyle() {},
+        onDispose() {},
+      },
+      api: badCfgApi,
+      i18n: createInlineI18n('ko'),
+      doc: bDoc,
+      win: {},
+      createBarViewFn: createBarView,
+      createBarControllerFn: createBarController,
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    appCfg.dispose();
+    assert.ok(warns.some((w) => w.includes('theme.onDidChange')));
+    assert.ok(warns.some((w) => w.includes('onVisibilityChange')));
+    assert.ok(warns.some((w) => w.includes('hostI18n.onDidChange')));
+    assert.ok(warns.some((w) => w.includes('applyConn')));
+
+    // 3) standby.queryAnchor throw logs warning and does not throw
+    const sDoc = makeMiniDoc();
+    const sb = startStandbyStatusbar({
+      hostPort: {
+        mountSlot: () => makeMiniEl('div'),
+        unmountSlot() {},
+        injectStyle() {},
+        removeStyle() {},
+        onDispose() {},
+        queryAnchor: () => {
+          throw new Error('anchor boom');
+        },
+      },
+      i18n: createInlineI18n('ko'),
+      doc: sDoc,
+      win: {},
+    });
+    sb.dispose();
+    assert.ok(warns.some((w) => w.includes('standby.queryAnchor')));
+
+    // 4) fs-safety: non-firmlink /private/tmp with leading slash & ENOENT readlink rejects symlink
+    assert.doesNotThrow(() =>
+      assertNoSymlinkAncestors('/tmp/app/f.json', {
+        lstatSync: (p) => ({ isSymbolicLink: () => String(p) === '/tmp' }),
+        readlinkSync: () => '/private/tmp',
+      }),
+    );
+    assert.throws(
+      () =>
+        assertNoSymlinkAncestors('/tmp/app/f.json', {
+          lstatSync: (p) => ({ isSymbolicLink: () => String(p) === '/tmp' }),
+          readlinkSync: () => {
+            throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+          },
+        }),
+      /ERR_SYMLINK_FORBIDDEN/,
+    );
+
+    // 5) json-settings-store logs lock release warning without masking update() success
+    const origStderr = process.stderr.write.bind(process.stderr);
+    const origFspRead = fsp.readFile;
+    let storeErrBuf = '';
+    const storeDir = path.join(tmpDir, 'store-rel');
+    fs.mkdirSync(storeDir, { recursive: true });
+    try {
+      process.stderr.write = (chunk, ...rest) => {
+        storeErrBuf += String(chunk || '');
+        return origStderr(chunk, ...rest);
+      };
+      fsp.readFile = async (p, ...rest) => {
+        if (String(p).includes('.lock') && String(p).endsWith('owner')) {
+          throw Object.assign(new Error('owner denied'), { code: 'EACCES' });
+        }
+        return origFspRead.call(fsp, p, ...rest);
+      };
+      const relStore = createJsonSettingsStore({ dataDir: storeDir });
+      const updated = await relStore.update({ locale: 'en' });
+      assert.equal(updated.locale, 'en');
+      assert.ok(storeErrBuf.includes('lock release warning'));
+    } finally {
+      process.stderr.write = origStderr;
+      fsp.readFile = origFspRead;
+      fs.rmSync(storeDir, { recursive: true, force: true });
+    }
+  } finally {
+    console.warn = origWarn;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('TC-V602-13: runtime-publisher lock-release warning/read error propagation and sidecar exit/uncaughtException teardownSync isolation', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v602-fault4-'));
+  const origStderr = process.stderr.write.bind(process.stderr);
+  let errBuf = '';
+  process.stderr.write = (chunk, ...rest) => {
+    errBuf += String(chunk || '');
+    return origStderr(chunk, ...rest);
+  };
+  try {
+    const hostDir = path.join(tmpDir, 'host');
+    fs.mkdirSync(hostDir, { recursive: true });
+    const rtFile = path.join(hostDir, 'antigravity-statusbar-runtime.json');
+    const idA = `sb-${process.pid}-ffff6666`;
+    const pubSym = createSettingsBridgePublisher({ hostDataDir: hostDir, isProcessAliveFn: () => true });
+    await pubSym.publish({ baseUrl: 'http://127.0.0.1:44001', instanceId: idA });
+
+    // 1) readActiveStateAsync/Sync symlink error propagation when runtime file becomes symlink
+    const outside = path.join(tmpDir, 'outside.json');
+    fs.writeFileSync(outside, '{}', 'utf8');
+    fs.unlinkSync(rtFile);
+    let symlinkOk = false;
+    try {
+      fs.symlinkSync(outside, rtFile, 'file');
+      symlinkOk = true;
+    } catch (symErr) {
+      if (symErr?.code !== 'EPERM' && symErr?.code !== 'EACCES') throw symErr;
+    }
+    if (symlinkOk) {
+      await assert.rejects(() => pubSym.publish({ baseUrl: 'http://127.0.0.1:44002', instanceId: idA }), /ERR_SYMLINK_FORBIDDEN/);
+      assert.throws(() => pubSym.teardownSync(), /ERR_SYMLINK_FORBIDDEN/);
+      fs.unlinkSync(rtFile);
+    } else {
+      const origLstatAsync = fs.promises.lstat;
+      const origLstatSync = fs.lstatSync;
+      const isSymTarget = (p) => path.basename(String(p)).toLowerCase() === 'antigravity-statusbar-runtime.json';
+      fs.promises.lstat = async (p, ...rest) => {
+        if (isSymTarget(p)) return { isSymbolicLink: () => true, isFile: () => false, isDirectory: () => false };
+        return origLstatAsync.call(fs.promises, p, ...rest);
+      };
+      fs.lstatSync = (p, ...rest) => {
+        if (isSymTarget(p)) return { isSymbolicLink: () => true, isFile: () => false, isDirectory: () => false };
+        return origLstatSync.call(fs, p, ...rest);
+      };
+      try {
+        await assert.rejects(() => pubSym.publish({ baseUrl: 'http://127.0.0.1:44002', instanceId: idA }), /ERR_SYMLINK_FORBIDDEN/);
+        assert.throws(() => pubSym.teardownSync(), /ERR_SYMLINK_FORBIDDEN/);
+      } finally {
+        fs.promises.lstat = origLstatAsync;
+        fs.lstatSync = origLstatSync;
+      }
+    }
+
+    // 2) readActiveStateAsync/Sync non-ENOENT read error propagation via mocked fs.readFileSync / fs.promises.readFile
+    const pubErr = createSettingsBridgePublisher({ hostDataDir: hostDir, isProcessAliveFn: () => true });
+    await pubErr.publish({ baseUrl: 'http://127.0.0.1:44001', instanceId: idA });
+    const origReadFile = fs.promises.readFile;
+    const origReadFileSync = fs.readFileSync;
+    const tmpBase = path.basename(tmpDir).toLowerCase();
+    const isTargetRt = (p) => {
+      const s = String(p);
+      return path.basename(s).toLowerCase() === 'antigravity-statusbar-runtime.json' &&
+        path.basename(path.dirname(s)).toLowerCase() === 'host' &&
+        path.basename(path.dirname(path.dirname(s))).toLowerCase() === tmpBase;
+    };
+    try {
+      fs.promises.readFile = async (p, ...rest) => {
+        if (isTargetRt(p)) throw Object.assign(new Error('read denied async'), { code: 'EACCES' });
+        return origReadFile.call(fs.promises, p, ...rest);
+      };
+      await assert.rejects(
+        () => pubErr.publish({ baseUrl: 'http://127.0.0.1:44003', instanceId: idA }),
+        (err) => err?.code === 'EACCES',
+      );
+      fs.readFileSync = (p, ...rest) => {
+        if (isTargetRt(p)) throw Object.assign(new Error('read denied sync'), { code: 'EACCES' });
+        return origReadFileSync.call(fs, p, ...rest);
+      };
+      assert.throws(() => pubErr.teardownSync(), (err) => err?.code === 'EACCES');
+    } finally {
+      fs.promises.readFile = origReadFile;
+      fs.readFileSync = origReadFileSync;
+    }
+
+    // 3) withBridgeLock release warning does not mask publish success when lock owner read fails
+    const origOwnerRead = fsp.readFile;
+    const pubRel = createSettingsBridgePublisher({ hostDataDir: hostDir, isProcessAliveFn: () => true });
+    try {
+      fsp.readFile = async (p, ...rest) => {
+        if (String(p).includes('.lock') && String(p).endsWith('owner')) {
+          throw Object.assign(new Error('lock owner read denied'), { code: 'EACCES' });
+        }
+        return origOwnerRead.call(fsp, p, ...rest);
+      };
+      await pubRel.publish({ baseUrl: 'http://127.0.0.1:44004', instanceId: idA });
+      assert.ok(errBuf.includes('lock release warning'));
+    } finally {
+      fsp.readFile = origOwnerRead;
+      fs.rmSync(`${rtFile}.lock`, { recursive: true, force: true });
+    }
+
+    // 4) sidecar-entry exit & uncaughtException handlers isolate throwing teardownSync
+    const sidecarUrl = new URL('../../src/adapters/antigravity/sidecar-entry.mjs', import.meta.url).href;
+    const childScript = `
+      import { startSidecar } from ${JSON.stringify(sidecarUrl)};
+      const sc = await startSidecar({
+        ANTIGRAVITY_SIDECAR_UI_TOKEN: 'tok-v602-exit-child-secret-123456',
+        ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
+        ANTIGRAVITY_CSRF_TOKEN: 'dummy',
+        STATUSBAR_DATA_DIR: ${JSON.stringify(path.join(tmpDir, 'c-data'))},
+        HOST_DATA_DIR: ${JSON.stringify(path.join(tmpDir, 'c-host'))},
+        STATUSBAR_SIDECAR_PORT: '0',
+        STATUSBAR_WATCH_STDIN: '0',
+      }, {
+        watchStdin: false,
+        statHostPortLeaseFingerprint: () => null,
+        readHostPortLease: () => null,
+        rendererPublisher: {
+          publish: async () => 'x',
+          teardown: async () => 'x',
+          teardownSync: () => { throw new Error('teardownSync boom'); },
+          isSuperseded: async () => false,
+        },
+      });
+      if (process.argv.includes('uncaught')) {
+        setTimeout(() => { throw new Error('simulated uncaught'); }, 10);
+      } else {
+        process.exit(0);
+      }
+    `;
+    const exitRes = spawnSync(process.execPath, ['--input-type=module', '-e', childScript, '--', 'exit'], {
+      encoding: 'utf8',
+    });
+    assert.equal(exitRes.status, 0);
+    assert.ok(String(exitRes.stderr || '').includes('exit teardownSync warning'));
+    const uncRes = spawnSync(process.execPath, ['--input-type=module', '-e', childScript, '--', 'uncaught'], {
+      encoding: 'utf8',
+    });
+    assert.equal(uncRes.status, 1);
+    assert.ok(String(uncRes.stderr || '').includes('uncaughtException teardownSync warning'));
+  } finally {
+    process.stderr.write = origStderr;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('TC-V602-12: whenDomReady rejection, overlay dispose/openExternal isolation, surface-views getRootNode guard, publisher teardown-after-rmdir, and sidecar sweepTimer', async () => {
+  const origWarn = console.warn;
+  const warns = [];
+  console.warn = (...args) => warns.push(args.join(' '));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v602-fault3-'));
+  try {
+    // 1) createBodyMutationObserver logs warning when whenDomReady rejects
+    const obs = createBodyMutationObserver(
+      {},
+      { body: null },
+      { whenDomReady: () => Promise.reject(new Error('dom ready boom')) },
+      () => {},
+      {},
+      {},
+      null,
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    obs.disconnect();
+    assert.ok(warns.some((w) => w.includes('whenDomReady')));
+
+    // 2) bar-controller: view.dispose throw, modV.dispose throw in onClose, openExternal sync throw
+    const cDoc = makeMiniDoc();
+    const cap = {};
+    let modalOnClose = null;
+    const fakeApi = { isConfigured: () => true, isConnected: () => true, post: async () => ({ locale: 'ko', autoCompact: true, customButtons: [] }) };
+    const ctrl = createBarController({
+      hostPort: {
+        surface: 'desktop',
+        capabilities: { hasLocalLoopback: true },
+        checkForUpdate: async () => ({ ok: true, available: true, latestVersion: '9.9.9', releaseUrl: 'https://github.com/jaeseongs95/antigravity-statusbar/releases' }),
+        openExternal: () => {
+          throw new Error('openExternal boom');
+        },
+        openPopup: () => ({ bodyEl: makeMiniEl('div'), close() {}, reposition() {} }),
+        openModal: (_opts) => {
+          modalOnClose = _opts?.onClose || null;
+          return { bodyEl: makeMiniEl('div'), close() {} };
+        },
+      },
+      api: fakeApi,
+      i18n: createInlineI18n('ko'),
+      addons: createAddonRegistry({ api: fakeApi, onChange() {} }),
+      barView: createBarView({ doc: cDoc, i18n: createInlineI18n('ko') }),
+      surfaceViews: {
+        mountQuickPopover: (_el, o) => {
+          cap.popup = o.handlers;
+          return { update() {}, dispose() {} };
+        },
+        mountSettingsCanvas: (_el, o) => {
+          cap.modal = o.handlers;
+          return {
+            update() {},
+            dispose() {
+              throw new Error('view dispose boom');
+            },
+          };
+        },
+      },
+      sharedState: {
+        quotaState: null,
+        autoCompact: true,
+        autoCompactWhileRunning: 'resume',
+        defaultCustomLimit: null,
+        modelLimits: [],
+        sessionLimits: new Map(),
+        fallbackSessionId: '',
+      },
+      doc: cDoc,
+      win: {},
+    });
+    ctrl.openContextPopup();
+    ctrl.openGlobalLimits();
+    cap.popup.onCheckUpdates();
+    await new Promise((r) => setTimeout(r, 15));
+    cap.popup.onOpenReleaseNotes();
+    if (modalOnClose) modalOnClose();
+    ctrl.openGlobalLimits();
+    ctrl.destroy();
+    assert.ok(warns.some((w) => w.includes('openExternal')));
+    assert.ok(warns.some((w) => w.includes('modV.dispose')));
+    assert.ok(warns.some((w) => w.includes('view.dispose')));
+
+    // 3) surface-views getRootNode throw fallback
+    const svDoc = makeMiniDoc();
+    const sv = createSurfaceViews({ doc: svDoc, i18n: createInlineI18n('ko'), presets: [128000] });
+    const mountEl = makeMiniEl('div');
+    const mounted = sv.mountSettingsCanvas(mountEl, { state: {}, handlers: {} });
+    const findInput = (n) => {
+      if (!n) return null;
+      if (n.tagName === 'INPUT') return n;
+      for (const ch of n.childNodes || []) {
+        const f = findInput(ch);
+        if (f) return f;
+      }
+      return null;
+    };
+    const inp = findInput(mountEl);
+    if (inp) {
+      inp.getRootNode = () => {
+        throw new Error('rootNode boom');
+      };
+    }
+    mounted.update({});
+    mounted.dispose();
+    assert.ok(warns.some((w) => w.includes('getRootNode')));
+
+    // 4) runtime-publisher teardown when hostDataDir is removed mid-lifecycle
+    const ghostDir = path.join(tmpDir, 'ghost-host');
+    fs.mkdirSync(ghostDir, { recursive: true });
+    const pubGhost = createSettingsBridgePublisher({ hostDataDir: ghostDir, isProcessAliveFn: () => true });
+    await pubGhost.publish({ baseUrl: 'http://127.0.0.1:43001', instanceId: `sb-${process.pid}-eeee5555` });
+    fs.rmSync(ghostDir, { recursive: true, force: true });
+    await pubGhost.teardown();
+    assert.equal(fs.existsSync(ghostDir), false, 'teardown must not recreate a deleted hostDataDir');
+
+    // 5) sidecar-entry background sweepTimer fires and clears cleanly on stop()
+    const sHost = path.join(tmpDir, 'sweep-host');
+    fs.mkdirSync(sHost, { recursive: true });
+    const sweepPort = await new Promise((resolve, reject) => {
+      const srv = http.createServer();
+      srv.once('error', reject);
+      srv.listen(0, '127.0.0.1', () => {
+        const addr = srv.address();
+        const p = addr && typeof addr === 'object' ? addr.port : 0;
+        srv.close((err) => (err ? reject(err) : resolve(p)));
+      });
+    });
+    const sData = path.join(tmpDir, 'sweep-data');
+    fs.mkdirSync(sData, { recursive: true });
+    fs.writeFileSync(
+      path.join(sData, 'settings.json'),
+      `${JSON.stringify({ schemaVersion: 1, autoCompact: true, defaultCustomLimit: 128000 })}\n`,
+      'utf8',
+    );
+    const sc = await startSidecar(
+      {
+        ANTIGRAVITY_SIDECAR_UI_TOKEN: 'tok-v602-sweep-secret-12345678901',
+        ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
+        ANTIGRAVITY_CSRF_TOKEN: 'dummy-csrf-sweep',
+        ANTIGRAVITY_PLUGIN_DATA_DIR: sData,
+        ANTIGRAVITY_ADDON_HOST_DATA_DIR: sHost,
+        STATUSBAR_SIDECAR_PORT: String(sweepPort),
+        STATUSBAR_SWEEP_INTERVAL_MS: '1000',
+        STATUSBAR_WATCH_STDIN: '0',
+        STATUSBAR_DISABLE_ADDON_PUBLISH: '1',
+      },
+      { watchStdin: false, statHostPortLeaseFingerprint: () => null, readHostPortLease: () => null },
+    );
+    const origStderrForSweep = process.stderr.write.bind(process.stderr);
+    let sweepStderr = '';
+    process.stderr.write = (chunk, ...rest) => {
+      sweepStderr += String(chunk || '');
+      return origStderrForSweep(chunk, ...rest);
+    };
+    try {
+      assert.ok(sc.port > 0);
+      const deadline = Date.now() + 2500;
+      while (!sweepStderr.includes('active session sweep warning') && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      assert.ok(sweepStderr.includes('active session sweep warning'), 'sweepTimer must fire and log unreachable LS error');
+    } finally {
+      process.stderr.write = origStderrForSweep;
+      await sc.stop();
+    }
+  } finally {
+    console.warn = origWarn;
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
@@ -985,12 +1612,21 @@ test('TC-V600-01: async fs confinement, port-lease async boundaries, batch model
     await assert.rejects(() => service.updateSettings({ modelLimits: [null] }), /must be an object/i);
     await assert.rejects(() => service.updateSettings({ modelLimits: [['M', 128000]] }), /must be an object/i);
 
-    // 4. buildStaticRenderer rejects file-at-outDir and missing manifestPath
+    // 4. buildStaticRenderer rejects file-at-outDir, missing explicit outDir, and missing manifestPath
     await assert.rejects(() => buildStaticRenderer({ outDir: interFile, check: true }), /ERR_OUT_PATH_NOT_DIRECTORY/);
     await assert.rejects(
       () =>
         buildStaticRenderer({
           outDir: path.join(realTmp, 'fresh-out'),
+          manifestPath: path.join(realTmp, 'missing-manifest.json'),
+          check: true,
+        }),
+      /ERR_RENDERER_BUNDLE_MISSING/,
+    );
+    await assert.rejects(
+      () =>
+        buildStaticRenderer({
+          outDir: path.join(process.cwd(), 'runtime', 'renderer'),
           manifestPath: path.join(realTmp, 'missing-manifest.json'),
           check: true,
         }),
@@ -1111,7 +1747,7 @@ test('TC-V601-01: superseded zombie sidecar yields port and fails closed on leas
     assert.equal(await pub.isSuperseded(), false, 'Missing runtime JSON must fail safe (false)');
 
     fs.mkdirSync(unitPath);
-    assert.equal(await pub.isSuperseded(), false, 'Non-regular runtime path must fail safe (false)');
+    await assert.rejects(() => pub.isSuperseded(), /ERR_INVALID_SETTINGS_BRIDGE_FILE/);
     fs.rmdirSync(unitPath);
 
     await pub.teardown();
@@ -1356,6 +1992,431 @@ test('TC-V601-01: superseded zombie sidecar yields port and fails closed on leas
   }
 });
 
+test('TC-V602-10: formatSafeErr sanitizeError paths, standby/bootstrap fault isolation, and stale-lock restore race', async () => {
+  const origWarn = console.warn;
+  const warns = [];
+  console.warn = (...args) => warns.push(args.join(' '));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v602-fault-'));
+  try {
+    // 1) bar-controller: sanitizeError { safeSummary }, { code }, throwing + showToast throwing
+    const makeCtrlWithSanitizer = (sanitizeError, showToast) => {
+      const doc = makeMiniDoc();
+      const i18n = createInlineI18n('ko');
+      const view = createBarView({ doc, i18n });
+      const captured = {};
+      const fakeHp = {
+        surface: 'desktop',
+        capabilities: { hasLocalLoopback: true, hasStructuredDiagnostics: true },
+        sanitizeError,
+        openPopup: () => ({ bodyEl: makeMiniEl('div'), close() {}, reposition() {} }),
+        openModal: () => ({ bodyEl: makeMiniEl('div'), close() {} }),
+        showToast,
+      };
+      const fakeApi = {
+        isConfigured: () => true,
+        isConnected: () => true,
+        async post(p) {
+          if (p === '/api/settings/update') throw Object.assign(new Error('raw leak secret'), { code: 'ERR_SAVE_FAIL' });
+          return { locale: 'ko', autoCompact: true, customButtons: [] };
+        },
+      };
+      const ctrl = createBarController({
+        hostPort: fakeHp,
+        api: fakeApi,
+        i18n,
+        addons: createAddonRegistry({ api: fakeApi, onChange() {} }),
+        barView: view,
+        surfaceViews: {
+          mountQuickPopover(_e, o) {
+            captured.popup = o.handlers;
+            return { update() {}, dispose() {} };
+          },
+          mountSettingsCanvas(_e, o) {
+            captured.modal = o.handlers;
+            return { update() {}, dispose() {} };
+          },
+        },
+        sharedState: {
+          quotaState: null,
+          autoCompact: true,
+          autoCompactWhileRunning: 'resume',
+          defaultCustomLimit: null,
+          modelLimits: [],
+          sessionLimits: new Map(),
+          fallbackSessionId: '',
+        },
+        doc,
+        win: {},
+      });
+      return { ctrl, captured };
+    };
+
+    for (const san of [
+      () => ({ safeSummary: 'SAFE_SUM' }),
+      () => ({ code: 'SAN_CODE' }),
+      () => {
+        throw new Error('sanitizer exploded');
+      },
+    ]) {
+      const { ctrl, captured } = makeCtrlWithSanitizer(san, () => {
+        throw new Error('toast exploded');
+      });
+      ctrl.openGlobalLimits();
+      captured.modal.onDefaultInput('150000');
+      await captured.modal.onDefaultApply();
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+      ctrl.destroy();
+    }
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(warns.some((w) => w.includes('sanitizeError')), 'Throwing sanitizeError must warn and fall back');
+
+    // 2) startStandbyStatusbar fault isolation across reload, unsubscribeI18n, unmountSlot, removeStyle
+    const sDoc = makeMiniDoc();
+    const box = makeMiniEl('div');
+    box.setAttribute('data-testid', 'agent-input-box');
+    sDoc.body.appendChild(box);
+    const standbyHp = {
+      mountSlot: () => box,
+      queryAnchor: () => box,
+      unmountSlot: () => {
+        throw new Error('unmount boom');
+      },
+      injectStyle() {},
+      removeStyle: () => {
+        throw new Error('removeStyle boom');
+      },
+      onDispose() {},
+      hostI18n: {
+        onDidChange: () => () => {
+          throw new Error('unsub boom');
+        },
+      },
+    };
+    const standby = startStandbyStatusbar({
+      hostPort: standbyHp,
+      i18n: createInlineI18n('ko'),
+      doc: sDoc,
+      win: {
+        location: {
+          reload() {
+            throw new Error('reload boom');
+          },
+        },
+      },
+    });
+    const findTag = (node, tag) => {
+      if (!node) return null;
+      if (node.tagName === tag.toUpperCase()) return node;
+      for (const ch of node.childNodes || []) {
+        const f = findTag(ch, tag);
+        if (f) return f;
+      }
+      return null;
+    };
+    const reloadBtn = findTag(box, 'button');
+    reloadBtn.dispatchEvent({ type: 'click', isTrusted: true });
+    standby.dispose();
+    assert.ok(warns.some((w) => w.includes('standby.reload')));
+    assert.ok(warns.some((w) => w.includes('standby.unsubscribeI18n')));
+    assert.ok(warns.some((w) => w.includes('standby.unmountSlot')));
+    assert.ok(warns.some((w) => w.includes('standby.removeStyle')));
+
+    // 3) startAddonStatusbar fault isolation on hostI18n.getLocale and services.provide
+    const bDoc = makeMiniDoc();
+    let onDispFn = null;
+    const bApi = {
+      isConfigured: () => false,
+      isConnected: () => false,
+      getBaseUrl: () => '',
+      configure: () => false,
+      clearConnection: () => false,
+      abortAll() {},
+      post: async () => ({}),
+    };
+    const app = startAddonStatusbar({
+      addons: createAddonRegistry({ api: bApi, onChange() {} }),
+      hostPort: {
+        surface: 'desktop',
+        capabilities: { hasLocalLoopback: true, hasSettingsBridge: false, hasStructuredDiagnostics: true },
+        hostI18n: {
+          getLocale: () => {
+            throw new Error('loc boom');
+          },
+        },
+        services: {
+          provide: () => {
+            throw new Error('svc boom');
+          },
+        },
+        mountSlot: () => makeMiniEl('div'),
+        unmountSlot() {},
+        injectStyle() {},
+        removeStyle() {},
+        onDispose: (fn) => {
+          onDispFn = fn;
+        },
+      },
+      api: bApi,
+      i18n: createInlineI18n('ko'),
+      doc: bDoc,
+      win: {},
+      createBarViewFn: createBarView,
+      createBarControllerFn: createBarController,
+    });
+    if (onDispFn) onDispFn();
+    app.dispose();
+    assert.ok(warns.some((w) => w.includes('hostI18n.getLocale')));
+    assert.ok(warns.some((w) => w.includes('services.provide')));
+
+    // 4) fs-atomic-lock: stale lock that turns fresh right after rename is restored; non-EEXIST/ENOENT restore error propagates
+    const raceTarget = path.join(tmpDir, 'restore.json');
+    const raceLock = `${raceTarget}.lock`;
+    fs.mkdirSync(raceLock);
+    const oldSec = (Date.now() - 10_000) / 1000;
+    fs.utimesSync(raceLock, oldSec, oldSec);
+    await assert.rejects(
+      () =>
+        acquireDirLock(raceTarget, {
+          staleMs: 100,
+          retries: 1,
+          minTimeoutMs: 5,
+          maxTimeoutMs: 5,
+          fsOps: {
+            ...fs.promises,
+            lstat: async (p) => {
+              const st = await fs.promises.lstat(p);
+              if (String(p).includes('.stale.')) {
+                return { isSymbolicLink: () => false, mtimeMs: Date.now() };
+              }
+              return st;
+            },
+            rename: async (src, dst) => {
+              if (String(src).includes('.stale.')) {
+                throw Object.assign(new Error('restore boom'), { code: 'EIO' });
+              }
+              return fs.promises.rename(src, dst);
+            },
+          },
+        }),
+      (err) => err?.code === 'EIO',
+    );
+  } finally {
+    console.warn = origWarn;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('TC-V602-11: lease rotation superseded abort, host-adapter/bar-view/controller fault isolation, and isCliEntrypoint statSync error guard', async () => {
+  const origWarn = console.warn;
+  const warns = [];
+  console.warn = (...args) => warns.push(args.join(' '));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v602-fault2-'));
+  try {
+    // 1) isCliEntrypoint returns false cleanly when statSync throws on case-equivalent paths
+    assert.equal(
+      isCliEntrypoint('/App/cli.mjs', '/app/cli.mjs', {
+        statSync: () => {
+          throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+        },
+      }),
+      false,
+    );
+
+    // 2) addon-host-adapter isolates unmountSlot throw when switching mount targets
+    const mountedTargets = [];
+    let shouldThrowUnmount = true;
+    const adapter = createAddonHostAdapter(
+      {
+        apiVersion: 3,
+        ui: {
+          mountCanvas: (_id, opts) => {
+            mountedTargets.push(opts?.container || null);
+            return opts?.container || makeMiniEl('div');
+          },
+          injectStyle() {},
+          removeStyle() {},
+        },
+        dom: {
+          unmountSlot: () => {
+            if (shouldThrowUnmount) throw new Error('unmount target boom');
+            return true;
+          },
+        },
+        lifecycle: { onDispose() {} },
+      },
+      'antigravity-statusbar.root',
+    );
+    const tA = makeMiniEl('div');
+    const tB = makeMiniEl('div');
+    adapter.mountSlot(tA);
+    adapter.mountSlot(tB);
+    shouldThrowUnmount = false;
+    assert.equal(mountedTargets.length, 2);
+    assert.ok(warns.some((w) => w.includes('hostAdapter.unmountRoot')));
+
+    // 3) bar-view isolates throwing getBoundingClientRect & delegated item onClick, and preserves focus across renderAddonButtons
+    const vDoc = makeMiniDoc();
+    const view = createBarView({ doc: vDoc, i18n: createInlineI18n('ko') });
+    let seenAnchor = 'unset';
+    let clickedCount = 0;
+    view.renderDelegatedItems({
+      leftItems: [
+        {
+          pluginId: 'peer',
+          id: 'd1',
+          label: 'D1',
+          slot: 'left',
+          onClick: (payload) => {
+            seenAnchor = payload.anchorRect;
+            clickedCount += 1;
+            throw new Error('delegated boom');
+          },
+        },
+      ],
+    });
+    let refocused = false;
+    const btnArgs = {
+      persistedButtons: [{ id: 'a1', label: 'A1', command: '/plan', enabled: true }],
+      runtimeButtons: [{ id: 'r1', label: 'R1' }],
+      onPersistedClick() {},
+      onRuntimeClick() {},
+    };
+    view.renderAddonButtons(btnArgs);
+    const findAttr = (node, attr, val) => {
+      if (!node) return null;
+      if (node.getAttribute && node.getAttribute(attr) === val) return node;
+      for (const ch of node.childNodes || []) {
+        const f = findAttr(ch, attr, val);
+        if (f) return f;
+      }
+      return null;
+    };
+    vDoc.activeElement = findAttr(view.barEl, 'data-addon-btn-key', 'p:a1');
+    view.renderAddonButtons(btnArgs);
+    refocused = Boolean(findAttr(view.barEl, 'data-addon-btn-key', 'p:a1'));
+    assert.equal(refocused, true);
+    const d1Btn = findAttr(view.barEl, 'data-status-item-id', 'd1');
+    assert.ok(d1Btn);
+    d1Btn.getBoundingClientRect = () => {
+      throw new Error('rect boom');
+    };
+    d1Btn.dispatchEvent({ type: 'click', isTrusted: true });
+    assert.equal(clickedCount, 1);
+    assert.equal(seenAnchor, null);
+    assert.ok(warns.some((w) => w.includes('getBoundingClientRect')));
+    assert.ok(warns.some((w) => w.includes('delegated item onClick')));
+
+    // 4) bar-controller isolates openHostBridgeDialog & handle.close throws
+    const cDoc = makeMiniDoc();
+    const fakeApi = { isConfigured: () => true, isConnected: () => true, post: async () => ({ locale: 'ko', autoCompact: true, customButtons: [] }) };
+    const ctrl = createBarController({
+      isRemoteWeb: true,
+      hostPort: {
+        surface: 'remote-web',
+        capabilities: { hasLocalLoopback: true, hasRemoteHostBridge: true },
+        openHostBridgeDialog: () => {
+          throw new Error('bridge dlg boom');
+        },
+        openModal: () => ({
+          bodyEl: makeMiniEl('div'),
+          close() {
+            throw new Error('modal close boom');
+          },
+        }),
+      },
+      api: fakeApi,
+      i18n: createInlineI18n('ko'),
+      addons: createAddonRegistry({ api: fakeApi, onChange() {} }),
+      barView: createBarView({ doc: cDoc, i18n: createInlineI18n('ko') }),
+      surfaceViews: {
+        mountQuickPopover: () => ({ update() {}, dispose() {} }),
+        mountSettingsCanvas: () => ({ update() {}, dispose() {} }),
+      },
+      sharedState: {
+        quotaState: null,
+        autoCompact: true,
+        autoCompactWhileRunning: 'resume',
+        defaultCustomLimit: null,
+        modelLimits: [],
+        sessionLimits: new Map(),
+        fallbackSessionId: '',
+      },
+      doc: cDoc,
+      win: {},
+    });
+    ctrl.openHostBridgeDialog();
+    ctrl.openGlobalLimits();
+    ctrl.destroy();
+    assert.ok(warns.some((w) => w.includes('openHostBridgeDialog')));
+    assert.ok(warns.some((w) => w.includes('handle.close')));
+
+    // 5) sidecar-entry: lease rotation superseded error closes rotated server cleanly and invokes onSuperseded
+    const getFreePort = () =>
+      new Promise((resolve, reject) => {
+        const srv = http.createServer();
+        srv.once('error', reject);
+        srv.listen(0, '127.0.0.1', () => {
+          const addr = srv.address();
+          const p = addr && typeof addr === 'object' ? addr.port : 0;
+          srv.close((err) => (err ? reject(err) : resolve(p)));
+        });
+      });
+    const p1 = await getFreePort();
+    const p2 = await getFreePort();
+    const hostDataDir = path.join(tmpDir, 'host');
+    fs.mkdirSync(hostDataDir, { recursive: true });
+    let rotated = false;
+    let supersededCalls = 0;
+    const sc = await startSidecar(
+      {
+        ANTIGRAVITY_SIDECAR_UI_TOKEN: 'tok-v602-fault2-secret-1234567890',
+        ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
+        ANTIGRAVITY_CSRF_TOKEN: 'dummy-csrf-token-v602',
+        STATUSBAR_DATA_DIR: path.join(tmpDir, 'data'),
+        HOST_DATA_DIR: hostDataDir,
+        STATUSBAR_WATCH_STDIN: '0',
+      },
+      {
+        watchStdin: false,
+        leaseSyncIntervalMs: 200,
+        statHostPortLeaseFingerprint: () => (rotated ? 'fp-2' : 'fp-1'),
+        readHostPortLease: () =>
+          rotated
+            ? { port: p2, leaseToken: 'lease-tok-v602-22222222222222222', hostPid: process.pid }
+            : { port: p1, leaseToken: 'lease-tok-v602-11111111111111111', hostPid: process.pid },
+        rendererPublisher: {
+          publish: async ({ onlyIfOwner }) => {
+            if (onlyIfOwner) {
+              rotated = 'superseded';
+              throw Object.assign(new Error('ERR_SIDECAR_SUPERSEDED'), { code: 'ERR_SIDECAR_SUPERSEDED' });
+            }
+            return path.join(hostDataDir, 'antigravity-statusbar-runtime.json');
+          },
+          teardown: async () => path.join(hostDataDir, 'antigravity-statusbar-runtime.json'),
+          teardownSync: () => path.join(hostDataDir, 'antigravity-statusbar-runtime.json'),
+          isSuperseded: async () => rotated === 'superseded',
+        },
+        onSuperseded: async () => {
+          supersededCalls += 1;
+        },
+      },
+    );
+    try {
+      rotated = true;
+      const ok = await sc.reconcileHostLease({ force: true });
+      assert.equal(ok, false);
+      assert.ok(supersededCalls >= 1, 'Superseded error during lease rotation publish must invoke onSuperseded');
+      assert.equal(sc.port, p1, 'Failed rotated server must not replace active state');
+    } finally {
+      await sc.stop();
+    }
+  } finally {
+    console.warn = origWarn;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('TC-V601-02: bootstrap does not verify mismatched origin on /api/settings/get alone and force-rotates away from dead-LS zombie', async () => {
   const doc = makeMiniDoc();
   const conv = makeMiniEl('div');
@@ -1494,5 +2555,949 @@ test('TC-V601-02: bootstrap does not verify mismatched origin on /api/settings/g
     assert.equal(api.isConnected(), true);
   } finally {
     app.dispose();
+  }
+});
+
+test('TC-V602-01: runtime-publisher blocks reverse hijack, teardown TOCTOU, initial publish failure blind spot, and symlink error suppression', async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v602-pub-'));
+  try {
+    const hostDataDir = path.join(tmpRoot, 'host');
+    fs.mkdirSync(hostDataDir, { recursive: true });
+    const rtFile = path.join(hostDataDir, 'antigravity-statusbar-runtime.json');
+    const idA = `sb-${process.pid}-aaaa1111`;
+    const idB = `sb-${process.pid}-bbbb2222`;
+    const alive = () => true;
+
+    const pubA = createSettingsBridgePublisher({ hostDataDir, isProcessAliveFn: alive });
+    const pubB = createSettingsBridgePublisher({ hostDataDir, isProcessAliveFn: alive });
+
+    // PoC-1 & PoC-7: A claims ownership, B takes over, A tries publish() & publish({ onlyIfOwner: true }) -> both fail with ERR_SIDECAR_SUPERSEDED and preserve B
+    await pubA.publish({ baseUrl: 'http://127.0.0.1:41001', instanceId: idA });
+    const gen1 = JSON.parse(fs.readFileSync(rtFile, 'utf8')).generation;
+    assert.equal(gen1, 1);
+    await pubB.publish({ baseUrl: 'http://127.0.0.1:41002', instanceId: idB });
+    const gen2 = JSON.parse(fs.readFileSync(rtFile, 'utf8')).generation;
+    assert.ok(gen2 > gen1, 'generation must increase monotonically on takeover');
+
+    await assert.rejects(
+      () => pubA.publish({ baseUrl: 'http://127.0.0.1:41003', instanceId: idA }),
+      (err) => err?.code === 'ERR_SIDECAR_SUPERSEDED',
+    );
+    await assert.rejects(
+      () => pubA.publish({ baseUrl: 'http://127.0.0.1:41004', instanceId: idA, onlyIfOwner: true }),
+      (err) => err?.code === 'ERR_SIDECAR_SUPERSEDED',
+    );
+    const afterHijack = JSON.parse(fs.readFileSync(rtFile, 'utf8'));
+    assert.equal(afterHijack.instanceId, idB);
+    assert.equal(afterHijack.baseUrl, 'http://127.0.0.1:41002');
+
+    // PoC-2: Deterministic B publish completes BEFORE A teardown -> B's active state must survive A teardown
+    const pubRaceA = createSettingsBridgePublisher({ hostDataDir, isProcessAliveFn: alive });
+    const pubRaceB = createSettingsBridgePublisher({ hostDataDir, isProcessAliveFn: alive });
+    await pubRaceA.publish({ baseUrl: 'http://127.0.0.1:41010', instanceId: idA });
+    await pubRaceB.publish({ baseUrl: 'http://127.0.0.1:41011', instanceId: idB });
+    await pubRaceA.teardown();
+    const afterRace = JSON.parse(fs.readFileSync(rtFile, 'utf8'));
+    assert.equal(afterRace.mode, 'active', 'B active state must survive A teardown after takeover');
+    assert.equal(afterRace.instanceId, idB);
+
+    // PoC-3: Initial publish() failure still tracks attemptedInstanceId so isSuperseded() detects B later
+    const failDir = path.join(tmpRoot, 'fail-host');
+    fs.mkdirSync(failDir, { recursive: true });
+    const pubFailA = createSettingsBridgePublisher({ hostDataDir: failDir, isProcessAliveFn: alive });
+    fs.rmdirSync(failDir);
+    fs.writeFileSync(failDir, 'blocker-file', 'utf8');
+    await assert.rejects(() => pubFailA.publish({ baseUrl: 'http://127.0.0.1:41020', instanceId: idA }));
+    fs.unlinkSync(failDir);
+    fs.mkdirSync(failDir, { recursive: true });
+    const pubTakeB = createSettingsBridgePublisher({ hostDataDir: failDir, isProcessAliveFn: alive });
+    await pubTakeB.publish({ baseUrl: 'http://127.0.0.1:41021', instanceId: idB });
+    assert.equal(await pubFailA.isSuperseded(), true, 'Failed initial publish must still detect later live takeover');
+
+    // PoC-5: isSuperseded() propagates ERR_SYMLINK_FORBIDDEN instead of swallowing to false
+    const symHost = path.join(tmpRoot, 'sym-host');
+    const outside = path.join(tmpRoot, 'outside.json');
+    fs.mkdirSync(symHost, { recursive: true });
+    fs.writeFileSync(outside, '{}', 'utf8');
+    const pubSym = createSettingsBridgePublisher({ hostDataDir: symHost, isProcessAliveFn: alive });
+    await pubSym.publish({ baseUrl: 'http://127.0.0.1:41030', instanceId: idA });
+    const symRt = path.join(symHost, 'antigravity-statusbar-runtime.json');
+    fs.unlinkSync(symRt);
+    let symlinkCreated = false;
+    try {
+      fs.symlinkSync(outside, symRt, 'file');
+      symlinkCreated = true;
+    } catch (symErr) {
+      if (symErr?.code !== 'EPERM' && symErr?.code !== 'EACCES') throw symErr;
+    }
+    if (symlinkCreated) {
+      await assert.rejects(() => pubSym.isSuperseded(), /ERR_SYMLINK_FORBIDDEN/);
+    } else {
+      const origLstatAsync = fs.promises.lstat;
+      fs.promises.lstat = async (p, ...rest) => {
+        if (path.resolve(String(p)) === path.resolve(symRt)) {
+          return { isSymbolicLink: () => true, isFile: () => false, isDirectory: () => false };
+        }
+        return origLstatAsync.call(fs.promises, p, ...rest);
+      };
+      try {
+        await assert.rejects(() => pubSym.isSuperseded(), /ERR_SYMLINK_FORBIDDEN/);
+      } finally {
+        fs.promises.lstat = origLstatAsync;
+      }
+    }
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('TC-V602-02: sidecar arms SIGTERM before sidecar_ready and catches async onSuperseded rejection from lease mismatch', async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v602-sidecar-'));
+  const hostDataDir = path.join(tmpRoot, 'host');
+  const leasesDir = path.join(hostDataDir, 'port-leases');
+  const dataDir = path.join(tmpRoot, 'data');
+  fs.mkdirSync(leasesDir, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const getFreePort = () =>
+    new Promise((resolve, reject) => {
+      const srv = http.createServer();
+      srv.once('error', reject);
+      srv.listen(0, '127.0.0.1', () => {
+        const addr = srv.address();
+        srv.close(() => resolve(addr.port));
+      });
+    });
+  const port = await getFreePort();
+  const leasePath = path.join(leasesDir, 'antigravity-statusbar.json');
+  const writeLease = (targetPort, leaseId, leaseToken) => {
+    fs.writeFileSync(
+      leasePath,
+      JSON.stringify({
+        schemaVersion: 1,
+        hostPid: process.pid,
+        hostInstanceId: 'host-v602-test',
+        pluginId: 'antigravity-statusbar',
+        updatedAt: new Date().toISOString(),
+        targets: {
+          'antigravity-sidecar': {
+            host: '127.0.0.1',
+            port: targetPort,
+            origin: `http://127.0.0.1:${targetPort}`,
+            leaseId,
+            leaseToken,
+            preferredPort: targetPort,
+            fallbackUsed: false,
+            allocatedAt: new Date().toISOString(),
+          },
+        },
+      }),
+      'utf8',
+    );
+  };
+  writeLease(port, 'lease-v602-a', 'lease-tok-v602-aaaaaaaaaaaaaaaa');
+
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+
+  const baseSigtermCount = process.listeners('SIGTERM').length;
+  let sigtermCountAtReady = -1;
+  const origStdoutWrite = process.stdout.write.bind(process.stdout);
+  process.stdout.write = (chunk, ...rest) => {
+    const s = String(chunk || '');
+    if (s.includes('"type":"sidecar_ready"')) {
+      sigtermCountAtReady = process.listeners('SIGTERM').length;
+    }
+    return origStdoutWrite(chunk, ...rest);
+  };
+
+  let scA = null;
+  let scB = null;
+  let errBuf = '';
+  const origStderrWrite = process.stderr.write.bind(process.stderr);
+  process.stderr.write = (chunk, ...rest) => {
+    errBuf += String(chunk || '');
+    return origStderrWrite(chunk, ...rest);
+  };
+
+  try {
+    const env = {
+      ANTIGRAVITY_SIDECAR_UI_TOKEN: 'tok-v602-sidecar-secret-1234567890',
+      ANTIGRAVITY_ADDON_HOST_DATA_DIR: hostDataDir,
+      ANTIGRAVITY_PLUGIN_DATA_DIR: dataDir,
+      ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
+      ANTIGRAVITY_CSRF_TOKEN: 'csrf-v602',
+      STATUSBAR_SWEEP_INTERVAL_MS: '600000',
+      STATUSBAR_LEASE_SYNC_INTERVAL_MS: '600000',
+    };
+    scA = await startSidecar(env, {
+      watchStdin: false,
+      onSuperseded: async () => {
+        throw new Error('SUPERSEDED_CB_BOOM');
+      },
+    });
+    assert.equal(
+      sigtermCountAtReady - baseSigtermCount,
+      1,
+      'SIGTERM handler must be armed strictly BEFORE sidecar_ready is emitted',
+    );
+
+    // Start B to supersede A in runtime.json
+    scB = await startSidecar(env, { watchStdin: false, onSuperseded: () => {} });
+    // Rotate lease file so A triggers onLeaseMismatch -> setImmediate(runYield)
+    const newLeaseId = 'lease-v602-b';
+    const newLeaseToken = 'lease-tok-v602-bbbbbbbbbbbbbbbb';
+    writeLease(port, newLeaseId, newLeaseToken);
+    const res = await rawHttpPost({
+      port: scA.port,
+      path: '/api/settings/get',
+      headers: {
+        host: `127.0.0.1:${scA.port}`,
+        origin: `http://127.0.0.1:${scA.port}`,
+        'content-type': 'application/json',
+        'x-addon-host-broker': '1',
+        'x-addon-host-plugin': 'antigravity-statusbar',
+        'x-addon-host-port-target': 'antigravity-sidecar',
+        'x-addon-host-lease-id': newLeaseId,
+        'x-addon-host-lease-token': newLeaseToken,
+      },
+    });
+    assert.equal(res.status, 403);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(unhandled.length, 0, 'PoC-6: async onSuperseded rejection must never become unhandledRejection');
+    assert.ok(errBuf.includes('SUPERSEDED_CB_BOOM'), 'PoC-6: rejected runYield error must be logged to stderr');
+  } finally {
+    process.stdout.write = origStdoutWrite;
+    process.stderr.write = origStderrWrite;
+    process.removeListener('unhandledRejection', onUnhandled);
+    if (scA) await scA.stop();
+    if (scB) await scB.stop();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('TC-V602-03: bootstrap resets verifiedOrig on brUrl change, rejects empty sessions/settings-only probes, and cleans lifecycleSignal listener', async () => {
+  const runScenario = async ({ mode }) => {
+    const doc = makeMiniDoc();
+    const conv = makeMiniEl('div');
+    conv.setAttribute('data-testid', 'conversation-view');
+    conv.setAttribute('data-cascade-id', 'sess-v602');
+    const box = makeMiniEl('div');
+    box.setAttribute('data-testid', 'agent-input-box');
+    box.offsetParent = doc.body;
+    conv.appendChild(box);
+    doc.body.appendChild(conv);
+    const slotContainer = makeMiniEl('div');
+    doc.body.appendChild(slotContainer);
+
+    let resolvedPort = mode === 'empty-sessions' || mode === 'settings-only-probe' ? 19001 : 19011;
+    let brPort = mode === 'empty-sessions' || mode === 'settings-only-probe' ? 19002 : 19011;
+    let settingsChangeCb = null;
+    let phase = 0;
+    const rotateCalls = [];
+
+    let addedAbort = 0;
+    let removedAbort = 0;
+    const fakeSignal = {
+      aborted: false,
+      addEventListener(type, fn) {
+        if (type === 'abort') addedAbort += 1;
+      },
+      removeEventListener(type, fn) {
+        if (type === 'abort') removedAbort += 1;
+      },
+    };
+
+    const netFetch = async (rawUrl) => {
+      const u = new URL(rawUrl);
+      const p = Number(u.port);
+      if (mode === 'brurl-change') {
+        if (p === 19011 && brPort === 19011) {
+          if (u.pathname === '/api/sessions') {
+            return { ok: true, status: 200, bodyText: JSON.stringify({ sessions: [{ sessionId: 'sess-v602' }] }) };
+          }
+          if (u.pathname === '/api/settings/get') {
+            return { ok: true, status: 200, bodyText: JSON.stringify({ locale: 'ko', autoCompact: true }) };
+          }
+          if (u.pathname === '/api/quota') {
+            return { ok: true, status: 200, bodyText: JSON.stringify({ available: true, groups: [] }) };
+          }
+          return { ok: true, status: 200, bodyText: JSON.stringify({ sessionId: 'sess-v602', modelName: 'Gemini', usedTokens: 10, effectiveLimit: 100, usagePercent: 10 }) };
+        }
+        // After brUrl shifts to 19012, old resolvedPort 19011 only returns 502 on /api/sessions
+        if (p === 19012 || (p === 19011 && brPort === 19012)) {
+          return { ok: false, status: 502, bodyText: JSON.stringify({ error: { code: 'ECONNREFUSED', message: 'down' } }) };
+        }
+      }
+      if (mode === 'empty-sessions' && p === 19001) {
+        if (u.pathname === '/api/sessions') return { ok: true, status: 200, bodyText: JSON.stringify({ sessions: [] }) };
+        if (u.pathname === '/api/settings/get') return { ok: true, status: 200, bodyText: JSON.stringify({ locale: 'ko' }) };
+        if (u.pathname === '/api/quota') return { ok: true, status: 200, bodyText: JSON.stringify({ available: false, groups: [] }) };
+        return { ok: false, status: 502, bodyText: JSON.stringify({ error: { code: 'LS_UNAVAILABLE' } }) };
+      }
+      if (mode === 'settings-only-probe' && p === 19001) {
+        // First pass returns 502 so recovery probe triggers, probe returns settings=200 + empty sessions + quota unavailable
+        if (phase === 0 && u.pathname === '/api/sessions') {
+          phase = 1;
+          return { ok: false, status: 502, bodyText: JSON.stringify({ error: { code: 'LS_UNAVAILABLE' } }) };
+        }
+        if (u.pathname === '/api/settings/get') return { ok: true, status: 200, bodyText: JSON.stringify({ locale: 'ko' }) };
+        if (u.pathname === '/api/sessions') return { ok: true, status: 200, bodyText: JSON.stringify({ sessions: [] }) };
+        if (u.pathname === '/api/quota') return { ok: true, status: 200, bodyText: JSON.stringify({ available: false, groups: [] }) };
+        return { ok: false, status: 502, bodyText: JSON.stringify({ error: { code: 'LS_UNAVAILABLE' } }) };
+      }
+      if (u.pathname === '/api/sessions') {
+        return { ok: true, status: 200, bodyText: JSON.stringify({ sessions: [{ sessionId: 'sess-v602' }] }) };
+      }
+      if (u.pathname === '/api/settings/get') {
+        return { ok: true, status: 200, bodyText: JSON.stringify({ locale: 'ko', autoCompact: true }) };
+      }
+      if (u.pathname === '/api/quota') {
+        return { ok: true, status: 200, bodyText: JSON.stringify({ available: true, groups: [] }) };
+      }
+      return { ok: true, status: 200, bodyText: JSON.stringify({ sessionId: 'sess-v602', modelName: 'Gemini', usedTokens: 50, effectiveLimit: 100, usagePercent: 50 }) };
+    };
+
+    const hp = {
+      surface: 'desktop',
+      hostVersion: '6.0.4',
+      pluginId: 'antigravity-statusbar',
+      capabilities: { hasLocalLoopback: true, hasSettingsBridge: true, hasStructuredDiagnostics: true },
+      lifecycleSignal: fakeSignal,
+      mountSlot: () => slotContainer,
+      unmountSlot: () => true,
+      injectStyle: () => {},
+      removeStyle: () => {},
+      onDispose: () => {},
+      netFetch,
+      resolvePort: async () => ({ ok: true, origin: `http://127.0.0.1:${resolvedPort}`, port: resolvedPort }),
+      allocatePort: async (target, opts) => {
+        rotateCalls.push({ target, opts });
+        resolvedPort = 19099;
+        brPort = 19099;
+        return { ok: true, origin: 'http://127.0.0.1:19099', port: 19099 };
+      },
+      getSettings: () => ({ status: 'ok', data: { mode: 'active', baseUrl: `http://127.0.0.1:${brPort}`, instanceId: 'sb-1-aaaa1111' } }),
+      onSettingsChange: (cb) => {
+        settingsChangeCb = cb;
+        return () => {
+          settingsChangeCb = null;
+        };
+      },
+    };
+
+    const api = createSidecarApiClient({ netFetchImpl: netFetch, fetchImpl: null });
+    const app = startAddonStatusbar({
+      hostPort: hp,
+      api,
+      i18n: createInlineI18n('ko'),
+      addons: createAddonRegistry({ api, onChange() {} }),
+      createBarViewFn: createBarView,
+      createSurfaceViewsFn: createSurfaceViews,
+      createBarControllerFn: createBarController,
+      doc,
+      win: {},
+      cssText: '',
+      pollConfig: { normalPollMs: 60_000, quotaPollMs: 60_000, leaseRebindWaitMs: 20, leaseRotateCooldownMs: 30 },
+    });
+
+    try {
+      if (mode === 'brurl-change') {
+        await new Promise((r) => setTimeout(r, 80));
+        assert.equal(rotateCalls.length, 0);
+        brPort = 19012;
+        if (settingsChangeCb) {
+          settingsChangeCb({ status: 'ok', data: { mode: 'active', baseUrl: 'http://127.0.0.1:19012', instanceId: 'sb-2-bbbb2222' } });
+        }
+        await new Promise((r) => setTimeout(r, 150));
+      } else {
+        await new Promise((r) => setTimeout(r, 180));
+      }
+      assert.ok(rotateCalls.length >= 1, `Expected forceRotate recovery for scenario=${mode}`);
+      assert.equal(api.getBaseUrl(), 'http://127.0.0.1:19099');
+    } finally {
+      app.dispose();
+      assert.ok(addedAbort >= 1, 'lifecycleSignal abort listener must be attached');
+      assert.equal(removedAbort, addedAbort, 'dispose() and finished requests must remove every lifecycleSignal abort listener');
+    }
+  };
+
+  await runScenario({ mode: 'brurl-change' });
+  await runScenario({ mode: 'empty-sessions' });
+  await runScenario({ mode: 'settings-only-probe' });
+});
+
+test('TC-V602-04: api-client rejects HTTP 200 non-JSON/non-object and compaction-adapter checks structured timeout codes', async () => {
+  // netFetch bodyText / json()
+  for (const badBody of ['<<<NOT_JSON>>>', '42', '"str"']) {
+    const apiNetText = createSidecarApiClient({
+      baseUrl: 'http://127.0.0.1:41234',
+      authMode: 'broker',
+      netFetchImpl: async () => ({ ok: true, status: 200, bodyText: badBody }),
+      fetchImpl: null,
+    });
+    await assert.rejects(() => apiNetText.post('/api/quota', {}), (err) => err?.code === 'ERR_INVALID_JSON_RESPONSE');
+  }
+  const apiNetJson = createSidecarApiClient({
+    baseUrl: 'http://127.0.0.1:41234',
+    authMode: 'broker',
+    netFetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new SyntaxError('Unexpected token <');
+      },
+    }),
+    fetchImpl: null,
+  });
+  await assert.rejects(() => apiNetJson.post('/api/quota', {}), (err) => err?.code === 'ERR_INVALID_JSON_RESPONSE');
+
+  // fetch text() / json()
+  const apiFetchText = createSidecarApiClient({
+    baseUrl: 'http://127.0.0.1:41234',
+    token: 'tok-valid-1234567890',
+    netFetchImpl: null,
+    fetchImpl: async () => ({ ok: true, status: 200, text: async () => '<html>oops</html>' }),
+  });
+  await assert.rejects(() => apiFetchText.post('/api/quota', {}), (err) => err?.code === 'ERR_INVALID_JSON_RESPONSE');
+  const apiFetchJson = createSidecarApiClient({
+    baseUrl: 'http://127.0.0.1:41234',
+    token: 'tok-valid-1234567890',
+    netFetchImpl: null,
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => 123 }),
+  });
+  await assert.rejects(() => apiFetchJson.post('/api/quota', {}), (err) => err?.code === 'ERR_INVALID_JSON_RESPONSE');
+
+  // Non-OK non-JSON body preserves HTTP error; HTTP 200 empty/array/primitive/missing rejects with cause; 204 returns {}
+  const apiErrNonJson = createSidecarApiClient({
+    baseUrl: 'http://127.0.0.1:41234',
+    token: 'tok-valid-1234567890',
+    netFetchImpl: null,
+    fetchImpl: async () => ({ ok: false, status: 502, text: async () => '<html>bad gateway</html>' }),
+  });
+  await assert.rejects(
+    () => apiErrNonJson.post('/api/quota', {}),
+    (err) => err?.status === 502 && err?.code === 'HTTP_ERROR',
+  );
+  const apiErrBadMethod = createSidecarApiClient({
+    baseUrl: 'http://127.0.0.1:41234',
+    authMode: 'broker',
+    netFetchImpl: async () => ({ ok: false, status: 503, json: async () => 'bad-shape' }),
+    fetchImpl: null,
+  });
+  await assert.rejects(
+    () => apiErrBadMethod.post('/api/quota', {}),
+    (err) => err?.status === 503 && err?.code === 'HTTP_ERROR',
+  );
+  for (const badBody of ['', '   ', '[]', '[1,2]', 'null', 'true']) {
+    const apiBad200 = createSidecarApiClient({
+      baseUrl: 'http://127.0.0.1:41234',
+      token: 'tok-valid-1234567890',
+      netFetchImpl: null,
+      fetchImpl: async () => ({ ok: true, status: 200, text: async () => badBody }),
+    });
+    await assert.rejects(
+      () => apiBad200.post('/api/quota', {}),
+      (err) => err?.code === 'ERR_INVALID_JSON_RESPONSE',
+    );
+  }
+  const api204Ok = createSidecarApiClient({
+    baseUrl: 'http://127.0.0.1:41234',
+    token: 'tok-valid-1234567890',
+    netFetchImpl: null,
+    fetchImpl: async () => ({ ok: true, status: 204, text: async () => '' }),
+  });
+  assert.deepEqual(await api204Ok.post('/api/quota', {}), {});
+  const apiCauseCheck = createSidecarApiClient({
+    baseUrl: 'http://127.0.0.1:41234',
+    authMode: 'broker',
+    netFetchImpl: async () => ({ ok: true, status: 200, bodyText: '{broken' }),
+    fetchImpl: null,
+  });
+  await assert.rejects(
+    () => apiCauseCheck.post('/api/quota', {}),
+    (err) => err?.code === 'ERR_INVALID_JSON_RESPONSE' && err?.cause instanceof SyntaxError,
+  );
+  const apiMissingBody = createSidecarApiClient({
+    baseUrl: 'http://127.0.0.1:41234',
+    authMode: 'broker',
+    netFetchImpl: async () => ({ ok: true, status: 200 }),
+    fetchImpl: null,
+  });
+  await assert.rejects(
+    () => apiMissingBody.post('/api/quota', {}),
+    (err) => err?.code === 'ERR_INVALID_JSON_RESPONSE',
+  );
+
+  // compaction-adapter structured timeout classification vs message-only regex false positive
+  let fallbackSpawnCount = 0;
+  const makeFakeSpawn = () => () => {
+    fallbackSpawnCount += 1;
+    const handlers = new Map();
+    const makeStream = () => ({ on() {}, setEncoding() {} });
+    const child = {
+      stdout: makeStream(),
+      stderr: makeStream(),
+      exitCode: null,
+      signalCode: null,
+      kill() {},
+      on(ev, fn) {
+        handlers.set(ev, fn);
+        if (ev === 'close') {
+          setImmediate(() => {
+            child.exitCode = 0;
+            fn(0);
+          });
+        }
+      },
+    };
+    return child;
+  };
+  const msgOnlyAdapter = createAntigravityCompactionAdapter({
+    lsTransport: {
+      callUnaryRpc: async () => {
+        throw new Error('upstream note: timed out message without timeout code');
+      },
+    },
+    agentApiExePath: process.execPath,
+    spawnFn: makeFakeSpawn(),
+  });
+  const msgOnlyRes = await msgOnlyAdapter.compactSession('sess-msg-only');
+  assert.equal(msgOnlyRes.accepted, true, 'Non-timeout error containing "timed out" text must still fall back');
+  assert.equal(fallbackSpawnCount, 1);
+
+  const codeTimeoutAdapter = createAntigravityCompactionAdapter({
+    lsTransport: {
+      callUnaryRpc: async () => {
+        throw Object.assign(new Error('rpc failed'), { code: 'ETIMEDOUT' });
+      },
+    },
+    agentApiExePath: process.execPath,
+    spawnFn: makeFakeSpawn(),
+  });
+  const codeTimeoutRes = await codeTimeoutAdapter.compactSession('sess-code-timeout');
+  assert.equal(codeTimeoutRes.accepted, false);
+  assert.equal(codeTimeoutRes.ambiguous, true);
+  assert.equal(fallbackSpawnCount, 1, 'Structured ETIMEDOUT must NOT trigger duplicate agentApi fallback');
+});
+
+test('TC-V602-05: bar-view clears stale reconnecting state and skips NaN/Infinity quota; bar-controller drops stale catch and locks 4 save handlers', async () => {
+  const doc = makeMiniDoc();
+  const i18n = createInlineI18n('ko');
+  const view = createBarView({ doc, i18n });
+  view.renderSnapshot(
+    {
+      modelName: 'Gemini',
+      usedTokens: 190000,
+      effectiveLimit: 200000,
+      usagePercent: 95,
+      softThresholdReached: true,
+      compaction: { status: 'idle' },
+    },
+    { configured: true, connected: true },
+  );
+  const findByClass = (root, cls) => {
+    if (!root) return null;
+    if (String(root.className || '').split(/\s+/).includes(cls)) return root;
+    for (const ch of root.childNodes || []) {
+      const found = findByClass(ch, cls);
+      if (found) return found;
+    }
+    return null;
+  };
+  view.ctxBtn.title = 'stale-tooltip';
+  view.setReconnecting();
+  assert.equal(view.ctxBtn.title, '', 'setReconnecting must clear stale title');
+  assert.equal(findByClass(view.barEl, 'agy-inline-bar-fill').style.width, '0%');
+  assert.equal(findByClass(view.barEl, 'agy-inline-bar-fill').className, 'agy-inline-bar-fill');
+  assert.equal(findByClass(view.barEl, 'agy-inline-badge').style.display, 'none');
+
+  view.renderQuota(
+    {
+      available: true,
+      groups: [
+        {
+          label: 'Gemini',
+          buckets: [
+            { window: '5h', remainingPercent: Number.NaN, resetTime: '' },
+            { window: 'weekly', remainingPercent: Number.POSITIVE_INFINITY, resetTime: '' },
+          ],
+        },
+      ],
+    },
+    'Gemini',
+  );
+  assert.equal(view.quota5hEl.textContent.includes('NaN'), false);
+  assert.equal(view.quotaEl.textContent.includes('Infinity'), false);
+
+  // bar-controller stale catch + 4 save handlers in-flight lock
+  let rejectFirstSnap = null;
+  const updateResolvers = [];
+  let updateCalls = 0;
+  const capturedHandlers = {};
+  const fakeHp = {
+    surface: 'desktop',
+    capabilities: { hasLocalLoopback: true, hasStructuredDiagnostics: true },
+    openPopup: () => ({ bodyEl: makeMiniEl('div'), close() {}, reposition() {} }),
+    openModal: () => ({ bodyEl: makeMiniEl('div'), close() {} }),
+    showToast() {},
+  };
+  const fakeSurfaceViews = {
+    mountQuickPopover(_el, opts) {
+      capturedHandlers.popup = opts.handlers;
+      return { update() {}, dispose() {} };
+    },
+    mountSettingsCanvas(_el, opts) {
+      capturedHandlers.modal = opts.handlers;
+      return { update() {}, dispose() {} };
+    },
+  };
+  let failFirstSnapOnly = true;
+  const fakeApi = {
+    isConfigured: () => true,
+    isConnected: () => true,
+    async post(pathname) {
+      if (pathname === '/api/snapshot') {
+        if (failFirstSnapOnly) {
+          failFirstSnapOnly = false;
+          return new Promise((_res, rej) => {
+            rejectFirstSnap = rej;
+          });
+        }
+        return { sessionId: 'sess-ctrl-2', usedTokens: 10000, effectiveLimit: 200000, usagePercent: 5 };
+      }
+      if (pathname === '/api/settings/update') {
+        updateCalls += 1;
+        return new Promise((res) => updateResolvers.push(() => res({ locale: 'ko', autoCompact: true, customButtons: [] })));
+      }
+      return { locale: 'ko', autoCompact: true, customButtons: [] };
+    },
+  };
+  const conv1 = makeMiniEl('div');
+  conv1.setAttribute('data-cascade-id', 'sess-ctrl-1');
+  const conv2 = makeMiniEl('div');
+  conv2.setAttribute('data-cascade-id', 'sess-ctrl-2');
+  const ctrl = createBarController({
+    hostPort: fakeHp,
+    api: fakeApi,
+    i18n,
+    addons: createAddonRegistry({ api: fakeApi, onChange() {} }),
+    barView: view,
+    surfaceViews: fakeSurfaceViews,
+    sharedState: {
+      quotaState: null,
+      autoCompact: true,
+      autoCompactWhileRunning: 'resume',
+      defaultCustomLimit: null,
+      modelLimits: [],
+      sessionLimits: new Map(),
+      fallbackSessionId: '',
+    },
+    doc,
+    win: {},
+  });
+  try {
+    ctrl.setTargetView(conv1);
+    const staleP = ctrl.refreshSnapshot();
+    ctrl.setTargetView(conv2);
+    rejectFirstSnap(new Error('late network error'));
+    await staleP;
+    assert.equal(view.ctxTextEl.textContent.includes('재연결'), false, 'Stale refreshSnapshot catch must not trigger reconnecting');
+
+    const flushSave = () => new Promise((r) => setImmediate(r));
+    ctrl.openContextPopup();
+    ctrl.openGlobalLimits();
+    capturedHandlers.popup.onCustomLimitInput('150000');
+    const s1 = capturedHandlers.popup.onApplyLimit();
+    const s1Dup = capturedHandlers.popup.onApplyLimit();
+    assert.equal(updateCalls, 1, 'onApplyLimit must ignore duplicate in-flight clicks');
+    updateResolvers.shift()();
+    await Promise.all([s1, s1Dup]);
+    await flushSave();
+
+    capturedHandlers.modal.onDefaultInput('180000');
+    const s2 = capturedHandlers.modal.onDefaultApply();
+    const s2Dup = capturedHandlers.modal.onDefaultApply();
+    assert.equal(updateCalls, 2, 'onDefaultApply must ignore duplicate in-flight clicks');
+    updateResolvers.shift()();
+    await Promise.all([s2, s2Dup]);
+    await flushSave();
+
+    capturedHandlers.modal.onModelEdit({ model: 'Gemini', limit: 160000 });
+    const s3 = capturedHandlers.modal.onModelSave();
+    const s3Dup = capturedHandlers.modal.onModelSave();
+    assert.equal(updateCalls, 3, 'onModelSave must ignore duplicate in-flight clicks');
+    updateResolvers.shift()();
+    await Promise.all([s3, s3Dup]);
+    await flushSave();
+
+    const s4 = capturedHandlers.modal.onClearSessionLimit();
+    const s4Dup = capturedHandlers.modal.onClearSessionLimit();
+    assert.equal(updateCalls, 4, 'onClearSessionLimit must ignore duplicate in-flight clicks');
+    updateResolvers.shift()();
+    await Promise.all([s4, s4Dup]);
+    await flushSave();
+  } finally {
+    ctrl.destroy();
+  }
+});
+
+test('TC-V602-06: statusbar-addon CLI rejects invalid --slot and unexpected positional arguments; corrupt backup rename failure logs warning', async () => {
+  const { runAddonCli } = await import('../../scripts/statusbar-addon.mjs');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v602-cli-'));
+  const origStderrWrite = process.stderr.write.bind(process.stderr);
+  let errBuf = '';
+  try {
+    await assert.rejects(
+      () => runAddonCli(['add', '--data-dir', tmpDir, '--id', 'x1', '--label', 'X1', '--command', '/plan', '--slot', 'bogus']),
+      /slot|invalid/i,
+    );
+    await assert.rejects(
+      () => runAddonCli(['list', 'unexpected-arg', '--data-dir', tmpDir]),
+      /unexpected|positional/i,
+    );
+
+    const settingsPath = path.join(tmpDir, 'settings.json');
+    fs.writeFileSync(settingsPath, '{corrupt', 'utf8');
+    process.stderr.write = (chunk, ...rest) => {
+      errBuf += String(chunk || '');
+      return origStderrWrite(chunk, ...rest);
+    };
+    const store = createJsonSettingsStore({
+      dataDir: tmpDir,
+      fsOps: {
+        ...fs.promises,
+        rename: async (fromPath, toPath) => {
+          if (String(toPath).includes('.corrupt.')) {
+            throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+          }
+          return fs.promises.rename(fromPath, toPath);
+        },
+      },
+    });
+    await assert.rejects(
+      () => store.update({ locale: 'en' }),
+      (err) => err?.code === 'STORAGE_IO_ERROR' && err?.cause?.code === 'ENOSPC',
+    );
+    assert.ok(errBuf.includes('ENOSPC') || errBuf.includes('disk full'), 'Non-ENOENT corrupt backup failure must be logged to stderr');
+    assert.equal(fs.readFileSync(settingsPath, 'utf8'), '{corrupt', 'Original corrupt file bytes must remain intact after failed backup');
+  } finally {
+    process.stderr.write = origStderrWrite;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('TC-V602-07: ui-bridge captures/strips tokens safely under restricted webviews and enforces POST /api/* contract', async () => {
+  assert.ok(renderUiBridgeScript().includes('installUiBridge'));
+  const validTok = 'a'.repeat(32);
+  const replaced = [];
+  const stored = new Map();
+  const calls = [];
+  const winNormal = {
+    location: { href: `http://127.0.0.1:41000/?foo=1&token=${validTok}#sec` },
+    sessionStorage: {
+      setItem: (k, v) => stored.set(k, v),
+      getItem: (k) => stored.get(k) || null,
+    },
+    history: { replaceState: (_s, _t, u) => replaced.push(u) },
+    fetch: async (endpoint, init) => {
+      calls.push({ endpoint, init });
+      if (endpoint === '/api/ok') return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      if (endpoint === '/api/err-json') {
+        return { ok: false, status: 403, json: async () => ({ error: { code: 'FORBIDDEN_LEASE', message: 'denied' } }) };
+      }
+      return {
+        ok: false,
+        status: 502,
+        json: async () => {
+          throw new SyntaxError('bad json');
+        },
+      };
+    },
+  };
+  installUiBridge(winNormal, URL);
+  assert.equal(winNormal.__STATUSBAR_HOST_BRIDGE__.hasToken(), true);
+  assert.equal(replaced[0], '/?foo=1#sec');
+  assert.equal(stored.get('__statusbar_sidecar_token__'), validTok);
+
+  await assert.rejects(() => winNormal.__STATUSBAR_HOST_BRIDGE__.request('https://evil.example/api/x'), /Invalid API endpoint/);
+  assert.deepEqual(await winNormal.__STATUSBAR_HOST_BRIDGE__.request('/api/ok', { a: 1 }), { ok: true });
+  assert.equal(calls[0].init.method, 'POST');
+  assert.equal(calls[0].init.credentials, 'omit');
+  assert.equal(calls[0].init.cache, 'no-store');
+  assert.equal(calls[0].init.headers['x-statusbar-token'], validTok);
+
+  await assert.rejects(
+    () => winNormal.__STATUSBAR_HOST_BRIDGE__.request('/api/err-json', {}),
+    (err) => err.status === 403 && err.code === 'FORBIDDEN_LEASE' && err.message === 'denied',
+  );
+  await assert.rejects(
+    () => winNormal.__STATUSBAR_HOST_BRIDGE__.request('/api/err-bad', {}),
+    (err) => err.status === 502 && err.code === 'HTTP_ERROR' && err.message === 'HTTP 502',
+  );
+
+  // Restricted storage & history must still keep token in closure
+  const winRestricted = {
+    location: { href: `http://127.0.0.1:41000/?token=${validTok}` },
+    sessionStorage: {
+      setItem: () => {
+        throw new Error('blocked');
+      },
+      getItem: () => {
+        throw new Error('blocked');
+      },
+    },
+    history: {
+      replaceState: () => {
+        throw new Error('blocked');
+      },
+    },
+    fetch: async () => ({ ok: true, status: 200, json: async () => ({}) }),
+  };
+  installUiBridge(winRestricted, URL);
+  assert.equal(winRestricted.__STATUSBAR_HOST_BRIDGE__.hasToken(), true);
+
+  // Missing query token + throwing sessionStorage.getItem falls back to empty token
+  const winNoTok = {
+    location: { href: 'http://127.0.0.1:41000/' },
+    sessionStorage: {
+      getItem: () => {
+        throw new Error('blocked');
+      },
+    },
+  };
+  installUiBridge(winNoTok, URL);
+  assert.equal(winNoTok.__STATUSBAR_HOST_BRIDGE__.hasToken(), false);
+
+  // Malformed URL falls back cleanly without throwing
+  const winBadUrl = { location: { href: 'http://[invalid' } };
+  installUiBridge(winBadUrl, class {
+    constructor() {
+      throw new TypeError('bad url');
+    }
+  });
+  assert.equal(winBadUrl.__STATUSBAR_HOST_BRIDGE__.hasToken(), false);
+});
+
+test('TC-V602-08: fs-atomic-lock logs non-ENOENT cleanup/heartbeat failures and handles stale lock race paths safely', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v602-lock-'));
+  const origStderr = process.stderr.write.bind(process.stderr);
+  let errBuf = '';
+  process.stderr.write = (chunk, ...rest) => {
+    errBuf += String(chunk || '');
+    return origStderr(chunk, ...rest);
+  };
+  try {
+    const target = path.join(tmpDir, 'data.json');
+    await assert.rejects(
+      () =>
+        writeFileAtomic(target, '{}', {
+          fsOps: {
+            ...fs.promises,
+            open: async () => {
+              throw Object.assign(new Error('disk write boom'), { code: 'EIO' });
+            },
+            unlink: async () => {
+              throw Object.assign(new Error('unlink boom'), { code: 'EACCES' });
+            },
+          },
+        }),
+      (err) => err?.code === 'EIO',
+    );
+    assert.ok(errBuf.includes('unlink boom'), 'Non-ENOENT temp cleanup error must be logged');
+
+    // Heartbeat utimes failure logs warning while lock held
+    const lockTarget = path.join(tmpDir, 'hb.json');
+    const releaseHb = await acquireDirLock(lockTarget, {
+      staleMs: 50,
+      fsOps: {
+        ...fs.promises,
+        utimes: async () => {
+          throw Object.assign(new Error('utimes boom'), { code: 'EACCES' });
+        },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 70));
+    await releaseHb();
+    assert.ok(errBuf.includes('utimes boom'), 'Heartbeat utimes failure must be logged');
+
+    // Non-retryable rename failure while reaping stale lock propagates
+    const staleTarget = path.join(tmpDir, 'stale.json');
+    const staleLockDir = `${staleTarget}.lock`;
+    fs.mkdirSync(staleLockDir);
+    const oldSec = (Date.now() - 10_000) / 1000;
+    fs.utimesSync(staleLockDir, oldSec, oldSec);
+    await assert.rejects(
+      () =>
+        acquireDirLock(staleTarget, {
+          staleMs: 100,
+          retries: 1,
+          minTimeoutMs: 5,
+          maxTimeoutMs: 5,
+          fsOps: {
+            ...fs.promises,
+            rename: async () => {
+              throw Object.assign(new Error('rename denied'), { code: 'EPERM_CUSTOM' });
+            },
+          },
+        }),
+      (err) => err?.code === 'EPERM_CUSTOM',
+    );
+  } finally {
+    process.stderr.write = origStderr;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('TC-V602-09: runtime-publisher tolerates corrupt active state, propagates non-ENOENT read errors, and guards teardownSync/post-teardown publish', async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v602-pub2-'));
+  try {
+    const hostDataDir = path.join(tmpRoot, 'host');
+    fs.mkdirSync(hostDataDir, { recursive: true });
+    const rtFile = path.join(hostDataDir, 'antigravity-statusbar-runtime.json');
+    const idA = `sb-${process.pid}-cccc3333`;
+    const idB = `sb-${process.pid}-dddd4444`;
+    const alive = () => true;
+
+    // Corrupt JSON on disk is ignored so a healthy instance can publish cleanly
+    fs.writeFileSync(rtFile, '{not-valid-json', 'utf8');
+    const pubA = createSettingsBridgePublisher({ hostDataDir, isProcessAliveFn: alive });
+    await pubA.publish({ baseUrl: 'http://127.0.0.1:42001', instanceId: idA });
+    assert.equal(JSON.parse(fs.readFileSync(rtFile, 'utf8')).instanceId, idA);
+
+    // teardownSync skips overwrite when lock directory is present
+    const lockDir = `${rtFile}.lock`;
+    fs.mkdirSync(lockDir);
+    pubA.teardownSync();
+    assert.equal(JSON.parse(fs.readFileSync(rtFile, 'utf8')).mode, 'active');
+    fs.rmdirSync(lockDir);
+
+    // teardownSync skips overwrite when another instance owns the file
+    const pubB = createSettingsBridgePublisher({ hostDataDir, isProcessAliveFn: alive });
+    await pubB.publish({ baseUrl: 'http://127.0.0.1:42002', instanceId: idB });
+    pubA.teardownSync();
+    assert.equal(JSON.parse(fs.readFileSync(rtFile, 'utf8')).instanceId, idB);
+
+    // teardownSync writes standby when self owns the file and no lock exists
+    pubB.teardownSync();
+    assert.equal(JSON.parse(fs.readFileSync(rtFile, 'utf8')).mode, 'standby');
+
+    // publish() after teardown() must NOT flip standby back to active
+    await pubB.publish({ baseUrl: 'http://127.0.0.1:42003', instanceId: idB });
+    assert.equal(JSON.parse(fs.readFileSync(rtFile, 'utf8')).mode, 'standby');
+
+    // Non-file target error in teardownSync/publish propagates
+    const dirHost = path.join(tmpRoot, 'dir-host');
+    fs.mkdirSync(dirHost, { recursive: true });
+    const pubDir = createSettingsBridgePublisher({ hostDataDir: dirHost, isProcessAliveFn: alive });
+    fs.mkdirSync(path.join(dirHost, 'antigravity-statusbar-runtime.json'), { recursive: true });
+    await assert.rejects(
+      () => pubDir.publish({ baseUrl: 'http://127.0.0.1:42004', instanceId: idA }),
+      /ERR_INVALID_SETTINGS_BRIDGE_FILE/,
+    );
+    await assert.rejects(() => pubDir.isSuperseded(), /ERR_INVALID_SETTINGS_BRIDGE_FILE/);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });

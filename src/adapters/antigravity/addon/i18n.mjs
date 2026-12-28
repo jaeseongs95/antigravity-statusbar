@@ -162,6 +162,8 @@ settingsImportInvalid|Invalid settings JSON file.|올바른 설정 JSON 파일�
 copySummaryBtn|Copy Summary|요약 복사
 summaryCopied|Status summary copied.|상태 요약을 복사했습니다.
 summaryCopyFailed|Failed to copy summary.|요약 복사에 실패했습니다.
+genericError|Error|오류
+redactedFallback|[REDACTED]|[가려짐]
 `.trim();
 
   const STRINGS = { en: {}, ko: {} };
@@ -171,18 +173,18 @@ summaryCopyFailed|Failed to copy summary.|요약 복사에 실패했습니다.
     STRINGS.ko[k] = koVal;
   }
 
-  const KO_BREAKDOWN_LABELS = {
-    System: '시스템',
-    'System Prompt': '시스템 프롬프트',
-    'Chat Messages': '대화 메시지',
-    'User Messages': '사용자 메시지',
-    'Assistant Messages': '응답 메시지',
-    Tools: '도구',
-    'Tool Results': '도구 결과',
-    'Files / Context': '파일 · 컨텍스트',
-    Thoughts: '사고 과정',
-    Other: '기타',
-  };
+  const KO_BREAKDOWN_LABELS = new Map([
+    ['System', '시스템'],
+    ['System Prompt', '시스템 프롬프트'],
+    ['Chat Messages', '대화 메시지'],
+    ['User Messages', '사용자 메시지'],
+    ['Assistant Messages', '응답 메시지'],
+    ['Tools', '도구'],
+    ['Tool Results', '도구 결과'],
+    ['Files / Context', '파일 · 컨텍스트'],
+    ['Thoughts', '사고 과정'],
+    ['Other', '기타'],
+  ]);
 
   let locale = initialLocale === E.LOC.EN ? E.LOC.EN : E.LOC.KO;
 
@@ -198,7 +200,7 @@ summaryCopyFailed|Failed to copy summary.|요약 복사에 실패했습니다.
   }
 
   function t() {
-    return STRINGS[locale] || STRINGS[E.LOC.KO];
+    return locale === E.LOC.EN ? STRINGS.en : STRINGS.ko;
   }
 
   function formatTokens(n) {
@@ -216,8 +218,8 @@ summaryCopyFailed|Failed to copy summary.|요약 복사에 실패했습니다.
   }
 
   function localizeBreakdownLabel(rawLabel) {
-    if (locale === E.LOC.KO && Object.hasOwn(KO_BREAKDOWN_LABELS, rawLabel)) {
-      return KO_BREAKDOWN_LABELS[rawLabel];
+    if (locale === E.LOC.KO && KO_BREAKDOWN_LABELS.has(rawLabel)) {
+      return KO_BREAKDOWN_LABELS.get(rawLabel);
     }
     return rawLabel;
   }

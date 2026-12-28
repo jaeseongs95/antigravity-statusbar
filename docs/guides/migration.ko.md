@@ -1,14 +1,28 @@
 # 마이그레이션 가이드
 
-[English](migration.md) · [문서 목차](../guide.ko.md)
+**한국어** | [English](migration.md) · [문서 목차](../guide.ko.md)
 
-이 가이드는 `v6.0.0`(`AddonManifest.v4` 모듈형 렌더러 번들)으로 업그레이드하는 절차, 제거된 `window.statusbarAddons` 전역에서 피어 플러그인을 이전하는 방법, 구버전 v2·v3 설치에서 업그레이드하는 절차를 안내합니다.
+이 가이드는 `v6.1.0`(Extenra `v6.1.0` 인터페이스 계약, `AnalyzerPolicyV1` 및 `AddonManifest.v4` 모듈형 렌더러 번들)으로 업그레이드하는 절차, 제거된 `window.statusbarAddons` 전역에서 피어 플러그인을 이전하는 방법, 구버전 v2·v3 설치에서 업그레이드하는 절차를 안내합니다.
 
 ## 사전 요구사항
 
 - Node.js `24.0.0` 이상
-- [Extenra](https://github.com/jaeseongs95/extenra) `6.0.0` 이상
-- `antigravity-statusbar` `6.0.0` 이상 (피어 `window.statusbarAddons` 전역은 `v3.5.2`에서 제거됨)
+- [Extenra](https://github.com/jaeseongs95/extenra) `6.1.0` 이상
+- `antigravity-statusbar` `6.1.0` 이상 (피어 `window.statusbarAddons` 전역은 `v3.5.2`에서 제거됨)
+
+## `v6.0.x`에서 `v6.1.0`으로 업그레이드하기
+
+`v6.1.0`은 **Extenra `6.1.0` 이상**에 맞춰 `AnalyzerPolicyV1` 교차 모듈 정적 분석 0진단 준수, closed Shadow DOM 오버레이 격리, 호스트 내부 DOM 마커 의존 제거, 그리고 네이티브 Node `require()` 호환을 위한 `runtime/renderer/package.json` 명시적 CommonJS 선언이 포함된 13개 파일 모듈형 `runtime/renderer/` 번들을 반영합니다.
+
+1. 데스크톱 Extenra 호스트를 `v6.1.0` 이상으로 업그레이드합니다(`node bin/addon-host.js --upgrade`).
+2. `npm run install-plugin`으로 `antigravity-statusbar` `v6.1.0`을 설치합니다(기존 `data/settings.json`은 그대로 보존됩니다).
+3. 갱신된 Merkle SHA-256 신뢰 핀을 1회 승인합니다.
+
+   ```bash
+   node bin/addon-host.js trust approve antigravity-statusbar
+   ```
+
+4. Antigravity 데스크톱을 재시작하고 원격 웹 사용 시 원격 웹 번들을 다시 빌드합니다(`node bin/addon-host.js --build-remote --out-dir ~/.gemini/antigravity/remote-dist`).
 
 ## `v5.x`에서 `v6.0.0`으로 업그레이드하기
 

@@ -189,3 +189,89 @@ export function assertRendererPublisherPort(port) {
   }
   return port;
 }
+
+/**
+ * Trims leading and trailing ASCII/BOM whitespace without relying on mutable `String.prototype.trim`.
+ *
+ * @param {unknown} raw
+ * @returns {string}
+ */
+export function trimSafe(raw) {
+  if (typeof raw !== 'string') return '';
+  let s = 0;
+  let e = raw.length;
+  while (s < e) {
+    const ch = raw[s];
+    if (
+      ch === ' ' ||
+      ch === '\t' ||
+      ch === '\n' ||
+      ch === '\r' ||
+      ch === '\f' ||
+      ch === '\v' ||
+      ch === '\u00a0' ||
+      ch === '\ufeff'
+    ) {
+      s += 1;
+    } else {
+      break;
+    }
+  }
+  while (e > s) {
+    const ch = raw[e - 1];
+    if (
+      ch === ' ' ||
+      ch === '\t' ||
+      ch === '\n' ||
+      ch === '\r' ||
+      ch === '\f' ||
+      ch === '\v' ||
+      ch === '\u00a0' ||
+      ch === '\ufeff'
+    ) {
+      e -= 1;
+    } else {
+      break;
+    }
+  }
+  if (s === 0 && e === raw.length) return raw;
+  let out = '';
+  for (let i = s; i < e; i += 1) out += raw[i];
+  return out;
+}
+
+/**
+ * Logs a sanitized warning detail safely across hostile or null-prototype error values.
+ *
+ * @param {string} scope
+ * @param {unknown} err
+ * @returns {void}
+ */
+export function safeLogWarn(scope, err) {
+  if (typeof console === 'undefined' || typeof console.warn !== 'function') return;
+  const ownHas = Object.hasOwn;
+  const hasOwn = (obj, key) => obj !== null && (typeof obj === 'object' || typeof obj === 'function') && ownHas(obj, key);
+  let safeDetail = 'ERR_UNKNOWN';
+  try {
+    if (typeof err === 'string') {
+      safeDetail = trimSafe(err) || 'ERR_UNKNOWN';
+    } else if (err && typeof err === 'object') {
+      const msg = hasOwn(err, 'message') ? err.message : undefined;
+      const code = hasOwn(err, 'code') ? err.code : undefined;
+      const name = hasOwn(err, 'name') ? err.name : undefined;
+      if (typeof msg === 'string' && trimSafe(msg)) safeDetail = trimSafe(msg);
+      else if (typeof code === 'string' && trimSafe(code)) safeDetail = trimSafe(code);
+      else if (typeof name === 'string' && trimSafe(name)) safeDetail = trimSafe(name);
+      else safeDetail = String(err);
+    } else if (err !== undefined && err !== null) {
+      safeDetail = String(err);
+    }
+  } catch {
+    safeDetail = 'ERR_UNSERIALIZABLE_ERROR';
+  }
+  try {
+    console.warn(`[statusbar] ${scope}:`, safeDetail);
+  } catch {
+    // Never propagate console failures across lifecycle boundaries
+  }
+}

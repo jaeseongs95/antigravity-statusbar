@@ -2,8 +2,9 @@ import http from 'node:http';
 import https from 'node:https';
 
 import { DomainError, ERROR_CODES } from '../../core/i18n/error-codes.mjs';
+import { TRANSPORT_ERROR_CODE } from '../../core/model/enums.mjs';
 
-const MAX_RESPONSE_BYTES = 4 * 1024 * 1024; // 4 MiB hard cap (F3)
+const MAX_RESPONSE_BYTES = 4 * 1024 * 1024; // 4 MiB hard cap
 const DEFAULT_RPC_TIMEOUT_MS = 8_000;
 const DEFAULT_STREAM_TIMEOUT_MS = 6_000;
 const QUOTA_TTL_MS = 15_000;
@@ -55,7 +56,11 @@ export function parseLoopbackLsAddress(rawAddress) {
     );
   }
 
-  const port = Number(parsed.port);
+  const port = parsed.port
+    ? Number(parsed.port)
+    : /:\d+(?:\/|$)/.test(trimmed)
+      ? (parsed.protocol === 'https:' ? 443 : 80)
+      : Number.NaN;
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new DomainError(
       ERROR_CODES.TELEMETRY_UNAVAILABLE,
@@ -181,13 +186,26 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
 
         // Strict redirect refusal
         if (status >= 300 && status < 400) {
-          res.on('error', () => {});
+          res.on('error', (streamErr) => {
+            if (!settled) {
+              done(
+                new DomainError(
+                  ERROR_CODES.TELEMETRY_UNAVAILABLE,
+                  502,
+                  `LS RPC ${method} redirect stream error: ${streamErr?.message || String(streamErr)}`,
+                  undefined,
+                  { cause: streamErr },
+                ),
+              );
+            }
+          });
           res.destroy();
           done(
             new DomainError(
               ERROR_CODES.TELEMETRY_UNAVAILABLE,
               502,
               `LS RPC ${method} returned unexpected redirect (${status}).`,
+              { upstreamStatus: status },
             ),
           );
           return;
@@ -202,6 +220,8 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
               ERROR_CODES.TELEMETRY_UNAVAILABLE,
               502,
               `LS RPC ${method} response error: ${err.message}`,
+              undefined,
+              { cause: err },
             ),
           );
         });
@@ -216,7 +236,7 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
                 ERROR_CODES.TELEMETRY_UNAVAILABLE,
                 502,
                 `LS RPC ${method} exceeded 4MB response cap.`,
-                { reason: 'RESPONSE_CAP_EXCEEDED' },
+                { reason: TRANSPORT_ERROR_CODE.RESPONSE_CAP_EXCEEDED },
               ),
             );
             return;
@@ -238,6 +258,7 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
                 ERROR_CODES.TELEMETRY_UNAVAILABLE,
                 502,
                 `LS RPC ${method} failed with HTTP ${status}.`,
+                { upstreamStatus: status },
               ),
             );
             return;
@@ -245,12 +266,14 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
           try {
             const parsed = text.trim() ? JSON.parse(text) : {};
             done(null, parsed);
-          } catch {
+          } catch (parseErr) {
             done(
               new DomainError(
                 ERROR_CODES.TELEMETRY_UNAVAILABLE,
                 502,
                 `LS RPC ${method} returned invalid JSON.`,
+                undefined,
+                { cause: parseErr },
               ),
             );
           }
@@ -263,6 +286,8 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
             ERROR_CODES.TELEMETRY_UNAVAILABLE,
             502,
             `LS RPC ${method} connection error: ${err.message}`,
+            undefined,
+            { cause: err },
           ),
         );
       });
@@ -283,7 +308,7 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
   }
 
   /**
-   * Reads the first data frame from a Connect 5-byte framed server stream (F3):
+   * Reads the first data frame from a Connect 5-byte framed server stream:
    * 1. Verifies res.statusCode === 200 and content-type includes application/connect+json first.
    * 2. Verifies 4-byte frame length <= 4MB before buffering.
    * 3. Attaches permanent 'error' listeners before calling destroy() after 1st frame.
@@ -309,7 +334,7 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
       const reqOptions = buildRpcRequestOptions(method, 'application/connect+json', bodyBuf.length);
 
       const req = transportModule.request(reqOptions, (res) => {
-        // F3: Attach permanent error listener immediately to prevent ERR_STREAM_PREMATURE_CLOSE crash
+        // Attach permanent error listener immediately to prevent ERR_STREAM_PREMATURE_CLOSE crash
         res.on('error', (err) => {
           if (!settled) {
             done(
@@ -317,6 +342,8 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
                 ERROR_CODES.TELEMETRY_UNAVAILABLE,
                 502,
                 `LS stream ${method} error: ${err.message}`,
+                undefined,
+                { cause: err },
               ),
             );
           }
@@ -325,7 +352,7 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
         const status = res.statusCode ?? 0;
         const contentType = String(res.headers['content-type'] || '').toLowerCase();
 
-        // F3: Check status === 200 and content-type before reading frame bytes
+        // Check status === 200 and content-type before reading frame bytes
         if (status !== 200 || !contentType.includes('application/connect+json')) {
           res.destroy();
           req.destroy();
@@ -334,6 +361,7 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
               ERROR_CODES.TELEMETRY_UNAVAILABLE,
               502,
               `LS stream ${method} invalid status/content-type (${status}, ${contentType}).`,
+              { upstreamStatus: status },
             ),
           );
           return;
@@ -355,17 +383,17 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
             frameFlags = headerBuf[0];
             expectedFrameLen = headerBuf.readUInt32BE(1);
 
-            // F3: Verify frame length <= 4MB before buffering full payload
+            // Verify frame length <= 4MB before buffering full payload
             if (expectedFrameLen > MAX_RESPONSE_BYTES) {
               res.destroy();
               req.destroy();
-              done(
-                new DomainError(
-                  ERROR_CODES.TELEMETRY_UNAVAILABLE,
-                  502,
-                  `LS stream ${method} frame length ${expectedFrameLen} exceeds 4MB cap.`,
-                ),
+              const oversizeErr = new DomainError(
+                ERROR_CODES.TELEMETRY_UNAVAILABLE,
+                502,
+                `LS stream ${method} frame length ${expectedFrameLen} exceeds 4MB cap.`,
+                { reason: TRANSPORT_ERROR_CODE.STREAM_FRAME_TOO_LARGE },
               );
+              done(oversizeErr);
               return;
             }
           }
@@ -373,7 +401,7 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
           if (expectedFrameLen !== null && bufferedBytes >= 5 + expectedFrameLen) {
             const fullBuf = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, bufferedBytes);
             const framePayload = fullBuf.subarray(5, 5 + expectedFrameLen);
-            // F3: Permanent error listeners are already attached on both req and res
+            // Permanent error listeners are already attached on both req and res
             res.destroy();
             req.destroy();
 
@@ -393,16 +421,27 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
               if ((frameFlags & 0x02) !== 0) {
                 // End-of-stream trailer frame before any data frame
                 const errMsg = parsed?.error?.message || `LS stream ${method} ended without data.`;
-                done(new DomainError(ERROR_CODES.TELEMETRY_UNAVAILABLE, 502, errMsg));
+                const grpcCode =
+                  typeof parsed?.error?.code === 'string' ? parsed.error.code.toUpperCase() : undefined;
+                done(
+                  new DomainError(
+                    ERROR_CODES.TELEMETRY_UNAVAILABLE,
+                    502,
+                    errMsg,
+                    grpcCode ? { grpcCode } : undefined,
+                  ),
+                );
                 return;
               }
               done(null, parsed);
-            } catch {
+            } catch (parseErr) {
               done(
                 new DomainError(
                   ERROR_CODES.TELEMETRY_UNAVAILABLE,
                   502,
                   `LS stream ${method} frame contained invalid JSON.`,
+                  undefined,
+                  { cause: parseErr },
                 ),
               );
             }
@@ -422,7 +461,7 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
         });
       });
 
-      // F3: Permanent error listener on req before any destroy()
+      // Permanent error listener on req before any destroy()
       req.on('error', (err) => {
         if (!settled) {
           done(
@@ -430,6 +469,8 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
               ERROR_CODES.TELEMETRY_UNAVAILABLE,
               502,
               `LS stream ${method} request error: ${err.message}`,
+              undefined,
+              { cause: err },
             ),
           );
         }
@@ -465,18 +506,18 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
   }
 
   function isOversizeResponseError(err) {
-    return Boolean(
-      err?.details?.reason === 'RESPONSE_CAP_EXCEEDED' ||
-        (typeof err?.message === 'string' && err.message.includes('4MB')),
+    return (
+      err?.details?.reason === TRANSPORT_ERROR_CODE.RESPONSE_CAP_EXCEEDED ||
+      err?.details?.reason === TRANSPORT_ERROR_CODE.STREAM_FRAME_TOO_LARGE
     );
   }
 
   /**
    * Bounded overshoot tail reader for GetCascadeTrajectoryGeneratorMetadata (-20/-60/-180).
-   * F2: When approxIndex is missing/<=0, uses cached tail offset for O(1) subsequent polls;
+   * When approxIndex is missing/<=0, uses cached tail offset for O(1) subsequent polls;
    * on cache miss, probes offset=0 first and falls back to bounded exponential + binary
    * search to land cleanly on the final <4MB tail window in O(log N) calls.
-   * ISS-04: Only probes/falls back on RESPONSE_CAP_EXCEEDED (>4MB); non-oversize errors
+   * Only probes/falls back on RESPONSE_CAP_EXCEEDED (>4MB); non-oversize errors
    * (504 timeouts, connection failures, 502 upstream errors) propagate immediately.
    *
    * @param {string} cascadeId
@@ -742,6 +783,9 @@ export function createLsTransport({ lsAddress, csrfToken = '', clock = () => Dat
         quotaBackoffMs = Math.min(quotaBackoffMs * 2, QUOTA_MAX_BACKOFF_MS);
         return { data: quotaCache, stale: true, fetchedAt: now };
       }
+      process.stderr.write(
+        `[ls-transport] quota summary refresh failed (serving stale=${Boolean(quotaCache)}): ${err?.message || String(err)}\n`,
+      );
       if (quotaCache) {
         return { data: quotaCache, stale: true, fetchedAt: now };
       }

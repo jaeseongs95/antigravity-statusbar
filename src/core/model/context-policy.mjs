@@ -22,7 +22,7 @@ export const AUTO_COMPACT_WHILE_RUNNING_MODES = Object.freeze([
   AUTO_COMPACT_WHILE_RUNNING_MODE.DEFER,
 ]);
 
-const CUSTOM_BUTTON_ID_PATTERN = /^[A-Za-z0-9_-]{1,48}$/;
+const CUSTOM_BUTTON_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/;
 
 export const PRESET_LIMITS = Object.freeze([
   32_000,
@@ -149,6 +149,11 @@ export function normalizeAutoCompactWhileRunning(rawMode) {
   );
 }
 
+const AUTO_RESUME_PROMPT_EN =
+  'Auto-compaction completed after reaching the context limit. If a task was interrupted mid-execution, check the current conversation and actual workspace state and continue from where you left off. If the task was already finished, briefly confirm completion.';
+const AUTO_RESUME_PROMPT_KO =
+  '컨텍스트 한도 도달로 자동 압축이 완료되었습니다. 압축 직전 진행 중이던 미완료 작업이 있다면 현재 대화 내용과 실제 작업 상태를 확인해 중단된 지점부터 이어서 계속 진행해 주세요. 이미 작업이 완료된 상태라면 짧게 완료 여부만 알려 주세요.';
+
 /**
  * Builds the single-shot continuation prompt sent after an interrupted RUNNING session
  * finishes auto-compaction and lands in IDLE.
@@ -158,9 +163,22 @@ export function normalizeAutoCompactWhileRunning(rawMode) {
  */
 export function buildAutoResumePrompt(locale = LOCALE.KO) {
   if (locale === LOCALE.EN) {
-    return 'Auto-compaction completed after reaching the context limit. If a task was interrupted mid-execution, check the current conversation and actual workspace state and continue from where you left off. If the task was already finished, briefly confirm completion.';
+    return AUTO_RESUME_PROMPT_EN;
   }
-  return '컨텍스트 한도 도달로 자동 압축이 완료되었습니다. 압축 직전 진행 중이던 미완료 작업이 있다면 현재 대화 내용과 실제 작업 상태를 확인해 중단된 지점부터 이어서 계속 진행해 주세요. 이미 작업이 완료된 상태라면 짧게 완료 여부만 알려 주세요.';
+  return AUTO_RESUME_PROMPT_KO;
+}
+
+/**
+ * Checks whether a user-input message text matches a statusbar-generated auto-resume prompt
+ * so telemetry and circuit breakers never mistake automated continuation for manual user input.
+ *
+ * @param {unknown} text
+ * @returns {boolean}
+ */
+export function isAutoResumePromptText(text) {
+  if (typeof text !== 'string') return false;
+  const trimmed = text.trim();
+  return trimmed === AUTO_RESUME_PROMPT_KO || trimmed === AUTO_RESUME_PROMPT_EN;
 }
 
 /**
@@ -175,7 +193,7 @@ export function validateAddonId(rawId) {
     throw new DomainError(
       ERROR_CODES.INVALID_SETTINGS_PATCH,
       400,
-      'Addon id must match [A-Za-z0-9_-]{1,48}.',
+      'Addon id must match [A-Za-z0-9][A-Za-z0-9_-]{0,47}.',
     );
   }
   return id;
@@ -195,18 +213,25 @@ export function validateAddonDescriptor(raw) {
       'Each addon must be an object with id, label, and command.',
     );
   }
-  const id = validateAddonId(raw.id);
-  const label = typeof raw.label === 'string' ? raw.label.trim() : '';
-  const command = typeof raw.command === 'string' ? raw.command.trim() : '';
+  const id = validateAddonId(Object.hasOwn(raw, 'id') ? raw.id : undefined);
+  const rawLabel = Object.hasOwn(raw, 'label') ? raw.label : undefined;
+  const rawCommand = Object.hasOwn(raw, 'command') ? raw.command : undefined;
+  const rawDescription = Object.hasOwn(raw, 'description') ? raw.description : undefined;
+  const rawSlot = Object.hasOwn(raw, 'slot') ? raw.slot : undefined;
+  const rawOrder = Object.hasOwn(raw, 'order') ? raw.order : undefined;
+  const rawEnabled = Object.hasOwn(raw, 'enabled') ? raw.enabled : undefined;
+  const rawSourceField = Object.hasOwn(raw, 'source') ? raw.source : undefined;
+  const label = typeof rawLabel === 'string' ? rawLabel.trim() : '';
+  const command = typeof rawCommand === 'string' ? rawCommand.trim() : '';
   const description =
-    typeof raw.description === 'string' ? raw.description.trim().slice(0, 120) : '';
-  const slot = raw.slot === ADDON_SLOT.LEFT ? ADDON_SLOT.LEFT : ADDON_SLOT.RIGHT;
+    typeof rawDescription === 'string' ? rawDescription.trim().slice(0, 120) : '';
+  const slot = rawSlot === ADDON_SLOT.LEFT ? ADDON_SLOT.LEFT : ADDON_SLOT.RIGHT;
   const order =
-    typeof raw.order === 'number' && Number.isFinite(raw.order)
-      ? Math.max(-999, Math.min(999, Math.round(raw.order)))
+    typeof rawOrder === 'number' && Number.isFinite(rawOrder)
+      ? Math.max(-999, Math.min(999, Math.round(rawOrder)))
       : 100;
-  const enabled = raw.enabled === undefined ? true : Boolean(raw.enabled);
-  const rawSource = typeof raw.source === 'string' ? raw.source.trim().toLowerCase() : ADDON_SOURCE.AGENT;
+  const enabled = rawEnabled === undefined ? true : Boolean(rawEnabled);
+  const rawSource = typeof rawSourceField === 'string' ? rawSourceField.trim().toLowerCase() : ADDON_SOURCE.AGENT;
   const source =
     rawSource === ADDON_SOURCE.PLUGIN ||
     rawSource === ADDON_SOURCE.USER ||
@@ -375,7 +400,7 @@ export function resolveModelCustomLimit(modelLimits, modelName) {
  * Precedence (Option A): session > per-model global > all-models default > host default.
  * Never mutates host global settings; when hostMaxTokens is known (> 0),
  * clamps custom soft limit to hostMaxTokens to avoid misleading >100% ceilings
- * while preventing division by zero when hostMaxTokens is 0 or unavailable (F4).
+ * while preventing division by zero when hostMaxTokens is 0 or unavailable.
  *
  * @param {{
  *   hostMaxTokens: number | null | undefined,
@@ -403,22 +428,23 @@ export function resolveEffectiveLimit({
       ? Math.floor(hostMaxTokens)
       : 0;
 
+  const isValidPositiveNumber = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
   const customSource =
-    typeof sessionCustomLimit === 'number'
+    isValidPositiveNumber(sessionCustomLimit)
       ? LIMIT_SOURCE.SESSION
-      : typeof modelCustomLimit === 'number'
+      : isValidPositiveNumber(modelCustomLimit)
         ? LIMIT_SOURCE.MODEL
-        : typeof defaultCustomLimit === 'number'
+        : isValidPositiveNumber(defaultCustomLimit)
           ? LIMIT_SOURCE.DEFAULT
           : LIMIT_SOURCE.HOST;
 
   const customLimit =
     customSource === LIMIT_SOURCE.SESSION
-      ? sessionCustomLimit
+      ? Math.floor(sessionCustomLimit)
       : customSource === LIMIT_SOURCE.MODEL
-        ? modelCustomLimit
+        ? Math.floor(modelCustomLimit)
         : customSource === LIMIT_SOURCE.DEFAULT
-          ? defaultCustomLimit
+          ? Math.floor(defaultCustomLimit)
           : null;
 
   if (customLimit !== null) {
@@ -497,7 +523,7 @@ export function evaluateContextThreshold({ usedTokens, effectiveLimit }) {
  * @returns {Map<string, { limit: number, updatedAt: number }>}
  */
 export function pruneSessionOverrides(entries, maxEntries = MAX_SESSION_OVERRIDES) {
-  const list = [];
+  const byId = new Map();
   const iterable = entries instanceof Map ? entries.entries() : Array.isArray(entries) ? entries : [];
 
   for (const pair of iterable) {
@@ -509,7 +535,8 @@ export function pruneSessionOverrides(entries, maxEntries = MAX_SESSION_OVERRIDE
     try {
       sessionId = validateSessionId(rawId);
       limit = validateCustomLimit(value.limit);
-    } catch {
+    } catch (err) {
+      if (!(err instanceof DomainError)) throw err;
       continue;
     }
     if (limit === null) continue;
@@ -517,9 +544,13 @@ export function pruneSessionOverrides(entries, maxEntries = MAX_SESSION_OVERRIDE
       typeof value.updatedAt === 'number' && Number.isFinite(value.updatedAt)
         ? Math.floor(value.updatedAt)
         : 0;
-    list.push([sessionId, { limit, updatedAt }]);
+    const prev = byId.get(sessionId);
+    if (!prev || updatedAt >= prev[1].updatedAt) {
+      byId.set(sessionId, [sessionId, { limit, updatedAt }]);
+    }
   }
 
+  const list = Array.from(byId.values());
   list.sort((a, b) => a[1].updatedAt - b[1].updatedAt);
   const sliced = list.length > maxEntries ? list.slice(list.length - maxEntries) : list;
   return new Map(sliced);
@@ -545,7 +576,8 @@ export function pruneModelLimits(entries, maxEntries = MAX_MODEL_LIMITS) {
     try {
       model = validateModelName(rawModel);
       limit = validateCustomLimit(value.limit);
-    } catch {
+    } catch (err) {
+      if (!(err instanceof DomainError)) throw err;
       continue;
     }
     if (limit === null) continue;

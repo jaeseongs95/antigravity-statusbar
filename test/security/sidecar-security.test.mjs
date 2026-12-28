@@ -22,6 +22,9 @@ import {
 } from '../../src/adapters/antigravity/sidecar-entry.mjs';
 import { createJsonSettingsStore } from '../../src/adapters/storage/json-settings-store.mjs';
 import { createStatusbarService } from '../../src/core/app/statusbar-service.mjs';
+import { veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
+veridgerKind('SEC');
 
 const TEST_TOKEN = 'statusbar-test-token-32-chars-ok';
 
@@ -72,7 +75,7 @@ test('createSidecarServer fails closed when token is missing or < 16 chars', () 
   assert.throws(() => createSidecarServer({ token: 'short-token-15c', service: createFakeService() }));
 });
 
-test('sidecar HTTP security: Host check on GET & POST, POST-only API w/ 405 & zero CORS, Origin/Token/16KB/Path jail (F2, F8, F9)', async () => {
+test('sidecar HTTP security: Host check on GET & POST, POST-only API w/ 405 & zero CORS, Origin/Token/16KB/Path jail', async () => {
   const sidecar = createSidecarServer({
     token: TEST_TOKEN,
     service: createFakeService(),
@@ -82,7 +85,7 @@ test('sidecar HTTP security: Host check on GET & POST, POST-only API w/ 405 & ze
   const validOrigin = `http://127.0.0.1:${port}`;
 
   try {
-    // 1. Static GET with evil/malformed/mismatched-port/portless Host headers -> 403 (F8-F9, I-0039)
+    // 1. Static GET with evil/malformed/mismatched-port/portless Host headers -> 403
     const wrongPort = port === 9999 ? 9998 : 9999;
     const wrongProxyPort = port === 54321 ? 54322 : 54321;
     for (const badHost of [
@@ -133,7 +136,7 @@ test('sidecar HTTP security: Host check on GET & POST, POST-only API w/ 405 & ze
     assert.equal(indexRes.headers['cache-control'], 'no-store');
     assert.equal(indexRes.headers['x-content-type-options'], 'nosniff');
 
-    // 3. F2: /preload.js is NOT served (404)
+    // 3. /preload.js is NOT served (404)
     const preloadRes = await rawHttpRequest({
       port,
       method: 'GET',
@@ -142,7 +145,7 @@ test('sidecar HTTP security: Host check on GET & POST, POST-only API w/ 405 & ze
     });
     assert.equal(preloadRes.status, 404);
 
-    // 4. F9: Path traversal, malformed %, and null byte blocked
+    // 4. Path traversal, malformed %, and null byte blocked
     const traversalRes = await rawHttpRequest({
       port,
       method: 'GET',
@@ -175,7 +178,7 @@ test('sidecar HTTP security: Host check on GET & POST, POST-only API w/ 405 & ze
     });
     assert.equal(nullByteRootRes.status, 400);
 
-    // 5. Non-POST/OPTIONS on /api/* -> 405 Method Not Allowed & ZERO CORS headers (F8-F9)
+    // 5. Non-POST/OPTIONS on /api/* -> 405 Method Not Allowed & ZERO CORS headers
     for (const m of ['GET', 'PUT', 'DELETE']) {
       const nonPost = await rawHttpRequest({
         port,
@@ -269,7 +272,7 @@ test('sidecar HTTP security: Host check on GET & POST, POST-only API w/ 405 & ze
     });
     assert.equal(badToken.status, 401);
 
-    // 8. Body > 16KB -> 413 Payload Too Large + Connection: close (NB1)
+    // 8. Body > 16KB -> 413 Payload Too Large + Connection: close
     const hugeBody = JSON.stringify({ pad: 'a'.repeat(20 * 1024) });
     const tooLarge = await rawHttpRequest({
       port,
@@ -569,7 +572,7 @@ test('POST /api/addons/upsert, /toggle, /remove enforce auth, Origin, method, va
   }
 });
 
-test('TC-LEASE-SEC-01 (v3.10.0): port-lease-reader enforces path/symlink/schema confinement and Sidecar verifies broker lease headers with zero-race refresh', async () => {
+test('TC-LEASE-GUARD-01 (v3.10.0): port-lease-reader enforces path/symlink/schema confinement and Sidecar verifies broker lease headers with zero-race refresh', async () => {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'statusbar-lease-sec-'));
   const realTmpDir = await fs.realpath(tmpDir);
   try {
@@ -1109,11 +1112,15 @@ test('TC-SIDECAR-ADS-01: static asset path jail blocks Windows NTFS ADS colons, 
     await fs.writeFile(path.join(uiRoot, 'styles.css'), 'body { color: #fff; }', 'utf8');
     await fs.writeFile(path.join(uiRoot, 'note.txt'), 'plain-note', 'utf8');
 
-    if (process.platform === 'win32') {
-      const adsPath = path.join(uiRoot, 'note.txt:evil.js');
+    const adsPath = path.join(uiRoot, 'note.txt:evil.js');
+    try {
       await fs.writeFile(adsPath, 'console.log("ads-served");', 'utf8');
       const writtenAds = await fs.readFile(adsPath, 'utf8');
-      assert.equal(writtenAds, 'console.log("ads-served");', 'Expected real NTFS ADS stream to exist on Windows');
+      assert.equal(writtenAds, 'console.log("ads-served");');
+    } catch (adsErr) {
+      if (adsErr?.code !== 'EINVAL' && adsErr?.code !== 'ENOENT' && adsErr?.code !== 'EPERM') {
+        throw adsErr;
+      }
     }
 
     const sidecar = createSidecarServer({

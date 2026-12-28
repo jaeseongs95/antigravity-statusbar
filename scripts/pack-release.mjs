@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Deterministic release archive (.tar.gz) & SHA256SUMS.txt packager for Extenra v6.0.0+.
+ * Deterministic release archive (.tar.gz) & SHA256SUMS.txt packager for Extenra v6.1.0+.
  *
  * Produces:
  *   - `<outDir>/antigravity-statusbar-v<version>.tar.gz`
@@ -18,7 +18,7 @@
  */
 
 import crypto from 'node:crypto';
-import { realpathSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,23 +32,26 @@ import {
 } from '../src/core/node-version-guard.mjs';
 
 const isCli = isCliEntrypoint(fileURLToPath(import.meta.url), process.argv[1], {
-  realpathSync,
+  realpathSync: realpathSync.native || realpathSync,
+  statSync,
   resolvePath: path.resolve,
 });
 enforceEntrypointNodeVersion({ label: 'pack-release', isCli });
 
 const [
   {
-    RENDERER_BUNDLE_ENTRY_FILE,
     RENDERER_BUNDLE_FORMAT,
-    RENDERER_BUNDLE_ROOT_DIR,
     computeRendererBundleSha256,
     renderAddonRendererBundleFiles,
   },
   { assertNoSymlinkAncestors, resolveSafeLocalPath, WINDOWS_DOS_DEVICE_RE },
+  { writeFileAtomic },
+  { FS_ERROR_CODE },
 ] = await Promise.all([
   import('../src/adapters/antigravity/addon/bundle-builder.mjs'),
   import('../src/adapters/shared/fs-safety.mjs'),
+  import('../src/adapters/storage/fs-atomic-lock.mjs'),
+  import('../src/core/model/enums.mjs'),
 ]);
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -109,6 +112,10 @@ export function parsePackArgs(argv) {
     } else if (arg === '--out-dir') {
       outDir = assertSafeCliPath(argv[i + 1], '--out-dir');
       i += 1;
+    } else if (arg.startsWith('-')) {
+      throw new Error(`Unknown flag: ${arg}`);
+    } else {
+      throw new Error(`Unexpected positional argument: ${arg}`);
     }
   }
   return { outDir, check };
@@ -118,7 +125,7 @@ async function lstatSafe(targetPath) {
   try {
     return await fs.lstat(targetPath);
   } catch (err) {
-    if (err && err.code === 'ENOENT') return null;
+    if (err && err.code === FS_ERROR_CODE.ENOENT) return null;
     throw err;
   }
 }
@@ -163,13 +170,26 @@ function writeOctal(buf, offset, length, value) {
   buf[offset + length - 1] = 0;
 }
 
+function truncateUtf8Bytes(str, maxBytes) {
+  let bytes = 0;
+  let end = 0;
+  for (const ch of str) {
+    const chBytes = Buffer.byteLength(ch, 'utf8');
+    if (bytes + chBytes > maxBytes) break;
+    bytes += chBytes;
+    end += ch.length;
+  }
+  return Buffer.from(str.slice(0, end), 'utf8');
+}
+
 function buildTarHeader(nameStr, size, typeFlag = '0') {
   const header = Buffer.alloc(512, 0);
   const nameBytes = Buffer.from(nameStr, 'utf8');
   if (nameBytes.length <= 100) {
     nameBytes.copy(header, 0, 0, nameBytes.length);
   } else {
-    nameBytes.copy(header, 0, 0, 100);
+    const safePrefix = truncateUtf8Bytes(nameStr, 100);
+    safePrefix.copy(header, 0, 0, safePrefix.length);
   }
   writeOctal(header, 100, 8, typeFlag === '5' ? 0o755 : 0o644);
   writeOctal(header, 108, 8, 0);
@@ -394,18 +414,16 @@ export async function packRelease({
   }
   const bundleRootRel = assertSafeArchiveRelPath(bundleSpec.rootDir, 'ERR_INVALID_RENDERER_BUNDLE_ROOT');
   const bundleEntryRel = assertSafeArchiveRelPath(bundleSpec.entryFile, 'ERR_INVALID_RENDERER_BUNDLE_ENTRY');
-  const bundleFiles = renderAddonRendererBundleFiles();
-  const computedBundleSha = computeRendererBundleSha256(bundleFiles, bundleFormat, bundleEntryRel);
-  if (manifest.integrity && Object.hasOwn(manifest.integrity, 'rendererBundleSha256')) {
-    if (
-      typeof manifest.integrity.rendererBundleSha256 !== 'string' ||
-      manifest.integrity.rendererBundleSha256 !== computedBundleSha
-    ) {
-      throw new Error(
-        `ERR_RENDERER_BUNDLE_SHA256_MISMATCH: manifest=${String(manifest.integrity.rendererBundleSha256)}, built=${computedBundleSha}`,
-      );
-    }
+  const archiveName = assertSafeAssetFilename(`${PLUGIN_ID}-v${version}.tar.gz`, 'ERR_INVALID_ARCHIVE_NAME');
+  const rawChecksumAsset =
+    manifest.update && Object.hasOwn(manifest.update, 'checksumAsset') && manifest.update.checksumAsset != null
+      ? manifest.update.checksumAsset
+      : 'SHA256SUMS.txt';
+  const checksumName = assertSafeAssetFilename(rawChecksumAsset, 'ERR_INVALID_CHECKSUM_ASSET');
+  if (checksumName.toLowerCase() === archiveName.toLowerCase()) {
+    throw new Error(`ERR_CHECKSUM_ARCHIVE_COLLISION: ${checksumName}`);
   }
+  const bundleFiles = renderAddonRendererBundleFiles();
   for (const [relKey, content] of bundleFiles.entries()) {
     const fileRel = assertSafeArchiveRelPath(`${bundleRootRel}/${relKey}`, 'ERR_INVALID_RENDERER_BUNDLE_FILE');
     assertWithinRoot(safeRepoRoot, path.resolve(safeRepoRoot, fileRel));
@@ -415,6 +433,18 @@ export async function packRelease({
     });
   }
   assertNoArchivePathCollisions(files.map((f) => f.relPath));
+
+  const computedBundleSha = computeRendererBundleSha256(bundleFiles, bundleFormat, bundleEntryRel);
+  if (
+    !manifest.integrity ||
+    typeof manifest.integrity !== 'object' ||
+    typeof manifest.integrity.rendererBundleSha256 !== 'string' ||
+    manifest.integrity.rendererBundleSha256 !== computedBundleSha
+  ) {
+    throw new Error(
+      `ERR_RENDERER_BUNDLE_SHA256_MISMATCH: manifest=${String(manifest.integrity?.rendererBundleSha256)}, built=${computedBundleSha}`,
+    );
+  }
 
   const archivePrefix = `${PLUGIN_ID}-v${version}`;
   const prefixedEntries = files.map((f) => ({
@@ -427,16 +457,6 @@ export async function packRelease({
   const archiveSha256 = sha256Buffer(archiveBuffer);
   if (archiveSha256 !== sha256Buffer(archiveBufferSecond)) {
     throw new Error('ERR_NON_DETERMINISTIC_RELEASE_ARCHIVE');
-  }
-
-  const archiveName = assertSafeAssetFilename(`${PLUGIN_ID}-v${version}.tar.gz`, 'ERR_INVALID_ARCHIVE_NAME');
-  const rawChecksumAsset =
-    manifest.update && Object.hasOwn(manifest.update, 'checksumAsset') && manifest.update.checksumAsset != null
-      ? manifest.update.checksumAsset
-      : 'SHA256SUMS.txt';
-  const checksumName = assertSafeAssetFilename(rawChecksumAsset, 'ERR_INVALID_CHECKSUM_ASSET');
-  if (checksumName.toLowerCase() === archiveName.toLowerCase()) {
-    throw new Error(`ERR_CHECKSUM_ARCHIVE_COLLISION: ${checksumName}`);
   }
   const checksumContent = `${archiveSha256}  ${archiveName}\n`;
 
@@ -466,8 +486,8 @@ export async function packRelease({
     // Re-validate immediately prior to writes (TOCTOU defense)
     await assertSafeOutputFile(archivePath);
     await assertSafeOutputFile(checksumPath);
-    await fs.writeFile(archivePath, archiveBuffer);
-    await fs.writeFile(checksumPath, checksumContent, 'utf8');
+    await writeFileAtomic(archivePath, archiveBuffer, { mode: 0o644 });
+    await writeFileAtomic(checksumPath, checksumContent, { encoding: 'utf8', mode: 0o644 });
   }
 
   return {

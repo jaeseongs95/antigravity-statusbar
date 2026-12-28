@@ -30,6 +30,9 @@ import { createSurfaceViews } from '../../src/adapters/antigravity/addon/surface
 import { createStatusbarApp } from '../../src/ui/app.js';
 import { createHostBridgeClient } from '../../src/ui/bridge/host-bridge.mjs';
 import { formatResetTime, formatTokenCount, getStrings } from '../../src/ui/i18n.mjs';
+import { veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
+veridgerKind('UNIT');
 
 const flush = async (n = 4) => {
   for (let i = 0; i < n; i += 1) {
@@ -420,7 +423,10 @@ test('COV-PORTS-HOST: ports assertions, addon-host-adapter, api-client, addon-br
   preAborted.abort();
   await assert.rejects(() => brokerClient.post('/api/x', {}, preAborted.signal), (e) => e.name === 'AbortError');
   brokerMode = 'badjson';
-  assert.deepEqual(await brokerClient.post('/api/x', {}), {});
+  await assert.rejects(
+    () => brokerClient.post('/api/x', {}),
+    (err) => err?.code === 'ERR_INVALID_JSON_RESPONSE',
+  );
   assert.equal(Object.hasOwn(brokerSeenHeaders[0], 'x-statusbar-token'), false);
   brokerMode = 'err500';
   await assert.rejects(
@@ -452,7 +458,7 @@ test('COV-PORTS-HOST: ports assertions, addon-host-adapter, api-client, addon-br
   assert.equal(reg.register({ id: 'bad id!', label: 'x', onClick() {} }), false);
   const rtHandle = reg.register({ id: 'rt1', label: 'RT1', title: 'T', description: 'D', order: 5, source: 'ext', onClick() {} });
   assert.ok(rtHandle && typeof rtHandle.ownerToken === 'symbol');
-  assert.equal('publicApi' in reg, false, 'W6-01/W6-02: registry must not expose unauthenticated publicApi');
+  assert.equal('publicApi' in reg, false, 'Registry must not expose unauthenticated publicApi');
   assert.throws(() => reg.statusbarService.registerItem(null), /ERR_INVALID_STATUS_ITEM_SPEC/);
   assert.throws(() => reg.statusbarService.registerItem({ pluginId: '', id: '' }), /ERR_INVALID_STATUS_ITEM_ID/);
   const d1 = reg.statusbarService.registerItem({ pluginId: 'b-plug', id: 'i1', label: 'B1', priority: 10, align: 'left', badge: 2 });
@@ -739,7 +745,7 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
     persistedBtn.click();
     await flush();
     assert.ok(
-      toasts.slice(toastsBeforeCmdErr).some((t) => t.variant === 'error' && t.message === `Cmd1: ${tr.cmdFail}`),
+      toasts.slice(toastsBeforeCmdErr).some((t) => t.variant === 'error' && t.message.includes(`Cmd1: ${tr.cmdFail}`)),
       'Failed custom command must surface error toast with localized failure message',
     );
 
@@ -794,7 +800,8 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
     popHandle.getElementById('ctx-apply-btn').click();
     await flush();
     assert.equal(popFb.getAttribute('data-variant'), 'danger');
-    assert.ok(popFb.textContent.includes('simulated api fail'));
+    assert.equal(popFb.textContent.includes('simulated api fail'), false, 'Unsanitized raw error text must not leak into UI feedback');
+    assert.ok(popFb.textContent.includes(tr.genericError));
     popHandle.getElementById('ctx-open-settings-btn').click();
     assert.equal(popupObj, null, 'open-settings action must close context popup');
     assert.equal(settingsObj.opened, true, 'open-settings action must open unified settings page');
@@ -821,7 +828,8 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
     modalHandle.getElementById('gm-default-apply-btn').click();
     await flush();
     assert.equal(modalFb.getAttribute('data-variant'), 'danger');
-    assert.ok(modalFb.textContent.includes('simulated api fail'));
+    assert.equal(modalFb.textContent.includes('simulated api fail'), false, 'Unsanitized raw error text must not leak into UI feedback');
+    assert.ok(modalFb.textContent.includes(tr.genericError));
 
     modalHandle.getElementById('gm-use-current-model-btn').click();
     assert.equal(modalHandle.getElementById('gm-model-name-input').value, 'Gemini 4 Neon');
@@ -847,7 +855,8 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
     modalHandle.getElementById('gm-model-save-btn').click();
     await flush();
     assert.equal(modalFb.getAttribute('data-variant'), 'danger');
-    assert.ok(modalFb.textContent.includes('simulated api fail'));
+    assert.equal(modalFb.textContent.includes('simulated api fail'), false, 'Unsanitized raw error text must not leak into UI feedback');
+    assert.ok(modalFb.textContent.includes(tr.genericError));
 
     const editBtn = modalHandle.getElementById('gm-models-list').querySelectorAll('button').find((b) => b.textContent === tr.editBtn);
     assert.ok(editBtn);
@@ -859,7 +868,8 @@ test('COV-BARVIEW-CONTROLLER: bar-view badges/quota matching & bar-controller mo
     modalHandle.getElementById('gm-clear-session-btn').click();
     await flush();
     assert.equal(modalFb.getAttribute('data-variant'), 'danger');
-    assert.ok(modalFb.textContent.includes('simulated api fail'));
+    assert.equal(modalFb.textContent.includes('simulated api fail'), false, 'Unsanitized raw error text must not leak into UI feedback');
+    assert.ok(modalFb.textContent.includes(tr.genericError));
 
     // Unified settings canvas inline global-limits controls + clear-session-limit with no active session
     const settingsHandle1 = ctrl.openSettings();
@@ -1799,6 +1809,13 @@ test('TC-COV-V410-01: bootstrap handles settingsBridge error/missing via hp.sani
         healPort = 18955; // Host already rotated before recovery calls resolvePort
         return { ok: false, reason: 'ERR_NET_REQUEST_FAILED' };
       }
+      const { pathname } = new URL(url);
+      if (pathname === '/api/sessions') {
+        return { ok: true, status: 200, bodyText: JSON.stringify({ sessions: [{ sessionId: 'sess-heal' }] }) };
+      }
+      if (pathname === '/api/quota') {
+        return { ok: true, status: 200, bodyText: JSON.stringify({ available: true, groups: [] }) };
+      }
       return { ok: true, status: 200, bodyText: JSON.stringify({ locale: 'en', autoCompact: true, customButtons: [], disabledRuntimeAddonIds: [] }) };
     },
     getSettings: () => ({ status: 'ok', data: { mode: 'active', baseUrl: 'http://127.0.0.1:18910', instanceId: 'sb-4100-12121212' } }),
@@ -1861,7 +1878,7 @@ test('TC-COV-V410-01: bootstrap handles settingsBridge error/missing via hp.sani
     appThrow.dispose();
   }
 
-  // I-0150: High-frequency concurrent pollers during persistent 403 must preserve single-flight lock
+  // High-frequency concurrent pollers during persistent 403 must preserve single-flight lock
   // (allocatePort <= 2, 2nd gap >= COOL_MS) and leave ZERO active wait timers after dispose()
   const activeTimers = new Map();
   let nextTimerId = 1;
@@ -1925,7 +1942,7 @@ test('TC-COV-V410-01: bootstrap handles settingsBridge error/missing via hp.sani
   }
   assert.equal(activeTimers.size, 0, 'dispose() must clear 100% of tracked rotation/poll timers');
 
-  // I-0154: Production default REBIND_MS (>1000ms) and COOL_MS (>=2000ms) without pollConfig override
+  // Production default REBIND_MS (>1000ms) and COOL_MS (>=2000ms) without pollConfig override
   const recordedDelays = [];
   let defRotCount = 0;
   const hpDefaults = {
@@ -1979,7 +1996,7 @@ test('TC-COV-V410-01: bootstrap handles settingsBridge error/missing via hp.sani
     appDef.dispose();
   }
 
-  // I-0158: On 403 FORBIDDEN_LEASE, if resolvePort already returns a fresh working origin, probe it first with 0 forceRotates
+  // On 403 FORBIDDEN_LEASE, if resolvePort already returns a fresh working origin, probe it first with 0 forceRotates
   let rot403Fresh = 0;
   let port403Fresh = 18910;
   const hp403Fresh = {
@@ -1994,6 +2011,13 @@ test('TC-COV-V410-01: bootstrap handles settingsBridge error/missing via hp.sani
       if (p === 18910) {
         port403Fresh = 18966; // Host already rotated before 403 recovery runs resolvePort
         return { ok: false, status: 403, bodyText: JSON.stringify({ error: { code: 'FORBIDDEN_LEASE' } }) };
+      }
+      const { pathname } = new URL(url);
+      if (pathname === '/api/sessions') {
+        return { ok: true, status: 200, bodyText: JSON.stringify({ sessions: [{ sessionId: 'sess-403-fresh' }] }) };
+      }
+      if (pathname === '/api/quota') {
+        return { ok: true, status: 200, bodyText: JSON.stringify({ available: true, groups: [] }) };
       }
       return { ok: true, status: 200, bodyText: JSON.stringify({ locale: 'en', autoCompact: true, customButtons: [], disabledRuntimeAddonIds: [] }) };
     },
@@ -2023,7 +2047,7 @@ test('TC-COV-V410-01: bootstrap handles settingsBridge error/missing via hp.sani
     app403Fresh.dispose();
   }
 
-  // I-0159: Synchronous hp.getSettings() exception must NOT be swallowed silently; surfaces sanitized error on bar
+  // Synchronous hp.getSettings() exception must NOT be swallowed silently; surfaces sanitized error on bar
   const syncThrowSlot = doc.createElement('div');
   doc.body.appendChild(syncThrowSlot);
   const hpSyncThrow = {
@@ -2063,7 +2087,7 @@ test('TC-COV-V410-01: bootstrap handles settingsBridge error/missing via hp.sani
     syncThrowSlot.remove();
   }
 
-  // I-0155: barView ctxBtn.title clears cleanly across error -> standby -> active snap transitions
+  // barView ctxBtn.title clears cleanly across error -> standby -> active snap transitions
   const bvTest = createBarView({ doc, i18n: createInlineI18n('en') });
   bvTest.renderSnapshot({
     snap: null,

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -7,27 +7,25 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import vm from 'node:vm';
 
 import { createSidecarServer } from '../../src/adapters/antigravity/sidecar-entry.mjs';
-import { renderUiBridgeScript } from '../../src/adapters/antigravity/ui-bridge.mjs';
+import { installUiBridge, renderUiBridgeScript } from '../../src/adapters/antigravity/ui-bridge.mjs';
 import { createStatusbarApp } from '../../src/ui/app.js';
+import { veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
+veridgerKind('UI');
 
 function findHeadlessBrowser() {
-  const candidates =
-    process.platform === 'win32'
-      ? [
-          'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-          'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-          'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-          'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-        ]
-      : [
-          '/usr/bin/google-chrome',
-          '/usr/bin/google-chrome-stable',
-          '/usr/bin/chromium',
-          '/usr/bin/chromium-browser',
-        ];
+  const candidates = [
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+    '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+  ];
 
   for (const p of candidates) {
     if (fs.existsSync(p)) return p;
@@ -37,7 +35,7 @@ function findHeadlessBrowser() {
 
 /**
  * Minimal deterministic DOM mock for headless Node verification of src/ui/app.js
- * without external browser binaries (tests D-0006, D-0012, D-0020, D-0025, D-0033).
+ * without external browser binaries (session isolation, XSS safety, and listener cleanup).
  */
 function createMockElement(tag = 'div', id = '') {
   const listeners = new Map();
@@ -191,7 +189,7 @@ function createMockDocument() {
   };
 }
 
-test('UI controller renders metrics safely via textContent, toggles EN/KO, enforces session isolation, and cleans up listeners on dispose (D-0006, D-0020, D-0025, D-0033)', async () => {
+test('UI controller renders metrics safely via textContent, toggles EN/KO, enforces session isolation, and cleans up listeners on dispose', async () => {
   const doc = createMockDocument();
   const win = createMockElement('window');
 
@@ -236,35 +234,37 @@ test('UI controller renders metrics safely via textContent, toggles EN/KO, enfor
   };
 
   const app = createStatusbarApp({ doc, win, bridge });
-  await app.start();
+  try {
+    await app.start();
 
-  // D-0025: XSS string stays literal textContent in option
-  assert.equal(doc.byId.get('session-select').options[0].textContent.includes(xssTitle), true);
-  // Soft limit banner visible when exceeded
-  assert.equal(doc.byId.get('soft-limit-banner').classList.contains('hidden'), false);
-  assert.equal(doc.byId.get('context-pct').textContent, '109.4%');
-  assert.equal(doc.byId.get('cache-pct').textContent, '91.2%');
+    // XSS string stays literal textContent in option
+    assert.equal(doc.byId.get('session-select').options[0].textContent.includes(xssTitle), true);
+    // Soft limit banner visible when exceeded
+    assert.equal(doc.byId.get('soft-limit-banner').classList.contains('hidden'), false);
+    assert.equal(doc.byId.get('context-pct').textContent, '109.4%');
+    assert.equal(doc.byId.get('cache-pct').textContent, '91.2%');
 
-  // Locale toggle EN -> KO
-  await doc.byId.get('btn-locale').dispatch('click');
-  assert.equal(doc.documentElement.lang, 'ko');
-  assert.equal(doc.byId.get('panel-title').textContent, '상태바');
+    // Locale toggle EN -> KO
+    await doc.byId.get('btn-locale').dispatch('click');
+    assert.equal(doc.documentElement.lang, 'ko');
+    assert.equal(doc.byId.get('panel-title').textContent, '상태바');
 
-  // Switch session manually -> D-0033 updates strictly to sess-2
-  doc.byId.get('session-select').value = 'sess-2';
-  await doc.byId.get('session-select').dispatch('change');
-  assert.equal(app.state.selectionMode, 'manual');
-  assert.equal(doc.byId.get('context-pct').textContent, '15.6%');
-  assert.equal(doc.byId.get('soft-limit-banner').classList.contains('hidden'), true);
-
-  // D-0006 & D-0020: dispose removes all listeners via AbortController
-  app.dispose();
+    // Switch session manually -> updates strictly to sess-2
+    doc.byId.get('session-select').value = 'sess-2';
+    await doc.byId.get('session-select').dispatch('change');
+    assert.equal(app.state.selectionMode, 'manual');
+    assert.equal(doc.byId.get('context-pct').textContent, '15.6%');
+    assert.equal(doc.byId.get('soft-limit-banner').classList.contains('hidden'), true);
+  } finally {
+    // dispose removes all listeners via AbortController
+    app.dispose();
+  }
   assert.equal(doc.byId.get('btn-locale').listenerCount('click'), 0);
   assert.equal(doc.byId.get('btn-compact').listenerCount('click'), 0);
   assert.equal(doc.docListenerCount('visibilitychange'), 0);
 });
 
-test('/bridge.js strips ?token= via history.replaceState and retains token on reload via sessionStorage (F9)', () => {
+test('/bridge.js strips ?token= via history.replaceState and retains token on reload via sessionStorage', () => {
   const scriptCode = renderUiBridgeScript();
   const storage = new Map();
   let replacedUrl = null;
@@ -287,18 +287,27 @@ test('/bridge.js strips ?token= via history.replaceState and retains token on re
     return win;
   };
 
+  const syntaxDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-uibridge-syntax-'));
+  try {
+    const scriptPath = path.join(syntaxDir, 'bridge.js');
+    fs.writeFileSync(scriptPath, scriptCode, 'utf8');
+    assert.doesNotThrow(() => execFileSync(process.execPath, ['--check', scriptPath], { stdio: 'pipe' }));
+  } finally {
+    fs.rmSync(syntaxDir, { recursive: true, force: true });
+  }
+
   // First load with ?token=...
   const win1 = makeWindow('http://127.0.0.1:41234/?token=abcdefghijklmnop123456');
-  vm.runInNewContext(scriptCode, win1);
+  installUiBridge(win1, URL);
   assert.equal(win1.__STATUSBAR_HOST_BRIDGE__.hasToken(), true);
   assert.equal(replacedUrl, '/');
 
-  // Reload without ?token= in URL -> still authenticated via sessionStorage (F9)
+  // Reload without ?token= in URL -> still authenticated via sessionStorage
   const win2 = makeWindow('http://127.0.0.1:41234/');
-  vm.runInNewContext(scriptCode, win2);
+  installUiBridge(win2, URL);
   assert.equal(win2.__STATUSBAR_HOST_BRIDGE__.hasToken(), true);
 
-  // R2-F5: If history.replaceState throws in restricted webview, authToken MUST still be retained!
+  // If history.replaceState throws in restricted webview, authToken MUST still be retained!
   const winThrow = {
     location: { href: 'http://127.0.0.1:41234/?token=retained-token-after-throw-1234' },
     sessionStorage: { getItem: () => null, setItem: () => {} },
@@ -310,11 +319,11 @@ test('/bridge.js strips ?token= via history.replaceState and retains token on re
     URL,
   };
   winThrow.window = winThrow;
-  vm.runInNewContext(scriptCode, winThrow);
+  installUiBridge(winThrow, URL);
   assert.equal(winThrow.__STATUSBAR_HOST_BRIDGE__.hasToken(), true);
 });
 
-test('F5, R2-F3 & NB2: session switch clears transient feedback, blocks stale async compact/limit errors, distinguishes backend save failure, and syncs limit inputs', async () => {
+test('session switch clears transient feedback, blocks stale async compact/limit errors, distinguishes backend save failure, and syncs limit inputs', async () => {
   const doc = createMockDocument();
   const win = createMockElement('window');
 
@@ -366,15 +375,15 @@ test('F5, R2-F3 & NB2: session switch clears transient feedback, blocks stale as
   const app = createStatusbarApp({ doc, win, bridge });
   await app.start();
 
-  // NB2: Limit input synced on initial session load
+  // Limit input synced on initial session load
   assert.equal(doc.byId.get('limit-custom-input').value, '128000');
 
-  // NB2: Second refreshSessions with identical list must NOT recreate <option> nodes
+  // Second refreshSessions with identical list must NOT recreate <option> nodes
   const firstOptRef = doc.byId.get('session-select').options[0];
   await app.refreshSessions();
   assert.equal(doc.byId.get('session-select').options[0], firstOptRef);
 
-  // R2-F3: Backend save error shows limitSaveFailed (NOT integer validation error!)
+  // Backend save error shows limitSaveFailed (NOT integer validation error!)
   limitShouldFail = true;
   doc.byId.get('limit-custom-input').value = '256000';
   const failLimitClick = doc.byId.get('btn-apply-limit').dispatch('click');
@@ -389,7 +398,7 @@ test('F5, R2-F3 & NB2: session switch clears transient feedback, blocks stale as
 
   doc.byId.get('session-select').value = 'sess-2';
   await doc.byId.get('session-select').dispatch('change');
-  // F5 & NB2: transient feedback cleared and limit input synced to sess-2 (empty/host default)
+  // transient feedback cleared and limit input synced to sess-2 (empty/host default)
   assert.equal(doc.byId.get('compact-status').classList.contains('hidden'), true);
   assert.equal(doc.byId.get('limit-feedback').classList.contains('hidden'), true);
   assert.equal(doc.byId.get('limit-custom-input').value, '');
@@ -517,7 +526,7 @@ function connectCdpWebSocket(wsUrl) {
   });
 }
 
-test('R2-F6: interactive Headless Chromium/Edge CDP E2E verifies load, session switch, limit save, compact click, and reload token retention', async (t) => {
+test('interactive Headless Chromium/Edge CDP E2E verifies load, session switch, limit save, compact click, and reload token retention', async (t) => {
   const browserPath = findHeadlessBrowser();
   if (!browserPath) {
     if (process.env.CI === 'true') {
@@ -601,6 +610,7 @@ test('R2-F6: interactive Headless Chromium/Edge CDP E2E verifies load, session s
     [
       '--headless=new',
       '--disable-gpu',
+      '--disable-crash-reporter',
       '--no-sandbox',
       '--disable-dev-shm-usage',
       '--no-first-run',
@@ -616,6 +626,7 @@ test('R2-F6: interactive Headless Chromium/Edge CDP E2E verifies load, session s
   );
 
   let cdp = null;
+  let browserWsUrl = '';
   try {
     const devToolsWsBase = await new Promise((resolve, reject) => {
       let errBuf = '';
@@ -633,6 +644,7 @@ test('R2-F6: interactive Headless Chromium/Edge CDP E2E verifies load, session s
         reject(new Error(`Browser exited early (${code}): ${errBuf}`));
       });
     });
+    browserWsUrl = devToolsWsBase;
 
     const cdpPort = new URL(devToolsWsBase).port;
     const targetsRes = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
@@ -725,23 +737,131 @@ test('R2-F6: interactive Headless Chromium/Edge CDP E2E verifies load, session s
     assert.equal(await evalExpr('window.location.search'), '');
     assert.equal(await evalExpr("document.getElementById('conn-badge')?.textContent"), 'Live');
   } finally {
+    let browserCdp = null;
+    if (browserWsUrl) {
+      try {
+        browserCdp = await Promise.race([
+          connectCdpWebSocket(browserWsUrl).catch(() => null),
+          new Promise((r) => setTimeout(() => r(null), 1_000)),
+        ]);
+      } catch {
+        browserCdp = null;
+      }
+    }
+    const closeTarget = browserCdp || cdp;
+    if (closeTarget) {
+      await Promise.race([
+        closeTarget.call('Browser.close').catch(() => {}),
+        new Promise((r) => setTimeout(r, 1_500)),
+      ]);
+    }
+    browserCdp?.close();
     cdp?.close();
-    browser.kill('SIGTERM');
-    await new Promise((resolve) => {
-      const t = setTimeout(() => {
-        try {
-          browser.kill('SIGKILL');
-        } catch {
-          // ignore
-        }
-        resolve();
-      }, 2_000);
-      browser.once('exit', () => {
-        clearTimeout(t);
-        resolve();
+    try { browser.stdout?.destroy(); } catch {}
+    try { browser.stderr?.destroy(); } catch {}
+    if (browser.exitCode === null && browser.signalCode === null) {
+      await new Promise((resolve) => {
+        const termT = setTimeout(() => { try { browser.kill('SIGTERM'); } catch {} }, 1_500);
+        const killT = setTimeout(() => { try { browser.kill('SIGKILL'); } catch {} resolve(); }, 3_500);
+        const done = () => { clearTimeout(termT); clearTimeout(killT); resolve(); };
+        browser.once('exit', done);
+        browser.once('close', done);
       });
-    });
+    }
+    try { browser.unref?.(); } catch {}
     await sidecar.close();
-    await fsp.rm(userDataDir, { recursive: true, force: true }).catch(() => {});
+    try {
+      await fsp.rm(userDataDir, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 });
+    } catch (rmErr) {
+      if (rmErr?.code === 'EPERM' || rmErr?.code === 'EACCES') {
+        const user = os.userInfo().username;
+        await new Promise((resolve) => {
+          execFile('icacls', [userDataDir, '/grant', `${user}:(OI)(CI)(F)`, '/T', '/C', '/Q'], { windowsHide: true }, () => resolve());
+        });
+        await fsp.rm(userDataDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      } else {
+        throw rmErr;
+      }
+    }
+  }
+});
+
+test('TC-UI-CONCURRENCY-01: Standalone UI locks duplicate submissions for apply-limit, locale, and compact across background polling and sanitizes NaN stepCount', async () => {
+  const doc = createMockDocument();
+  const win = createMockElement('window');
+  const updateResolvers = [];
+  const compactResolvers = [];
+  let updateCalls = 0;
+  let compactCalls = 0;
+
+  const bridge = {
+    async listSessions() {
+      return { sessions: [{ sessionId: 'sess-ui-1', title: 'S1', status: 'IDLE' }] };
+    },
+    async getSessionSnapshot(sessionId) {
+      return {
+        sessionId,
+        title: 'S1',
+        status: 'IDLE',
+        modelName: 'Gemini',
+        stepCount: Number.NaN,
+        usedTokens: 50_000,
+        effectiveLimit: 200_000,
+        usagePercent: 25,
+        limitSource: 'host',
+        thresholdLevel: 'normal',
+        exceededSoftLimit: false,
+        compaction: { inProgress: false, status: 'idle' },
+        tokenBreakdown: [],
+      };
+    },
+    async getSettings() {
+      return { locale: 'en', defaultCustomLimit: null };
+    },
+    async getQuotaSummary() {
+      return { available: false, groups: [] };
+    },
+    updateSettings() {
+      updateCalls += 1;
+      return new Promise((resolve) => updateResolvers.push(resolve));
+    },
+    requestCompaction() {
+      compactCalls += 1;
+      return new Promise((resolve) => compactResolvers.push(resolve));
+    },
+  };
+
+  const app = createStatusbarApp({ doc, win, bridge });
+  await app.start();
+  try {
+    assert.equal(doc.byId.get('detail-steps').textContent, '--', 'NaN stepCount must fall back to --');
+
+    // 1. Duplicate #btn-apply-limit clicks send only 1 POST
+    doc.byId.get('limit-custom-input').value = '120000';
+    const pApply1 = doc.byId.get('btn-apply-limit').dispatch('click');
+    const pApply2 = doc.byId.get('btn-apply-limit').dispatch('click');
+    assert.equal(updateCalls, 1);
+    updateResolvers.shift()({ defaultCustomLimit: null });
+    await Promise.all([pApply1, pApply2]);
+
+    // 2. Duplicate #btn-locale clicks send only 1 POST
+    updateCalls = 0;
+    const pLoc1 = doc.byId.get('btn-locale').dispatch('click');
+    const pLoc2 = doc.byId.get('btn-locale').dispatch('click');
+    assert.equal(updateCalls, 1);
+    updateResolvers.shift()({ locale: 'ko' });
+    await Promise.all([pLoc1, pLoc2]);
+
+    // 3. #btn-compact stays disabled even if background poll refreshSnapshot() runs mid-flight
+    const pCmp1 = doc.byId.get('btn-compact').dispatch('click');
+    assert.equal(doc.byId.get('btn-compact').disabled, true);
+    await app.refreshSnapshot('sess-ui-1');
+    assert.equal(doc.byId.get('btn-compact').disabled, true, 'background poll must not re-enable btn-compact while request is in flight');
+    const pCmp2 = doc.byId.get('btn-compact').dispatch('click');
+    assert.equal(compactCalls, 1);
+    compactResolvers.shift()({ accepted: true });
+    await Promise.all([pCmp1, pCmp2]);
+  } finally {
+    app.dispose();
   }
 });

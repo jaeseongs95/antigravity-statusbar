@@ -3,6 +3,9 @@ import test from 'node:test';
 
 import { mapSessionTelemetry } from '../../src/adapters/antigravity/telemetry-mapper.mjs';
 import { createStatusbarService } from '../../src/core/app/statusbar-service.mjs';
+import { veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
+veridgerKind('UNIT');
 
 function flush() {
   return new Promise((resolve) => setImmediate(resolve));
@@ -790,4 +793,341 @@ test('TC-TDD-AC-10: asynchronous host ERROR_MESSAGE right after accepted compact
   const snapRetryInFlight = await h.service.getSessionSnapshot('sess-err-clear');
   assert.equal(snapRetryInFlight.compaction.inProgress, true);
   assert.equal(snapRetryInFlight.compaction.status, 'accepted');
+});
+
+test('TC-TDD-AC-11: host-native checkpoint and intervening RUNNING steps before queued /compact must preserve pendingAutoResume and resume once /compact settles to IDLE', async () => {
+  let now = 70_000_000;
+  const compactCalls = [];
+  const resumeCmds = [];
+  let telemetry = {
+    sessionId: 'sess-host-cp-race',
+    status: 'CASCADE_RUN_STATUS_RUNNING',
+    isSubagent: false,
+    hasActiveSubagents: false,
+    modelName: 'Gemini 4 Neon (High)',
+    stepCount: 26473,
+    usedTokens: 525_000,
+    usedTokensSource: 'estimated',
+    maxContextTokens: 1_000_000,
+    lastCompactedStep: 25861,
+    lastCompactedTrigger: 'host',
+    lastCompactCommandCompletedStep: null,
+    lastNonCompactUserInputStep: 25932,
+    tailStepsInspected: true,
+    compactionJustCompleted: false,
+    hostCompactionInProgress: false,
+    tokenBreakdown: [],
+  };
+
+  const svc = createStatusbarService({
+    clock: () => now,
+    telemetryPort: {
+      listSessions: async () => [],
+      getSessionTelemetry: async () => ({ ...telemetry }),
+      getQuotaSummary: async () => ({ available: false, groups: [], stale: false, fetchedAt: now }),
+    },
+    compactionPort: {
+      compactSession: async (sid) => {
+        compactCalls.push(sid);
+        return { accepted: true, method: 'rpc' };
+      },
+      sendCommand: async (sid, cmd) => {
+        resumeCmds.push({ sid, cmd });
+        return { accepted: true, method: 'agentapi' };
+      },
+    },
+    settingsPort: {
+      read: async () => ({
+        locale: 'ko',
+        autoCompact: true,
+        autoCompactWhileRunning: 'resume',
+        compactPrompt: '',
+        defaultCustomLimit: 512_000,
+        modelLimits: new Map(),
+        sessions: new Map(),
+        customButtons: [],
+        disabledRuntimeAddonIds: [],
+      }),
+      update: async () => ({}),
+    },
+  });
+
+  // 1. Trigger auto-compact while RUNNING -> arms compacting lock + pendingAutoResume
+  const s1 = await svc.getSessionSnapshot('sess-host-cp-race');
+  await flush();
+  assert.equal(s1.autoCompactTriggered, true);
+  assert.equal(s1.autoResumePending, true);
+  assert.equal(compactCalls.length, 1);
+
+  // 2. Host-native checkpoint (26473) finishes first while our /compact is still queued in LS
+  now += 38_000;
+  telemetry = {
+    ...telemetry,
+    status: 'CASCADE_RUN_STATUS_RUNNING',
+    stepCount: 26474,
+    usedTokens: 48_000,
+    usedTokensSource: 'after_compaction',
+    lastCompactedStep: 26473,
+    lastCompactedTrigger: 'host',
+    lastCompactCommandCompletedStep: null,
+    compactionJustCompleted: true,
+    hostCompactionInProgress: false,
+  };
+  const sHostDone = await svc.getSessionSnapshot('sess-host-cp-race');
+  assert.equal(sHostDone.autoResumePending, true, 'Host-native checkpoint must not discard pendingAutoResume');
+  assert.equal(sHostDone.autoResumeTriggered, false);
+
+  // 3. Agent resumes its own turn after host checkpoint (+8 tool steps while RUNNING)
+  now += 8_000;
+  telemetry = {
+    ...telemetry,
+    status: 'CASCADE_RUN_STATUS_RUNNING',
+    stepCount: 26482,
+    usedTokens: 72_000,
+    usedTokensSource: 'estimated',
+    lastCompactedStep: 26473,
+    lastCompactedTrigger: 'host',
+    lastCompactCommandCompletedStep: null,
+    compactionJustCompleted: false,
+  };
+  const sIntervening = await svc.getSessionSnapshot('sess-host-cp-race');
+  assert.equal(
+    sIntervening.autoResumePending,
+    true,
+    'Intervening RUNNING steps after a host-native checkpoint must NOT prematurely cancel pendingAutoResume before queued /compact runs',
+  );
+  assert.equal(resumeCmds.length, 0);
+
+  // 4. Queued /compact dequeues late (even crossing past 300s from triggeredAt while actively compacting)
+  now += 260_000; // total elapsed = 306s > 300s, while hostCompactionInProgress === true
+  telemetry = {
+    ...telemetry,
+    status: 'CASCADE_RUN_STATUS_RUNNING',
+    stepCount: 26484,
+    hostCompactionInProgress: true,
+  };
+  const sCompacting = await svc.getSessionSnapshot('sess-host-cp-race');
+  assert.equal(
+    sCompacting.autoResumePending,
+    true,
+    'Active hostCompactionInProgress must keep pendingAutoResume alive past 300s window (bounded by hard cap)',
+  );
+
+  // 5. Queued /compact checkpoint (26484) completes, followed by 3 internal system steps (no user input) -> IDLE
+  now += 30_000;
+  telemetry = {
+    ...telemetry,
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    stepCount: 26487,
+    usedTokens: 35_000,
+    usedTokensSource: 'estimated',
+    lastCompactedStep: 26484,
+    lastCompactedTrigger: 'command',
+    lastCompactCommandCompletedStep: 26484,
+    lastNonCompactUserInputStep: 25932,
+    compactionJustCompleted: false,
+    hostCompactionInProgress: false,
+  };
+  const sResumed = await svc.getSessionSnapshot('sess-host-cp-race');
+  await flush();
+  assert.equal(
+    sResumed.autoResumeTriggered,
+    true,
+    'Auto-resume must fire once the actual /compact checkpoint completes and lands in IDLE',
+  );
+  assert.equal(sResumed.autoResumePending, false);
+  assert.equal(resumeCmds.length, 1);
+  assert.equal(resumeCmds[0].sid, 'sess-host-cp-race');
+});
+
+test('TC-TDD-AC-12: auto-resume respects direct manual user input, hard timeout cap, empty locale fallback, late host-compaction skip, and unknown-trigger narrowed tail', async () => {
+  // 1. Direct manual user input after /compact cancels auto-resume immediately even with stepCount === cp + 2
+  let now = 80_000_000;
+  const cmds1 = [];
+  let tel1 = {
+    sessionId: 'sess-manual-cancel',
+    status: 'CASCADE_RUN_STATUS_RUNNING',
+    isSubagent: false,
+    hasActiveSubagents: false,
+    modelName: 'Gemini 4 Neon (High)',
+    stepCount: 100,
+    usedTokens: 280_000,
+    maxContextTokens: 512_000,
+    lastCompactedStep: 50,
+    lastCompactedTrigger: 'host',
+    lastCompactCommandCompletedStep: null,
+    lastNonCompactUserInputStep: 80,
+    tailStepsInspected: true,
+    compactionJustCompleted: false,
+    hostCompactionInProgress: false,
+    tokenBreakdown: [],
+  };
+  const svc1 = createStatusbarService({
+    clock: () => now,
+    telemetryPort: {
+      listSessions: async () => [],
+      getSessionTelemetry: async () => ({ ...tel1 }),
+      getQuotaSummary: async () => ({ available: false, groups: [], stale: false, fetchedAt: now }),
+    },
+    compactionPort: {
+      compactSession: async () => ({ accepted: true, method: 'rpc' }),
+      sendCommand: async (sid, cmd) => {
+        cmds1.push({ sid, cmd });
+        return { accepted: true, method: 'agentapi' };
+      },
+    },
+    settingsPort: {
+      read: async () => ({
+        locale: '', // Empty locale must safely fall back to LOCALE.KO without ReferenceError
+        autoCompact: true,
+        autoCompactWhileRunning: 'resume',
+        compactPrompt: '',
+        defaultCustomLimit: 200_000,
+        modelLimits: new Map(),
+        sessions: new Map(),
+        customButtons: [],
+        disabledRuntimeAddonIds: [],
+      }),
+      update: async () => ({}),
+    },
+  });
+
+  const trig1 = await svc1.getSessionSnapshot('sess-manual-cancel');
+  await flush();
+  assert.equal(trig1.autoCompactTriggered, true);
+  assert.equal(trig1.autoResumePending, true);
+
+  now += 5_000;
+  tel1 = {
+    ...tel1,
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    stepCount: 103,
+    usedTokens: 40_000,
+    lastCompactedStep: 101,
+    lastCompactedTrigger: 'command',
+    lastCompactCommandCompletedStep: 101,
+    lastNonCompactUserInputStep: 102, // User manually typed right after checkpoint 101
+    compactionJustCompleted: false,
+  };
+  const afterManual = await svc1.getSessionSnapshot('sess-manual-cancel');
+  await flush();
+  assert.equal(afterManual.autoResumeTriggered, false, 'Direct post-checkpoint manual USER_INPUT must cancel auto-resume');
+  assert.equal(afterManual.autoResumePending, false);
+  assert.equal(cmds1.length, 0);
+
+  // 2. Hard outer timeout (> 600s) expires pendingAutoResume even if hostCompactionInProgress stays wedged
+  now += 100_000;
+  tel1 = {
+    ...tel1,
+    status: 'CASCADE_RUN_STATUS_RUNNING',
+    stepCount: 120,
+    usedTokens: 280_000,
+    lastCompactedStep: 101,
+    lastCompactCommandCompletedStep: 101,
+    lastNonCompactUserInputStep: 102,
+    hostCompactionInProgress: false,
+  };
+  const trig2 = await svc1.getSessionSnapshot('sess-manual-cancel');
+  await flush();
+  assert.equal(trig2.autoCompactTriggered, true);
+  assert.equal(trig2.autoResumePending, true);
+
+  now += 601_000;
+  tel1 = { ...tel1, hostCompactionInProgress: true };
+  const afterHardCap = await svc1.getSessionSnapshot('sess-manual-cancel');
+  assert.equal(afterHardCap.autoResumePending, false, 'Hard 600s cap must bound wedged hostCompactionInProgress');
+
+  // 3. Narrowed 1-step tail (lastCompactedTrigger: 'unknown') still fails open to auto-resume on IDLE
+  now += 100_000;
+  tel1 = {
+    ...tel1,
+    sessionId: 'sess-unknown-tail',
+    status: 'CASCADE_RUN_STATUS_RUNNING',
+    stepCount: 140,
+    usedTokens: 280_000,
+    lastCompactedStep: 101,
+    lastCompactedTrigger: 'command',
+    lastCompactCommandCompletedStep: 101,
+    lastNonCompactUserInputStep: 102,
+    hostCompactionInProgress: false,
+  };
+  const trig3 = await svc1.getSessionSnapshot('sess-unknown-tail');
+  await flush();
+  assert.equal(trig3.autoCompactTriggered, true);
+  assert.equal(trig3.autoResumePending, true);
+
+  now += 5_000;
+  tel1 = {
+    ...tel1,
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    stepCount: 142,
+    usedTokens: 32_000,
+    lastCompactedStep: 141,
+    lastCompactedTrigger: 'unknown',
+    lastCompactCommandCompletedStep: null,
+    lastNonCompactUserInputStep: null,
+    compactionJustCompleted: true,
+    hostCompactionInProgress: false,
+  };
+  const afterUnknown = await svc1.getSessionSnapshot('sess-unknown-tail');
+  await flush();
+  assert.equal(afterUnknown.autoResumeTriggered, true, 'Unknown trigger on narrowed tail must fail open and resume on IDLE');
+  assert.equal(cmds1.length, 1);
+  assert.match(cmds1[0].cmd, /자동 압축/, 'Empty settings.locale must default resume prompt to Korean');
+
+  // 4. Late-discovered hostCompactionInProgress during AUTO requestCompaction skips cleanly without error
+  let compactCalled = 0;
+  let pollCalls = 0;
+  const svcSkip = createStatusbarService({
+    clock: () => now,
+    telemetryPort: {
+      listSessions: async () => [],
+      getSessionTelemetry: async (_sid, opts) => {
+        pollCalls += 1;
+        return {
+          sessionId: 'sess-late-host-cp',
+          status: 'CASCADE_RUN_STATUS_RUNNING',
+          isSubagent: false,
+          hasActiveSubagents: false,
+          modelName: 'Gemini 4 Neon (High)',
+          stepCount: 200,
+          usedTokens: 280_000,
+          maxContextTokens: 512_000,
+          lastCompactedStep: 100,
+          compactionJustCompleted: false,
+          hostCompactionInProgress: Boolean(opts?.includeTailSteps && pollCalls >= 2),
+          tokenBreakdown: [],
+        };
+      },
+      getQuotaSummary: async () => ({ available: false, groups: [], stale: false, fetchedAt: now }),
+    },
+    compactionPort: {
+      compactSession: async () => {
+        compactCalled += 1;
+        return { accepted: true, method: 'rpc' };
+      },
+      sendCommand: async () => ({ accepted: true, method: 'agentapi' }),
+    },
+    settingsPort: {
+      read: async () => ({
+        locale: 'ko',
+        autoCompact: true,
+        autoCompactWhileRunning: 'resume',
+        compactPrompt: '',
+        defaultCustomLimit: 200_000,
+        modelLimits: new Map(),
+        sessions: new Map(),
+        customButtons: [],
+        disabledRuntimeAddonIds: [],
+      }),
+      update: async () => ({}),
+    },
+  });
+
+  await svcSkip.getSessionSnapshot('sess-late-host-cp');
+  await flush();
+  assert.equal(compactCalled, 0, 'Late-discovered hostCompactionInProgress must skip AUTO /compact');
+  const afterSkip = await svcSkip.getSessionSnapshot('sess-late-host-cp');
+  assert.equal(afterSkip.compaction.lastError, null, 'Skipping AUTO /compact on active host compaction must not record an error');
+  assert.equal(afterSkip.autoResumePending, false, 'Skipping AUTO /compact must clear pendingAutoResume');
 });
