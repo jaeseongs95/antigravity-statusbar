@@ -56,14 +56,17 @@ function skipAnsiEscapeAt(value, index) {
 function sanitizeDisplayText(value) {
   if (typeof value !== 'string') return '';
   let out = '';
-  for (let i = 0; i < value.length; i += 1) {
+  let i = 0;
+  while (i < value.length) {
     const code = value.charCodeAt(i);
     if (code === 0x1b) {
-      i = skipAnsiEscapeAt(value, i);
+      i = skipAnsiEscapeAt(value, i) + 1;
       continue;
     }
-    if (isUnsafeDisplayCodePoint(code)) continue;
-    out += value[i];
+    if (!isUnsafeDisplayCodePoint(code)) {
+      out += value[i];
+    }
+    i += 1;
   }
   return out;
 }
