@@ -137,6 +137,16 @@ export const CHECKPOINT_STATUS_KEYWORD = Object.freeze({
 });
 
 /**
+ * Origin of a completed compaction checkpoint observed in trajectory tail steps.
+ * @type {Readonly<{ COMMAND: 'command', HOST: 'host', UNKNOWN: 'unknown' }>}
+ */
+export const CHECKPOINT_TRIGGER = Object.freeze({
+  COMMAND: 'command',
+  HOST: 'host',
+  UNKNOWN: 'unknown',
+});
+
+/**
  * Canonical fallback token group keys synthesized during telemetry mapping.
  * @type {Readonly<{ SYSTEM: 'TOKEN_SOURCE_SYSTEM', CHAT_MESSAGES: 'TOKEN_TYPE_CHAT_MESSAGES' }>}
  */

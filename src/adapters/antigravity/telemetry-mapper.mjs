@@ -6,6 +6,7 @@ import {
 } from '../../core/model/telemetry.mjs';
 import {
   CHECKPOINT_STATUS_KEYWORD,
+  CHECKPOINT_TRIGGER,
   FALLBACK_TOKEN,
   QUOTA_WINDOW,
   TOKEN_GROUP_KEY,
@@ -884,18 +885,190 @@ function extractStepErrorSummary(step) {
   return raw ? raw.slice(0, 200) : null;
 }
 
+function isCompactUserInputStep(step) {
+  if (!step || typeof step !== 'object') return false;
+  const ui = step.userInput && typeof step.userInput === 'object' ? step.userInput : null;
+  if (!ui) return false;
+  const items = Array.isArray(ui.items) ? ui.items : [];
+  for (const entry of items) {
+    if (!entry || typeof entry !== 'object') continue;
+    const sc =
+      entry.item?.slashCommand ??
+      (entry.item?.case === 'slashCommand' ? entry.item.value : null) ??
+      entry.slashCommand ??
+      null;
+    const scName =
+      typeof sc?.info?.name === 'string'
+        ? sc.info.name.trim().toLowerCase()
+        : typeof sc?.name === 'string'
+          ? sc.name.trim().toLowerCase()
+          : '';
+    if (scName === 'compact') return true;
+    const txt = typeof entry.text === 'string' ? entry.text.trim() : '';
+    if (txt && /^\/compact(?:\s|$)/i.test(txt)) return true;
+  }
+  const resp = typeof ui.userResponse === 'string' ? ui.userResponse.trim() : '';
+  return Boolean(resp && /^\/compact(?:\s|$)/i.test(resp));
+}
+
+function isNonCompactUserInputStep(step) {
+  if (!step || typeof step !== 'object') return false;
+  const ui = step.userInput && typeof step.userInput === 'object' ? step.userInput : null;
+  if (!ui) return false;
+  if (isCompactUserInputStep(step)) return false;
+  const items = Array.isArray(ui.items) ? ui.items : [];
+  return items.length > 0 || (typeof ui.userResponse === 'string' && ui.userResponse.trim().length > 0);
+}
+
+function isInterveningBookkeepingStep(step) {
+  if (!step || typeof step !== 'object') return false;
+  const stepType = String(step.type || '').toUpperCase();
+  return (
+    stepType === 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE' ||
+    stepType === 'CORTEX_STEP_TYPE_EPHEMERAL_MESSAGE' ||
+    Boolean(step.systemMessage && typeof step.systemMessage === 'object')
+  );
+}
+
+function classifyCheckpointTrigger(tailSteps, checkpointIndex, baseOffset) {
+  for (let j = checkpointIndex - 1; j >= 0; j -= 1) {
+    const prev = tailSteps[j];
+    if (!prev || typeof prev !== 'object') continue;
+    if (isInterveningBookkeepingStep(prev)) continue;
+    const prevType = String(prev.type || '').toUpperCase();
+    const isUserInput =
+      prevType === 'CORTEX_STEP_TYPE_USER_INPUT' ||
+      Boolean(prev.userInput && typeof prev.userInput === 'object');
+    if (isUserInput) {
+      if (isCompactUserInputStep(prev)) return CHECKPOINT_TRIGGER.COMMAND;
+      if (isNonCompactUserInputStep(prev)) return CHECKPOINT_TRIGGER.HOST;
+      return CHECKPOINT_TRIGGER.UNKNOWN;
+    }
+    return CHECKPOINT_TRIGGER.HOST;
+  }
+  return baseOffset === 0 ? CHECKPOINT_TRIGGER.HOST : CHECKPOINT_TRIGGER.UNKNOWN;
+}
+
+function resolveCheckpointStepIndex(step, explicitStep, positionalStep) {
+  const includedEnd = toNonNegativeIntOrNull(step.checkpoint?.includedStepIndexEnd);
+  if (explicitStep !== null) return explicitStep;
+  if (positionalStep !== null && includedEnd !== null) {
+    return Math.max(positionalStep, includedEnd);
+  }
+  return positionalStep ?? includedEnd;
+}
+
+function isRunningCheckpointStatus(status) {
+  return (
+    status.includes(TRAJECTORY_STATUS_KEYWORD.RUNNING) ||
+    status.includes(TRAJECTORY_STATUS_KEYWORD.PENDING) ||
+    status.includes(TRAJECTORY_STATUS_KEYWORD.IN_PROGRESS)
+  );
+}
+
+function isCompletedCheckpointStatus(status) {
+  return (
+    !status ||
+    status.includes(CHECKPOINT_STATUS_KEYWORD.DONE) ||
+    status.includes(CHECKPOINT_STATUS_KEYWORD.COMPLETE)
+  );
+}
+
+function inspectTailCheckpointStep(state, tailSteps, i, baseOffset) {
+  const step = tailSteps[i];
+  if (!step || typeof step !== 'object') return;
+  const stepType = String(step.type || '').toUpperCase();
+  const explicitStep = toNonNegativeIntOrNull(
+    step.stepIndex ?? step.metadata?.sourceTrajectoryStepInfo?.stepIndex,
+  );
+  const positionalStep = toNonNegativeIntOrNull(baseOffset + i);
+  const stepIdx = explicitStep ?? positionalStep;
+
+  if (state.lastCompactCommandStep === null && isCompactUserInputStep(step)) {
+    state.lastCompactCommandStep = stepIdx;
+  } else if (state.lastNonCompactUserInputStep === null && isNonCompactUserInputStep(step)) {
+    state.lastNonCompactUserInputStep = stepIdx;
+  }
+
+  const isErrorStep =
+    stepType === 'CORTEX_STEP_TYPE_ERROR_MESSAGE' ||
+    Boolean(step.errorMessage && typeof step.errorMessage === 'object');
+  if (isErrorStep) {
+    if (state.lastErrorStep === null) {
+      state.lastErrorStep = stepIdx;
+      state.lastErrorMessage = extractStepErrorSummary(step);
+    }
+    return;
+  }
+
+  const isCheckpoint =
+    stepType === 'CORTEX_STEP_TYPE_CHECKPOINT' ||
+    stepType.includes('CHECKPOINT') ||
+    Boolean(step.checkpoint && typeof step.checkpoint === 'object');
+  if (!isCheckpoint) return;
+
+  const resolvedStep = resolveCheckpointStepIndex(step, explicitStep, positionalStep);
+  if (resolvedStep !== null) {
+    state.checkpointStepSet.add(resolvedStep);
+  }
+
+  const status = String(step.status || '').toUpperCase();
+  if (isRunningCheckpointStatus(status)) {
+    // Only treat a checkpoint as active when neither a newer completed checkpoint
+    // nor a newer host execution error has already superseded it in the tail window.
+    if (state.lastCompletedStep === null && state.lastErrorStep === null) {
+      state.inProgress = true;
+    }
+    return;
+  }
+
+  if (isCompletedCheckpointStatus(status) && resolvedStep !== null) {
+    const trigger = classifyCheckpointTrigger(tailSteps, i, baseOffset);
+    if (state.lastCompletedStep === null) {
+      state.lastCompletedStep = resolvedStep;
+      state.lastCompletedTrigger = trigger;
+      state.summaryChars =
+        typeof step.checkpoint?.sessionSummary === 'string'
+          ? step.checkpoint.sessionSummary.length
+          : 0;
+    }
+    if (
+      state.lastCompactCommandCompletedStep === null &&
+      trigger === CHECKPOINT_TRIGGER.COMMAND
+    ) {
+      state.lastCompactCommandCompletedStep = resolvedStep;
+    }
+  }
+}
+
 /**
  * Extracts completed or in-progress compaction checkpoint info and recent host errors from
- * a bounded tail of GetCascadeTrajectorySteps (CORTEX_STEP_TYPE_CHECKPOINT / ERROR_MESSAGE).
+ * a bounded tail of GetCascadeTrajectorySteps (CORTEX_STEP_TYPE_CHECKPOINT / ERROR_MESSAGE),
+ * distinguishing explicit `/compact` command checkpoints from host-native auto-checkpoints.
  *
  * @param {unknown[]} tailSteps
  * @param {number} [stepOffset=0]
- * @returns {{ lastCompletedStep: number | null, summaryChars: number, inProgress: boolean, checkpointSteps: number[], lastErrorStep: number | null, lastErrorMessage: string | null }}
+ * @returns {{
+ *   lastCompletedStep: number | null,
+ *   lastCompletedTrigger: 'command' | 'host' | 'unknown' | null,
+ *   lastCompactCommandStep: number | null,
+ *   lastCompactCommandCompletedStep: number | null,
+ *   lastNonCompactUserInputStep: number | null,
+ *   summaryChars: number,
+ *   inProgress: boolean,
+ *   checkpointSteps: number[],
+ *   lastErrorStep: number | null,
+ *   lastErrorMessage: string | null,
+ * }}
  */
 export function extractTailCheckpoint(tailSteps, stepOffset = 0) {
   if (!Array.isArray(tailSteps) || tailSteps.length === 0) {
     return {
       lastCompletedStep: null,
+      lastCompletedTrigger: null,
+      lastCompactCommandStep: null,
+      lastCompactCommandCompletedStep: null,
+      lastNonCompactUserInputStep: null,
       summaryChars: 0,
       inProgress: false,
       checkpointSteps: [],
@@ -908,83 +1081,34 @@ export function extractTailCheckpoint(tailSteps, stepOffset = 0) {
       ? Math.floor(stepOffset)
       : 0;
 
-  let lastCompletedStep = null;
-  let summaryChars = 0;
-  let inProgress = false;
-  let lastErrorStep = null;
-  let lastErrorMessage = null;
-  const checkpointStepSet = new Set();
+  const state = {
+    lastCompletedStep: null,
+    lastCompletedTrigger: null,
+    lastCompactCommandStep: null,
+    lastCompactCommandCompletedStep: null,
+    lastNonCompactUserInputStep: null,
+    summaryChars: 0,
+    inProgress: false,
+    lastErrorStep: null,
+    lastErrorMessage: null,
+    checkpointStepSet: new Set(),
+  };
 
   for (let i = tailSteps.length - 1; i >= 0; i -= 1) {
-    const step = tailSteps[i];
-    if (!step || typeof step !== 'object') continue;
-    const stepType = String(step.type || '').toUpperCase();
-    const explicitStep = toNonNegativeIntOrNull(
-      step.stepIndex ?? step.metadata?.sourceTrajectoryStepInfo?.stepIndex,
-    );
-    const positionalStep = toNonNegativeIntOrNull(baseOffset + i);
-
-    const isErrorStep =
-      stepType === 'CORTEX_STEP_TYPE_ERROR_MESSAGE' ||
-      Boolean(step.errorMessage && typeof step.errorMessage === 'object');
-    if (isErrorStep) {
-      if (lastErrorStep === null) {
-        lastErrorStep = explicitStep ?? positionalStep;
-        lastErrorMessage = extractStepErrorSummary(step);
-      }
-      continue;
-    }
-
-    const isCheckpoint =
-      stepType === 'CORTEX_STEP_TYPE_CHECKPOINT' ||
-      stepType.includes('CHECKPOINT') ||
-      (step.checkpoint && typeof step.checkpoint === 'object');
-    if (!isCheckpoint) continue;
-
-    const includedEnd = toNonNegativeIntOrNull(step.checkpoint?.includedStepIndexEnd);
-    const resolvedStep =
-      explicitStep ??
-      (positionalStep !== null && includedEnd !== null
-        ? Math.max(positionalStep, includedEnd)
-        : positionalStep ?? includedEnd);
-    if (resolvedStep !== null) {
-      checkpointStepSet.add(resolvedStep);
-    }
-
-    const status = String(step.status || '').toUpperCase();
-    const isRunning =
-      status.includes(TRAJECTORY_STATUS_KEYWORD.RUNNING) ||
-      status.includes(TRAJECTORY_STATUS_KEYWORD.PENDING) ||
-      status.includes(TRAJECTORY_STATUS_KEYWORD.IN_PROGRESS);
-    if (isRunning) {
-      // Only treat a checkpoint as active when neither a newer completed checkpoint
-      // nor a newer host execution error has already superseded it in the tail window.
-      if (lastCompletedStep === null && lastErrorStep === null) {
-        inProgress = true;
-      }
-      continue;
-    }
-
-    if (
-      lastCompletedStep === null &&
-      (status.includes(CHECKPOINT_STATUS_KEYWORD.DONE) || status.includes(CHECKPOINT_STATUS_KEYWORD.COMPLETE) || !status) &&
-      resolvedStep !== null
-    ) {
-      lastCompletedStep = resolvedStep;
-      summaryChars =
-        typeof step.checkpoint?.sessionSummary === 'string'
-          ? step.checkpoint.sessionSummary.length
-          : 0;
-    }
+    inspectTailCheckpointStep(state, tailSteps, i, baseOffset);
   }
 
   return {
-    lastCompletedStep,
-    summaryChars,
-    inProgress,
-    checkpointSteps: Array.from(checkpointStepSet),
-    lastErrorStep,
-    lastErrorMessage,
+    lastCompletedStep: state.lastCompletedStep,
+    lastCompletedTrigger: state.lastCompletedTrigger,
+    lastCompactCommandStep: state.lastCompactCommandStep,
+    lastCompactCommandCompletedStep: state.lastCompactCommandCompletedStep,
+    lastNonCompactUserInputStep: state.lastNonCompactUserInputStep,
+    summaryChars: state.summaryChars,
+    inProgress: state.inProgress,
+    checkpointSteps: Array.from(state.checkpointStepSet),
+    lastErrorStep: state.lastErrorStep,
+    lastErrorMessage: state.lastErrorMessage,
   };
 }
 
@@ -1204,7 +1328,7 @@ function isUsageAlignedWithCwm(latestUsage, reportedPromptTokens) {
  *   generatorMetadata?: unknown[],
  *   tailSteps?: unknown[],
  *   tailStepsOffset?: number,
- *   knownCheckpoint?: { lastCompletedStep: number, summaryChars: number } | null,
+ *   knownCheckpoint?: { lastCompletedStep: number, summaryChars: number, lastCompletedTrigger?: 'command' | 'host' | 'unknown' | null, lastCompactCommandCompletedStep?: number | null } | null,
  *   hasActiveSubagents?: boolean,
  *   verifiedStepBounds?: { startStep: number, endStepExclusive: number } | null,
  * }} input
@@ -1223,6 +1347,10 @@ function isUsageAlignedWithCwm(latestUsage, reportedPromptTokens) {
  *   cacheReadTokens: number | null,
  *   inputTokens: number | null,
  *   lastCompactedStep: number | null,
+ *   lastCompactedTrigger: 'command' | 'host' | 'unknown' | null,
+ *   lastCompactCommandCompletedStep: number | null,
+ *   lastNonCompactUserInputStep: number | null,
+ *   tailStepsInspected: boolean,
  *   estimatedAfterCompaction: boolean | number | null,
  *   compactionJustCompleted: boolean,
  *   hostCompactionInProgress: boolean,
@@ -1416,6 +1544,25 @@ export function mapSessionTelemetry({
     (typeof trajectorySummary?.model === 'string' && trajectorySummary.model.trim()) ||
     null;
 
+  const tailStepsInspected = Array.isArray(tailSteps) && tailSteps.length > 0;
+  const knownCpTrigger = knownCheckpoint?.lastCompletedTrigger ?? null;
+  const knownCmdCpStep = toNonNegativeIntOrNull(knownCheckpoint?.lastCompactCommandCompletedStep);
+  let lastCompactedTrigger = null;
+  if (lastCompactedStep !== null) {
+    if (
+      tailCheckpoint.lastCompletedStep === lastCompactedStep &&
+      tailCheckpoint.lastCompletedTrigger !== null
+    ) {
+      lastCompactedTrigger = tailCheckpoint.lastCompletedTrigger;
+    } else if (knownCpStep === lastCompactedStep && knownCpTrigger !== null) {
+      lastCompactedTrigger = knownCpTrigger;
+    }
+  }
+  const lastCompactCommandCompletedStep =
+    tailCheckpoint.lastCompactCommandCompletedStep !== null && knownCmdCpStep !== null
+      ? Math.max(tailCheckpoint.lastCompactCommandCompletedStep, knownCmdCpStep)
+      : tailCheckpoint.lastCompactCommandCompletedStep ?? knownCmdCpStep;
+
   return {
     sessionId: reportedId,
     title: typeof trajectorySummary?.summary === 'string' ? trajectorySummary.summary : '',
@@ -1433,6 +1580,10 @@ export function mapSessionTelemetry({
     cacheReadTokens: checkpointNewerThanMeta ? null : (latestUsage?.cacheReadTokens ?? null),
     inputTokens: checkpointNewerThanMeta ? null : (latestUsage?.inputTokens ?? null),
     lastCompactedStep,
+    lastCompactedTrigger,
+    lastCompactCommandCompletedStep,
+    lastNonCompactUserInputStep: tailCheckpoint.lastNonCompactUserInputStep,
+    tailStepsInspected,
     estimatedAfterCompaction: afterCompactBool !== null ? afterCompactBool : afterCompactTokens,
     compactionJustCompleted,
     hostCompactionInProgress: Boolean(tailCheckpoint.inProgress),
@@ -1823,15 +1974,34 @@ export function createAntigravityTelemetryAdapter(
     } else if (prevCp && prevCp.lastCompletedStep === nextStep) {
       nextSummaryChars = prevCp.summaryChars;
     }
+    const nextTrigger =
+      liveTailCheckpoint.lastCompletedStep === nextStep &&
+      liveTailCheckpoint.lastCompletedTrigger &&
+      liveTailCheckpoint.lastCompletedTrigger !== CHECKPOINT_TRIGGER.UNKNOWN
+        ? liveTailCheckpoint.lastCompletedTrigger
+        : prevCp && prevCp.lastCompletedStep === nextStep
+          ? (prevCp.lastCompletedTrigger ?? liveTailCheckpoint.lastCompletedTrigger ?? null)
+          : (liveTailCheckpoint.lastCompletedTrigger ?? null);
+    const prevCmdStep = toNonNegativeIntOrNull(prevCp?.lastCompactCommandCompletedStep);
+    const liveCmdStep = toNonNegativeIntOrNull(liveTailCheckpoint.lastCompactCommandCompletedStep);
+    const nextCmdStep =
+      prevCmdStep !== null && liveCmdStep !== null
+        ? Math.max(prevCmdStep, liveCmdStep)
+        : liveCmdStep ?? prevCmdStep;
     const shouldReplace =
       !prevCp ||
       nextStep > prevCp.lastCompletedStep ||
-      (nextStep === prevCp.lastCompletedStep && nextSummaryChars > prevCp.summaryChars);
+      (nextStep === prevCp.lastCompletedStep &&
+        (nextSummaryChars > prevCp.summaryChars ||
+          nextTrigger !== prevCp.lastCompletedTrigger ||
+          nextCmdStep !== prevCmdStep));
     if (!shouldReplace) return;
     knownCheckpoints.delete(sessionId);
     knownCheckpoints.set(sessionId, {
       lastCompletedStep: nextStep,
       summaryChars: nextSummaryChars,
+      lastCompletedTrigger: nextTrigger,
+      lastCompactCommandCompletedStep: nextCmdStep,
     });
     pruneBoundedMap(knownCheckpoints, MAX_TRACKED_SESSIONS);
   }
