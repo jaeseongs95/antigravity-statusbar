@@ -3243,18 +3243,69 @@ test('TC-V3-PARITY-16 (Extenra v5.0.0): settingsBridge default-deny rejectSecret
   };
   writeLease(activeLeaseRecord.port, activeLeaseRecord.leaseId, activeLeaseRecord.leaseToken);
 
+  // Minimal Connect/JSON LS stub so post-rebind /api/sessions & /api/snapshot return 200 deterministically
+  // instead of racing 502 ECONNREFUSED against /api/quota (200) on api.isConnected()
+  const lsStub = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      if (req.url?.endsWith('/GetAllCascadeTrajectories')) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            trajectorySummaries: {
+              'sess-v500-recover': {
+                summary: 'Recovery Session',
+                stepCount: 4,
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                lastModifiedTime: '2026-12-28T00:00:00Z',
+              },
+            },
+          }),
+        );
+        return;
+      }
+      if (req.url?.endsWith('/StreamAgentStateUpdates')) {
+        const payload = Buffer.from(
+          JSON.stringify({
+            update: {
+              conversationId: 'sess-v500-recover',
+              status: 'CASCADE_RUN_STATUS_IDLE',
+              trajectorySlice: { totalGeneratorMetadataLength: 1200 },
+              contextWindowUsage: {
+                estimatedTokensUsed: 12_000,
+                maxContextTokens: 200_000,
+                lastStepIndex: 3,
+              },
+            },
+          }),
+          'utf8',
+        );
+        const header = Buffer.alloc(5);
+        header[0] = 0;
+        header.writeUInt32BE(payload.length, 1);
+        res.writeHead(200, { 'content-type': 'application/connect+json' });
+        res.end(Buffer.concat([header, payload]));
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{}');
+    });
+  });
+  await new Promise((resolve) => lsStub.listen(0, '127.0.0.1', resolve));
+  const lsStubPort = lsStub.address().port;
+
   let started = null;
   let host = null;
   try {
     started = await startSidecar(
       {
-        ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
+        ANTIGRAVITY_LS_ADDRESS: `127.0.0.1:${lsStubPort}`,
         ANTIGRAVITY_CSRF_TOKEN: 'test-csrf',
         ANTIGRAVITY_PLUGIN_DATA_DIR: pluginDataDir,
         ANTIGRAVITY_ADDON_HOST_DATA_DIR: hostDataDir,
         STATUSBAR_SWEEP_INTERVAL_MS: '600000',
       },
-      { leaseSyncIntervalMs: 200 },
+      { leaseSyncIntervalMs: 600_000 },
     );
 
     // Sidecar hit EADDRINUSE on blockedPort -> fell back to ephemeral port with lease === null
@@ -3368,8 +3419,9 @@ test('TC-V3-PARITY-16 (Extenra v5.0.0): settingsBridge default-deny rejectSecret
               leaseToken: 'v500-lease-token-rotated-fedcba9876543210',
             };
             writeLease(activeLeaseRecord.port, activeLeaseRecord.leaseId, activeLeaseRecord.leaseToken);
-            // Deterministically await Sidecar hot-rebind so recovery does not race on fixed sleep timing
-            await started.reconcileHostLease();
+            // Deterministically await Sidecar hot-rebind so recovery does not race on timer/mtime granularity
+            const rebound = await started.reconcileHostLease({ force: true });
+            assert.equal(rebound, true, 'Sidecar reconcileHostLease({ force: true }) must rebind to rotated lease');
           }
           return sdkLease;
         },
@@ -3423,8 +3475,20 @@ test('TC-V3-PARITY-16 (Extenra v5.0.0): settingsBridge default-deny rejectSecret
       );
     });
 
-    // Wait for initial failure on blockedPort -> forceRotate -> Sidecar reconcileHostLease -> rebindToLease -> 200 OK
-    await flush(750);
+    // Wait deterministically for initial failure on blockedPort -> forceRotate -> Sidecar rebindToLease -> 200 OK
+    const waitDeadline = Date.now() + 4_000;
+    while (
+      Date.now() < waitDeadline &&
+      !(
+        forceRotateCalls.length >= 1 &&
+        started.port === activeLeaseRecord.port &&
+        mountedApp.api.getBaseUrl() === `http://127.0.0.1:${activeLeaseRecord.port}` &&
+        mountedApp.api.isConnected()
+      )
+    ) {
+      await flush(25);
+    }
+    await flush(50);
 
     assert.equal(forceRotateCalls.length, 1, 'Renderer must call allocatePort({ forceRotate: true }) once on EADDRINUSE mismatch');
     assert.deepEqual(forceRotateCalls[0], { target: 'antigravity-sidecar', opts: { forceRotate: true } });
@@ -3508,6 +3572,8 @@ test('TC-V3-PARITY-16 (Extenra v5.0.0): settingsBridge default-deny rejectSecret
     if (started) await started.stop();
     blocker.closeAllConnections?.();
     await new Promise((resolve) => blocker.close(resolve));
+    lsStub.closeAllConnections?.();
+    await new Promise((resolve) => lsStub.close(resolve));
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
