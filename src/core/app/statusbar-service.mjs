@@ -1041,6 +1041,7 @@ export function createStatusbarService({
         cacheReadTokens: telemetry.cacheReadTokens ?? null,
         inputTokens: telemetry.inputTokens ?? null,
         lastCompactedStep: telemetry.lastCompactedStep ?? null,
+        compactionJustCompleted: Boolean(telemetry.compactionJustCompleted),
         estimatedAfterCompaction: telemetry.estimatedAfterCompaction ?? null,
         tokenBreakdown: Array.isArray(telemetry.tokenBreakdown) ? telemetry.tokenBreakdown : [],
         compaction,

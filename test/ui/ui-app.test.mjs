@@ -8,10 +8,14 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { createAddonRegistry } from '../../src/adapters/antigravity/addon/addon-bridge.mjs';
+import { createBarController } from '../../src/adapters/antigravity/addon/bar-controller.mjs';
+import { createBarView } from '../../src/adapters/antigravity/addon/bar-view.mjs';
+import { createInlineI18n } from '../../src/adapters/antigravity/addon/i18n.mjs';
 import { createSidecarServer } from '../../src/adapters/antigravity/sidecar-entry.mjs';
 import { installUiBridge, renderUiBridgeScript } from '../../src/adapters/antigravity/ui-bridge.mjs';
 import { createStatusbarApp } from '../../src/ui/app.js';
-import { veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
 veridgerKind('UI');
 
@@ -865,3 +869,218 @@ test('TC-UI-CONCURRENCY-01: Standalone UI locks duplicate submissions for apply-
     app.dispose();
   }
 });
+
+test('TC-UI-BAR-COMPACT-LOCK-CONFIRM-01: bar-controller keeps compact button locked until refreshSnapshot completes and confirms re-compaction on compactionJustCompleted', veridgerCase('ANTIGRAVITY_STATUSBAR-TC-UI-0002', async () => {
+  function createBarMockDoc() {
+    const mkNode = (tag) => {
+      const attrs = new Map();
+      const listeners = new Map();
+      const node = {
+        nodeType: 1,
+        tagName: String(tag || 'div').toUpperCase(),
+        className: '',
+        textContent: '',
+        title: '',
+        type: '',
+        disabled: false,
+        style: {},
+        childNodes: [],
+        parentElement: null,
+        parentNode: null,
+        get firstChild() {
+          return this.childNodes[0] || null;
+        },
+        appendChild(ch) {
+          ch.parentElement = this;
+          ch.parentNode = this;
+          this.childNodes.push(ch);
+          return ch;
+        },
+        removeChild(ch) {
+          const idx = this.childNodes.indexOf(ch);
+          if (idx >= 0) this.childNodes.splice(idx, 1);
+          ch.parentElement = null;
+          ch.parentNode = null;
+          return ch;
+        },
+        remove() {
+          if (this.parentNode && typeof this.parentNode.removeChild === 'function') {
+            this.parentNode.removeChild(this);
+          }
+        },
+        setAttribute(k, v) {
+          attrs.set(k, String(v));
+        },
+        getAttribute(k) {
+          return attrs.has(k) ? attrs.get(k) : null;
+        },
+        removeAttribute(k) {
+          attrs.delete(k);
+        },
+        addEventListener(type, fn) {
+          if (!listeners.has(type)) listeners.set(type, new Set());
+          listeners.get(type).add(fn);
+        },
+        clickTrusted() {
+          for (const fn of Array.from(listeners.get('click') || [])) {
+            fn({ isTrusted: true });
+          }
+        },
+      };
+      return node;
+    };
+    return {
+      createElement: (tag) => mkNode(tag),
+      activeElement: null,
+    };
+  }
+
+  const doc = createBarMockDoc();
+  const i18n = createInlineI18n('ko');
+  const barView = createBarView({ doc, i18n });
+  const convA = doc.createElement('div');
+  convA.setAttribute('data-testid', 'conversation-view');
+  convA.setAttribute('data-cascade-id', 'sess-bar-1');
+  const convB = doc.createElement('div');
+  convB.setAttribute('data-testid', 'conversation-view');
+  convB.setAttribute('data-cascade-id', 'sess-bar-2');
+
+  let compactCalls = 0;
+  let nextSnapshotDeferred = null;
+  let currentCompactionJustCompleted = false;
+  let currentInProgress = false;
+  let confirmCalls = [];
+  let confirmBehavior = async () => false;
+  const toasts = [];
+
+  const api = {
+    isConfigured: () => true,
+    isConnected: () => true,
+    post: async (pathname, body) => {
+      if (pathname === '/api/snapshot') {
+        if (nextSnapshotDeferred) {
+          const d = nextSnapshotDeferred;
+          nextSnapshotDeferred = null;
+          return await d.promise;
+        }
+        return {
+          sessionId: body.sessionId,
+          usedTokens: currentCompactionJustCompleted ? 36_000 : 220_000,
+          effectiveLimit: 1_000_000,
+          maxContextTokens: 1_000_000,
+          usagePercent: currentCompactionJustCompleted ? 3.6 : 22,
+          compactionJustCompleted: currentCompactionJustCompleted,
+          compaction: {
+            inProgress: currentInProgress,
+            status: currentInProgress ? 'accepted' : 'idle',
+            trigger: currentInProgress ? 'manual' : null,
+            lastError: null,
+          },
+        };
+      }
+      if (pathname === '/api/compact') {
+        compactCalls += 1;
+        return { accepted: true, sessionId: body.sessionId, method: 'rpc' };
+      }
+      return {};
+    },
+  };
+  const addons = createAddonRegistry({ api });
+
+  const hostPort = {
+    pluginVersion: '6.1.1',
+    surface: 'desktop',
+    showToast: (payload) => toasts.push(payload),
+    confirm: (opts) => {
+      confirmCalls.push(opts);
+      return confirmBehavior(opts);
+    },
+  };
+
+  const sharedState = {
+    autoCompactEnabled: false,
+    autoCompactWhileRunning: 'resume',
+    defaultCustomLimit: null,
+    modelLimits: [],
+    sessionLimits: new Map(),
+    quotaState: null,
+    fallbackSessionId: '',
+  };
+
+  const ctrl = createBarController({
+    api,
+    i18n,
+    addons,
+    barView,
+    surfaceViews: null,
+    hostPort,
+    sharedState,
+  });
+
+  try {
+    ctrl.setTargetView(convA);
+    await ctrl.refreshSnapshot({ waitForFresh: true });
+    assert.equal(barView.compactBtn.disabled, false);
+
+    // 1. After POST /api/compact resolves, button MUST stay disabled until delayed refreshSnapshot settles
+    let resolveSnap;
+    nextSnapshotDeferred = { promise: new Promise((r) => { resolveSnap = r; }) };
+    const pCompact = ctrl.triggerCompact();
+    // Flush microtasks so POST /api/compact completes and enters refreshSnapshot
+    await new Promise((r) => setImmediate(r));
+    assert.equal(compactCalls, 1);
+    assert.equal(barView.compactBtn.disabled, true, 'compact button must stay disabled while post-compact refreshSnapshot is pending');
+    // Second click during pending refreshSnapshot must be ignored
+    barView.compactBtn.clickTrusted();
+    await ctrl.triggerCompact();
+    assert.equal(compactCalls, 1, 'Duplicate trigger while post-compact refreshSnapshot is pending must not send 2nd /compact');
+
+    currentInProgress = false;
+    currentCompactionJustCompleted = true;
+    resolveSnap({
+      sessionId: 'sess-bar-1',
+      usedTokens: 36_000,
+      effectiveLimit: 1_000_000,
+      maxContextTokens: 1_000_000,
+      usagePercent: 3.6,
+      compactionJustCompleted: true,
+      compaction: { inProgress: false, status: 'completed', trigger: 'manual', lastError: null },
+    });
+    await pCompact;
+    assert.equal(barView.compactBtn.disabled, false, 'Button must re-enable cleanly after compaction finishes');
+
+    // 2. compactionJustCompleted === true -> hp.confirm cancel blocks duplicate /compact and restores button
+    confirmCalls = [];
+    confirmBehavior = async () => false;
+    await ctrl.triggerCompact();
+    assert.equal(confirmCalls.length, 1, 'Must prompt confirmation when compactionJustCompleted=true');
+    assert.equal(confirmCalls[0].title, i18n.t().compactAgainConfirmTitle);
+    assert.equal(compactCalls, 1, 'Cancelling confirmation must not send /compact');
+    assert.equal(barView.compactBtn.disabled, false, 'Button must restore after cancel');
+
+    // 3. hp.confirm throwing fails closed without sending /compact
+    confirmBehavior = async () => { throw new Error('dialog failed'); };
+    await ctrl.triggerCompact();
+    assert.equal(compactCalls, 1, 'Confirm error must fail closed without sending /compact');
+    assert.equal(barView.compactBtn.disabled, false);
+
+    // 4. Switching sessions while hp.confirm is open aborts cleanly even if user clicks confirm
+    let resolveConfirmSwitch;
+    confirmBehavior = () => new Promise((r) => { resolveConfirmSwitch = r; });
+    const pSwitch = ctrl.triggerCompact();
+    await new Promise((r) => setImmediate(r));
+    ctrl.setTargetView(convB);
+    resolveConfirmSwitch(true);
+    await pSwitch;
+    assert.equal(compactCalls, 1, 'Session switch during confirmation must not send /compact to old or new session');
+
+    // Switch back to sess-bar-1 (compactionJustCompleted=true) and explicitly confirm re-compaction
+    ctrl.setTargetView(convA);
+    await ctrl.refreshSnapshot({ waitForFresh: true });
+    confirmBehavior = async () => true;
+    await ctrl.triggerCompact();
+    assert.equal(compactCalls, 2, 'Explicit user confirmation must allow manual re-compaction');
+  } finally {
+    ctrl.destroy();
+  }
+}));

@@ -2311,11 +2311,48 @@ export function createBarController({
     barView.compactBtn.disabled = true;
     render();
     try {
+      if (
+        st.snapshot?.sessionId === sid &&
+        st.snapshot?.compactionJustCompleted === true &&
+        isFn(hp?.confirm)
+      ) {
+        const tr = i18n.t();
+        let confirmed = false;
+        try {
+          confirmed = Boolean(
+            await hp.confirm({
+              title: tr.compactAgainConfirmTitle,
+              message: tr.compactAgainConfirmMsg,
+              variant: E.UV.W,
+              confirmLabel: tr.compactAgainConfirmBtn,
+              cancelLabel: tr.cancelBtn,
+            }),
+          );
+        } catch (confirmErr) {
+          logWarn('handleCompact.confirm', confirmErr);
+          confirmed = false;
+        }
+        if (!confirmed || st.disposed || getSessionId() !== sid) return;
+      }
       await api.post(E.AP.COMPACT, { sessionId: sid }, hp?.lifecycleSignal || undefined);
       if (st.disposed) return;
+      if (st.snapshot && st.snapshot.sessionId === sid && getSessionId() === sid) {
+        st.snapshot = {
+          ...st.snapshot,
+          compaction: {
+            ...(st.snapshot.compaction && typeof st.snapshot.compaction === 'object'
+              ? st.snapshot.compaction
+              : {}),
+            inProgress: true,
+            status: E.CS.ACCEPTED,
+            trigger: E.CT.MANUAL,
+          },
+        };
+        render();
+      }
       showNote(i18n.t().compactSent, 4000, E.UV.S);
       if (isFn(onBurstRequested)) onBurstRequested();
-      void refreshSnapshot();
+      await refreshSnapshot({ waitForFresh: true });
     } catch (err) {
       if (!st.disposed) {
         logWarn('handleCompact', err);

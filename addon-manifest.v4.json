@@ -4,7 +4,7 @@
   "apiVersion": 3,
   "pluginId": "antigravity-statusbar",
   "displayName": "Antigravity Statusbar",
-  "version": "6.1.0",
+  "version": "6.1.1",
   "trustLevel": "trusted",
   "compatibility": {
     "surfaces": [
@@ -30,7 +30,7 @@
     "mainHookScript": null
   },
   "integrity": {
-    "rendererBundleSha256": "39ee4154910c91d91dfa0ec1c60255b24e9c30c11f4f15743c03201920d04f77"
+    "rendererBundleSha256": "b7278089fadc80e061fdbcab3b203bd9a57d1cb7f035db4790f670dd2009f9c1"
   },
   "permissions": {
     "ui": {

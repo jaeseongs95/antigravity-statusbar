@@ -40,6 +40,9 @@ compactSent|Compaction requested|컴팩션 요청됨
 compactInProgress|Compaction already in progress|이미 컴팩션 진행 중
 compactFail|Compaction failed|컴팩션 실패
 compactError|Compaction failed: {msg}|컴팩션 실패: {msg}
+compactAgainConfirmTitle|Already Compacted|이미 압축된 대화
+compactAgainConfirmMsg|This conversation was just compacted with no new messages since. Run /compact again?|방금 컨텍스트 압축을 마친 대화이며 이후 새 메시지가 없습니다. 다시 /compact를 실행할까요?
+compactAgainConfirmBtn|Run Again|다시 압축
 noActiveSession|No active session found|활성 세션을 찾을 수 없습니다.
 settingsTitle|Statusbar|상태바
 tabContext|Context|컨텍스트
