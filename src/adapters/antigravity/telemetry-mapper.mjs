@@ -1584,10 +1584,15 @@ export function mapSessionTelemetry({
           ? latestUsage.usageStepIndex
           : lastMetaStepIndex;
 
+  const hasNumericAfterCompact =
+    compactionIsCurrent && afterCompactTokens !== null && afterCompactTokens > 0;
   const checkpointNewerThanMeta =
     streamEstimatedUsed === null &&
-    effectiveCheckpointStep !== null &&
-    (tokenSourceMetaStep === null || effectiveCheckpointStep >= tokenSourceMetaStep);
+    !hasNumericAfterCompact &&
+    ((effectiveCheckpointStep !== null &&
+      (tokenSourceMetaStep === null || effectiveCheckpointStep >= tokenSourceMetaStep)) ||
+      (streamCompactedStep !== null &&
+        (tokenSourceMetaStep === null || streamCompactedStep > tokenSourceMetaStep)));
 
   const {
     usedTokens,
@@ -2250,7 +2255,24 @@ export function createAntigravityTelemetryAdapter(
           trajectorySummary?.generatorMetadataLength,
       );
 
-      const needTailSteps = !streamOutcome.ok || forceFresh;
+      const streamEstimatedUsedRaw = streamMatchesSession
+        ? toNonNegativeIntOrNull(trustedStreamUpdate?.contextWindowUsage?.estimatedTokensUsed)
+        : null;
+      const rawStreamAfterCompact = streamMatchesSession
+        ? trustedStreamUpdate?.contextWindowUsage?.estimatedAfterCompaction
+        : null;
+      const streamHasNumericAfterCompact =
+        typeof rawStreamAfterCompact !== 'boolean' &&
+        (toNonNegativeIntOrNull(rawStreamAfterCompact) ?? 0) > 0;
+      const streamCompactedStepRaw = streamMatchesSession
+        ? extractLastCompactedStep(trustedStreamUpdate)
+        : null;
+      const streamNeedsCheckpointTail =
+        streamMatchesSession &&
+        streamEstimatedUsedRaw === null &&
+        !streamHasNumericAfterCompact &&
+        (streamCompactedStepRaw !== null || rawStreamAfterCompact === true);
+      const needTailSteps = !streamOutcome.ok || forceFresh || streamNeedsCheckpointTail;
 
       const [generatorMetadata, tailStepsResult] = await Promise.all([
         lsTransport.getTailGeneratorMetadata(sessionId, totalMetaLen).catch((metaErr) => {

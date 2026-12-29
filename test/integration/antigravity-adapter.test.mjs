@@ -921,14 +921,14 @@ test('v3.2.0 trusted SHA-256 immutability: install-plugin writes static credenti
     const preserved = await fs.readFile(path.join(dataDir, 'settings.json'), 'utf8');
     assert.equal(preserved, '{"locale":"ko"}');
     const manifest = JSON.parse(await fs.readFile(path.join(destDir, 'plugin.json'), 'utf8'));
-    assert.equal(manifest.version, '6.1.0');
+    assert.equal(manifest.version, '6.1.1');
     const addonManifest = JSON.parse(
       await fs.readFile(path.join(destDir, 'addon-manifest.v4.json'), 'utf8'),
     );
     assert.equal(addonManifest.schemaVersion, 4);
     assert.equal(addonManifest.apiVersion, 3);
     assert.equal(addonManifest.pluginId, 'antigravity-statusbar');
-    assert.equal(addonManifest.version, '6.1.0');
+    assert.equal(addonManifest.version, '6.1.1');
     assert.equal(addonManifest.trustLevel, 'trusted');
     assert.deepEqual(addonManifest.compatibility.surfaces, ['desktop', 'remote-web']);
     assert.deepEqual(addonManifest.compatibility.hostProfiles, [
@@ -3973,4 +3973,219 @@ test('TC-ADAPTER-CHECKPOINT-TRIGGER-01: extractTailCheckpoint and telemetryAdapt
   assert.equal(t2.lastCompactedStep, 26484);
   assert.equal(t2.lastCompactedTrigger, 'command');
   assert.equal(t2.lastCompactCommandCompletedStep, 26484);
+}));
+
+test('TC-ADAPTER-POST-COMPACT-RESTART-01: partial stream without estimatedTokensUsed after restart never leaks pre-compaction tokens', veridgerCase('ANTIGRAVITY_STATUSBAR-TC-INT-0003', async () => {
+  // 1. Direct mapSessionTelemetry without tailSteps/knownCheckpoint: streamCompactedStep (9593) > tokenSourceMetaStep (9591)
+  const partialNoTail = mapSessionTelemetry({
+    requestedSessionId: 'sess-restart-notail',
+    streamFrame: {
+      update: {
+        conversationId: 'sess-restart-notail',
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        compactionInfo: { compactedAtStepIndices: [9593] },
+        contextWindowUsage: { maxContextTokens: 1_000_000, lastStepIndex: 9593 },
+      },
+    },
+    generatorMetadata: [
+      {
+        stepIndices: [9591],
+        chatModel: {
+          modelDisplayName: 'Gemini 4 Neon (High)',
+          usage: {
+            apiProvider: 'API_PROVIDER_GOOGLE_GEMINI',
+            inputTokens: '2704',
+            cacheReadTokens: '400987',
+            responseOutputTokens: '2346',
+          },
+          chatStartMetadata: {
+            contextWindowMetadata: {
+              estimatedTokensUsed: 403_691,
+              maxContextTokens: 1_000_000,
+              tokenBreakdown: {
+                groups: [
+                  { source: 'TOKEN_SOURCE_SYSTEM', numTokens: '18000' },
+                  { source: 'TOKEN_SOURCE_TOOLS', numTokens: '9000' },
+                  { source: 'TOKEN_SOURCE_USER', numTokens: '376691' },
+                ],
+              },
+            },
+          },
+        },
+      },
+      {
+        stepIndices: [9593],
+        chatModel: {
+          modelDisplayName: 'Gemini 4 Neon (High)',
+          usage: {
+            apiProvider: 'API_PROVIDER_GOOGLE_GEMINI',
+            inputTokens: '3409',
+            cacheReadTokens: '403689',
+            outputTokens: '6302',
+          },
+        },
+      },
+    ],
+  });
+  assert.equal(partialNoTail.usedTokensSource, 'after_compaction');
+  assert.equal(partialNoTail.compactionJustCompleted, true);
+  assert.equal(partialNoTail.usedTokens, 27_000, 'Must never leak pre-compaction 406K tokens when streamCompactedStep > tokenSourceMetaStep');
+  assert.equal(partialNoTail.cacheHitPercent, null);
+
+  // 2. Full adapter cold start (knownCheckpoints empty) with forceFresh=false triggers tailSteps fetch for summaryChars
+  let tailFetchCount = 0;
+  let mode = 'compacted_with_indices';
+  const adapter = createAntigravityTelemetryAdapter({
+    callUnaryRpc: async (method) => {
+      assert.equal(method, 'GetAllCascadeTrajectories');
+      return {
+        trajectorySummaries: {
+          'sess-restart-cold': {
+            summary: 'Restarted compacted chat',
+            stepCount: mode === 'new_turn' ? 9596 : 9594,
+            status: 'CASCADE_RUN_STATUS_IDLE',
+            lastModifiedTime: mode === 'new_turn' ? '2026-12-29T01:25:00Z' : '2026-12-28T14:45:47Z',
+          },
+        },
+      };
+    },
+    readFirstStreamFrame: async () => {
+      if (mode === 'new_turn') {
+        return {
+          update: {
+            conversationId: 'sess-restart-cold',
+            status: 'CASCADE_RUN_STATUS_IDLE',
+            compactionInfo: { compactedAtStepIndices: [9593] },
+            contextWindowUsage: { maxContextTokens: 1_000_000, lastStepIndex: 9595 },
+          },
+        };
+      }
+      if (mode === 'compacted_bool_only') {
+        return {
+          update: {
+            conversationId: 'sess-restart-cold',
+            status: 'CASCADE_RUN_STATUS_IDLE',
+            contextWindowUsage: {
+              estimatedAfterCompaction: true,
+              maxContextTokens: 1_000_000,
+              lastStepIndex: 9593,
+            },
+          },
+        };
+      }
+      return {
+        update: {
+          conversationId: 'sess-restart-cold',
+          status: 'CASCADE_RUN_STATUS_IDLE',
+          compactionInfo: { compactedAtStepIndices: [9593] },
+          contextWindowUsage: { maxContextTokens: 1_000_000, lastStepIndex: 9593 },
+        },
+      };
+    },
+    getTailGeneratorMetadata: async () => {
+      const base = [
+        {
+          stepIndices: [9591],
+          chatModel: {
+            modelDisplayName: 'Gemini 4 Neon (High)',
+            usage: {
+              apiProvider: 'API_PROVIDER_GOOGLE_GEMINI',
+              inputTokens: '2704',
+              cacheReadTokens: '400987',
+              responseOutputTokens: '2346',
+            },
+            chatStartMetadata: {
+              contextWindowMetadata: {
+                estimatedTokensUsed: 403_691,
+                maxContextTokens: 1_000_000,
+                tokenBreakdown: {
+                  groups: [
+                    { source: 'TOKEN_SOURCE_SYSTEM', numTokens: '18000' },
+                    { source: 'TOKEN_SOURCE_TOOLS', numTokens: '9000' },
+                    { source: 'TOKEN_SOURCE_USER', numTokens: '376691' },
+                  ],
+                },
+              },
+            },
+          },
+        },
+        {
+          stepIndices: [9593],
+          chatModel: {
+            modelDisplayName: 'Gemini 4 Neon (High)',
+            usage: {
+              apiProvider: 'API_PROVIDER_GOOGLE_GEMINI',
+              inputTokens: '3409',
+              cacheReadTokens: '403689',
+            },
+          },
+        },
+      ];
+      if (mode === 'new_turn') {
+        base.push({
+          stepIndices: [9595],
+          chatModel: {
+            modelDisplayName: 'Gemini 4 Neon (High)',
+            usage: {
+              apiProvider: 'API_PROVIDER_GOOGLE_GEMINI',
+              inputTokens: '15000',
+              cacheReadTokens: '40000',
+              responseOutputTokens: '500',
+            },
+            chatStartMetadata: {
+              contextWindowMetadata: {
+                estimatedTokensUsed: 55_000,
+                maxContextTokens: 1_000_000,
+                tokenBreakdown: {
+                  groups: [
+                    { source: 'TOKEN_SOURCE_SYSTEM', numTokens: '27000' },
+                    { source: 'TOKEN_SOURCE_USER', numTokens: '28000' },
+                  ],
+                },
+              },
+            },
+          },
+        });
+      }
+      return base;
+    },
+    getTailTrajectorySteps: async () => {
+      tailFetchCount += 1;
+      return {
+        stepOffset: 9592,
+        steps: [
+          {
+            stepIndex: 9592,
+            type: 'CORTEX_STEP_TYPE_USER_INPUT',
+            status: 'CORTEX_STEP_STATUS_DONE',
+            userInput: { items: [{ item: { slashCommand: { info: { name: 'compact' } } } }] },
+          },
+          {
+            stepIndex: 9593,
+            type: 'CORTEX_STEP_TYPE_CHECKPOINT',
+            status: 'CORTEX_STEP_STATUS_DONE',
+            checkpoint: { includedStepIndexEnd: 9593, sessionSummary: 'x'.repeat(27_000) },
+          },
+        ],
+      };
+    },
+    getQuotaSummaryRaw: async () => ({ data: null, stale: false, fetchedAt: Date.now() }),
+  });
+
+  const cold1 = await adapter.getSessionTelemetry('sess-restart-cold');
+  assert.equal(tailFetchCount, 1, 'Partial stream with compactionInfo must fetch tailSteps on cold start');
+  assert.equal(cold1.usedTokensSource, 'after_compaction');
+  assert.equal(cold1.compactionJustCompleted, true);
+  assert.equal(cold1.usedTokens, 36_000, 'Should combine system+tools (27K) and summaryChars/3 (9K), never 406K');
+
+  mode = 'compacted_bool_only';
+  const cold2 = await adapter.getSessionTelemetry('sess-restart-cold');
+  assert.equal(tailFetchCount, 2, 'Partial stream with estimatedAfterCompaction: true must also fetch tailSteps');
+  assert.equal(cold2.compactionJustCompleted, true);
+  assert.equal(cold2.usedTokens, 36_000);
+
+  mode = 'new_turn';
+  const afterNewTurn = await adapter.getSessionTelemetry('sess-restart-cold');
+  assert.equal(afterNewTurn.compactionJustCompleted, false, 'New turn after checkpoint must clear compactionJustCompleted');
+  assert.equal(afterNewTurn.usedTokens, 55_500);
 }));

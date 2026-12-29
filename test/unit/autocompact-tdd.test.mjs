@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { mapSessionTelemetry } from '../../src/adapters/antigravity/telemetry-mapper.mjs';
 import { createStatusbarService } from '../../src/core/app/statusbar-service.mjs';
-import { veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
 veridgerKind('UNIT');
 
@@ -1131,3 +1131,57 @@ test('TC-TDD-AC-12: auto-resume respects direct manual user input, hard timeout 
   assert.equal(afterSkip.compaction.lastError, null, 'Skipping AUTO /compact on active host compaction must not record an error');
   assert.equal(afterSkip.autoResumePending, false, 'Skipping AUTO /compact must clear pendingAutoResume');
 });
+
+test('TC-AUTOCOMPACT-SNAPSHOT-JUST-COMPLETED-01: getSessionSnapshot exposes compactionJustCompleted boolean accurately', veridgerCase('ANTIGRAVITY_STATUSBAR-TC-UNIT-0006', async () => {
+  const h = createHarness({
+    initialSettings: {
+      autoCompact: true,
+      defaultCustomLimit: 200_000,
+    },
+    initialTelemetryBySession: {
+      'sess-jc': {
+        sessionId: 'sess-jc',
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        isSubagent: false,
+        hasActiveSubagents: false,
+        modelName: 'Gemini 4 Neon (High)',
+        stepCount: 9594,
+        usedTokens: 36_000,
+        usedTokensSource: 'after_compaction',
+        maxContextTokens: 1_000_000,
+        lastCompactedStep: 9593,
+        compactionJustCompleted: true,
+        hostCompactionInProgress: false,
+        tokenBreakdown: [],
+      },
+    },
+  });
+
+  const snapCompacted = await h.service.getSessionSnapshot('sess-jc');
+  assert.equal(snapCompacted.compactionJustCompleted, true, 'Snapshot must expose compactionJustCompleted=true right after checkpoint');
+  assert.equal(snapCompacted.autoCompactTriggered, false);
+  assert.equal(h.compactCalls.length, 0);
+
+  // Manual requestCompaction remains callable when explicitly confirmed by the user
+  const manualRes = await h.service.requestCompaction('sess-jc');
+  assert.equal(manualRes.accepted, true);
+  assert.equal(h.compactCalls.length, 1);
+
+  // Once a new turn occurs (compactionJustCompleted false or omitted), snapshot exposes false
+  h.telemetryBySession.set('sess-jc', {
+    ...h.telemetryBySession.get('sess-jc'),
+    usedTokens: 55_000,
+    usedTokensSource: 'estimated',
+    stepCount: 9596,
+    compactionJustCompleted: false,
+  });
+  const snapActive = await h.service.getSessionSnapshot('sess-jc');
+  assert.equal(snapActive.compactionJustCompleted, false);
+
+  h.telemetryBySession.set('sess-jc', {
+    ...h.telemetryBySession.get('sess-jc'),
+    compactionJustCompleted: undefined,
+  });
+  const snapUndefined = await h.service.getSessionSnapshot('sess-jc');
+  assert.equal(snapUndefined.compactionJustCompleted, false);
+}));

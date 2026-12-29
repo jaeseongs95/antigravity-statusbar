@@ -1,3 +1,73 @@
+# v6.1.1 (2026-12-29)
+
+Patch release preventing stale pre-compaction context usage readings after Sidecar restarts, closing the brief manual `compact` button re-enable window before snapshot refresh completes, and adding an explicit confirmation prompt before re-running manual `/compact` on an already-compacted conversation.
+
+## Highlights
+- **Accurate Post-Compaction Telemetry After Restart**: Prevents pre-compaction context token counts from leaking back into the statusbar when a partial stream omits an explicit token estimate after a host or Sidecar restart.
+- **Gap-Free Manual `compact` Button Locking**: Keeps the manual `compact` button locked and reflects the accepted compaction state until the post-request snapshot refresh settles, eliminating flicker and stray duplicate-click requests.
+- **Duplicate Manual `/compact` Confirmation Guard**: Prompts for confirmation in the active locale (`ko`/`en`) before sending another manual `/compact` on a conversation that was just compacted with no new messages since.
+
+## Upgrading & Breaking Changes
+- **Trust Pin Re-Approval**: Because the deterministic 13-file `runtime/renderer/` bundle digest changed, run `npm run install-plugin` and approve the updated Merkle SHA-256 pin once:
+  ```bash
+  node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v4.json
+  node bin/addon-host.js trust approve antigravity-statusbar
+  ```
+
+## What's Changed
+
+### Added
+- Added localized (`en`/`ko`) confirmation dialog prompts before manually re-compacting a conversation with no new turns since its latest checkpoint.
+
+### Fixed
+- Fixed post-compaction token estimation after restarts when partial telemetry frames report checkpoint history without an explicit token count, retrieving tail checkpoint summary metadata so pre-compaction usage is never shown as active.
+- Fixed a brief window where the manual `compact` button re-enabled before the post-request snapshot refresh finished, keeping the control locked and aborting safely if the active conversation changes while a confirmation dialog is open.
+- Fixed missing `compactionJustCompleted` state propagation in session snapshots so the inline statusbar can accurately detect just-compacted conversations.
+
+## Compatibility & Verification
+- **Supported Environments**: Windows / macOS / Linux, Node.js `>= 24.0.0`, Extenra `>= 6.1.0`
+- **Manifest Contract**: `AddonManifest.v4` (`schemaVersion: 4`, `apiVersion: 3`, `minHostVersion: "6.1.0"`)
+- **Modular Renderer Bundle Merkle SHA-256**: `b7278089fadc80e061fdbcab3b203bd9a57d1cb7f035db4790f670dd2009f9c1` (13 files)
+- **Release Assets**: `antigravity-statusbar-v6.1.1.tar.gz`, `SHA256SUMS.txt`
+- **Full Changelog**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v6.1.0...v6.1.1
+
+---
+
+# v6.1.1 (2026-12-29)
+
+Sidecar 재시작 직후 압축이 끝난 대화에서 이전 컨텍스트 토큰이 다시 표시되던 문제와, 수동 `compact` 요청 직후 스냅샷 갱신 전 버튼 잠금이 잠깐 풀리던 문제를 수정하고, 방금 압축을 마친 대화에서 수동 `/compact`를 다시 누를 때 확인 대화상자를 제공하도록 개선한 패치 릴리즈입니다.
+
+## 핵심 변경사항
+- **재시작 후 압축 완료 컨텍스트 정확도 개선**: 호스트 또는 Sidecar 재시작 뒤 부분 스트림 응답에 명시적 토큰 추정치가 빠진 경우에도 압축 이전 턴의 토큰 수가 상태바에 다시 표시되지 않도록 보정했습니다.
+- **수동 `compact` 버튼 잠금 틈새 해소**: 수동 압축 요청이 수락된 직후 최신 스냅샷 갱신이 끝날 때까지 버튼 잠금과 진행 상태를 유지해 순간적인 재활성화·중복 클릭 오류를 없앴습니다.
+- **이미 압축된 대화의 중복 수동 `/compact` 확인 보호**: 직전 체크포인트 이후 새 대화가 없는 상태에서 수동 `compact` 버튼을 다시 클릭하면 현재 언어(`ko`/`en`)에 맞춘 확인 대화상자로 의도 여부를 한 번 더 확인합니다.
+
+## 업그레이드 안내 및 호환성 변경
+- **신뢰 핀 1회 재승인**: 결정론적 13파일 `runtime/renderer/` 번들 해시가 갱신되므로 `npm run install-plugin` 실행 후 갱신된 Merkle SHA-256 신뢰 핀을 1회 승인하세요.
+  ```bash
+  node bin/addon-host.js --register ~/.gemini/config/plugins/antigravity-statusbar/addon-manifest.v4.json
+  node bin/addon-host.js trust approve antigravity-statusbar
+  ```
+
+## 변경 상세
+
+### 신규 기능
+- 직전 압축 이후 새 대화가 없는 세션에서 수동 `/compact`를 다시 실행하기 전에 확인을 요청하는 한/영 확인 대화상자 문구와 보호 절차를 추가했습니다.
+
+### 버그 수정
+- 재시작 직후 부분 텔레메트리 프레임에 체크포인트 이력만 있고 명시적 토큰 추정치가 없는 경우, 최신 체크포인트 요약 메타데이터를 함께 조회해 압축 이전 토큰이 현재 사용량으로 오표시되지 않도록 수정했습니다.
+- 수동 `compact` 요청 직후 스냅샷 갱신이 끝나기 전에 버튼이 잠깐 다시 활성화되던 경합을 수정하고, 확인 대화상자가 열린 사이 다른 대화로 전환되면 요청을 안전하게 취소하도록 보강했습니다.
+- 세션 스냅샷에 직전 압축 완료 여부(`compactionJustCompleted`)가 누락되던 문제를 수정해 인라인 상태바가 방금 압축된 대화를 정확히 판별할 수 있도록 개선했습니다.
+
+## 호환성 및 배포 정보
+- **지원 환경**: Windows / macOS / Linux, Node.js `>= 24.0.0`, Extenra `>= 6.1.0`
+- **매니페스트 규격**: `AddonManifest.v4` (`schemaVersion: 4`, `apiVersion: 3`, `minHostVersion: "6.1.0"`)
+- **모듈형 렌더러 번들 Merkle SHA-256**: `b7278089fadc80e061fdbcab3b203bd9a57d1cb7f035db4790f670dd2009f9c1` (13파일)
+- **릴리즈 자산**: `antigravity-statusbar-v6.1.1.tar.gz`, `SHA256SUMS.txt`
+- **전체 변경 이력**: https://github.com/jaeseongs95/antigravity-statusbar/compare/v6.1.0...v6.1.1
+
+---
+
 # v6.1.0 (2026-12-28)
 
 Minor release aligning `antigravity-statusbar` with **Extenra `v6.1.0`** (`AddonContextV3`, `TestHarnessV1`, `AnalyzerPolicyV1`, closed Shadow DOM overlay encapsulation, immediate trust revocation, and native CommonJS module loading), strengthening shared-world resilience, post-compaction auto-resume stability, WCAG 2.2 AA contrast/reflow, and cross-OS packaging determinism.
