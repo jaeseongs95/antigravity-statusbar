@@ -67,10 +67,28 @@ test(
         }
       }
       assert.ok(npmCliJs, 'Expected npm-cli.js in Node.js installation or npm_execpath');
+      const isolatedNpmrc = path.join(tmpDir, 'isolated.npmrc');
+      await fs.writeFile(
+        isolatedNpmrc,
+        'audit=false\nfund=false\nupdate-notifier=false\noffline=true\n',
+        'utf8',
+      );
       const { stdout } = await execFileAsync(
         process.execPath,
-        [npmCliJs, 'pack', '--dry-run', '--json'],
-        { cwd: cleanDir, timeout: 30_000, maxBuffer: 4 * 1024 * 1024 },
+        [npmCliJs, 'pack', '--dry-run', '--json', '--offline', '--no-audit', '--no-fund'],
+        {
+          cwd: cleanDir,
+          timeout: 30_000,
+          maxBuffer: 4 * 1024 * 1024,
+          env: {
+            ...process.env,
+            npm_config_userconfig: isolatedNpmrc,
+            npm_config_update_notifier: 'false',
+            npm_config_audit: 'false',
+            npm_config_fund: 'false',
+            npm_config_offline: 'true',
+          },
+        },
       );
 
       // prepack prints build-renderer JSON before npm pack appends the final JSON array

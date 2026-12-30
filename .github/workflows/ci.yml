@@ -48,6 +48,8 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: ${{ matrix.node }}
+          cache: 'npm'
+          cache-dependency-path: antigravity-statusbar/package-lock.json
 
       - name: Configure npm Nexus mirror
         shell: bash
@@ -81,7 +83,7 @@ jobs:
               ;;
           esac
           umask 077
-          printf 'registry=%s/repository/npm-group/\n//%s/repository/npm-group/:_authToken=${NEXUS_NPM_TOKEN}\n' "$base" "$host" > "$HOME/.npmrc"
+          printf 'registry=%s/repository/npm-group/\n//%s/repository/npm-group/:_authToken=${NEXUS_NPM_TOKEN}\naudit=false\nfund=false\nupdate-notifier=false\nprefer-offline=true\n' "$base" "$host" > "$HOME/.npmrc"
 
       - name: Verify Node.js version
         run: node -v
@@ -89,7 +91,12 @@ jobs:
       - name: Install dependencies
         env:
           NEXUS_NPM_TOKEN: ${{ secrets.NEXUS_NPM_TOKEN }}
-        run: npm ci --ignore-scripts
+        run: npm ci --ignore-scripts --prefer-offline --no-audit --no-fund
+
+      - name: Remove temporary npmrc credentials
+        if: always()
+        shell: bash
+        run: rm -f "$HOME/.npmrc"
 
       - name: Run static vendor-neutral boundary checks
         run: npm run test:static
@@ -124,8 +131,3 @@ jobs:
 
       - name: Verify deterministic release archive and SHA256SUMS packager
         run: node scripts/pack-release.mjs --check
-
-      - name: Remove temporary npmrc credentials
-        if: always()
-        shell: bash
-        run: rm -f "$HOME/.npmrc"

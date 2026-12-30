@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
+import http from 'node:http';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import zlib from 'node:zlib';
 
 import { buildStaticRenderer } from '../../scripts/build-renderer.mjs';
@@ -1911,3 +1915,173 @@ test('TC-TRUST-16 (v3.11.1): leaf settings.json symlink/junction confinement, ar
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test(
+  'TC-SEC-NPM-LEAK-01: CI workflow and project .npmrc retain Nexus mirror registry while enforcing npm caching, offline-first resolution, zero audit/fund/update-notifier leaks, immediate npmrc cleanup, and zero warm-cache requests',
+  veridgerCase('ANTIGRAVITY_STATUSBAR-TC-SEC-0003', async () => {
+    const ciYml = await fs.readFile(path.join(REPO_ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
+    const rootNpmrc = await fs.readFile(path.join(REPO_ROOT, '.npmrc'), 'utf8');
+
+    // 1. Project .npmrc must disable audit/fund/update-notifier, prefer offline cache, and contain zero secrets or URLs
+    assert.match(rootNpmrc, /^audit=false$/m);
+    assert.match(rootNpmrc, /^fund=false$/m);
+    assert.match(rootNpmrc, /^update-notifier=false$/m);
+    assert.match(rootNpmrc, /^prefer-offline=true$/m);
+    assert.doesNotMatch(rootNpmrc, /https?:\/\/|_authToken|_auth\b|password|registry=/i);
+
+    // 2. CI workflow must keep Nexus mirror registry= while enabling npm cache, passing offline/no-audit/no-fund flags,
+    //    and removing temporary $HOME/.npmrc immediately after npm ci (before any test/build/pack steps)
+    assert.match(ciYml, /cache:\s*['"]npm['"]/);
+    assert.match(ciYml, /cache-dependency-path:\s*antigravity-statusbar\/package-lock\.json/);
+    assert.match(ciYml, /printf\s+'registry=%s\/repository\/npm-group\//);
+    assert.match(ciYml, /npm ci --ignore-scripts --prefer-offline --no-audit --no-fund/);
+
+    const installIdx = ciYml.indexOf('npm ci --ignore-scripts --prefer-offline --no-audit --no-fund');
+    const removeIdx = ciYml.indexOf('rm -f "$HOME/.npmrc"');
+    const firstTestIdx = ciYml.indexOf('npm run test:static');
+    assert.ok(installIdx > 0, 'Expected npm ci step in ci.yml');
+    assert.ok(removeIdx > installIdx, 'Temporary $HOME/.npmrc cleanup must run after npm ci');
+    assert.ok(
+      firstTestIdx > removeIdx,
+      'Temporary $HOME/.npmrc cleanup must run BEFORE test/build/pack steps so no subsequent step can read credentials or contact registry',
+    );
+
+    // 3. Empirical local loopback HTTP spy test: verify zero audit requests on cold cache and zero requests on expired warm cache
+    const execFileAsync = promisify(execFile);
+    const nodeBinDir = path.dirname(process.execPath);
+    const npmCliCandidates = [
+      process.env.npm_execpath,
+      path.join(nodeBinDir, 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+      path.resolve(nodeBinDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+    ].filter((p) => typeof p === 'string' && p.endsWith('.js'));
+    let npmCliJs = null;
+    for (const cand of npmCliCandidates) {
+      try {
+        await fs.access(cand);
+        npmCliJs = cand;
+        break;
+      } catch {
+        // probe next standard layout
+      }
+    }
+    assert.ok(npmCliJs, 'Expected npm-cli.js for empirical registry request leak verification');
+
+    const pkgTarGz = createDeterministicTarGz([
+      {
+        relPath: 'package/package.json',
+        data: JSON.stringify({ name: '@jaeseongs95/veridger-test-adapter', version: '18.1.1' }),
+      },
+    ]);
+    const integrity = `sha512-${crypto.hash('sha512', pkgTarGz, 'base64')}`;
+    const requests = [];
+    const spyServer = http.createServer((req, res) => {
+      requests.push(`${req.method} ${req.url}`);
+      if (req.url && req.url.endsWith('.tgz')) {
+        res.writeHead(200, {
+          'content-type': 'application/octet-stream',
+          'cache-control': 'no-cache, max-age=0',
+        });
+        res.end(pkgTarGz);
+        return;
+      }
+      if (req.url && req.url.includes('veridger-test-adapter')) {
+        const addr = spyServer.address();
+        const body = JSON.stringify({
+          name: '@jaeseongs95/veridger-test-adapter',
+          versions: {
+            '18.1.1': {
+              name: '@jaeseongs95/veridger-test-adapter',
+              version: '18.1.1',
+              dist: {
+                integrity,
+                tarball: `http://127.0.0.1:${addr.port}/repository/npm-group/@jaeseongs95/veridger-test-adapter/-/veridger-test-adapter-18.1.1.tgz`,
+              },
+            },
+          },
+          'dist-tags': { latest: '18.1.1' },
+        });
+        res.writeHead(200, {
+          'content-type': 'application/json',
+          'cache-control': 'no-cache, max-age=0',
+        });
+        res.end(body);
+        return;
+      }
+      res.writeHead(400, { 'content-type': 'application/json' });
+      res.end('{}');
+    });
+
+    await new Promise((resolve) => spyServer.listen(0, '127.0.0.1', resolve));
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'statusbar-npm-leak-'));
+    try {
+      const port = spyServer.address().port;
+      const fixtureDir = path.join(tmpDir, 'fixture');
+      const cacheDir = path.join(tmpDir, 'cache');
+      const userRc = path.join(tmpDir, 'user.npmrc');
+      await fs.mkdir(fixtureDir, { recursive: true });
+      await fs.writeFile(path.join(fixtureDir, '.npmrc'), rootNpmrc, 'utf8');
+      await fs.writeFile(
+        path.join(fixtureDir, 'package.json'),
+        JSON.stringify({
+          name: 'statusbar-npm-leak-fixture',
+          version: '1.0.0',
+          devDependencies: { '@jaeseongs95/veridger-test-adapter': '18.1.1' },
+        }),
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(fixtureDir, 'package-lock.json'),
+        JSON.stringify({
+          name: 'statusbar-npm-leak-fixture',
+          version: '1.0.0',
+          lockfileVersion: 3,
+          requires: true,
+          packages: {
+            '': {
+              name: 'statusbar-npm-leak-fixture',
+              version: '1.0.0',
+              devDependencies: { '@jaeseongs95/veridger-test-adapter': '18.1.1' },
+            },
+            'node_modules/@jaeseongs95/veridger-test-adapter': {
+              version: '18.1.1',
+              integrity,
+              dev: true,
+            },
+          },
+        }),
+        'utf8',
+      );
+      await fs.writeFile(
+        userRc,
+        `registry=http://127.0.0.1:${port}/repository/npm-group/\n`,
+        'utf8',
+      );
+
+      const npmEnv = {
+        ...process.env,
+        npm_config_userconfig: userRc,
+        npm_config_cache: cacheDir,
+        CI: 'true',
+      };
+      const ciArgs = [npmCliJs, 'ci', '--ignore-scripts', '--prefer-offline', '--no-audit', '--no-fund'];
+
+      // Cold cache: must only fetch scoped packument + tarball, zero audit/advisories/update-notifier calls
+      requests.length = 0;
+      await execFileAsync(process.execPath, ciArgs, { cwd: fixtureDir, env: npmEnv, timeout: 30_000 });
+      assert.equal(
+        requests.some((r) => /advisories|audit|fund|\/npm$/i.test(r)),
+        false,
+        `Cold npm ci must not send audit/fund/update-notifier requests: ${JSON.stringify(requests)}`,
+      );
+      assert.equal(requests.length, 2, `Expected exactly packument + tarball on cold cache, got: ${JSON.stringify(requests)}`);
+
+      // Warm cache (even with max-age=0 expired response headers): must make ZERO requests to registry
+      requests.length = 0;
+      await execFileAsync(process.execPath, ciArgs, { cwd: fixtureDir, env: npmEnv, timeout: 30_000 });
+      assert.deepEqual(requests, [], 'Warm-cache npm ci with --prefer-offline must make 0 requests to private registry');
+    } finally {
+      await new Promise((resolve) => spyServer.close(resolve));
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  }),
+);
